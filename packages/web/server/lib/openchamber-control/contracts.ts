@@ -1,10 +1,25 @@
 import type { CommandPosition } from '../openchamber-sessions/command-position.js';
-import type { ControlOptions } from './service.js';
+import type { HubCaller } from '../node-self/routes.js';
+import type { HubStanding } from '../client-auth/hub-clients.js';
 import type { TextMessage } from './session-text-messages.js';
 import type { FolderRef } from './session-folders.js';
 import type { JsonValue } from '../shared/json-values.js';
 
 export type { SessionMetadata as StoredSessionMetadata } from '../openchamber-sessions/session-metadata-store.js';
+
+export interface ControlOptions {
+  signal?: AbortSignal | undefined;
+  contextSessionId?: string;
+  contextCallId?: string;
+  contextPoolFence?: string;
+  contextMessageId?: string;
+  startedByExtension?: string;
+  secretRunAuthorized?: boolean;
+  onAccepted?: () => void;
+  bindWake?: (item: string) => void;
+  hubCaller?: HubCaller;
+  hubStanding?: () => Promise<HubStanding>;
+}
 
 export interface PendingPermission {
   directory?: JsonValue | undefined;
@@ -95,7 +110,12 @@ export interface ControlInput {
   taskId?: unknown;
   wait?: unknown;
   returnResult?: unknown;
+  wakeOnDone?: unknown;
+  answerNow?: unknown;
   ownWork?: unknown;
+  teamRules?: string | undefined;
+  outcome?: unknown;
+  authority?: unknown;
   lead?: unknown;
   timeout?: unknown;
   lastAssistant?: unknown;
@@ -118,10 +138,12 @@ export interface ControlInput {
   minutes?: unknown;
   question?: unknown;
   leads?: unknown;
-  brief?: unknown;
   before?: unknown;
   compact?: unknown;
   locale?: unknown;
+  item?: unknown;
+  lists?: unknown;
+  judged?: unknown;
   topic?: unknown;
   decision?: unknown;
   supersedes?: unknown;
@@ -129,8 +151,6 @@ export interface ControlInput {
   reply?: unknown;
   confirm?: unknown;
   enabled?: unknown;
-  edits?: unknown;
-  strands?: unknown;
   tracks?: unknown;
   questions?: unknown;
   news?: unknown;

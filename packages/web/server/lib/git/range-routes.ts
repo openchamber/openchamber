@@ -124,6 +124,22 @@ export function registerGitRangeRoutes(
     }
   });
 
+  app.get('/api/git/blame', async (req, res) => {
+    const { getBlame } = await getGitLibraries();
+    try {
+      const directory = resolveQueryString(req.query.directory);
+      const filePath = String(req.query.path ?? '');
+      if (!directory || !filePath) {
+        return res.status(400).json({ error: 'directory and path parameters are required' });
+      }
+      res.json(await getBlame(directory, filePath));
+    } catch (error) {
+      const notFound = error instanceof Error && 'code' in error && error.code === 'path_not_found';
+      if (!notFound) console.error('Failed to read git blame:', error);
+      res.status(notFound ? 404 : 500).json({ error: formatErrorMessage('Failed to read git blame', error instanceof Error ? error : null) });
+    }
+  });
+
   app.get('/api/git/branch-base', async (req, res) => {
     const { getBranchBase } = await getGitLibraries();
     try {

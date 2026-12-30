@@ -52,6 +52,8 @@ const createLocalRepository = async () => {
   await git('config', 'user.name', 'Fixture');
   await git('config', 'user.email', 'fixture@example.invalid');
   await git('config', 'commit.gpgsign', 'false');
+  // Background maintenance after a large commit writes into the repository while cleanup deletes it.
+  await git('config', 'maintenance.auto', 'false');
   await fs.writeFile(path.join(directory, 'README.md'), 'ordinary content\n');
   await git('add', '.');
   await git('commit', '-m', 'base');
@@ -2065,7 +2067,7 @@ process.exit(safe ? 0 : 1);
       operationStore: createGitNetworkOperationStore({ filePath }),
     });
 
-    const hydration = await service.hydrateCheckout({ directory, parentEndpoint: ENDPOINT, parentRemoteName: 'origin' });
+    const hydration = await service.hydrateBoundCheckout({ directory, parentEndpoint: ENDPOINT, parentRemoteName: 'origin' });
     const expectedPath = 'vendor/parent/broken';
     expect(hydration).toMatchObject({
       status: 'invalid', submodules: [{ path: expectedPath, status: 'invalid', error: { code: 'INVALID_REQUEST' } }], lfs: [],
@@ -2200,6 +2202,180 @@ process.exit(safe ? 0 : 1);
     expect(JSON.stringify(auditStore.plan.mock.calls)).not.toMatch(/example\.com\/owner|objects\.example|vendor\/|opaque-credential|top-secret/);
     await expect(fs.lstat(path.join(root, 'vendor', 'alpha'))).resolves.toMatchObject({});
     expect(JSON.stringify(result)).not.toContain('private grant detail');
+  });
+
+  const submoduleDeadlineFixture = async ({ names, timeoutMs, cloneResult, fsImpl, onClone, revoke = () => {} }) => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'openchamber-submodule-deadline-'));
+    temporaryDirectories.push(root);
+    const gitlinks = { alpha: 'b'.repeat(40), beta: 'c'.repeat(40), gamma: 'd'.repeat(40) };
+    const manifest = names.map((name) => `submodule.${name}.path\nvendor/${name}\0submodule.${name}.url\n../${name}.git\0`).join('');
+    const setupValue = setup({
+      timeoutMs,
+      fsImpl,
+      validateGitAuxiliaryContext: vi.fn(async ({ rawEndpoint }) => ({
+        endpoint: rawEndpoint, endpointFingerprint: fingerprintRemoteUrl(rawEndpoint),
+        transportMode: 'managed', credentialId: 'child-credential', transportRevision: 'transport_one',
+      })),
+      spawnResponder: ({ args, options }) => {
+        const command = args.join(' ');
+        if (command.includes('config --blob HEAD:.gitmodules')) {
+          return options.cwd === root ? { code: 0, stdout: manifest } : { code: 1 };
+        }
+        if (command.includes('ls-tree -rz')) return options.cwd === root ? {
+          code: 0,
+          stdout: names.map((name) => `160000 commit ${gitlinks[name]}\tvendor/${name}\0`).join(''),
+        } : { code: 0 };
+        if (args.includes('clone')) {
+          onClone?.(setupValue);
+          return cloneResult;
+        }
+        if (command.includes('rev-parse --verify HEAD')) {
+          const name = names.find((candidate) => options.cwd === path.join(root, 'vendor', candidate));
+          return { code: 0, stdout: name ? gitlinks[name] : SHA };
+        }
+        if (command.includes('ls-files -z')) return { code: 0 };
+        if (command.includes('HEAD:.lfsconfig') || command.includes('config --includes')) return { code: 1 };
+        if (command.includes('lfs version')) return { code: 1 };
+        return { code: 0 };
+      },
+    });
+    setupValue.credentialBroker.issue.mockImplementation(() => ({ gitConfigArgs: [], revoke }));
+    const result = await setupValue.service.hydrateBoundCheckout({
+      directory: root, parentRemoteName: 'publish',
+      repositoryAuthority: { repositoryId: 'repo_one', bindingRevision: 2, configRevision: 'config_one' },
+    });
+    const clones = setupValue.calls.filter((call) => call.args.includes('clone')).map((call) => path.relative(root, call.args.at(-1)));
+    return { result, clones };
+  };
+
+  it('gives each submodule clone its own deadline instead of one deadline for the whole tree', async () => {
+    // Each clone takes 400 of the 1000 ms window, so three of them outlast a
+    // single shared deadline while no clone comes close to its own.
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const { result } = await submoduleDeadlineFixture({
+      names: ['alpha', 'beta', 'gamma'],
+      timeoutMs: 1_000,
+      cloneResult: { code: 0, onSpawn: () => vi.setSystemTime(Date.now() + 400) },
+    });
+
+    expect(result).toMatchObject({
+      status: 'succeeded',
+      submodules: [
+        { path: 'vendor/alpha', status: 'succeeded' },
+        { path: 'vendor/beta', status: 'succeeded' },
+        { path: 'vendor/gamma', status: 'succeeded' },
+      ],
+    });
+  });
+
+  it('still times out a single submodule clone that never finishes', async () => {
+    const { result } = await submoduleDeadlineFixture({
+      names: ['alpha'],
+      timeoutMs: 500,
+      cloneResult: { manual: true },
+    });
+
+    expect(result).toMatchObject({
+      status: 'cancelled',
+      submodules: [{ path: 'vendor/alpha', status: 'cancelled', error: { code: 'TIMEOUT' } }],
+    });
+  });
+
+  it.each(['TIMEOUT', 'CANCELLED'])('stops at a submodule %s even when its cleanup fails too', async (code) => {
+    const cleanupFailure = () => { throw new Error('private cleanup failure'); };
+    const revoke = vi.fn(cleanupFailure);
+    const quarantine = vi.fn(cleanupFailure);
+    const { result, clones } = await submoduleDeadlineFixture({
+      names: ['alpha', 'beta'],
+      timeoutMs: code === 'TIMEOUT' ? 500 : undefined,
+      cloneResult: { manual: true },
+      fsImpl: {
+        ...fs,
+        mkdtemp: async (prefix) => String(prefix).includes('.openchamber-quarantine-') ? quarantine() : fs.mkdtemp(prefix),
+      },
+      revoke,
+      onClone: ({ service, credentialBroker }) => {
+        if (code === 'CANCELLED') queueMicrotask(() => void service.cancel(credentialBroker.issue.mock.calls[0][0].operationId));
+      },
+    });
+
+    expect(result).toMatchObject({
+      status: 'cancelled',
+      submodules: [{ path: 'vendor/alpha', status: 'cancelled', error: { code } }],
+    });
+    expect(result.submodules).toHaveLength(1);
+    expect(clones).toEqual([path.join('vendor', 'alpha')]);
+    expect(revoke).toHaveBeenCalled();
+    expect(quarantine).toHaveBeenCalled();
+  });
+
+  it.each([
+    ['', false],
+    [' even when its credential cleanup fails too', true],
+  ])('stops hydration after an LFS timeout instead of cloning the next submodule%s', async (_name, cleanupFails) => {
+    let lfsFetched = false;
+    const failedRevoke = vi.fn(() => { throw new Error('private cleanup failure'); });
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'openchamber-lfs-timeout-sibling-'));
+    temporaryDirectories.push(root);
+    const alpha = path.join(root, 'vendor', 'alpha');
+    const pointer = `version https://git-lfs.github.com/spec/v1\noid sha256:${'d'.repeat(64)}\nsize 12\n`;
+    const manifest = 'submodule.alpha.path\nvendor/alpha\0submodule.alpha.url\n../alpha.git\0'
+      + 'submodule.beta.path\nvendor/beta\0submodule.beta.url\n../beta.git\0';
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const setupValue = setup({
+      timeoutMs: 1_000,
+      validateGitAuxiliaryContext: vi.fn(async ({ rawEndpoint }) => ({
+        endpoint: rawEndpoint, endpointFingerprint: fingerprintRemoteUrl(rawEndpoint),
+        transportMode: 'managed', credentialId: 'child-credential', transportRevision: 'transport_one',
+      })),
+      spawnResponder: ({ args, options }) => {
+        const command = args.join(' ');
+        if (command.includes('config --blob HEAD:.gitmodules')) {
+          return options.cwd === root ? { code: 0, stdout: manifest } : { code: 1 };
+        }
+        if (command.includes('ls-tree -rz')) return options.cwd === root ? {
+          code: 0, stdout: `160000 commit ${'b'.repeat(40)}\tvendor/alpha\0` + `160000 commit ${'c'.repeat(40)}\tvendor/beta\0`,
+        } : { code: 0 };
+        if (command.includes('clone --no-checkout')) {
+          fsSync.mkdirSync(path.join(args.at(-1), '.git'));
+          return { code: 0 };
+        }
+        if (command.includes('rev-parse --verify HEAD')) {
+          return { code: 0, stdout: options.cwd === alpha ? 'b'.repeat(40) : SHA };
+        }
+        if (args.includes('ls-files')) return options.cwd === alpha ? { code: 0, stdout: 'asset.bin\0' } : { code: 0 };
+        if (args.includes('check-attr')) return { code: 0, stdout: 'asset.bin\0filter\0lfs\0' };
+        if (args.includes('--batch-check')) return { code: 0, stdout: `${SHA} blob ${Buffer.byteLength(pointer)}\n` };
+        if (args.includes('--batch')) return { code: 0, stdout: `${SHA} blob ${Buffer.byteLength(pointer)}\n${pointer}\n` };
+        if (args.includes('lfs') && args.includes('fetch')) {
+          lfsFetched = true;
+          return { code: 0, onSpawn: () => vi.setSystemTime(Date.now() + 1_500) };
+        }
+        if (command.includes('config --includes')) {
+          return options.cwd === alpha ? { code: 0, stdout: LFS_FILTER_CONFIG } : { code: 1 };
+        }
+        if (command.includes('HEAD:.lfsconfig')) return { code: 1 };
+        if (command.includes('lfs version')) return options.cwd === alpha ? { code: 0, stdout: 'git-lfs/3.0' } : { code: 1 };
+        return { code: 0 };
+      },
+    });
+    setupValue.credentialBroker.issue.mockImplementation(() => ({
+      gitConfigArgs: [], revoke: () => { if (cleanupFails && lfsFetched) failedRevoke(); },
+    }));
+
+    const result = await setupValue.service.hydrateBoundCheckout({
+      directory: root, parentRemoteName: 'publish',
+      repositoryAuthority: { repositoryId: 'repo_one', bindingRevision: 2, configRevision: 'config_one' },
+    });
+
+    expect(result).toMatchObject({
+      status: 'cancelled',
+      submodules: [{ path: 'vendor/alpha', status: 'succeeded' }],
+      lfs: [{ path: 'vendor/alpha', status: 'cancelled', error: { code: 'TIMEOUT' } }],
+    });
+    expect(failedRevoke).toHaveBeenCalledTimes(cleanupFails ? 1 : 0);
+    expect(setupValue.calls.filter((call) => call.args.includes('clone')).map((call) => call.args.at(-1)))
+      .toEqual([alpha]);
   });
 
   it('fails a submodule whose checkout HEAD does not equal the gitlink', async () => {
@@ -3324,7 +3500,7 @@ process.exit(safe ? 0 : 1);
           return createSpawn().spawnImpl(binary, args, options);
         },
       });
-      const result = await operations.hydrateCheckout({
+      const result = await operations.hydrateBoundCheckout({
         directory, parentRemoteName: 'origin', parentEndpoint: ENDPOINT,
         repositoryAuthority: { repositoryId: 'repo_one', bindingRevision: 1, configRevision: 'config_one' },
       });
@@ -3900,9 +4076,9 @@ process.exit(safe ? 0 : 1);
   });
 
   it.each([
-    { count: 257 }, { count: 1_025 }, { count: 10_000 },
+    { count: 257 }, { count: 1_025 }, { count: 4_100, nameLength: 150 },
     { count: 1_026, mixed: true }, { count: 1_026, mixed: true, latePointer: true },
-  ])('clones a regular repository at scale $count, mixed=$mixed, pointer=$latePointer', async ({ count, mixed, latePointer }) => {
+  ])('clones a regular repository at scale $count, mixed=$mixed, pointer=$latePointer', async ({ count, mixed, latePointer, nameLength = 0 }) => {
     const parent = await fs.mkdtemp(path.join(os.tmpdir(), 'openchamber-lfs-scale-'));
     temporaryDirectories.push(parent);
     const source = path.join(parent, 'source');
@@ -3919,7 +4095,7 @@ process.exit(safe ? 0 : 1);
           ? `version https://git-lfs.github.com/spec/v1\noid sha256:${'d'.repeat(64)}\nsize 12\n`
           : mixed && number % 3 === 0 ? Buffer.from([0, 255, 254, 10, 0])
             : mixed && number % 3 === 1 ? Buffer.alloc(32 * 1024, 120) : `ordinary ${number}\n`;
-        return fs.writeFile(path.join(source, `file-${String(number).padStart(5, '0')}.txt`), content);
+        return fs.writeFile(path.join(source, `file-${String(number).padStart(5, '0')}${'x'.repeat(nameLength)}.txt`), content);
       }));
     }
     await execFileAsync('git', ['add', '.'], { cwd: source, env });
@@ -4432,6 +4608,71 @@ process.exit(safe ? 0 : 1);
       expect(operation.calls.some((call) => call.args.includes('lfs') && call.args.includes('fetch'))).toBe(false);
     }
     expect(operation.credentialBroker.revoke).toHaveBeenCalledWith(planned.operationId);
+  });
+
+  it('keeps a window for the sync push after LFS hydration extends the deadline', async () => {
+    // The fetch and the LFS fetch each take 600 of the 1000 ms window, so
+    // the push starts past the original deadline and only the deadline
+    // hydration extended leaves it time to run.
+    const pointer = `version https://git-lfs.github.com/spec/v1\noid sha256:${'d'.repeat(64)}\nsize 12\n`;
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const operation = setup({
+      timeoutMs: 1_000,
+      validateGitAuxiliaryContext: vi.fn(async ({ rawEndpoint }) => ({
+        endpoint: rawEndpoint, endpointFingerprint: fingerprintRemoteUrl(rawEndpoint),
+        transportMode: 'managed', credentialId: 'lfs-only', transportRevision: 'lfs',
+      })),
+      spawnResponder: ({ args }) => {
+        if (args.includes('lfs') && args.includes('fetch')) {
+          return { code: 0, onSpawn: () => vi.setSystemTime(Date.now() + 600) };
+        }
+        if (args.includes('fetch')) return { code: 0, onSpawn: () => vi.setSystemTime(Date.now() + 600) };
+        if (args.includes('ls-files')) return { stdout: 'asset.bin\0' };
+        if (args.includes('check-attr')) return { stdout: 'asset.bin\0filter\0lfs\0' };
+        if (args.includes('--batch-check')) return { stdout: `${SHA} blob ${Buffer.byteLength(pointer)}\n` };
+        if (args.includes('--batch')) return { stdout: `${SHA} blob ${Buffer.byteLength(pointer)}\n${pointer}\n` };
+        if (args.includes('^(lfs\\.|filter\\.lfs\\.|remote\\..*\\.lfsurl$)')) return { stdout: LFS_FILTER_CONFIG };
+        if (args.includes('lfs') && args.includes('version')) return { stdout: 'git-lfs/3.0' };
+        return { code: 0 };
+      },
+    });
+    const planned = await operation.service.plan(syncRequest());
+    const result = await operation.service.execute(planned.operationId);
+
+    expect(result).toMatchObject({
+      state: 'succeeded',
+      hydration: { status: 'succeeded' },
+      stepResults: [
+        { step: 'fetch', status: 'succeeded' },
+        { step: 'pull', status: 'skipped' },
+        { step: 'push', status: 'succeeded' },
+      ],
+    });
+    expect(operation.calls.some((call) => call.args.includes('push'))).toBe(true);
+  });
+
+  it('keeps the original sync deadline when hydration only scanned local files', async () => {
+    // The fetch and the local scan each take 600 of the 1000 ms window. The
+    // scan passes on its renewed window, but no LFS transfer earned the push one.
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const operation = setup({
+      timeoutMs: 1_000,
+      spawnResponder: ({ args }) => {
+        if (args.includes('fetch') || args.includes('ls-files')) {
+          return { code: 0, onSpawn: () => vi.setSystemTime(Date.now() + 600) };
+        }
+        return undefined;
+      },
+    });
+    const planned = await operation.service.plan(syncRequest());
+    const result = await operation.service.execute(planned.operationId);
+
+    expect(result).toMatchObject({
+      state: 'cancelled',
+      error: { code: 'TIMEOUT' },
+      hydration: { status: 'not-needed', lfs: [{ path: '.', status: 'not-needed' }] },
+    });
+    expect(operation.calls.some((call) => call.args.includes('push'))).toBe(false);
   });
 
   it.each([

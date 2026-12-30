@@ -353,6 +353,43 @@ describe('custom provider config persistence', () => {
     expect(written.disabled_providers).toEqual(['other']);
   });
 
+  test.each([true, false])('saving a legacy provider migrates setCacheKey=%s and keeps other settings', (setCacheKey) => {
+    const configPath = path.join(projectDir, '.opencode', 'opencode.json');
+    const baseURL = 'https://gateway.example.test/v1';
+    const form = { name: 'Gateway', package: 'aisdk:@ai-sdk/openai', env: ['GATEWAY_KEY'], settings: { baseURL }, models: { m: { name: 'M' } } };
+    writeJson(configPath, {
+      provider: {
+        gateway: { npm: '@ai-sdk/openai', options: { baseURL, timeout: 45_000, setCacheKey } },
+      },
+    });
+
+    upsertProviderConfig('gateway', form, projectDir, 'project');
+    const saved = readJson(configPath).providers.gateway;
+    expect(saved.package).toBe('aisdk:@ai-sdk/openai');
+    expect(saved.settings).toEqual({ baseURL, timeout: 45_000 });
+    expect(saved.compatibility).toEqual({ supportsPromptCacheKey: setCacheKey });
+    upsertProviderConfig('gateway', form, projectDir, 'project');
+    expect(readJson(configPath).providers.gateway).toEqual(saved);
+  });
+
+  test('saving a v2 provider removes an old leaked option and keeps explicit compatibility', () => {
+    const configPath = path.join(projectDir, '.opencode', 'opencode.json');
+    const baseURL = 'https://gateway.example.test/v1';
+    const compatibility = { supportsPromptCacheKey: false, requireReasoning: true };
+    writeJson(configPath, {
+      providers: {
+        gateway: { settings: { baseURL, setCacheKey: true }, compatibility },
+      },
+    });
+
+    upsertProviderConfig('gateway', {
+      name: 'Gateway', env: ['GATEWAY_KEY'], settings: { baseURL }, models: { m: { name: 'M' } },
+    }, projectDir, 'project');
+    const saved = readJson(configPath).providers.gateway;
+    expect(saved.settings).toEqual({ baseURL });
+    expect(saved.compatibility).toEqual(compatibility);
+  });
+
   test('upsertProviderConfig preserves unmanaged provider and model metadata', () => {
     const configPath = path.join(projectDir, '.opencode', 'opencode.json');
     writeJson(configPath, {

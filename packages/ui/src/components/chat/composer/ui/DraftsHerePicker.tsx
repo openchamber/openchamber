@@ -88,17 +88,17 @@ const DraftsHerePickerView: React.FC = () => {
                             type="button"
                             variant="ghost"
                             size="sm"
-                            className="ms-auto h-7 w-fit shrink-0 gap-1 px-1.5 normal-case hover:bg-transparent data-[popup-open]:bg-transparent"
+                            className="ms-auto h-7 w-fit shrink-0 gap-1 px-1.5 normal-case"
                         >
-                            <Icon name="edit" className="size-3.5 shrink-0 text-muted-foreground" />
+                            <Icon name="edit" className="size-3.5 shrink-0" />
                             <span className="typography-ui-label">{countLabel}</span>
-                            <Icon name="arrow-down-s" className="size-4 shrink-0 opacity-50" />
+                            <Icon name="arrow-down-s" className="size-4 shrink-0" />
                         </Button>
                     </DropdownMenuTrigger>
                 </TooltipTrigger>
                 <TooltipContent side="top" sideOffset={8}>{t('chat.draftTarget.drafts.heading')}</TooltipContent>
             </Tooltip>
-            <DropdownMenuContent align="end" constrainToMain className="max-h-80 w-80 max-w-[calc(100vw-2rem)] overflow-y-auto">
+            <DropdownMenuContent align="end" constrainToMain className="max-h-[min(20rem,var(--available-height))] w-80 max-w-[calc(100vw-2rem)] overflow-y-auto">
                 <DropdownMenuLabel>{t('chat.draftTarget.drafts.heading')}</DropdownMenuLabel>
                 {drafts.map((draft) => <DraftMenuItem key={draft.id} draft={draft} />)}
             </DropdownMenuContent>
@@ -129,12 +129,12 @@ const MobileDraftsHerePickerView: React.FC = () => {
         <>
             <button
                 type="button"
-                className="ms-auto inline-flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-lg px-1.5 typography-micro font-medium text-foreground/80 hover:bg-[var(--interactive-hover)]"
+                className="oc-control-focus ms-auto inline-flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-md px-1.5 text-muted-foreground outline-none hover:text-foreground"
                 onClick={() => setOpen(true)}
                 aria-label={countLabel}
             >
-                <Icon name="edit" className="h-3.5 w-3.5 flex-shrink-0 text-muted-foreground" />
-                <Icon name="arrow-down-s" className="h-3.5 w-3.5 flex-shrink-0 text-muted-foreground" />
+                <Icon name="edit" className="h-3.5 w-3.5 flex-shrink-0" />
+                <Icon name="arrow-down-s" className="h-3.5 w-3.5 flex-shrink-0" />
             </button>
             <MobileOverlayPanel open={open} title={t('chat.draftTarget.drafts.heading')} onClose={close}>
                 {drafts.map((draft) => <DraftSheetRow key={draft.id} draft={draft} onClose={close} />)}

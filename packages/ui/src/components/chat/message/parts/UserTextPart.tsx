@@ -2,6 +2,7 @@ import React from 'react';
 import { cn } from '@/lib/utils';
 import { isInvisibleText } from '@/lib/invisibleText';
 import { Icon } from '@/components/icon/Icon';
+import { DisclosureSummary } from '@/components/ui/disclosure-summary';
 import type { FilePart, Part } from '@/lib/opencode/model';
 import {
     collectOpenableAttachmentNames,
@@ -36,7 +37,7 @@ import { extractTerminalContexts } from '@/lib/messages/terminalContext';
 import { readContextPart } from '@/lib/messages/contextParts';
 import UserContextPart from './UserContextPart';
 import { SessionMentionChipsContext, withSessionMentionChips, type SessionMentionChips } from './sessionMentionChips';
-import { ReferenceLinkChipsContext, withReferenceLinkChips, type ReferenceLinkChips } from './referenceLinkChips';
+import { hasLiteralPage, pageMarkdown, ReferenceLinkChipsContext, withReferenceLinkChips, type ReferenceLinkChips } from './referenceLinkChips';
 import { withLineDirectionMarks } from './plainTextLineDirection';
 import { appOwnOrigins } from '@/lib/router/appOrigins';
 import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
@@ -102,7 +103,8 @@ const UserTextPart: React.FC<UserTextPartProps> = ({
     const openContextFile = useUIStore((state) => state.openContextFile);
     const effectiveDirectory = useEffectiveDirectory();
     const { t } = useI18n();
-    const normalizedRenderingMode = normalizeUserMessageRenderingMode(userMessageRenderingMode);
+    const normalizedRenderingMode = normalizeUserMessageRenderingMode(userMessageRenderingMode) === 'markdown'
+        && !hasLiteralPage(textContent, referenceLinkChips) ? 'markdown' : 'plain';
     const isCollapsed = collapsibleUserMessages && !messageExpanded;
     const textRef = React.useRef<HTMLDivElement>(null);
     const skillByName = React.useMemo(() => new Map(skills.map((skill) => [skill.name, skill])), [skills]);
@@ -247,14 +249,14 @@ const UserTextPart: React.FC<UserTextPartProps> = ({
     }, [openCitedAttachment]);
 
     const processedMarkdownContent = React.useMemo(() => {
-        return prepareUserMarkdownContent({
+        return pageMarkdown(prepareUserMarkdownContent({
             textContent,
             agentMention,
             skillNames: new Set(skillByName.keys()),
             attachments: attachmentLinks,
             sessionMentions: { chips: sessionMentionChips, origins: appOwnOrigins() },
-        });
-    }, [agentMention, attachmentLinks, sessionMentionChips, skillByName, textContent]);
+        }), referenceLinkChips);
+    }, [agentMention, attachmentLinks, sessionMentionChips, skillByName, textContent, referenceLinkChips]);
 
     const plainTextNodes = React.useMemo(() => {
         const nodes: InlineTextNode[] = [];
@@ -390,9 +392,9 @@ const UserTextPart: React.FC<UserTextPartProps> = ({
                 <div className="mt-2 space-y-1.5">
                     {terminalContextState.contexts.map((context, index) => (
                         <details key={`${context.terminalLabel}-${context.startLine}-${index}`} className="oc-tile rounded-md px-2 py-1.5 text-xs">
-                            <summary className="cursor-pointer text-muted-foreground">
+                            <DisclosureSummary className="text-muted-foreground">
                                 {t('chat.message.terminalContext', { terminal: context.terminalLabel, start: context.startLine, end: context.endLine })}
-                            </summary>
+                            </DisclosureSummary>
                             <ScrollableOverlay as="pre" outerClassName="mt-2 max-h-48" className="whitespace-pre-wrap font-mono text-[var(--surface-foreground)]" disableHorizontal>{context.text}</ScrollableOverlay>
                         </details>
                     ))}

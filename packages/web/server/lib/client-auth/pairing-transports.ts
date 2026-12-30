@@ -17,34 +17,6 @@ export const createPairingTransports = (
   relayBlockedByEnterprise: () => boolean,
 ) => {
   const advertisedLanUrl = readAdvertisedLanUrl();
-  const resolvePairingTransports = (req: Request) => {
-    const activePort = getActivePort();
-    const local = `http://127.0.0.1:${activePort}`;
-    if (advertisedLanUrl) {
-      return { local, lan: advertisedLanUrl, relayAvailable: !relayBlockedByEnterprise() };
-    }
-    let lanHost: string | null = null;
-    if (isNetworkExposedBindHost(effectiveBindHost)) {
-      lanHost = requestReachedLanAddress(req);
-      try {
-        if (!lanHost) {
-          for (const list of Object.values(os.networkInterfaces())) {
-            for (const entry of (list || [])) {
-              if (entry.family === 'IPv4' && !entry.internal) { lanHost = entry.address; break; }
-            }
-            if (lanHost) break;
-          }
-        }
-      } catch {
-        lanHost = null;
-      }
-    } else {
-      const h = String(effectiveBindHost || '').toLowerCase();
-      if (h && h !== '127.0.0.1' && h !== 'localhost' && h !== '::1') lanHost = effectiveBindHost;
-    }
-    const lan = lanHost ? `http://${lanHost.includes(':') ? `[${lanHost}]` : lanHost}:${activePort}` : null;
-    return { local, lan, relayAvailable: !relayBlockedByEnterprise() };
-  };
   const resolveDirectLanUrls = (req: Request | null) => {
     if (advertisedLanUrl) return [advertisedLanUrl];
     const activePort = getActivePort();
@@ -71,5 +43,10 @@ export const createPairingTransports = (
     }
     return urls;
   };
+  const resolvePairingTransports = (req: Request) => ({
+    local: `http://127.0.0.1:${getActivePort()}`,
+    lan: resolveDirectLanUrls(req)[0] ?? null,
+    relayAvailable: !relayBlockedByEnterprise(),
+  });
   return { resolvePairingTransports, resolveDirectLanUrls };
 };

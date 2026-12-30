@@ -66,6 +66,23 @@ afterEach(() => {
 
 const readJson = (filePath) => JSON.parse(fs.readFileSync(filePath, 'utf8'));
 
+test('the video model bridge validates before writing the global config and preserves duration', async () => {
+  const root = fs.mkdtempSync(path.join(scratchConfigRoot, 'video-'));
+  tempRoots.push(root);
+  const file = path.join(root, 'opencode.json');
+  process.env.OPENCODE_CONFIG = file;
+  const initial = { experimental: { video_generate: { duration: 5 } }, model: 'p/chat' };
+  fs.writeFileSync(file, JSON.stringify(initial));
+  const write = payload => handleConfigBridgeMessage({ id: 'video', type: 'api:config/video-model', payload }, createCtx(root), deps);
+  expect((await write({ model: 'p/m', enabled: true })).success).toBe(false);
+  expect((await write({ model: '../secret' })).success).toBe(false);
+  expect(readJson(file)).toEqual(initial);
+  expect((await write({ model: 'openrouter/minimax/hailuo-3' })).success).toBe(true);
+  expect(readJson(file).experimental.video_generate).toEqual({ duration: 5, model: 'openrouter/minimax/hailuo-3' });
+  expect((await write({ model: null })).success).toBe(true);
+  expect(readJson(file)).toEqual(initial);
+});
+
 describe('VS Code config bridge plugin parity', () => {
   test('lists a config once and exposes paths for existing file discovery', async () => {
     const root = path.join(scratchConfigRoot, 'xdg', 'opencode');
@@ -847,8 +864,8 @@ describe('skills catalog bridge', () => {
       const run = (args, input) => execFileSync('git', args, { cwd: bare, input, encoding: 'utf8', maxBuffer: 64 << 20, env: { ...process.env, GIT_INDEX_FILE: path.join(root, 'large-index') } }).trim();
       const page = run(['hash-object', '-w', '--stdin'], 'page\n');
       const skill = run(['hash-object', '-w', '--stdin'], '---\nname: alpha\ndescription: Alpha\n---\n');
-      // About 5 MB of names, more than the 4 MiB Git output limit the scan had.
-      const pages = Array.from({ length: 120_000 }, (_, i) => `100644 ${page}\tdocumentation/section-${i % 500}/page-${String(i).padStart(6, '0')}.md`);
+      // About 5 MB of names, more than the 4 MiB Git output limit the scan had. Long names keep the files few.
+      const pages = Array.from({ length: 20_000 }, (_, i) => `100644 ${page}\tdocumentation/section-${i % 100}/${'long-page-name-'.repeat(15)}${i}.md`);
       run(['update-index', '--add', '--index-info'], [`100644 ${skill}\tskills/alpha/SKILL.md`, ...pages].join('\n'));
       run(['update-ref', 'HEAD', run(['-c', 'user.name=lab', '-c', 'user.email=lab@example.com', 'commit-tree', run(['write-tree']), '-m', 'large'])]);
       expect((await scan('')).items.map((item) => [item.skillDir, item.description])).toEqual([['skills/alpha', 'Alpha']]);

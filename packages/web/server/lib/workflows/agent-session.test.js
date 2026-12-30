@@ -6,7 +6,7 @@ import { POOL_REPORT, createFakeOpenCode } from './agent-session.test-support.js
 import { createSessionDirectoryCanonicalizer } from '../opencode/directory-canonicalization.js';
 
 /** Creates an agent's session and stops before its prompt, to read the request. */
-const createSessionRequest = async ({ parent, allowTools, model, getSessionDirectoryCanonicalizer, runId, approvedRound }) => {
+const createSessionRequest = async ({ parent, allowTools, model, getSessionDirectoryCanonicalizer, runId, requestId, approvedRound }) => {
   const created = [];
   const sessions = createWorkflowAgentSessions({
     getSessionDirectoryCanonicalizer,
@@ -28,6 +28,7 @@ const createSessionRequest = async ({ parent, allowTools, model, getSessionDirec
     directory: '/repo',
     parentSessionId: 'ses_parent',
     runId,
+    requestId,
     approvedRound,
     title: 'agent',
     model,
@@ -84,10 +85,11 @@ describe('workflow agent sessions', () => {
 
   it('keeps the pool checkout when its owner moves to a different worktree', async () => {
     const request = await createSessionRequest({
-      parent: { id: 'ses_parent', location: { directory: '/repo/worktree' } }, runId: 'pool_one',
+      parent: { id: 'ses_parent', location: { directory: '/repo/worktree' } }, runId: 'pool_one', requestId: 'claim',
     });
     expect(request.location.directory).toBe('/repo');
-    expect(request.metadata.openchamber.poolId).toBe('pool_one');
+    expect(request.metadata.openchamber).toMatchObject({ poolId: 'pool_one', poolFence: 'claim' });
+    expect(request.permissions).toContainEqual({ action: 'openchamber_report', resource: '*', effect: 'allow' });
   });
 
   it('links the agent to its parent by metadata, without an OpenCode parentID that would wake the parent', async () => {
@@ -551,16 +553,39 @@ describe('a pool worker turn that ends while its background command runs', () =>
   beforeEach(() => { vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] }); });
   afterEach(() => { vi.useRealTimers(); });
 
-  const follow = (opencode, runId = 'pool_1') => {
+  const follow = (opencode, runId = 'pool_1', afterIdleId = null) => {
     const sessions = createWorkflowAgentSessions(opencode.options);
     const controller = new AbortController();
     const seen = { outcome: null, error: null };
-    void sessions.attach({ directory: '/repo', sessionId: 'ses_worker', runId, afterIdleId: null, signal: controller.signal })
+    void sessions.attach({ directory: '/repo', sessionId: 'ses_worker', runId, afterIdleId, signal: controller.signal })
       .then((outcome) => { seen.outcome = outcome; }, (error) => { seen.error = error; });
     return { sessions, controller, seen };
   };
   const minutes = (count) => vi.advanceTimersByTimeAsync(count * 60_000);
   const poll = () => vi.advanceTimersByTimeAsync(5_000);
+
+  it.each([['another port', 5123], ['the same port with a new password', 4096]])('takes the turn from an OpenCode that came back on %s', async (_name, port) => {
+    const opencode = createFakeOpenCode();
+    opencode.state.jobs = [];
+    opencode.state.active = true;
+    const place = { port: 4096, secret: 'old' };
+    const { fetchImpl } = opencode.options;
+    Object.assign(opencode.options, {
+      buildOpenCodeUrl: (route) => `http://localhost:${place.port}${route}`,
+      getOpenCodeAuthHeaders: () => ({ Authorization: place.secret }),
+      fetchImpl: async (url, init) => {
+        if (new URL(String(url)).port !== String(place.port)) throw new TypeError('fetch failed');
+        if (new Headers(init?.headers).get('Authorization') !== place.secret) return new Response('{}', { status: 401 });
+        return fetchImpl(url, init);
+      },
+    });
+    const { seen } = follow(opencode);
+    await poll();
+    Object.assign(place, { port, secret: 'new' });
+    opencode.reportTurn(POOL_REPORT);
+    await minutes(1);
+    expect(seen.outcome).toMatchObject({ state: 'completed', text: POOL_REPORT });
+  });
 
   it('waits for the turn its command wakes, across the gap before that turn starts', async () => {
     const opencode = createFakeOpenCode();
@@ -580,6 +605,67 @@ describe('a pool worker turn that ends while its background command runs', () =>
     expect(seen.outcome).toMatchObject({ state: 'completed', text: POOL_REPORT });
   });
 
+  it.each([true, false])('reminds the idle worker once even with another job running (explicit binding: %s)', async explicit => {
+    const opencode = createFakeOpenCode();
+    opencode.state.jobs = [opencode.job(), { ...opencode.job(), id: 'job_2' }];
+    opencode.reportTurn('Tests running', 'waiting');
+    Object.assign(opencode.state.records[1].content[1].state.input.parameters, { minutes: 1, waitingOn: explicit ? ['job_1'] : undefined });
+    const { seen } = follow(opencode);
+    await minutes(5);
+    expect(opencode.state.notes).toEqual([]);
+    opencode.state.jobs.shift();
+    await minutes(2);
+    expect(opencode.state.notes).toMatchObject([{ resume: true, text: expect.stringContaining('job_1') }]);
+    expect(seen.outcome).toBeNull();
+    opencode.state.jobs = [];
+    await poll();
+    expect(opencode.state.notes).toHaveLength(1);
+    opencode.reportTurn();
+    await poll();
+    expect(seen.outcome).toMatchObject({ state: 'completed', text: 'Tests passed.' });
+  });
+
+  it('recognizes the original reminder after reconnect and a rejected report, but checks a new wait', async () => {
+    const opencode = createFakeOpenCode();
+    opencode.reportTurn('Building', 'waiting');
+    const first = follow(opencode);
+    await vi.advanceTimersByTimeAsync(40_000);
+    expect(opencode.state.notes).toHaveLength(1);
+    first.controller.abort();
+    first.sessions.stop();
+    const [note] = opencode.state.notes;
+    opencode.state.records.unshift({ type: 'synthetic', id: note.id, metadata: note.metadata });
+    opencode.reportTurn('Rejected report', 'waiting');
+    opencode.state.records[1].content[1].state.metadata.openchamber.ok = false;
+    const next = follow(opencode);
+    await minutes(2);
+    expect(opencode.state.notes).toHaveLength(1);
+    expect(next.seen.outcome).toMatchObject({ text: 'Rejected report' });
+    opencode.reportTurn('Checking a different job', 'waiting');
+    opencode.state.records[1].content[1].state.input.parameters.waitingOn = ['job_2'];
+    follow(opencode);
+    await minutes(2);
+    expect(opencode.state.notes).toHaveLength(2);
+    expect(opencode.state.notes[1].text).toContain('job_2');
+  });
+
+  it('gives a worker with no identifiable wake one check-in, and none after an ordinary wake', async () => {
+    const opencode = createFakeOpenCode();
+    opencode.reportTurn('Tests running', 'waiting');
+    const { seen } = follow(opencode);
+    await minutes(2);
+    expect(opencode.state.notes).toMatchObject([{ resume: true, description: 'Status check' }]);
+    expect(seen.outcome).toMatchObject({ state: 'completed' });
+    const live = createFakeOpenCode();
+    live.reportTurn('Tests running', 'waiting');
+    const next = follow(live);
+    await poll();
+    live.reportTurn();
+    await minutes(1);
+    expect(next.seen.outcome).toMatchObject({ state: 'completed' });
+    expect(live.state.notes).toEqual([]);
+  });
+
   it('gives the turn back when no wake follows the end of the command', async () => {
     const opencode = createFakeOpenCode();
     opencode.state.jobs = [opencode.job()];
@@ -589,6 +675,51 @@ describe('a pool worker turn that ends while its background command runs', () =>
     opencode.state.jobs = [];
     await minutes(1);
     expect(seen.outcome).toMatchObject({ state: 'completed', text: 'Waiting for the tests' });
+  });
+
+  it.each(['wf_1', 'pool_1'])('does not end a step of %s on a compaction, and keeps the answer one follows', async (runId) => {
+    const opencode = createFakeOpenCode();
+    opencode.endTurn('An older turn');
+    const [{ id: afterIdleId }] = opencode.state.records;
+    const compact = (id) => opencode.state.records.unshift(
+      { id: `idle_${id}`, type: 'idle', outcome: 'succeeded', time: { created: Date.now() } },
+      { id, type: 'compaction', status: 'completed', time: { created: Date.now() } },
+    );
+    compact('before');
+    const { seen } = follow(opencode, runId, afterIdleId);
+    await minutes(1);
+    expect(seen.outcome).toBeNull();
+    // The report tool's call is what ends a pool step at once, so it has to be found behind the compaction.
+    opencode.reportTurn();
+    const [{ id: idleId }, answer] = opencode.state.records;
+    answer.tokens = { total: 42_000 };
+    compact('after');
+    await poll();
+    expect(seen.outcome).toMatchObject({ state: 'completed', text: 'Tests passed.' });
+    expect(seen.outcome.idleId).toBe(runId === 'pool_1' ? idleId : undefined);
+    // The compaction emptied the window the answer was measured in.
+    expect(seen.outcome.context).toBeUndefined();
+  });
+
+  it.each(['wf_1', 'pool_1'])('finds the answer of a step of %s on the older page, behind a compaction that fills the newest one', async (runId) => {
+    const opencode = createFakeOpenCode();
+    opencode.endTurn('An older turn');
+    const [{ id: afterIdleId }] = opencode.state.records;
+    opencode.reportTurn('The real answer');
+    const at = { created: Date.now() };
+    opencode.state.records.unshift(
+      { id: 'idle_compacted', type: 'idle', outcome: 'succeeded', time: at },
+      ...Array.from({ length: 48 }, (_, index) => ({ id: `switch_${index}`, type: 'agent-switched', time: at })),
+      { id: 'compaction', type: 'compaction', status: 'completed', time: at },
+    );
+    opencode.state.olderFails = 1;
+    const { seen } = follow(opencode, runId, afterIdleId);
+    await vi.advanceTimersByTimeAsync(0);
+    await vi.waitFor(() => expect(opencode.state.olderReads).toBe(1));
+    expect(seen).toEqual({ outcome: null, error: null });
+    await poll();
+    await vi.waitFor(() => expect(seen.outcome).toMatchObject({ state: 'completed', text: 'The real answer' }));
+    expect(opencode.state.olderReads).toBe(2);
   });
 
   it('gives a second wake turn its own grace period', async () => {
@@ -603,8 +734,20 @@ describe('a pool worker turn that ends while its background command runs', () =>
     expect(seen.outcome.text).toBe('Still waiting for the second command');
   });
 
+  it.each(['tool', 'legacy'])('holds a %s report until the last job ends', async (source) => {
+    const opencode = createFakeOpenCode();
+    opencode.state.jobs = [opencode.job()];
+    if (source === 'tool') opencode.reportTurn();
+    else opencode.endTurn(POOL_REPORT);
+    const { seen } = follow(opencode);
+    await minutes(1);
+    expect(seen.outcome).toBeNull();
+    opencode.state.jobs = [];
+    await poll();
+    expect(seen.outcome).toMatchObject({ state: 'completed', idleId: 'idle_1' });
+  });
+
   it.each([
-    ['a valid report, though a dev server still runs', POOL_REPORT, 'succeeded', true],
     ['a failed turn with nothing running', '', 'failed', false],
     ['a turn stopped in its chat with nothing running', '', 'interrupted', false],
   ])('ends at once on %s', async (_when, text, outcome, running) => {
@@ -745,6 +888,128 @@ describe('a pool worker turn that ends while its background command runs', () =>
     await poll();
     expect(await waiting).toMatchObject({ text: 'Waiting' });
     expect(opencode.state.cancelled).toEqual(['job_1']);
+  });
+
+  describe('after OpenCode restarted and left the job of a dead command listed as running', () => {
+    const restarted = (shell = 'gone') => {
+      const opencode = createFakeOpenCode();
+      Object.assign(opencode.state, { jobs: [opencode.job()], shells: { job_1: shell }, staleJobs: true });
+      return opencode;
+    };
+
+    it('ends the claim of a worker that already reported, also in an earlier turn', async () => {
+      const opencode = restarted();
+      opencode.reportTurn();
+      opencode.endTurn('The lead told me the shells died. I am done.');
+      const { seen } = follow(opencode);
+      await poll();
+      expect(seen.outcome).toMatchObject({ state: 'completed' });
+      expect(opencode.state.notes).toEqual([]);
+    });
+
+    it('wakes a worker that waited for the command once, then takes its report', async () => {
+      const opencode = restarted();
+      opencode.endTurn('Waiting for the tests');
+      const { seen } = follow(opencode);
+      await minutes(1);
+      expect(opencode.state.notes).toMatchObject([{ resume: true, text: expect.stringContaining('bun test') }]);
+      expect(seen.outcome).toBeNull();
+      opencode.reportTurn();
+      await poll();
+      expect(seen.outcome).toMatchObject({ state: 'completed', text: 'Tests passed.' });
+      expect(opencode.state.notes).toHaveLength(1);
+    });
+
+    it('gives the turn back when the woken worker still does not report', async () => {
+      const opencode = restarted();
+      opencode.endTurn('Waiting for the tests');
+      const { seen } = follow(opencode);
+      await minutes(1);
+      opencode.endTurn('Nothing to do');
+      await minutes(1);
+      expect(seen.outcome).toMatchObject({ text: 'Nothing to do' });
+      expect(opencode.state.notes).toHaveLength(1);
+    });
+
+    it.each(['running', 'unreadable'])('keeps holding while the command is %s', async (shell) => {
+      const opencode = restarted(shell);
+      opencode.reportTurn();
+      const { seen } = follow(opencode);
+      await minutes(10);
+      expect(seen.outcome).toBeNull();
+      opencode.state.shells.job_1 = 'gone';
+      await minutes(1.2);
+      expect(seen.outcome).not.toBeNull();
+    });
+
+    it('lets go of a command that outlived the restart and ended without OpenCode settling its job', async () => {
+      const opencode = restarted('exited');
+      opencode.reportTurn();
+      const { seen } = follow(opencode);
+      await poll();
+      expect(seen.outcome).toBeNull();
+      await minutes(1.2);
+      expect(seen.outcome).not.toBeNull();
+    });
+
+    it('removes a command that outlived the restart when the worker is stopped', async () => {
+      const opencode = restarted('running');
+      opencode.endTurn('Waiting');
+      const { sessions, seen } = follow(opencode);
+      await poll();
+      await sessions.interrupt('/repo', 'ses_worker');
+      await minutes(2);
+      expect(opencode.state.removed).toEqual(['job_1']);
+      expect(seen.outcome).not.toBeNull();
+    });
+  });
+
+  it('removes a surviving command where its session lives, not where the task path points', async () => {
+    const opencode = createFakeOpenCode();
+    Object.assign(opencode.state, { jobs: [opencode.job()], staleJobs: true });
+    opencode.options.getSessionDirectoryCanonicalizer = () => async (directory) => directory.replace('/repo', '/real/repo');
+    opencode.endTurn('Waiting');
+    const { sessions } = follow(opencode);
+    await poll();
+    await sessions.interrupt('/repo', 'ses_worker');
+    await minutes(1);
+    expect(opencode.state.shellPlaces).toEqual(['/real/repo']);
+  });
+
+  it('does not tell a reused worker about a command lost before its current task', async () => {
+    const opencode = createFakeOpenCode();
+    Object.assign(opencode.state, { jobs: [opencode.job()], shells: { job_1: 'gone' }, staleJobs: true });
+    await minutes(1);
+    opencode.reportTurn();
+    const { seen } = follow(opencode, 'pool_1', opencode.state.records[0].id);
+    opencode.endTurn('Nothing to report');
+    await minutes(1);
+    expect(seen.outcome).toMatchObject({ text: 'Nothing to report' });
+    expect(opencode.state.notes).toEqual([]);
+  });
+
+  it('continues a turn the restart cut short once, then asks for a decision', async () => {
+    const opencode = createFakeOpenCode();
+    opencode.state.records.unshift({ id: 'msg_cut', type: 'assistant', content: [], time: { created: Date.now() } });
+    const { seen } = follow(opencode);
+    await minutes(1.5);
+    expect(opencode.state.notes).toEqual([]);
+    await minutes(1);
+    expect(opencode.state.notes).toMatchObject([{ resume: true, text: expect.stringContaining('middle of your turn') }]);
+    expect(seen.outcome).toBeNull();
+    await minutes(2.5);
+    expect(opencode.state.notes).toHaveLength(1);
+    expect(seen.outcome).toMatchObject({ state: 'error', errorMessage: expect.stringContaining('What should it do next?') });
+  });
+
+  it('lets a stopped worker go when its turn was cut short and never ends', async () => {
+    const opencode = createFakeOpenCode();
+    opencode.state.records.unshift({ id: 'msg_cut', type: 'assistant', content: [], time: { created: Date.now() } });
+    const { sessions, seen } = follow(opencode);
+    await sessions.interrupt('/repo', 'ses_worker');
+    await minutes(1);
+    expect(seen.outcome).toMatchObject({ state: 'cancelled' });
+    expect(opencode.state.notes).toEqual([]);
   });
 
   it('fails when the held session is deleted', async () => {

@@ -30,7 +30,7 @@ const publishPages = (pages: ReceivedPageItem[] | null, turnedOff: boolean, erro
   cancelExpiry?.();
   const now = Date.now();
   const waitingForAnswer = (pages ?? []).filter((page): page is WaitingReceivedPage =>
-    page.via === 'account' && page.sender !== null && takesAnswerNow(page) && (page.expiresAt === null || page.expiresAt > now));
+    page.via === 'account' && page.sender !== null && !page.archivedAt && takesAnswerNow(page) && (page.expiresAt === null || page.expiresAt > now));
   useReceivedPagesStore.setState({ pages, waitingForAnswer, error, turnedOff });
 
   const expiresNext = waitingForAnswer.reduce((next, page) => Math.min(next, page.expiresAt ?? Infinity), Infinity);
@@ -92,7 +92,13 @@ export const ensureReceivedPagesFeed = (enterpriseMode: boolean) => {
   };
 };
 
-export const hasReceivedPages = (state: ReceivedPagesState): boolean => !state.turnedOff && (state.pages?.length ?? 0) > 0;
 export const countWaitingReceivedPages = (state: ReceivedPagesState): number => state.waitingForAnswer.length;
 
 export const reloadReceivedPages = () => { void reload(); };
+
+export const markReceivedPageArchived = (receivedId: string, archivedAt: number | null) => {
+  const { pages, turnedOff, error } = useReceivedPagesStore.getState();
+  if (!pages) return;
+  publishPages(pages.map((page) => (page.receivedId === receivedId ? { ...page, archivedAt } : page)), turnedOff, error);
+  void reload();
+};

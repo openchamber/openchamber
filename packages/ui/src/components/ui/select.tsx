@@ -9,14 +9,9 @@ import { GlassRedrawGuard } from "./glass-redraw-guard"
 import { dropdownTriggerVariants } from "@/components/ui/dropdown-trigger"
 import { ScrollableOverlay } from "@/components/ui/ScrollableOverlay";
 import { Icon } from "@/components/icon/Icon";
+import { useSafeAreaCollisionPadding } from "@/hooks/useSafeAreaCollisionPadding";
 import { shortcutRegistry } from "@/lib/shortcuts";
-import { handleDropdownNavigationKey } from "./dropdown-navigation";
-
-type AsChildProps = { asChild?: boolean };
-type AsChildRenderProps = {
-  render?: React.ReactElement;
-  children?: React.ReactNode;
-};
+import { redispatchDropdownNavigationKey } from "./dropdown-navigation";
 
 type SelectPortalContextValue = {
   isOpen: boolean;
@@ -137,11 +132,10 @@ function SelectValue({ placeholder, children, ...props }: SelectValueProps) {
 function SelectTrigger({
   className,
   children,
-  asChild,
   onPointerDownCapture,
   onFocusCapture,
   ...props
-}: React.ComponentProps<typeof BaseSelect.Trigger> & AsChildProps) {
+}: React.ComponentProps<typeof BaseSelect.Trigger>) {
   const portalContext = React.useContext(SelectPortalContext);
 
   const syncPortalContainer = React.useCallback((target: EventTarget | null) => {
@@ -153,9 +147,6 @@ function SelectTrigger({
     portalContext.setCollisionBoundary(element?.closest('main') ?? null);
   }, [portalContext]);
 
-  const asChildRender: AsChildRenderProps | null = asChild && React.isValidElement(children)
-    ? { render: children as React.ReactElement }
-    : null;
   return (
     <BaseSelect.Trigger
       data-slot="select-trigger"
@@ -173,20 +164,16 @@ function SelectTrigger({
         onFocusCapture?.(event);
       }}
       {...props}
-      {...(asChildRender ?? {})}
     >
-      {asChildRender ? undefined : (<>
-        {children}
-        <BaseSelect.Icon>
-          <Icon name="arrow-down-s" className="size-4 opacity-50" />
-        </BaseSelect.Icon>
-      </>)}
+      {children}
+      <BaseSelect.Icon>
+        <Icon name="arrow-down-s" className="size-4 text-muted-foreground" />
+      </BaseSelect.Icon>
     </BaseSelect.Trigger>
   )
 }
 
 type SelectContentExtra = {
-  position?: "popper" | "item-aligned";
   fitContent?: boolean;
   portalToBody?: boolean;
   sideOffset?: number;
@@ -199,7 +186,6 @@ type SelectContentExtra = {
 function SelectContent({
   className,
   children,
-  position = "popper",
   fitContent = false,
   portalToBody = false,
   sideOffset,
@@ -211,53 +197,18 @@ function SelectContent({
   ...props
 }: React.ComponentProps<typeof BaseSelect.Popup> & SelectContentExtra) {
   const portalContext = React.useContext(SelectPortalContext);
-  const alignItemWithTrigger = position === "item-aligned";
   const portalContainer = portalContext?.portalContainer ?? null;
-  const [collisionPadding, setCollisionPadding] = React.useState({ top: 8, right: 8, bottom: 8, left: 8 });
-
-  React.useLayoutEffect(() => {
-    if (!portalContext?.isOpen) return;
-    let frame = 0;
-    const measure = () => {
-      const styles = getComputedStyle(document.documentElement);
-      const inset = (side: string) => Math.max(0, Number.parseFloat(styles.getPropertyValue(`--oc-safe-area-${side}`)) || 0) + 8;
-      const next = { top: inset('top'), right: inset('right'), bottom: inset('bottom'), left: inset('left') };
-      setCollisionPadding((previous) => previous.top === next.top && previous.right === next.right
-        && previous.bottom === next.bottom && previous.left === next.left ? previous : next);
-    };
-    const scheduleMeasure = () => {
-      cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(measure);
-    };
-    measure();
-    const observer = new MutationObserver(scheduleMeasure);
-    observer.observe(document.documentElement, { attributes: true, attributeFilter: ['style', 'class'] });
-    window.addEventListener('resize', scheduleMeasure);
-    const viewport = window.visualViewport;
-    viewport?.addEventListener('resize', scheduleMeasure);
-    return () => {
-      cancelAnimationFrame(frame);
-      observer.disconnect();
-      window.removeEventListener('resize', scheduleMeasure);
-      viewport?.removeEventListener('resize', scheduleMeasure);
-    };
-  }, [portalContext?.isOpen]);
+  const collisionPadding = useSafeAreaCollisionPadding(Boolean(portalContext?.isOpen), 8);
 
   const handleKeyDown: NonNullable<React.ComponentProps<typeof BaseSelect.Popup>['onKeyDown']> = (event) => {
     onKeyDown?.(event);
-    handleDropdownNavigationKey(event, (navigationKey) => {
-      event.currentTarget.dispatchEvent(new KeyboardEvent('keydown', {
-        key: navigationKey,
-        bubbles: true,
-        cancelable: true,
-      }));
-    });
+    redispatchDropdownNavigationKey(event);
   };
 
   return (
     <BaseSelect.Portal className="contents" container={portalToBody ? undefined : portalContainer || undefined}>
       <BaseSelect.Positioner
-        alignItemWithTrigger={alignItemWithTrigger}
+        alignItemWithTrigger={false}
         sideOffset={sideOffset}
         side={side}
         align={align}
@@ -273,8 +224,7 @@ function SelectContent({
           }}
           className={cn(
             "oc-glass-popover oc-glass-floating pointer-events-auto oc-popup-motion data-[starting-style]:opacity-0 data-[starting-style]:scale-95 data-[ending-style]:opacity-0 data-[ending-style]:scale-95 relative z-[120] max-h-[var(--available-height)] min-w-[8rem] origin-[var(--transform-origin)] overflow-x-hidden rounded-xl",
-            !alignItemWithTrigger &&
-              "data-[side=bottom]:translate-y-1 data-[side=left]:-translate-x-1 data-[side=right]:translate-x-1 data-[side=top]:-translate-y-1",
+            "data-[side=bottom]:translate-y-1 data-[side=left]:-translate-x-1 data-[side=right]:translate-x-1 data-[side=top]:-translate-y-1",
             fitContent && "w-max min-w-0",
             className
           )}
@@ -288,10 +238,9 @@ function SelectContent({
             )}
             className={cn(
               "p-1",
-              !alignItemWithTrigger &&
-                (fitContent
-                  ? "w-max min-w-0 scroll-my-1"
-                  : "w-full min-w-[var(--anchor-width)] scroll-my-1")
+              fitContent
+                ? "w-max min-w-0 scroll-my-1"
+                : "w-full min-w-[var(--anchor-width)] scroll-my-1"
             )}
             preventOverscroll
           >
@@ -326,14 +275,14 @@ function SelectItem({
     <BaseSelect.Item
       data-slot="select-item"
       className={cn(
-        "data-[highlighted]:bg-interactive-hover hover:bg-interactive-hover [&_svg:not([class*='text-'])]:text-muted-foreground relative flex w-full cursor-pointer items-center gap-2 rounded-lg py-1.5 pe-8 ps-2 typography-ui-label outline-none select-none data-[disabled]:pointer-events-none data-[disabled]:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4 *:[span]:last:flex *:[span]:last:items-center *:[span]:last:gap-2",
+        "data-[highlighted]:bg-interactive-hover hover:bg-interactive-hover [&_svg:not([class*='text-'])]:text-muted-foreground relative flex min-h-7 w-full cursor-pointer items-center gap-2 rounded-md py-1 pe-8 ps-2 typography-ui-label outline-none select-none pointer-coarse:py-1.5 forced-colors:data-[highlighted]:outline-solid forced-colors:data-[highlighted]:outline-1 forced-colors:data-[highlighted]:-outline-offset-1 data-[disabled]:pointer-events-none data-[disabled]:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4 *:[span]:last:flex *:[span]:last:items-center *:[span]:last:gap-2",
         className
       )}
       {...props}
     >
       <span className="absolute inset-e-2 flex size-3.5 items-center justify-center">
         <BaseSelect.ItemIndicator>
-          <Icon name="check" className="size-4 text-foreground" />
+          <Icon name="check" className="size-3 text-foreground" />
         </BaseSelect.ItemIndicator>
       </span>
       <BaseSelect.ItemText>{children}</BaseSelect.ItemText>

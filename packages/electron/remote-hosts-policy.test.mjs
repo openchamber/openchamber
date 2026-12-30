@@ -53,7 +53,7 @@ test('with other machines off, saved hosts open nowhere and the saved default is
   assert.deepEqual(remoteHosts.effectiveHostsConfig({ hosts: [{ id: 'ssh-box' }], defaultHostId: 'ssh-box' }), { hosts: [{ id: 'ssh-box' }], defaultHostId: 'local' });
   assert.equal(remoteHosts.refusesHost('ssh-box'), true);
   assert.equal(remoteHosts.refusesHost('local'), false);
-  for (const command of ['desktop_new_window_for_host', 'desktop_remote_password_login', 'desktop_host_update_server', 'desktop_ssh_connect']) {
+  for (const command of ['desktop_new_window_for_host', 'desktop_remote_password_login', 'desktop_host_update_server', 'desktop_ssh_connect', 'desktop_attach_machine_window']) {
     assert.equal(remoteHosts.intercepts(null, command, {}), true, command);
     await assert.rejects(remoteHosts.answer(command, {}), /organization's policy/);
   }
@@ -99,19 +99,19 @@ test('with other machines off, the saved default host survives an edit and SSH d
 
 test('a pairing deep link is turned away with the policy instead of the trust question', async () => {
   const { remoteHosts, calls } = setup();
-  assert.equal(await remoteHosts.confirmConnect({ label: 'Box', target: REMOTE, headerNames: ['CF-Access-Client-Secret'] }), false);
+  assert.equal(await remoteHosts.confirmConnect({ label: 'Box', addresses: [REMOTE], headerNames: ['CF-Access-Client-Secret'] }), false);
   assert.equal(calls.dialogs.length, 1);
   assert.match(calls.dialogs[0].message, /remoteMachines/);
 });
 
 test('with other machines allowed a connect link asks the trust question, its headers listed, and Cancel declines', async () => {
   const allowed = setup({ blocked: false });
-  assert.equal(await allowed.remoteHosts.confirmConnect({ label: 'Box', target: REMOTE, headerNames: ['CF-Access-Client-Secret'] }), true);
+  assert.equal(await allowed.remoteHosts.confirmConnect({ label: 'Box', addresses: [REMOTE], headerNames: ['CF-Access-Client-Secret'] }), true);
   assert.equal(allowed.calls.dialogs[0].type, 'warning');
   assert.match(allowed.calls.dialogs[0].detail, /CF-Access-Client-Secret/);
   assert.equal(allowed.calls.dialogs[0].cancelId, 1);
   const declined = setup({ blocked: false, answer: 1 });
-  assert.equal(await declined.remoteHosts.confirmConnect({ label: 'Box', target: REMOTE, headerNames: [] }), false);
+  assert.equal(await declined.remoteHosts.confirmConnect({ label: 'Box', addresses: [REMOTE], headerNames: [] }), false);
 });
 
 test('when the policy turns other machines off, windows on another machine return to this computer and SSH stops', async () => {

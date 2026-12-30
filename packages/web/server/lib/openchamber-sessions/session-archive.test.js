@@ -96,6 +96,26 @@ describe('session archive', () => {
     expect(Object.keys(openCode.state).sort()).toEqual(['ses_active', 'ses_recent', 'ses_restored']);
   });
 
+  it('restores with a condition checked in the session\'s turn, and reports a write that throws as failed', async () => {
+    const openCode = fakeOpenCode({ archived: { ses_a: 100 } });
+    const store = makeStore();
+    const archive = createSessionArchive({ store, openCode });
+    const earlier = Promise.withResolvers();
+    let allowed = true;
+    void archive.runForSession('ses_a', () => earlier.promise);
+    const refused = archive.unarchiveIf('ses_a', async () => allowed);
+    allowed = false;
+    earlier.resolve();
+    await expect(refused).resolves.toBe('refused');
+    expect(openCode.setArchived).not.toHaveBeenCalled();
+
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    vi.spyOn(store, 'forget').mockRejectedValueOnce(new Error('disk full'));
+    await expect(archive.unarchiveIf('ses_a', async () => true)).resolves.toBe('failed');
+    await expect(archive.unarchiveIf('ses_a', async () => true)).resolves.toBe('restored');
+    expect(openCode.state.ses_a).toBeNull();
+  });
+
   it('keeps a session restored by a batch longer than the OpenCode call limit when its delete arrives later', async () => {
     const ids = Array.from({ length: 8 }, (_, index) => `ses_${index}`);
     const openCode = fakeOpenCode({ archived: Object.fromEntries(ids.map((id) => [id, 100])) });

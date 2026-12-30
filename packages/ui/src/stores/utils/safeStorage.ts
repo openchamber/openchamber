@@ -18,7 +18,7 @@ type JsonStorageOptions<S = unknown> = {
 const mergedWithStored = <S>(storage: StateStorage, name: string, value: StorageValue<S>, options?: JsonStorageOptions<S>): StorageValue<S> => {
     if (!options?.mergeWithStored) return value;
     const stored = storage.getItem(name);
-    return stored instanceof Promise ? value : options.mergeWithStored(value, stored);
+    return stored === null || typeof stored === 'string' ? options.mergeWithStored(value, stored) : value;
 };
 
 const registerDeferredFlusher = (flush: () => void) => {
@@ -127,10 +127,7 @@ const createDeferredJSONStorage = <S>(
                 }
             };
             const value = storage.getItem(name);
-            if (value instanceof Promise) {
-                return value.then(parse);
-            }
-            return parse(value);
+            return value === null || typeof value === 'string' ? parse(value) : Promise.resolve(value).then(parse);
         },
         setItem: (name, value) => {
             pendingWrites.set(name, value);

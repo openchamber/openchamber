@@ -208,6 +208,19 @@ handler preserves menu order, visibility and live translations. Copy failures ar
 logged without clipboard data. `showFileUrlItems` keeps Copy Link on `file://`
 links, which the library hides by default since 5.0.
 
+Native Copy Image copies through `webContents.copyImageAt`, which hit-tests only
+the window's main frame. An image in a sandboxed agent page or a cross-origin
+extension pane sits in a frame that runs in another process, so for those frames
+the same hook file replaces the item's handler and copies from the image's URL.
+A base64 `data:` URL is decoded in main, and an `http(s)` URL is fetched through
+the window's session without cookies. PNG and JPEG copy, up to 32 MiB, an area
+of 8192 by 8192 pixels and 15 seconds. GIF, WebP, SVG, `<canvas>`, `blob:` URLs
+and data URLs over 2 MiB cannot be copied from those frames; each is logged once
+as a warning without the URL, and the clipboard stays as it was. Images in
+frames that share the main frame's process keep the default copy.
+`DOCUMENTATION.md`, *Why Copy Image in another process reads the image's URL in
+main*, has the reasons.
+
 Save Image As downloads through `electron-dl`, which since 5.0 resumes an
 interrupted download whenever Chromium reports it resumable. A server that
 answers the image with an error is asked again on every resume, thousands of
@@ -227,7 +240,13 @@ clipboard writes, Paste and Match Style (a formatted clipboard pasted as plain
 text into a textarea and a contenteditable element) and Save Image As: a window
 reloaded before the image arrives still saves it without a main-process error,
 and an image server that answers
-500 is asked once. On Linux, run it inside a disposable container with its own Xvfb
+500 is asked once. For Copy Image it right-clicks images in the main frame, a
+same-process frame, sandboxed frames and a cross-origin frame through the
+window's debugger, because `sendInputEvent` reaches only the main frame. The
+image reaches the clipboard at its own size. A GIF, a
+`<canvas>`, a data URL over 2 MiB and an image over 8192 by 8192 pixels leave
+the clipboard as it was and report their reason, and a remote image is requested
+without a cookie. On Linux, run it inside a disposable container with its own Xvfb
 display; it writes synthetic data to that display's clipboard and selection.
 The fixture clicks the built menu item programmatically. A live right-click,
 menu selection and paste in the app still need a separate interaction check.
@@ -237,6 +256,10 @@ From the repository root inside that disposable container:
 ```bash
 xvfb-run -a packages/electron/node_modules/.bin/electron --no-sandbox packages/electron/scripts/smoke-context-menu.mjs
 ```
+
+On a Wayland session, add `--ozone-platform=x11` after `--no-sandbox`. Without it
+Electron picks Wayland and ignores the Xvfb display: the window opens on the real
+session, the clipboard writes go there, and the sandboxed-frame cases can fail.
 
 `scripts/smoke-packaged-speech.mjs` checks local speech in a built or installed
 app: it speaks a sentence with Kokoro and transcribes it with Whisper tiny
@@ -316,7 +339,7 @@ IPC results if its endpoint changes while the read is pending.
 | `scripts/prepare-opencode-server.mjs` | Bundles the pinned OpenCode server and stages it, with the target's native files, into `resources/opencode-server` |
 | `scripts/verify-opencode-server.mjs` | Checks the staged (`--staged`) or packaged (`--packaged`) OpenCode server: version, target natives, `--version` |
 | `scripts/windows-executable.mjs` | Reads the CPU architecture of a Windows executable from its PE header |
-| `scripts/bundle-main.mjs` | Bundles Electron main code into `dist-bundle/{entry,main,early-startup}.mjs` for packaging |
+| `scripts/bundle-main.mjs` | Bundles Electron main code into `dist-bundle/{entry,main,early-startup,linux-window-blur-start}.mjs` for packaging |
 | `scripts/rebuild-native.mjs` | Rebuilds native modules against the Electron runtime |
 | `scripts/package.mjs` | Runs `electron-builder`, with unsigned Windows builds when signing env is missing. With `OPENCHAMBER_DESKTOP_CHANNEL=canary` it passes the configuration from `scripts/canary-build-config.mjs`, which swaps in the Canary icons |
 | `scripts/windows-signpath.mjs` | Two-pass Windows build for SignPath signing, and the electron-builder sign hook it uses (see *Windows signing through SignPath*) |
@@ -419,7 +442,7 @@ That runs, in order:
 1. `build:web-assets` to build the web UI and copy it into `packages/electron/resources/web-dist`.
 2. `prepare:opencode-server` to bundle the pinned OpenCode server and stage it, with the target architecture's native files, into `packages/electron/resources/opencode-server`.
 3. `prepare:ripgrep` to download/cache the target architecture's ripgrep and copy it into `packages/electron/resources/ripgrep`.
-4. `bundle:main` to create `packages/electron/dist-bundle/{entry,main,early-startup}.mjs`.
+4. `bundle:main` to create `packages/electron/dist-bundle/{entry,main,early-startup,linux-window-blur-start}.mjs`.
 5. `rebuild:native` to rebuild native modules for Electron.
 6. `package.mjs` to run `electron-builder`; its `afterPack` hook stages the compiled macOS icon asset catalog and gives the macOS main executable its own UUID.
 
@@ -476,12 +499,21 @@ panels show the blurred desktop through a theme tint. The chat and panels keep
 their canvas fill. Turning off transparency in system settings makes the tint
 opaque.
 
-Linux frameless windows can opt into a native alpha channel with
+On Linux the same look is available on Wayland compositors that support
+`ext-background-effect-v1`, such as COSMIC. It is off by default and takes a
+restart to turn on (Settings, Appearance, Window transparency). It needs the
+frameless window and the helper that `build:notifier` builds from
+`native/window-blur`; a development checkout without that build does not offer
+the setting. Mini Chat stays solid. If a start with it on never shows a window,
+the next start turns it off and says so; `main.log` has the reason under
+`[window-blur]`.
+
+Linux frameless windows can also opt into a native alpha channel with
 `OPENCHAMBER_TRANSPARENT_WINDOW=1` at launch. Themes then control background
 alpha through the alpha of their surface colours. The early window,
 additional app windows and Mini Chat share the same eligibility check.
 Preload exposes `transparentWindow` as a read-only window capability. An unset
-variable, any other value or a native Linux title bar keeps Linux windows
+variable, any other value or a native Linux title bar keeps theme colours
 opaque. There is no whole-window opacity adjustment.
 
 macOS packaging needs Xcode/build tools for notarized builds and icon asset compilation.
@@ -498,7 +530,7 @@ The `.deb` and `.rpm` install to `/opt/OpenChamber` and use their own `resources
 
 After packaging, run `bun run --cwd packages/electron verify:linux-appimage`. The verifier extracts the final AppImage and checks its ELF architecture, desktop identity, theme icon and `.DirIcon`, Electron executable, the bundled OpenCode server (pinned version and the architecture of its native files), and all packaged native `.node` modules.
 
-Running a packaged Linux AppImage requires FUSE (`libfuse.so.2`, typically `libfuse2` / `libfuse2t64` on Debian/Ubuntu). Without FUSE, start with `APPIMAGE_EXTRACT_AND_RUN=1`. Keep the AppImage on a writable path so in-app updates can replace it.
+Running the Linux `.AppImage` file directly requires FUSE (`libfuse.so.2`, typically `libfuse2` / `libfuse2t64` on Debian/Ubuntu). Keep the file on a writable path so in-app updates can replace it. Without FUSE, use the `.deb` or `.rpm`, or follow the [extracted AppImage instructions](../docs/content/docs/install.mdx#desktop). In-app updates are unavailable when running `AppRun` from an extracted folder.
 
 Desktop clears AppImage `ARGV0` from `process.env` before probing the login shell and starting the in-process server. Leaving it set makes zsh rewrite argv[0] for integrated-terminal and managed-OpenCode child commands to the AppImage path.
 
@@ -764,6 +796,11 @@ minimize and restore. Shared quota readouts use it to stop provider refresh in
 hidden windows. Focus changes do not change visibility. Chromium's document
 visibility is insufficient here because desktop disables background throttling.
 
+`openchamber:window-focus` carries whether the native window is active. A page's
+`document.hasFocus()` is also false while the browser panel's `<webview>` holds
+the keyboard in the active window, so the transcript reads both before it holds
+back native `title` tooltips.
+
 On macOS, `openchamber:window-resized` asks the renderer to refresh titlebar
 geometry after a resize and when the window enters or leaves fullscreen. Native
 fullscreen transitions can change the titlebar insets without changing window
@@ -815,7 +852,7 @@ Development builds use a separate user data directory named `OpenChamber Dev`, s
 
 - Keep desktop-specific code in this package. Do not move OpenCode feature backend logic into Electron.
 - Use hidden Windows process launches for background helpers. Avoid visible console flashes.
-- Keep `@openchamber/web`, `bun-pty`, `node-pty`, and native modules external in `bundle-main.mjs`; bundling them can break Electron startup. Keep `early-startup.mjs` external too: the entry and main bundles must share its one instance.
+- Keep `@openchamber/web`, `bun-pty`, `node-pty`, and native modules external in `bundle-main.mjs`; bundling them can break Electron startup. Keep `early-startup.mjs` and `linux-window-blur-start.mjs` external too: the entry and main bundles must share their one instance.
 - Keep `entry.mjs` small. Anything imported there delays Electron's `ready`; everything else belongs behind the `main.mjs` import.
 - Rebuild native modules after dependency or Electron version changes.
 - Test both HMR dev mode and bundled UI mode when changing startup, preload, routing, or packaged asset behavior.

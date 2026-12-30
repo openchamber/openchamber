@@ -1,3 +1,4 @@
+import { isMissingFileError } from '../shared/file-errors.js';
 import express from 'express';
 import { z } from 'zod';
 import { projectPathFromId } from '../projects/project-id.js';
@@ -81,6 +82,8 @@ const putBodySchema = z.object({
   text: z.string().max(MAX_TEXT_LENGTH),
   mentions: z.array(z.string().max(4096)).max(500).optional(),
   attachments: z.array(incomingAttachmentSchema).max(MAX_ATTACHMENTS).optional(),
+  attachmentNotes: z.array(draftAttachmentNoteSchema.extend({ reason: z.literal('too-large') })).max(MAX_ATTACHMENTS).optional(),
+  removedAttachmentNotes: z.array(id).optional(),
 });
 
 const decodeDataUrl = (dataUrl: string) => {
@@ -112,13 +115,6 @@ const toPublicDraft = (draft: StoredDraft, resolveTarget?: FolderTargetResolver)
   createdAt: draft.createdAt,
   updatedAt: draft.updatedAt,
 });
-
-const isMissingFileError = (error: unknown): error is { code: 'ENOENT' } => (
-  error !== null
-  && (typeof error === 'object' || typeof error === 'function')
-  && 'code' in error
-  && error.code === 'ENOENT'
-);
 
 type DraftImport<T> = { value: T } & (
   | { type: 'keep' }
@@ -423,6 +419,11 @@ export const createSessionDraftsStore = (dependencies: SessionDraftDependencies)
         }
         const attachments = prepared.map(({ attachment }) => attachment);
         const detachedAttachments = existing?.detachedAttachments?.filter((entry) => !attachments.some((attachment) => attachment.id === entry.id));
+        const incomingNotes = body.data.attachmentNotes ?? [];
+        const replacedNotes = new Set([...body.data.removedAttachmentNotes ?? [], ...incomingNotes.map((note) => note.id)]);
+        const attachmentNotes = [
+          ...existing?.attachmentNotes?.filter((note) => !replacedNotes.has(note.id)) ?? [], ...incomingNotes,
+        ].slice(-MAX_ATTACHMENTS);
         const at = now();
         const draft = {
           id: draftId.data,
@@ -434,7 +435,7 @@ export const createSessionDraftsStore = (dependencies: SessionDraftDependencies)
           mentions: body.data.mentions ?? [],
           attachments,
           detachedAttachments,
-          attachmentNotes: existing?.attachmentNotes,
+          attachmentNotes: attachmentNotes.length > 0 ? attachmentNotes : undefined,
           createdAt: existing?.createdAt ?? at,
           updatedAt: at,
         };

@@ -47,7 +47,7 @@ describe('message image export', () => {
         const source = document.createElement('div');
         source.innerHTML = `
             <span ${MESSAGE_IMAGE_EXPORT_EXCLUDE_ATTRIBUTE}="true">
-                <img src="https://icons.duckduckgo.com/ip3/example.com.ico" alt="">
+                <img src="https://t2.gstatic.com/faviconV2?url=example.com" alt="">
             </span>
             <div data-export-ignore><button>Copy</button></div>
             <p>Message content</p>
@@ -55,7 +55,7 @@ describe('message image export', () => {
         `;
         const clone = cloneMessageImageExportSource(source);
         expect(Boolean(clone.querySelector(`[${MESSAGE_IMAGE_EXPORT_EXCLUDE_ATTRIBUTE}="true"]`))).toBe(false);
-        expect(Boolean(clone.querySelector('img[src^="https://icons.duckduckgo.com/"]'))).toBe(false);
+        expect(Boolean(clone.querySelector('img[src^="https://t2.gstatic.com/"]'))).toBe(false);
         expect(Boolean(clone.querySelector('[data-export-ignore]'))).toBe(false);
         expect(clone.textContent).toContain('Message content');
         expect(Boolean(clone.querySelector('img[alt="Message image"]'))).toBe(true);

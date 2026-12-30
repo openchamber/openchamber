@@ -1,7 +1,9 @@
 import React from 'react';
+import { useStableCallback } from '@/hooks/useStableCallback';
 import type { GitAPI } from '@/lib/api/types';
 import { buildDiffTreeRows } from '../diffFileTree';
 import { isFindRevealFor } from '../diffView/diffData';
+import type { DiffFileLayout, DiffLayoutFile } from '../diffView/diffLayout';
 import { useDiffViewFind } from '../diffView/useDiffViewFind';
 import { useChangedFileStepping } from '../diffView/useChangedFileStepping';
 import type { ComparisonDiffResult, DiffData, DiffScope, FileEntry } from '../diffView/types';
@@ -24,7 +26,7 @@ export function useReviewScopeDiffNavigation(options: {
   toggleReviewed: (path: string, diff: DiffData | null) => void;
   reveal: (path: string) => void;
   revealStep: (path: string) => void;
-  getLayoutForFile: (path: string) => 'inline' | 'side-by-side';
+  getLayoutForFile: (file: DiffLayoutFile) => DiffFileLayout;
   diffHideWhitespace: boolean;
   lastTurnDiffData: ReadonlyMap<string, DiffData>;
   comparisonDiffData: ReadonlyMap<string, ComparisonDiffResult>;
@@ -42,7 +44,6 @@ export function useReviewScopeDiffNavigation(options: {
   } = options;
   const visible = panelVisible && filesShown;
   const rootRef = React.useRef<HTMLDivElement | null>(null);
-  const getFindLayout = React.useCallback((file: FileEntry) => getLayoutForFile(file.path), [getLayoutForFile]);
 
   const {
     handleFullContextChange, diffFind, findReveal, registerViewerRef, handleFindWordRequest, findFocusNonce, scrollToLocation,
@@ -65,7 +66,7 @@ export function useReviewScopeDiffNavigation(options: {
     loadFullComparisonDiff,
     fetchComparisonDiffEntry,
     changedFiles,
-    getLayoutForFile: getFindLayout,
+    getLayoutForFile,
     getFileStaged: notStaged,
     scrollToFile: noScroll,
     cancelScrollHold,
@@ -102,10 +103,10 @@ export function useReviewScopeDiffNavigation(options: {
     findReveal: findReveal && isFindRevealFor(path, findReveal.key) ? findReveal : null,
   });
 
-  return { rootRef, diffFind, findReveal, findFocusNonce, findPropsFor, scrollToLocation,
-    toggleReviewedAndAdvance: (path: string, diff: DiffData | null) => {
-      const file = stepFiles.find((entry) => entry.path === path);
-      if (file) toggleAndAdvance(file, diff);
-    },
-  };
+  const toggleReviewedAndAdvance = useStableCallback((path: string, diff: DiffData | null) => {
+    const file = stepFiles.find((entry) => entry.path === path);
+    if (file) toggleAndAdvance(file, diff);
+  });
+
+  return { rootRef, diffFind, findReveal, findFocusNonce, findPropsFor, scrollToLocation, toggleReviewedAndAdvance };
 }

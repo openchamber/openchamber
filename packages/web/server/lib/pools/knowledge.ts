@@ -3,10 +3,6 @@ import type { SqliteConnection as LocalSqlite } from '../message-search/sqlite.j
 import { knowledgeInput, publication, poolSchema } from './contracts.js';
 
 const fact = publication.extend({ id: z.number().int().positive() });
-const facts = z.array(fact);
-export const knowledgePage = z.object({
-  facts, after: z.number().int().nonnegative(), hasMore: z.boolean(),
-});
 type Fact = z.infer<typeof fact>;
 type Publication = z.infer<typeof publication>;
 
@@ -51,13 +47,17 @@ export function page(db: LocalSqlite, poolId: string, input: z.infer<typeof know
   return { facts: result, after: result.at(-1)?.id ?? after, hasMore: result.length < rows.length };
 }
 
+const START_FACTS_MAX = 5000;
+const START_FACT_MAX = 800;
+
 export function latest(db: LocalSqlite, poolId: string) {
-  const rows = db.all('SELECT seq AS id,author,body AS text FROM pool_facts WHERE pool=? ORDER BY seq DESC LIMIT 50', [poolId]);
+  const rows = db.all('SELECT seq AS id,author,body AS text FROM pool_facts WHERE pool=? ORDER BY seq DESC LIMIT 20', [poolId]);
   const recent: Fact[] = [];
-  let remaining = 15900;
+  let remaining = START_FACTS_MAX;
   let newest = 0;
   for (const row of rows) {
-    const entry = read(stored.parse(row));
+    const whole = read(stored.parse(row));
+    const entry = whole.text.length > START_FACT_MAX ? { ...whole, text: `${whole.text.slice(0, START_FACT_MAX)}… (whole text: squad.knowledge after:${whole.id - 1}, limit:1)` } : whole;
     newest ||= entry.id;
     remaining -= JSON.stringify(entry).length + 1;
     if (remaining < 0) break;

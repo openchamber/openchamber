@@ -1,7 +1,7 @@
 import React from 'react';
-import { Button } from '@/components/ui/button';
+import { Button, ButtonFeedback } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { Textarea } from '@/components/ui/textarea';
+import { ProseInput, ProseTextarea } from '@/components/ui/prose-field';
 import { toast } from '@/components/ui';
 import { useSettingsSnippetsStore, type SnippetDraft, type SnippetScope } from '@/stores/useSnippetsStore';
 import { useShallow } from 'zustand/react/shallow';
@@ -242,7 +242,7 @@ const SnippetEditor: React.FC<{ snippet: Snippet | null; draft: SnippetDraft | n
           </div>
         </SettingsStackedField>
         <SettingsStackedField label={t('settings.common.field.description')}>
-          <Input
+          <ProseInput
             value={form.description}
             onChange={(event) => updateForm({ description: event.target.value })}
             placeholder={t('settings.snippets.page.field.descriptionPlaceholder')}
@@ -277,7 +277,7 @@ const SnippetEditor: React.FC<{ snippet: Snippet | null; draft: SnippetDraft | n
         contentClassName="flex flex-1 flex-col"
       >
         {contentMode === 'edit' ? (
-          <Textarea
+          <ProseTextarea
             value={form.content}
             onChange={(event) => updateForm({ content: event.target.value })}
             placeholder={t('settings.snippets.page.field.contentPlaceholder')}
@@ -298,8 +298,8 @@ const SnippetEditor: React.FC<{ snippet: Snippet | null; draft: SnippetDraft | n
           </ScrollableOverlay>
         )}
         <div className="pt-3">
-          <Button onClick={handleSave} disabled={!canSave} size="xs" className="!font-normal">
-            {isSaving ? t('settings.common.actions.saving') : t('settings.common.actions.saveChanges')}
+          <Button onClick={handleSave} disabled={!canSave} aria-busy={isSaving}>
+            <ButtonFeedback state={isSaving ? 'pending' : null}>{t('settings.common.actions.saveChanges')}</ButtonFeedback>
           </Button>
         </div>
       </SettingsSection>

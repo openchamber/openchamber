@@ -1,4 +1,6 @@
+import { once } from 'node:events';
 import fs from 'node:fs';
+import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -70,6 +72,29 @@ describe('message search runtime', () => {
     expect((await runtime.status()).state).toBe('on');
     expect(hub.listeners).toEqual({ event: 1, status: 1 });
     await runtime.stop();
+  });
+
+  it('stops while OpenCode never answers a request', async () => {
+    const server = http.createServer(() => {});
+    const asked = once(server, 'request');
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const warnings = [];
+    const runtime = createMessageSearchRuntime({
+      dataDir,
+      buildOpenCodeUrl: () => `http://127.0.0.1:${server.address().port}/`,
+      getOpenCodeAuthHeaders: () => ({}),
+      globalEventHub: { ...hub, isConnected: () => true },
+      readSettings: async () => ({ enabled: true }),
+      logger: { warn: (...args) => warnings.push(args) },
+    });
+    try {
+      await asked;
+      await runtime.stop();
+      expect(warnings).toEqual([]);
+    } finally {
+      server.closeAllConnections();
+      await new Promise((resolve) => server.close(resolve));
+    }
   });
 
   it('deletes the file while off, and starts a fresh index when deleted while on', async () => {

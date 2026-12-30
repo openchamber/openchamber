@@ -1,7 +1,9 @@
 import { defineConfig } from 'vite';
-import react from '@vitejs/plugin-react';
+import babel from '@rolldown/plugin-babel';
+import react, { reactCompilerPreset } from '@vitejs/plugin-react';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { localeSlicesPlugins } from '../web/vite-locale-slices';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -9,11 +11,9 @@ export default defineConfig(({ mode }) => ({
   root: path.resolve(__dirname, 'webview'),
   base: './',  // Use relative paths for VS Code webview
   plugins: [
-    react({
-      babel: {
-        plugins: ['babel-plugin-react-compiler'],
-      },
-    }),
+    react(),
+    babel({ presets: [reactCompilerPreset()] }),
+    ...localeSlicesPlugins(),
   ],
   resolve: {
     alias: [
@@ -61,6 +61,7 @@ export default defineConfig(({ mode }) => ({
     outDir: path.resolve(__dirname, 'dist/webview'),
     emptyOutDir: true,
     manifest: 'manifest.json',
+    target: ['chrome107', 'edge107', 'firefox104', 'safari16'],
     rollupOptions: {
       input: path.resolve(__dirname, 'webview/index.html'),
       external: ['node:child_process', 'node:fs', 'node:path', 'node:url'],

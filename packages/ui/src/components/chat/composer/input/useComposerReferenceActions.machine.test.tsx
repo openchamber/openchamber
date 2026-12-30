@@ -1,11 +1,13 @@
 import React, { act } from 'react';
-import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test';
+import { afterAll, afterEach, beforeEach, expect, spyOn, test } from 'bun:test';
 import { Window } from 'happy-dom';
 
 import { getRuntimeKey } from '@/lib/runtime-switch';
 import { createComposerText } from '../state/composerText';
 import type { ComposerChipTarget } from '../language/tokenize';
 import type { ComposerReference } from '../composerReferences';
+import type { AttachedFile } from '@/stores/types/sessionTypes';
+import type { ToolPopupContent } from '../../message/types';
 import { useComposerReferenceActions } from './useComposerReferenceActions';
 
 const NODE = 'a1b2c3d4e5f6';
@@ -44,13 +46,13 @@ const composerText = createComposerText('');
 const composerRef = { current: null };
 const noop = () => {};
 
-function Probe() {
+function Probe({ attachedFiles = [], onPreview = noop }: { attachedFiles?: AttachedFile[]; onPreview?: React.Dispatch<React.SetStateAction<ToolPopupContent>> }) {
   useComposerReferenceActions({
     referenceDrafts: {
       setAttachDialogItem: noop, setAttachDialogGuestId: noop, handleGuestAttach: noop, updateLinkedReferences: noop,
     },
     sessionScope: {
-      currentDirectory: DIRECTORY, attachedFiles: [], pendingGuestIssue: null, isBtwActive: false,
+      currentDirectory: DIRECTORY, attachedFiles, pendingGuestIssue: null, isBtwActive: false,
       consumePendingGuestIssue: () => null, currentSessionId: 'ses_machine', newSessionDraftOpen: false,
       newSessionDraft: useSessionUIStore.getState().newSessionDraft, activeRuntimeKey: getRuntimeKey(),
       pendingComposerReferenceCount: 0,
@@ -62,7 +64,7 @@ function Probe() {
     language: {
       openSharedPageKey: null, linkedReferences: [reference], chipOpenRef, setOpenSharedPageKey: noop, chatDraftIdentityKey: 'draft',
     },
-    attachmentPreview: { handleShowAttachmentPreview: noop },
+    attachmentPreview: { handleShowAttachmentPreview: onPreview },
     mentionAttachments: { sanitizeAttachmentsForSend: (files) => [...(files ?? [])] },
     fileIntake: { insertCitationAtSelection: noop },
     referencePicker: { trackerSources: [] },
@@ -96,6 +98,9 @@ beforeEach(() => {
 afterEach(() => {
   infoSpy.mockRestore();
   globalThis.fetch = originalFetch;
+});
+afterAll(() => {
+  sync.messageLoader.dispose();
   void dom.happyDOM.close();
 });
 
@@ -112,6 +117,25 @@ test('a raw machine chip in an offline or unlisted machine chat refuses locally 
   } finally {
     await act(async () => root.unmount());
     container.remove();
-    sync.messageLoader.dispose();
+  }
+});
+
+test('a click on the chip of a held recording opens the player before the clip has a data URL', async () => {
+  const container = document.body.appendChild(document.createElement('div'));
+  const root = createRoot(container);
+  const file = new File(['clip'], 'take.mp4', { type: 'video/mp4' });
+  const recording: AttachedFile = { id: 'clip', file, filename: file.name, mimeType: file.type, size: file.size, dataUrl: '', source: 'local' };
+  const popups: React.SetStateAction<ToolPopupContent>[] = [];
+  try {
+    await act(async () => {
+      root.render(<SyncRuntimeContext.Provider value={sync}>
+        <Probe attachedFiles={[recording]} onPreview={(popup) => popups.push(popup)} />
+      </SyncRuntimeContext.Provider>);
+    });
+    await act(async () => { chipOpenRef.current({ kind: 'attachment', filename: 'take.mp4' }); });
+    expect(popups).toEqual([{ open: true, title: 'take.mp4', content: '', video: { file }, videoSize: file.size }]);
+  } finally {
+    await act(async () => root.unmount());
+    container.remove();
   }
 });

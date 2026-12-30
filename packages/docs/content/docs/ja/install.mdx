@@ -16,6 +16,32 @@ description: デスクトップ、Web、VS Code、スマートフォンに OpenC
 
 [ダウンロードページ](https://openchamber.dev/download/)または [GitHub Releases](https://github.com/openchamber/openchamber/releases/latest) から最新版をダウンロードして開きます。Linux 向けには `.deb`、`.rpm`、AppImage があります。
 
+Debian では `.deb` パッケージを、Fedora では `.rpm` パッケージをインストールしてください。どちらも FUSE なしで動作します。
+
+AppImage で `error loading libfuse.so.2` と表示される場合や FUSE が使えない場合でも、FUSE なしで AppImage を展開できます。ホームディレクトリに `~/Apps/OpenChamber` などの新しいフォルダーを作り、AppImage を入れてください。そのフォルダーで以下のコマンドを実行します。`OpenChamber.AppImage` は実際のファイル名に置き換えてください。
+
+```bash
+chmod +x "./OpenChamber.AppImage"
+"./OpenChamber.AppImage" --appimage-extract
+"./squashfs-root/AppRun"
+```
+
+`squashfs-root` フォルダーは中身ごと残してください。OpenChamber を開くたびに、その中の `AppRun` を実行します。展開はバージョンごとに 1 回だけ必要です。
+
+展開したアプリはメニュー項目を自動で追加しません。追加するには、以下の内容を `openchamber.desktop` として `~/.local/share/applications/` に保存します。`XDG_DATA_HOME` を設定している場合は `$XDG_DATA_HOME/applications/` に保存します。必要ならフォルダーを作成してください。`/home/you/Apps/OpenChamber` は使用するフォルダーの絶対パスに置き換えてください。AppImage ファイルを直接起動するメニュー項目がほかにある場合は、削除してください。
+
+```ini
+[Desktop Entry]
+Type=Application
+Name=OpenChamber
+Exec="/home/you/Apps/OpenChamber/squashfs-root/AppRun"
+Icon=/home/you/Apps/OpenChamber/squashfs-root/usr/share/icons/hicolor/512x512/apps/openchamber.png
+StartupWMClass=openchamber
+Terminal=false
+```
+
+展開したフォルダーから起動した場合、アプリ内では更新できません。更新するには、**終了してサーバーを停止** があれば選択してください。なければ通常どおり OpenChamber を終了してください。新しい AppImage を別のフォルダーに展開し、その中の `AppRun` を実行してください。メニュー項目を作った場合は、`Exec` と `Icon` の両方を新しいフォルダーに合わせて変更します。`.deb` または `.rpm` に切り替える場合は、作成したメニュー項目を削除すると、パッケージの項目が表示されます。
+
 macOS では Homebrew、Windows では winget でもインストールできます。
 
 ```bash
@@ -29,14 +55,14 @@ winget install OpenChamber.OpenChamber
 
 ### 終了したあと
 
-macOS、Windows、Linux の `.deb` と `.rpm` 版では、サーバーが独立したプロセスとして動きます。アプリを終了してもサーバーは動き続けるので、エージェント、スケジュール、ターミナル、リモートアクセスは止まらず、次回はすぐにアプリが開きます。
+macOS、Windows、Linux の `.deb` と `.rpm` 版では、サーバーが独立したプロセスとして動きます。展開したフォルダーから `AppRun` を実行する場合も同じです。アプリを終了してもサーバーは動き続けるので、エージェント、スケジュール、ターミナル、リモートアクセスは止まらず、次回はすぐにアプリが開きます。
 
 - アプリを終了するたびにサーバーも止めたい場合は、**設定 → 一般 → 終了後も動作を続ける** をオフにします。すぐ隣に **サーバーを再起動** があります。
 - 今回だけ止めるには、アプリのメニューかトレイのメニューで **終了してサーバーを停止** を選びます。
 - **ログイン時に OpenChamber を起動** もオンの場合、ログイン時にはウインドウもトレイアイコンもなく、サーバーだけが起動します。macOS ではシステム設定のログイン項目にバックグラウンド項目として表示されます。
 - アクティビティモニタやタスクマネージャーでは **OpenChamber Server** と表示され、**OpenCode** と **OpenChamber Git** も並びます。
 
-AppImage ではアプリを終了するとサーバーも止まります。管理者は全員のバックグラウンドサーバーをオフにできます。[セキュリティ](/ja/security/#デスクトップのサーバーをバックグラウンドで動かさない)を参照してください。
+`.AppImage` ファイルを直接実行した場合は、アプリを終了するとサーバーも止まります。管理者は全員のバックグラウンドサーバーをオフにできます。[セキュリティ](/ja/security/#デスクトップのサーバーをバックグラウンドで動かさない)を参照してください。
 
 ## Web + PWA
 

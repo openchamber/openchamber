@@ -89,7 +89,7 @@ process.on('disconnect', () => {
 export type GitExecOptions = Pick<ExecFileOptions, 'env' | 'windowsHide' | 'maxBuffer' | 'timeout' | 'killSignal'> & {
   cwd?: string | undefined;
   encoding?: BufferEncoding | 'buffer';
-  input?: string;
+  input?: string | Uint8Array;
   deadline?: number;
   signal?: AbortSignal | undefined;
 };

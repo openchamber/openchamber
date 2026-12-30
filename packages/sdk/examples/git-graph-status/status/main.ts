@@ -1,9 +1,10 @@
 import { connectHost, HostRequestError, type SessionLifecyclePhase } from '@openchamber/sdk';
-import { applyHostReady, mountButton, mountCheckbox, mountPopoverAnchor, mountTabs } from '@openchamber/sdk/ui';
+import { applyHostReady, mountButton, mountCheckbox, mountPopoverAnchor, mountTabs, type CheckboxHandle } from '@openchamber/sdk/ui';
 import { z } from 'zod';
 
+import { confirmOn } from '../../shared.ts';
 import { layoutGraph } from './graph.ts';
-import { STYLE, drawRail, drawRowGraph, element, graphWidth, refBadge, type RefKind } from './view.ts';
+import { STYLE, absoluteDate, drawRail, drawRowGraph, element, graphWidth, refBadge, type RefKind } from './view.ts';
 import { startCommitPopover } from './commit-popover.ts';
 
 const host = connectHost();
@@ -167,7 +168,7 @@ const load = async () => {
   try {
     const [nextRefs, log] = await Promise.all([
       ask('/refs', { directory: dir }, refsSchema),
-      ask('/log', { directory: dir, mode, refs: [...picked].join(','), limit: '40' }, logSchema),
+      ask('/log', { directory: dir, mode, refs: [...picked].join(' '), limit: '40' }, logSchema),
     ]);
     if (current !== generation) return;
     refs = nextRefs;
@@ -260,17 +261,23 @@ const tabs = mountTabs(bar, {
 bar.append(element('span', 'grow'));
 const refresh = mountButton(bar, { label: 'Refresh', variant: 'ghost', size: 'xs', onClick: () => { void load(); } });
 
+const pickerChoices = new Map<string, CheckboxHandle>();
 const renderPicker = () => {
-  picker.replaceChildren();
   picker.hidden = mode !== 'manual';
-  if (mode !== 'manual' || !refs) return;
-  const choices = refs.refs.filter((ref) => ref.kind !== 'tag').slice(0, 40);
+  const choices = mode === 'manual' && refs ? refs.refs.filter((ref) => ref.kind !== 'tag').slice(0, 40) : [];
+  const keys = choices.map(refKey);
+  if (keys.length === pickerChoices.size && keys.every((key) => pickerChoices.has(key))) {
+    for (const [key, choice] of pickerChoices) choice.update({ checked: picked.has(key) });
+    return;
+  }
+  picker.replaceChildren();
+  pickerChoices.clear();
   for (const kind of ['local', 'remote'] as const) {
     const group = choices.filter((ref) => ref.kind === kind);
     if (group.length === 0) continue;
     picker.append(element('div', 'picker-group', kind === 'local' ? 'Branches' : 'Remote branches'));
     for (const ref of group) {
-      mountCheckbox(picker, {
+      pickerChoices.set(refKey(ref), mountCheckbox(picker, {
         label: ref.name,
         checked: picked.has(refKey(ref)),
         onChange: (checked) => {
@@ -278,14 +285,9 @@ const renderPicker = () => {
           savePrefs();
           void load();
         },
-      });
+      }));
     }
   }
-};
-
-const absoluteDate = (iso: string): string => {
-  const date = new Date(iso);
-  return Number.isNaN(date.getTime()) ? iso : date.toLocaleString(locale, { dateStyle: 'medium', timeStyle: 'short' });
 };
 
 const renderDetail = (card: HTMLElement, commit: Commit) => {
@@ -296,23 +298,21 @@ const renderDetail = (card: HTMLElement, commit: Commit) => {
   card.append(element('div', 'full', detail.subject));
   if (detail.body) card.append(element('div', 'body', detail.body));
   const who = element('div', 'row', `${detail.author} <${detail.email}>`);
-  const when = element('div', 'row', `${detail.when} · ${absoluteDate(detail.date)}`);
+  const when = element('div', 'row', `${detail.when} · ${absoluteDate(detail.date, locale)}`);
   const stats = element('div', 'row');
   stats.append(
     element('span', '', `${detail.files} ${detail.files === 1 ? 'file' : 'files'} changed`),
     element('span', 'add', `+${detail.insertions}`),
     element('span', 'del', `−${detail.deletions}`),
   );
+  const status = element('div', 'error');
   const hashRow = element('div', 'row');
   hashRow.append(element('code', '', detail.hash.slice(0, 10)));
   const copy = mountButton(hashRow, { label: 'Copy hash', variant: 'ghost', size: 'xs', onClick: () => {
-    void host.writeClipboard(detail.hash).then(() => {
-      copy.update({ label: 'Copied' });
-      setTimeout(() => copy.update({ label: 'Copy hash' }), 1500);
-    }).catch(() => copy.update({ label: 'Copy failed' }));
+    status.textContent = '';
+    void host.writeClipboard(detail.hash).then(() => confirmOn(copy, 'Copied')).catch(() => { status.textContent = 'Copy failed.'; });
   } });
   const actions = element('div', 'actions');
-  const status = element('div', 'error');
   mountButton(actions, { label: 'Open diff', variant: 'secondary', size: 'xs', onClick: () => {
     status.textContent = '';
     void (async () => {
@@ -421,7 +421,6 @@ new ResizeObserver(() => {
 }).observe(root);
 
 host.onReady((context) => {
-  applyHostReady(context, document.documentElement);
   locale = context.locale;
   const nextDeviceStorage = context.features?.deviceStorage === true;
   const nextStatusControls = context.features?.statusControls === true;

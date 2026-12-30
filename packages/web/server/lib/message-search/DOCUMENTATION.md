@@ -78,14 +78,15 @@ its size shows under the switch, with Rebuild beside it. Reasoning stays
 opt-in, since it can make the index several times bigger.
 
 The runtime reads the setting at startup; `persistSettings` calls
-`setEnabled` when the key changes. Switching off stops the indexer (after the
-session being read finishes), closes the file and keeps it. Switching on
+`setEnabled` when the key changes. Switching off aborts the indexer's requests to
+OpenCode, stops it, closes the file and keeps it. Switching on
 opens it and walks the session list, which re-reads every session changed
 while search was off and drops deleted ones. Start, stop and delete run one
 after another in the order asked. The status endpoint waits for that queue,
 so it answers with the state a switch or delete just asked for produced, not
-the one before it. Shutdown waits for in-flight session reads and lifecycle
-overlays before the file closes under them.
+the one before it. Shutdown aborts in-flight session reads too, since a
+frozen OpenCode never answers them, and waits for lifecycle overlays before the
+file closes under them.
 
 ## Ownership
 
@@ -251,9 +252,16 @@ repeatable `exclude` parameter accepts at most 200 session ids. Excluded
 sessions remain hits but leave the first page's totals and directory counts.
 The grouped page walks the chronological message index, chooses each session's
 globally newest filtered match, and applies the cursor to those representatives.
-It stops after `limit + 1` distinct sessions. A second indexed lookup counts
+It stops after `limit + 1` distinct sessions. A separate indexed lookup counts
 matching messages only for the selected sessions. Totals inspect at most 20,000
 matching rows and return `null` when they reach that cap.
+
+### Why grouped search reads message bodies after paging
+
+The chronological scan visits earlier pages and repeated matches in a session.
+Only the selected row keys need full text. A single batch fetch uses the same
+read transaction so a concurrent rebuild cannot change what a key refers to.
+The scan supplies the final order, avoiding a second sort with full bodies.
 
 ### Why a snippet centres on the longest term
 

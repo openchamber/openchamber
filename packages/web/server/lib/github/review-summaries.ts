@@ -27,15 +27,12 @@ const toReferenceReviews = (nodes: ReferenceReviewNode[]): ReferenceReview[] => 
   };
   if (Number.isSafeInteger(review.databaseId)) summary.id = String(review.databaseId);
   return [summary];
-}).sort((left, right) => (Date.parse(right.submittedAt ?? '') || 0) - (Date.parse(left.submittedAt ?? '') || 0));
+});
 
 interface ReviewStates { [state: string]: SourceControlReviewState | undefined }
 const REVIEW_STATES: ReviewStates = {
   APPROVED: 'approved', CHANGES_REQUESTED: 'changes_requested', COMMENTED: 'commented', PENDING: 'pending', DISMISSED: 'dismissed',
 };
-
-const newestFirst = (left: SourceControlReviewSummary, right: SourceControlReviewSummary) =>
-  (Date.parse(right.submittedAt ?? '') || 0) - (Date.parse(left.submittedAt ?? '') || 0);
 
 export type { ContextReviewFields } from './context-reviewers.js';
 
@@ -120,7 +117,7 @@ async function readReviewSummaries(
   const summaries = nodes.flatMap((review) => {
     const summary = reviewSummaryOf(review);
     return summary ? [summary] : [];
-  }).sort(newestFirst);
+  });
   return summaries.length === 0 && nodes.length > 0 ? undefined : summaries;
 }
 

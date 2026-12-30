@@ -6,7 +6,7 @@ export const requestSessionProjectRegistration = async (
   sessionId: string,
   directory: string,
   isCurrent: () => boolean,
-  deliberate: boolean,
+  wantsPrompt: () => boolean,
 ) => {
   const register = () => runBackgroundNetworkTask(() => isCurrent() ? runtimeFetch('/api/projects/session-directory', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -16,6 +16,7 @@ export const requestSessionProjectRegistration = async (
   if (!response) return null;
   const refused = await openCodeTrustRefusalDirectory(response);
   if (!refused) return response;
-  if (!await requestOpenCodeTrust(refused, { deliberate, background: !deliberate, throwOnError: true, isCurrent })) return null;
+  const deliberate = wantsPrompt();
+  if (!await requestOpenCodeTrust(refused, { deliberate, wantsPrompt, background: !deliberate, throwOnError: true, isCurrent })) return null;
   return register();
 };

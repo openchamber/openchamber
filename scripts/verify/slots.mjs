@@ -3,7 +3,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
 
-export const DEFAULT_SLOTS = 2
+const DEFAULT_SLOTS = 2
 const uidSuffix = typeof process.getuid === "function" ? `-${process.getuid()}` : ""
 const SLOTS_DIR = join(tmpdir(), `openchamber-verify-slots${uidSuffix}`)
 const RETRY_MS = 5000

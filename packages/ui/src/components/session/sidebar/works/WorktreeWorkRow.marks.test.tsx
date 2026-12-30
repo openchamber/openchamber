@@ -9,7 +9,10 @@ import type { InstalledGuest } from '@/lib/guests/types';
 import { useGitStore } from '@/stores/useGitStore';
 import { useProjectsStore } from '@/stores/useProjectsStore';
 import { useSessionDisplayStore } from '@/stores/useSessionDisplayStore';
+import { applyGlobalSessionStatusEvent, replaceGlobalSessionStatusById } from '@/sync/global-session-status';
+import { resetSessionActivityTiming } from '@/sync/session-activity-timing';
 import { useSessionUIStore } from '@/sync/session-ui-store';
+import { worktreeForSection } from '../sessionRowFolders';
 import type { SessionGroup } from '../types';
 
 const surfaces: Array<{ mode: string; directory: string | null }> = [];
@@ -125,6 +128,8 @@ afterEach(async () => {
   await act(async () => root.unmount());
   useProjectsStore.setState(originalProjects, true);
   useSessionUIStore.setState(originalSessionUI, true);
+  replaceGlobalSessionStatusById(new Map());
+  resetSessionActivityTiming();
   surfaces.length = 0;
   links.length = 0;
   await win.happyDOM.close();
@@ -181,6 +186,63 @@ test('a mark of an extension limited to folders shows only while the row or its 
 
   await act(async () => showMarks([limited(['/elsewhere'])], entries));
   expect(drawn()).toEqual([]);
+});
+
+test('a one-line work row with a lead reads lead, worktree, title, and keeps its worktree mark when actions always show', async () => {
+  const leadSession: SessionGroup['sessions'][number] = {
+    session: {
+      id: 'ses_lead', projectID: 'project-a', title: 'Run the login work', directory: WORKTREE, cost: 0,
+      tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+      time: { created: 1, updated: 1 }, metadata: { openchamber: { lead: { at: 1 } } },
+    },
+    children: [],
+    worktree: null,
+  };
+  for (const alwaysShowActions of [false, true]) {
+    await act(async () => root.render(
+      <I18nProvider>
+        <WorktreeWorkRow
+          group={group([leadSession])} groupKey="project-a:worktree:feature-login" projectId="project-a" depth={0} detailed={false} mixed={false}
+          inPinnedZone={false} collapsed empty={false} alwaysShowActions={alwaysShowActions} mobileVariant={false} onToggle={noop} setSessionSwitcherOpen={noop}
+        />
+      </I18nProvider>,
+    ));
+    const worktreeMark = host.querySelector('[aria-label="Worktree"]');
+    const lead = host.querySelector('[aria-label="Lead"]');
+    const title = host.querySelector('.oc-title-rest');
+    expect(worktreeMark).not.toBeNull();
+    expect(host.querySelector('[aria-expanded]')).not.toBeNull();
+    expect(lead?.compareDocumentPosition(worktreeMark ?? host) ?? 0).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(worktreeMark?.compareDocumentPosition(title ?? host) ?? 0).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  }
+});
+
+test('a folded group moved to In work opens its unfinished session, not the finished lead it still lists', async () => {
+  const task = (id: string, metadata: SessionGroup['sessions'][number]['session']['metadata']): SessionGroup['sessions'][number] => ({
+    session: {
+      id, projectID: 'project-a', title: id, directory: WORKTREE, cost: 0,
+      tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+      time: { created: 1, updated: 1 }, metadata,
+    },
+    children: [],
+    worktree: null,
+  });
+  const moved = worktreeForSection(group([
+    task('ses_done_lead', { openchamber: { lead: { at: 1 }, work: { state: 'done' } } }),
+    task('ses_open', { openchamber: { work: { state: 'open' } } }),
+  ]), 'activity:work', new Map(), true);
+  const opened: Array<string | null> = [];
+  useSessionUIStore.setState({ setCurrentSession: (id) => { opened.push(id); } });
+  await act(async () => root.render(
+    <I18nProvider>
+      <WorktreeWorkRow
+        group={moved} groupKey="project-a:worktree:feature-login" projectId="project-a" depth={0} detailed={false} mixed
+        inPinnedZone={false} collapsed empty={false} alwaysShowActions={false} mobileVariant={false} onToggle={noop} setSessionSwitcherOpen={noop}
+      />
+    </I18nProvider>,
+  ));
+  await act(async () => host.querySelector<HTMLButtonElement>('[aria-label^="Open "]')?.click());
+  expect(opened).toEqual(['ses_open']);
 });
 
 test('a machine worktree is named like a local one, with the machine only as a mark and in its tooltip', async () => {
@@ -240,4 +302,27 @@ test('a machine worktree is named like a local one, with the machine only as a m
     useGitStore.setState(originalGit, true);
     useSessionDisplayStore.setState({ worktreeNameByBranch: originalNameByBranch });
   }
+});
+
+test("a collapsed work row counts the time of a child session's running /btw", async () => {
+  const session = (id: string): SessionGroup['sessions'][number]['session'] => ({
+    id, projectID: 'project-a', title: id, directory: WORKTREE, cost: 0,
+    tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+    time: { created: 1, updated: 1 },
+  });
+  const child = { ...session('ses_child'), parentID: 'ses_root', metadata: { openchamber: { btwSessionID: 'ses_btw' } } };
+  await act(async () => root.render(row(false, [
+    { session: session('ses_root'), children: [{ session: child, children: [], worktree: null }], worktree: null },
+  ])));
+  const duration = () => host.querySelector('[aria-label^="Active for"]');
+  expect(duration()).toBeNull();
+
+  await act(async () => applyGlobalSessionStatusEvent(WORKTREE, {
+    type: 'session.status',
+    properties: { sessionID: 'ses_btw', status: { type: 'busy' }, turnStart: { at: Date.now() - 5000, source: 'host' } },
+  }));
+  expect(duration()).not.toBeNull();
+
+  await act(async () => applyGlobalSessionStatusEvent(WORKTREE, { type: 'session.idle', properties: { sessionID: 'ses_btw' } }));
+  expect(duration()).toBeNull();
 });

@@ -70,9 +70,27 @@ describe('haveSameSidebarStructure', () => {
   });
 });
 
+describe('haveSameSidebarStructure and a reply that waits for the reader', () => {
+  const signed = (forMessageID: string, idle: number) => session({
+    time: { created: 1, updated: idle, idle },
+    metadata: { openchamber: { turnSigns: { forMessageID, at: 5, waits_reader: true } } },
+  });
+
+  test('the sign appearing or going stale changes the structure, its reply id does not', () => {
+    const before = signed('msg_a', 4);
+    expect(same(session({ time: { created: 1, updated: 4, idle: 4 }, metadata: { openchamber: {} } }), before)).toBe(false);
+    expect(same(before, signed('msg_b', 4))).toBe(true);
+    expect(same(before, signed('msg_a', 9))).toBe(false);
+    // Renewed after a compaction moved `time.idle` past it.
+    const stale = signed('msg_a', 9);
+    const openchamber = { turnSigns: { forMessageID: 'msg_a', at: 12, waits_reader: true } };
+    expect(same(stale, { ...stale, metadata: { openchamber } })).toBe(false);
+  });
+});
+
 describe('haveSameSidebarHierarchy', () => {
   const hierarchy = (rootIds: string[], children: Array<[string, string[]]>) => ({
-    activeSessionIds: [], activeRootIds: rootIds, activeChildrenByParentId: new Map(children), activeIdsByDirectory: new Map(),
+    activeSessionIds: [], activeRootIds: rootIds, activeChildrenByParentId: new Map(children), allChildrenByParentId: new Map(children), activeIdsByDirectory: new Map(),
   });
 
   test('a rebuilt hierarchy with the same nesting counts as the same', () => {

@@ -115,6 +115,32 @@ it('keeps both projects when two satellite registrations complete together', asy
   expect(current.projects.map(({ path: directory, label }) => [directory, label])).toEqual([[existing, 'Existing'], [first, 'First'], [second, 'Second']]);
 });
 
+it.runIf(process.platform === 'win32')('passes the clone address to SSH without shell quotes on Windows', async () => {
+  const folder = await fixture();
+  const source = path.join(folder, 'source');
+  const transport = path.join(folder, 'transport');
+  const log = path.join(folder, 'log');
+  await fs.mkdir(source);
+  await git(source, 'init', '-b', 'main');
+  await git(source, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '--allow-empty', '-m', 'Init');
+  await fs.writeFile(transport, '#!/bin/sh\nprintf "%s\\n" "$@" >> "$SATELLITE_LOG"\nexec git upload-pack "$SATELLITE_SOURCE"\n');
+  vi.stubEnv('GIT_SSH_COMMAND', `'${transport.replaceAll('\\', '/')}'`);
+  vi.stubEnv('GIT_SSH_VARIANT', 'ssh');
+  vi.stubEnv('SATELLITE_LOG', log);
+  vi.stubEnv('SATELLITE_SOURCE', source);
+
+  await expect(satelliteGit.clone('git@example.invalid:fixtures/repo.git', path.join(folder, 'repo'), new AbortController().signal)).resolves.toEqual({ ok: true });
+  expect((await fs.readFile(log, 'utf8')).split('\n')).toContain('git@example.invalid');
+});
+
+it.runIf(process.platform === 'win32')('does not add a project again under a path in another letter case on Windows', async () => {
+  const root = await fixture();
+  let current = { projects: [{ path: path.join(root, 'Projects', 'repo'), label: 'repo' }] };
+  const queue = createSettingsWriteQueue(async () => current, async (next) => { current = next; }, (commit) => commit());
+  await upsertSatelliteProject(queue.updateSettingsFromDisk, path.join(root, 'projects', 'repo'), 'repo');
+  expect(current.projects).toHaveLength(1);
+});
+
 it.runIf(process.platform === 'linux')('cancels a stuck Git clone and its credential transport without keeping a partial checkout', async () => {
   const folder = await fixture();
   const transport = path.join(folder, 'transport');

@@ -130,8 +130,10 @@ export function registerTtsRoutes(app: Application, { sayTTSCapability }: { sayT
       return res.send(buffer);
     } catch (error) {
       if (left.signal.aborted) return undefined;
-      const message = error instanceof Error ? error.message : 'Speech generation failed';
-      return res.status(error instanceof OpenCodeVoiceError ? error.status : 500).json({ error: message });
+      if (error instanceof OpenCodeVoiceError) {
+        return res.status(error.status).json({ error: error.message, reasonCode: error.reasonCode });
+      }
+      return res.status(500).json({ error: error instanceof Error ? error.message : 'Speech generation failed' });
     }
   });
 
@@ -308,7 +310,7 @@ export function registerTtsRoutes(app: Application, { sayTTSCapability }: { sayT
       const path = await import('node:path');
       const execFileAsync = promisify(execFile);
 
-      const tempFile = path.join(os.tmpdir(), `say-${Date.now()}.m4a`);
+      const tempFile = path.join(os.tmpdir(), `say-${crypto.randomUUID()}.m4a`);
 
       console.log('[TTS-Say] Generating speech:', { textLength: text.length, voice, rate });
 

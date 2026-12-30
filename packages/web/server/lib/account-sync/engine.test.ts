@@ -241,6 +241,24 @@ describe('safety', () => {
     expect(Object.keys(await b.files())).toHaveLength(5);
   });
 
+  it('keeps the rest of a held mass delete held when part of it comes back', async () => {
+    const a = await makeInstance('a');
+    for (let index = 0; index < 20; index++) await a.write(`p1/file-${index}.md`, `body ${index}`);
+    await a.sync();
+    for (let index = 0; index < 15; index++) await a.remove(`p1/file-${index}.md`);
+    await a.sync();
+    expect(statusOf(a)?.pendingDeletes?.keys).toHaveLength(15);
+    for (let index = 0; index < 5; index++) await a.write(`p1/file-${index}.md`, `body ${index}`);
+    await a.sync();
+    const held = statusOf(a);
+    expect(held?.state).toBe('needs-confirmation');
+    expect(held?.pendingDeletes?.keys).toHaveLength(10);
+    expect(server.rows(NAMESPACE).filter((row) => row.deleted)).toHaveLength(0);
+    await a.engine.confirmDeletes(NAMESPACE, held?.pendingDeletes?.token ?? '');
+    await a.sync();
+    expect(server.rows(NAMESPACE).filter((row) => row.deleted)).toHaveLength(10);
+  });
+
   it('defers an item whose scope is not here and applies it once the scope appears', async () => {
     const a = await makeInstance('a');
     const b = await makeInstance('b', { absentScopes: new Set(['p2']) });

@@ -193,6 +193,11 @@ with its named pin lists. How the rows are drawn stays with the row model
   session idling on a subagent, a background command, a workflow run or its
   pull request is running, and turns unread only when that work ends, though
   its record already carries `time.idle`.
+- Waiting on you matches a work with a top-level session whose last reply seems
+  to wait for the user (`isWaitingOnYou`) and that is not running. A subagent's
+  sign does not count. It is a classification model's guess, stored by the
+  server (`packages/web/server/lib/session-work/DOCUMENTATION.md`), so without
+  a classification provider the state matches nothing.
 - The Plan link comes from project knowledge, which lives outside the session.
   It is read only for the projects a shown section asks plans of (every project
   when it names none), once each through the background gate, and again when

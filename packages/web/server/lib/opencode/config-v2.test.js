@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { videoModelUpdateSchema, writeVideoModel, readVideoModel } from './video-model-config.js';
 
 import {
   permissionMapToRules,
@@ -622,6 +623,36 @@ describe('experimental flags', () => {
     expect(writeExperimentalFlag(config, 'mcp_apps', true)).toBe(true);
     expect(writeExperimentalFlag(config, 'mcp_skills', false)).toBe(true);
     expect(config).toEqual({ experimental: { todo: true, mcp_skills: false, mcp_apps: true } });
+  });
+});
+
+describe('video model settings', () => {
+  it('accepts only a provider and model or an explicit clear', () => {
+    for (const body of [{}, null, { model: 'p/m', directory: '/tmp' }, { model: null, duration: 4 },
+      ...['', 'p', '/m', 'p/', '../m', 'p/..', 'p/m#variant', 'p/m\n', 'p\u0000/m', 'p/ m', 'p/{env:KEY}', 5, {}].map(model => ({ model }))]) {
+      expect(videoModelUpdateSchema.safeParse(body).success).toBe(false);
+    }
+    for (const model of ['studio-1/cut.2:fast', 'openrouter/minimax/hailuo-3', 'openrouter/~google/veo-latest', 'cloudflare/@cf/lab/clip', 'vertex/veo@default']) {
+      expect(videoModelUpdateSchema.parse({ model }).model).toBe(model);
+    }
+    expect(videoModelUpdateSchema.parse({ model: null }).model).toBeNull();
+  });
+
+  it('preserves sibling options, drops empty objects and respects a disabled tool', () => {
+    const config = { model: 'p/chat', experimental: { mcp_apps: true, video_generate: { duration: 8, other: 1 } } };
+    const initial = structuredClone(config);
+    expect(writeVideoModel(config, 'p/clip')).toBe(true);
+    expect(readVideoModel(config).model).toBe('p/clip');
+    expect(writeVideoModel(config, 'p/clip')).toBe(false);
+    expect(writeVideoModel(config, null)).toBe(true);
+    expect(config).toEqual(initial);
+    const empty = {};
+    writeVideoModel(empty, 'p/clip');
+    writeVideoModel(empty, null);
+    expect(empty).toEqual({});
+    for (const video_generate of [false, [], 'bad']) {
+      expect(() => writeVideoModel({ experimental: { video_generate } }, 'p/clip')).toThrow();
+    }
   });
 });
 

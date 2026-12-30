@@ -1,7 +1,7 @@
 
 import fs from 'fs';
-import os from 'os';
 import path from 'path';
+import { openChamberDataDir } from '../shared/data-dir.js';
 
 export type ObjectiveContent = string | number | boolean | null | ObjectiveContent[] | { [key: string]: ObjectiveContent };
 
@@ -9,12 +9,7 @@ export const GOAL_OBJECTIVE_CHAR_LIMIT = 5_000;
 
 const SESSION_ID_PATTERN = /^[A-Za-z0-9_-]{4,128}$/;
 
-const goalsDir = () => path.join(
-  process.env.OPENCHAMBER_DATA_DIR
-    ? path.resolve(process.env.OPENCHAMBER_DATA_DIR)
-    : path.join(os.homedir(), '.config', 'openchamber'),
-  'goals',
-);
+const goalsDir = () => path.join(openChamberDataDir(), 'goals');
 
 const objectiveFilePath = (sessionId: string) => path.join(goalsDir(), `${sessionId}.md`);
 

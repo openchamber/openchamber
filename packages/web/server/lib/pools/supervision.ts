@@ -1,0 +1,180 @@
+import { createMessageId } from '../dispatch-results/message.js';
+import type { GlobalMessageStreamHub } from '../event-stream/global-hub.js';
+import { isRecord, isString } from '../shared/object-guards.js';
+import type { Attempt, Pool, Report } from './contracts.js';
+import { shownId } from './names.js';
+import { resourcesFor } from './queue.js';
+
+const MINUTE = 60_000;
+const QUIET = 15 * MINUTE;
+const quietFor = (stalls = 0) => QUIET * 2 ** Math.min(stalls, 3);
+const progressEvents = new Set([
+  'session.usage.updated', 'session.text.delta', 'session.reasoning.delta', 'session.tool.input.delta',
+  'session.tool.called', 'session.tool.progress', 'session.tool.success', 'session.tool.failed',
+]);
+
+export type PoolEvents = Pick<GlobalMessageStreamHub, 'subscribeEvent'>;
+interface Options {
+  events: PoolEvents | undefined;
+  update: (id: string, change: (pool: Pool) => boolean) => boolean;
+  wake: () => void;
+  runsCommand?: ((sessionId: string) => Promise<boolean>) | undefined;
+}
+
+export function recordReport(attempt: Attempt, report: Report) {
+  attempt.progressAt = Date.now();
+  if (report.state === 'waiting') {
+    const previous = attempt.updates?.at(-1)?.waitingOn;
+    if (report.waitOver || (previous?.length && report.waitingOn?.length && !previous.some(id => report.waitingOn?.includes(id)))) {
+      delete attempt.waitSince;
+      delete attempt.lastOutputAt;
+    }
+    attempt.waitSince ??= attempt.progressAt;
+    delete attempt.stallAt;
+  } else {
+    delete attempt.waitSince;
+    delete attempt.lastOutputAt;
+  }
+}
+
+interface Watch {
+  poolId: string;
+  fence: string;
+  session?: string;
+  local?: string;
+  at: number;
+  timer?: ReturnType<typeof setTimeout> | undefined;
+}
+
+const sessionKey = (id: string, node?: string | null) => node ? `${node}:${id}` : id;
+const waiting = (attempt: Attempt) => !attempt.report && attempt.updates?.at(-1)?.state === 'waiting';
+
+export function createSupervision({ events, update, wake, runsCommand }: Options) {
+  const attempts = new Map<string, Watch>();
+  const sessions = new Map<string, Watch>();
+  let unsubscribe: (() => void) | undefined;
+
+  function arm(entry: Watch, due: number) {
+    entry.timer = setTimeout(() => {
+      entry.timer = undefined;
+      if (entry.at + QUIET > Date.now()) return arm(entry, entry.at + QUIET);
+      const { local } = entry;
+      if (!local || !runsCommand) return alert(entry, false);
+      void runsCommand(local).catch(() => true).then(busy => {
+        if (attempts.get(entry.fence) === entry && !entry.timer) alert(entry, busy);
+      });
+    }, Math.max(0, due - Date.now()));
+    entry.timer.unref?.();
+  }
+
+  function alert(entry: Watch, busy: boolean) {
+    const now = Date.now();
+    try {
+      const changed = update(entry.poolId, pool => {
+        const item = pool.tasks.find(task => task.attempt?.fence === entry.fence);
+        const attempt = item?.attempt;
+        if (!item || !attempt || attempt.delivered || pool.pid !== process.pid ||
+          (pool.state !== 'running' && pool.state !== 'paused')) return false;
+        entry.at = Math.max(entry.at, attempt.progressAt ?? 0);
+        if (pool.state === 'paused') {
+          arm(entry, now + QUIET);
+          return false;
+        }
+        if (waiting(attempt)) return false;
+        if (busy) {
+          arm(entry, now + MINUTE);
+          return false;
+        }
+        if (attempt.stallAt !== undefined && entry.at - attempt.stallAt > quietFor(attempt.stalls)) delete attempt.stalls;
+        const deadline = entry.at + quietFor(attempt.stalls);
+        if (deadline > now) {
+          arm(entry, deadline);
+          return false;
+        }
+        if (attempt.stallAt !== undefined && attempt.stallAt >= entry.at) return false;
+        attempt.stallAt = now;
+        attempt.stalls = (attempt.stalls ?? 0) + 1;
+        attempt.progressAt = entry.at;
+        const where = attempt.placed?.name ?? (attempt.sessionId ? 'local' : 'pending placement');
+        const worker = attempt.sessionId ?? 'awaiting admission';
+        const held = resourcesFor(item).join(', ') || 'none';
+        pool.outbox.push({ id: createMessageId(now), key: item.key, kind: 'stall',
+          text: `Squad ${shownId(pool.poolId)}, task ${item.key} on ${where} (${worker}): no observed progress for ${Math.floor((now - entry.at) / MINUTE)} minutes. Reserved resources: ${held}. Check squad.status and the worker before intervening. A long command or lost connection can explain the silence. The claim remains active.${attempt.report
+            ? ` The final report is already accepted, and the claim waits only for the worker and its background commands to end. To end them and keep the report use squad.resolve with squad:{key:"${item.key}",attempt:${item.attempts},decision:"finish",reason}.`
+            : ` If the worker cannot continue, squad.resolve with squad:{key:"${item.key}",attempt:${item.attempts},decision:"retry" or "cancel",reason} stops it.`}` });
+        return true;
+      });
+      if (changed) wake();
+    } catch {
+      if (!entry.timer) arm(entry, now + MINUTE);
+    }
+  }
+
+  function progress(entry: Watch) {
+    entry.at = Date.now();
+    if (!entry.timer) arm(entry, entry.at + QUIET);
+  }
+
+  function watch(poolId: string, attempt: Attempt) {
+    const { fence, sessionId, placed } = attempt;
+    let entry = attempts.get(fence);
+    if (!entry) {
+      const at = attempt.progressAt ?? attempt.claimedAt ?? Date.now();
+      entry = { poolId, fence, at };
+      attempts.set(fence, entry);
+      if (!waiting(attempt) && (attempt.stallAt === undefined || attempt.stallAt < at)) arm(entry, at + QUIET);
+    }
+    if (!sessionId) return;
+    entry.session = sessionKey(sessionId, placed?.nodeId);
+    if (!placed) entry.local = sessionId;
+    sessions.set(entry.session, entry);
+    unsubscribe ??= events?.subscribeEvent(({ payload, nodeId, spaceId }) => {
+      if (spaceId || !isRecord(payload) || !isString(payload.type) || !progressEvents.has(payload.type) ||
+        !isRecord(payload.data) || !isString(payload.data.sessionID)) return;
+      const current = sessions.get(sessionKey(payload.data.sessionID, nodeId));
+      if (current) progress(current);
+    }, { remotes: true });
+  }
+
+  function reported(fence: string) {
+    const entry = attempts.get(fence);
+    if (!entry) return;
+    clearTimeout(entry.timer);
+    entry.timer = undefined;
+    progress(entry);
+  }
+
+  function stop(fence: string) {
+    const entry = attempts.get(fence);
+    if (!entry) return;
+    clearTimeout(entry.timer);
+    attempts.delete(fence);
+    if (entry.session && sessions.get(entry.session) === entry) sessions.delete(entry.session);
+    if (!sessions.size) {
+      unsubscribe?.();
+      unsubscribe = undefined;
+    }
+  }
+
+  function checkpoint(pool: Pool) {
+    for (const { attempt } of pool.tasks) {
+      if (!attempt) continue;
+      const entry = attempts.get(attempt.fence);
+      if (entry && entry.at > (attempt.progressAt ?? attempt.claimedAt ?? 0)) attempt.progressAt = entry.at;
+    }
+  }
+
+  function discardStale(pool: Pool) {
+    if (!pool.outbox.some(note => note.kind === 'stall')) return false;
+    checkpoint(pool);
+    const before = pool.outbox.length;
+    pool.outbox = pool.outbox.filter(note => {
+      if (note.kind !== 'stall') return true;
+      const attempt = pool.tasks.find(task => task.key === note.key)?.attempt;
+      return attempt && !waiting(attempt) && !attempt.delivered && attempt.stallAt !== undefined && attempt.stallAt >= (attempt.progressAt ?? 0);
+    });
+    return before !== pool.outbox.length;
+  }
+
+  return { watch, reported, stop, checkpoint, discardStale, shutdown() { for (const fence of attempts.keys()) stop(fence); } };
+}

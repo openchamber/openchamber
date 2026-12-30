@@ -304,7 +304,7 @@
             {"do": "session.create", "as": "s", "title": "Project host"},
             {"do": "open", "session": "s"},
             {"do": "click", "on": "sidebar.newSession"},
-            {"do": "click", "on": "composer.projectPicker", "text": "Choose project"},
+            {"do": "click", "on": "composer.projectPicker", "text": "No project"},
             {"do": "click", "on": "composer.projectOption", "text": "relay-desk"},
             {"do": "click", "on": "composer.editor"},
             {"do": "type", "text": "first prompt of a project draft"},
@@ -502,9 +502,9 @@
     {
       "id": "queue",
       "name": "Follow-ups while the agent works",
-      "what": "A prompt sent while the agent still works waits in a queue on top of the composer; the user can take it back to edit, send it now, or skip the queue with Cmd/Ctrl+Enter.",
-      "reach": "Send a prompt to a slow model, then type another and press Enter.",
-      "proof": "The queued row shows the text and the chat does not; Arrow Up puts it back in the composer; send on the row and Cmd/Ctrl+Enter put it in the chat.",
+      "what": "With Enter to send and Queue follow-ups, a prompt sent while the agent works waits in a queue the session activity pill above the composer opens; the user can take it back to edit, send it from its row, or steer a new draft with Cmd/Ctrl+Enter while keeping earlier queued prompts in the queue.",
+      "reach": "Send a prompt to a slow model, then type another and press Enter; the pill's queued count opens the queue.",
+      "proof": "The queued row shows the text while the chat does not; Arrow Up puts it back in the composer; send on the row sends the queued prompt, and Cmd/Ctrl+Enter steers a second draft into the chat while the first stays queued.",
       "scenarios": [
         {
           "id": "send-now",
@@ -523,13 +523,15 @@
             {"do": "session.busy", "session": "s"},
             {"do": "type", "text": "queued follow up"},
             {"do": "press", "key": "Enter"},
+            {"do": "click", "on": "composer.activity", "part": "queue"},
             {"do": "see", "on": "composer.queue", "text": "queued follow up"},
             {"do": "editor", "empty": true},
             {"do": "steady", "on": "chat.userBubble", "count": 1, "ms": 1000},
             {"do": "click", "on": "composer.queueButton", "text": "send"},
             {"do": "see", "on": "chat.userBubble", "text": "queued follow up"},
-            {"do": "gone", "on": "composer.queue"},
+            {"do": "gone", "on": "composer.activity", "part": "queue"},
             {"do": "fixture.request", "session": "s", "prompt": "queued follow up", "timeout": 60},
+            {"do": "click", "on": "composer.editor"},
             {"do": "press", "key": "a", "mods": ["mod"]},
             {"do": "press", "key": "Backspace"},
             {"do": "click", "on": "composer.stop"},
@@ -553,11 +555,12 @@
             {"do": "session.busy", "session": "s"},
             {"do": "type", "text": "edit me before it goes"},
             {"do": "press", "key": "Enter"},
+            {"do": "click", "on": "composer.activity", "part": "queue"},
             {"do": "see", "on": "composer.queue", "text": "edit me before it goes"},
             {"do": "click", "on": "composer.editor"},
             {"do": "press", "key": "ArrowUp"},
             {"do": "editor", "equals": "edit me before it goes"},
-            {"do": "gone", "on": "composer.queue"},
+            {"do": "gone", "on": "composer.activity", "part": "queue"},
             {"do": "press", "key": "a", "mods": ["mod"]},
             {"do": "press", "key": "Backspace"},
             {"do": "click", "on": "composer.stop"},
@@ -565,10 +568,44 @@
           ]
         },
         {
+          "id": "steer-default",
+          "kind": "path",
+          "title": "With Steer selected, Ctrl+Enter queues one prompt and Enter steers the next",
+          "steps": [
+            {"do": "settings", "values": {"enterToSend": true, "followUpBehavior": "steer"}},
+            {"do": "session.create", "as": "s", "title": "Steer and queue"},
+            {"do": "open", "session": "s"},
+            {"do": "click", "on": "composer.model"},
+            {"do": "click", "on": "picker.search"},
+            {"do": "type", "text": "silence"},
+            {"do": "click", "on": "picker.option", "text": "Fixture silence, 30s"},
+            {"do": "click", "on": "composer.editor"},
+            {"do": "type", "text": "Review the changes"},
+            {"do": "press", "key": "Enter"},
+            {"do": "session.busy", "session": "s"},
+            {"do": "type", "text": "Run the tests afterwards"},
+            {"do": "press", "key": "Enter", "mods": ["mod"]},
+            {"do": "click", "on": "composer.activity", "part": "queue"},
+            {"do": "see", "on": "composer.queue", "text": "Run the tests afterwards", "timeout": 4},
+            {"do": "click", "on": "composer.editor"},
+            {"do": "editor", "empty": true},
+            {"do": "type", "text": "Focus on the keyboard shortcuts"},
+            {"do": "press", "key": "Enter"},
+            {"do": "see", "on": "chat.userBubble", "text": "Focus on the keyboard shortcuts"},
+            {"do": "click", "on": "composer.activity", "part": "queue"},
+            {"do": "see", "on": "composer.queue", "text": "Run the tests afterwards"},
+            {"do": "screenshot", "name": "steer-default"},
+            {"do": "fixture.request", "session": "s", "prompt": "Focus on the keyboard shortcuts", "timeout": 60},
+            {"do": "click", "on": "composer.stop"},
+            {"do": "session.idle", "session": "s", "timeout": 10}
+          ]
+        },
+        {
           "id": "mod-enter",
           "kind": "path",
-          "title": "Cmd/Ctrl+Enter during a turn sends at once instead of queueing",
+          "title": "Cmd/Ctrl+Enter during a turn steers a new draft while keeping an earlier queued prompt in the queue",
           "steps": [
+            {"do": "settings", "values": {"enterToSend": true, "enterToSendConfigured": true, "followUpBehavior": "queue"}},
             {"do": "session.create", "as": "s", "title": "Composer queue skip"},
             {"do": "open", "session": "s"},
             {"do": "click", "on": "composer.model"},
@@ -579,10 +616,17 @@
             {"do": "type", "text": "Think for a while"},
             {"do": "press", "key": "Enter"},
             {"do": "session.busy", "session": "s"},
+            {"do": "type", "text": "stays in queue"},
+            {"do": "press", "key": "Enter"},
+            {"do": "click", "on": "composer.activity", "part": "queue"},
+            {"do": "see", "on": "composer.queue", "text": "stays in queue"},
+            {"do": "click", "on": "composer.editor"},
+            {"do": "editor", "empty": true},
             {"do": "type", "text": "not waiting in line"},
             {"do": "press", "key": "Enter", "mods": ["mod"]},
             {"do": "see", "on": "chat.userBubble", "text": "not waiting in line"},
-            {"do": "see", "on": "composer.queue", "count": 0, "timeout": 1},
+            {"do": "click", "on": "composer.activity", "part": "queue"},
+            {"do": "see", "on": "composer.queue", "text": "stays in queue", "count": 1},
             {"do": "fixture.request", "session": "s", "prompt": "not waiting in line", "timeout": 60},
             {"do": "click", "on": "composer.stop"},
             {"do": "session.idle", "session": "s", "timeout": 10}
@@ -611,6 +655,7 @@
             {"do": "press", "key": "End", "mods": ["mod"]},
             {"do": "type", "text": " queued follow up"},
             {"do": "press", "key": "Enter"},
+            {"do": "click", "on": "composer.activity", "part": "queue"},
             {"do": "see", "on": "composer.queue", "text": "queued follow up"},
             {"do": "gone", "on": "composer.attachmentChip", "name": "notes.txt"},
             {"do": "steady", "on": "chat.userBubble", "count": 1, "ms": 1000},
@@ -620,7 +665,7 @@
             {"do": "network.allow"},
             {"do": "editor", "contains": "queued follow up"},
             {"do": "see", "on": "composer.attachmentChip", "name": "notes.txt"},
-            {"do": "see", "on": "composer.queue", "count": 0, "timeout": 1},
+            {"do": "see", "on": "composer.activity", "part": "queue", "count": 0, "timeout": 1},
             {"do": "click", "on": "composer.editor"},
             {"do": "press", "key": "Enter", "mods": ["mod"]},
             {"do": "see", "on": "chat.userBubble", "text": "queued follow up"},
@@ -659,7 +704,7 @@
             {"do": "type", "text": "Removed lines in the diff viewer are almost unreadable in dark mode. What contrast do we have now?"},
             {"do": "press", "key": "Enter"},
             {"do": "see", "on": "chat.answer", "text": "a contrast of 3.1:1"},
-            {"do": "see", "on": "chat.footer", "text": "plan"}
+            {"do": "see", "on": "chat.footer", "text": "Plan"}
           ]
         }
       ]
@@ -859,7 +904,7 @@
             {"do": "open", "session": "s"},
             {"do": "click", "on": "sidebar.newSession"},
             {"do": "see", "on": "draft.starter", "count": 0, "timeout": 1},
-            {"do": "click", "on": "composer.projectPicker", "text": "Choose project"},
+            {"do": "click", "on": "composer.projectPicker", "text": "No project"},
             {"do": "click", "on": "composer.projectOption", "text": "relay-desk"},
             {"do": "click", "on": "draft.starter", "text": "Explore the codebase"},
             {"do": "see", "on": "chat.userBubble", "text": "Give me a high-level tour of this codebase."},
@@ -994,6 +1039,39 @@
             {"do": "press", "key": "Enter"},
             {"do": "see", "on": "chat.userBubble", "text": "And this one works"},
             {"do": "see", "on": "chat.answer", "text": "bytecode virtual machine"}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "phone-rest",
+      "name": "The phone's prompt box at rest",
+      "sources": ["packages/ui/src/components/chat/composer/input/useComposerRows.tsx", "packages/ui/src/components/chat/composer/state/useModelLineRests.ts", "packages/ui/src/components/chat/composer/ui/MobilePillComposer.tsx", "packages/ui/src/components/chat/composer/ui/SessionActivity.tsx"],
+      "what": "On a phone the closed prompt box is one line and the model line shows when it opens or when an agent was picked. Background work is in the session activity pill above the box.",
+      "reach": "Open a chat with a command in the background on a phone, tap the pill, then tap the prompt and pick another agent.",
+      "proof": "The closed box shows no agent, Stop in the pill's card ends the command, the open box shows the agent, and a picked agent stays in the closed box without a row of its own.",
+      "scenarios": [
+        {
+          "id": "background-work",
+          "kind": "path",
+          "title": "The closed box hides the model line, the activity pill stops a command, and a picked agent stays in view",
+          "steps": [
+            {"do": "session.create", "as": "s", "title": "Phone background work"},
+            {"do": "session.send", "session": "s", "prompt": "Run the verify watcher in the background."},
+            {"do": "open", "session": "s", "phone": true},
+            {"do": "see", "on": "chat.activityPart", "part": "jobs"},
+            {"do": "gone", "on": "phone.composerBox", "text": "Build"},
+            {"do": "click", "on": "chat.activityPart", "part": "jobs"},
+            {"do": "click", "on": "chat.activityStop", "part": "jobs"},
+            {"do": "gone", "on": "chat.activityPart", "part": "jobs"},
+            {"do": "click", "on": "phone.expandComposer"},
+            {"do": "see", "on": "phone.composerBox", "text": "Build"},
+            {"do": "click", "on": "phone.composerAgent", "agent": "Build"},
+            {"do": "see", "on": "phone.composerBox", "text": "Plan"},
+            {"do": "click", "on": "chat.userBubble", "text": "Run the verify watcher"},
+            {"do": "gone", "on": "composer.editor"},
+            {"do": "see", "on": "phone.composerBox", "text": "Plan"},
+            {"do": "gone", "on": "chat.activityPart", "part": "agent"}
           ]
         }
       ]

@@ -8,6 +8,7 @@ import { toPierreAnnotationId, type ReviewLineItem } from './PierreDiffCommentUt
 import { ReviewDraftCard, ReviewThreadCard } from '@/components/review/ReviewCards';
 import type { ChangeRequestReview } from '@/components/review/useChangeRequestReview';
 import type { ReviewCommentExcerpt } from '@/lib/api/types';
+import type { CommentImages } from '@/lib/unfinishedComments';
 
 interface PierreDiffCommentOverlaysProps {
   diffRootRef: React.RefObject<HTMLDivElement | null>;
@@ -15,7 +16,8 @@ interface PierreDiffCommentOverlaysProps {
   selection: SelectedLineRange | null;
   editingDraftId: string | null;
   commentText: string;
-  onTextChange: (text: string) => void;
+  commentImages: CommentImages | undefined;
+  onTextChange: (text: string, images: CommentImages) => void;
   fileLabel: string;
   onSave: (text: string, range?: SelectedLineRange) => boolean;
   onCancel: () => void;
@@ -40,6 +42,7 @@ export function PierreDiffCommentOverlays(props: PierreDiffCommentOverlaysProps)
     selection,
     editingDraftId,
     commentText,
+    commentImages,
     onTextChange,
     fileLabel,
     onSave,
@@ -180,6 +183,7 @@ export function PierreDiffCommentOverlays(props: PierreDiffCommentOverlaysProps)
           return createPortal(
             <InlineCommentInput
               initialText={commentText}
+              initialImages={commentImages}
               onTextChange={onTextChange}
               fileLabel={fileLabel}
               lineRange={{
@@ -219,6 +223,7 @@ export function PierreDiffCommentOverlays(props: PierreDiffCommentOverlaysProps)
         return createPortal(
           <InlineCommentInput
             initialText={commentText}
+            initialImages={commentImages}
             onTextChange={onTextChange}
             fileLabel={fileLabel}
             lineRange={selection}

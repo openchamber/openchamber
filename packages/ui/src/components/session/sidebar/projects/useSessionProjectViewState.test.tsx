@@ -470,7 +470,7 @@ describe('useSessionProjectViewState', () => {
 
       useSessionDisplayStore.setState({ splitByComputer: true });
       await act(async () => capture.actions!.collapseAll());
-      expect(folded()).toEqual(['section:a1b2c3d4e5f6/pinned', 'section:a1b2c3d4e5f6/work']);
+      expect(folded()).toEqual(['section:a1b2c3d4e5f6/chats', 'section:a1b2c3d4e5f6/pinned', 'section:a1b2c3d4e5f6/work']);
       await act(async () => capture.actions!.expandAll());
       expect(folded()).toEqual([]);
     } finally {

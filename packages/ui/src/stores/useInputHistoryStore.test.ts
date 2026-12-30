@@ -333,6 +333,25 @@ describe('useInputHistoryStore', () => {
     ]);
   });
 
+  test('a recalled page stays on its runtime after a reload and stores no document', async () => {
+    const storage = createFakeStorage();
+    installWindow(storage);
+    const mod = await importStoreModule();
+    const identity = { runtimeKey: 'runtime-a', directory: '/repo', sessionId: 'session-1' };
+    const page = { receivedId: 'rp_1', host: 'example.test', title: 'Plan' };
+    mod.useInputHistoryStore.getState().appendSubmissions(identity, [
+      mod.queuedHistorySubmission('See [Page aaaa1234]', [], [{
+        kind: 'context', text: 'private document',
+        metadata: { openchamberContext: { ...page, kind: 'shared-page', marker: '[Page aaaa1234]', opened: true } },
+      }]),
+    ]);
+    expect(storage.getItem(STORAGE_KEY)).not.toContain('private document');
+    const fresh = await importStoreModule();
+    const state = fresh.useInputHistoryStore.getState();
+    expect(fresh.selectInputHistoryEntries(state, identity)[0]?.pages).toEqual([page]);
+    expect(fresh.selectInputHistoryEntries(state, { ...identity, runtimeKey: 'runtime-b' })).toHaveLength(0);
+  });
+
   test('only submissions with recallable content take a slot in either bucket', async () => {
     installWindow(createFakeStorage());
     const mod = await importStoreModule();

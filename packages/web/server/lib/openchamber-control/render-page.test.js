@@ -3,6 +3,43 @@ import { describe, expect, it, vi } from 'vitest';
 import { createPageAnswers, createRenderPageAction, renderPageImageSources } from './render-page.js';
 
 describe('renderPageImageSources', () => {
+  it('reports local clips once without granting them image bytes or listing hosted videos', async () => {
+    const run = createRenderPageAction({ isEnabled: async () => true, pageAnswers: createPageAnswers(), hasUnreadChat: async () => false });
+    const result = await run({ html: `
+      <video src="/tmp/demo.mp4"></video><video src="/tmp/demo.mp4#t=3"></video>
+      <video><source src="./demo.webm"><source src='file:///tmp/movie.MOV'></video>
+      <video src=C:/demo.m4v></video>
+      <video src="https://example.com/clip.mp4"></video><video src="//cdn.test/clip.mp4"></video>
+    ` }, { sessionId: 'ses_1', callId: 'call_1' });
+    expect(result.images.shown).toBe(0);
+    expect(result.images.notShown.map(({ src }) => src)).toEqual(['/tmp/demo.mp4', './demo.webm', 'file:///tmp/movie.MOV', 'C:/demo.m4v']);
+    expect(result.images.notShown[0].reason).toMatch(/srcdoc.*Markdown/);
+    expect(renderPageImageSources('<video src="/tmp/demo.mp4"></video>')).toEqual([]);
+  });
+
+  it('does not report a commented-out video or a source of an audio player as a hidden video', async () => {
+    const run = createRenderPageAction({ isEnabled: async () => true, pageAnswers: createPageAnswers(), hasUnreadChat: async () => false });
+    const show = (html) => run({ html }, { sessionId: 'ses_1', callId: 'call_1' });
+    const other = `
+      <!-- <video src="/tmp/old.mp4"></video> -->
+      <audio controls><source src="/tmp/voice.webm"></audio>
+    `;
+    expect((await show(other)).images).toBeUndefined();
+    const mixed = await show(`<video><source src="/tmp/before.mp4"></video>${other}<VIDEO><SOURCE SRC="/tmp/after.mp4"></VIDEO>`);
+    expect(mixed.images.notShown.map(({ src }) => src)).toEqual(['/tmp/before.mp4', '/tmp/after.mp4']);
+  });
+
+  it('reports a video whose attribute holds an angle bracket or that a script draws, but not one in JSON or a text field', async () => {
+    const run = createRenderPageAction({ isEnabled: async () => true, pageAnswers: createPageAnswers(), hasUnreadChat: async () => false });
+    const result = await run({ html: `
+      <video title="before > after" src="/tmp/demo.mp4"></video>
+      <script type="application/json">{"example":"<video src='/tmp/json.mp4'></video>"}</script>
+      <textarea><video src="/tmp/text.mp4"></video></textarea>
+      <script>document.body.innerHTML += '<video src="/tmp/drawn.mp4"></video>';</script>
+    ` }, { sessionId: 'ses_1', callId: 'call_1' });
+    expect(result.images.notShown.map(({ src }) => src)).toEqual(['/tmp/demo.mp4', '/tmp/drawn.mp4']);
+  });
+
   it('reads a quoted path that holds a quote other than the one around it, as a folder name can', () => {
     expect(renderPageImageSources(`<img src="C:/preview/chef's/icon.png">`)).toEqual(["C:/preview/chef's/icon.png"]);
     expect(renderPageImageSources(`<script>const shot = 'C:/preview/chef"s/icon.png';</script>`)).toEqual(['C:/preview/chef"s/icon.png']);

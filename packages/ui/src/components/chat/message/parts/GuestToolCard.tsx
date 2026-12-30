@@ -179,7 +179,7 @@ const ListRow: React.FC<{ row: GuestToolCardView; last: boolean; opener: CardOpe
                     <button
                         type="button"
                         aria-label={`${open.label}: ${row.label ?? row.title ?? field?.value ?? open.value}`}
-                        className="-my-1 inline-flex h-6 min-w-6 max-w-[40%] shrink-0 items-center justify-center gap-1 rounded text-muted-foreground hover:bg-interactive-hover hover:text-foreground pointer-coarse:my-0 pointer-coarse:ms-auto pointer-coarse:h-9 pointer-coarse:min-w-9 pointer-coarse:px-2"
+                        className="-my-1 inline-flex h-6 min-w-6 max-w-[40%] shrink-0 items-center justify-center gap-1 rounded text-muted-foreground transition-colors hover:text-foreground focus-visible:text-foreground pointer-coarse:my-0 pointer-coarse:ms-auto pointer-coarse:h-9 pointer-coarse:min-w-9 pointer-coarse:px-2"
                         onPointerDown={stopPointer}
                         onClick={(event) => {
                             event.stopPropagation();

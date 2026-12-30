@@ -66,6 +66,20 @@ export function hydrationError(cause: unknown): HydrationFailure {
   return { status: 'failed', error: { code: 'TRANSPORT_FAILED', message: 'Checkout hydration failed' } };
 }
 
+export async function withHydrationCleanup(work: () => Promise<void>, cleanup: () => Promise<void>): Promise<void> {
+  let interrupted = false;
+  try {
+    await work();
+  } catch (error) {
+    interrupted = hydrationError(error).status === 'cancelled';
+    throw error;
+  } finally {
+    await cleanup().catch((error) => {
+      if (!interrupted) throw error;
+    });
+  }
+}
+
 export function hydrationFailure(cause: unknown): CheckoutHydrationFailure {
   const error = hasErrorFields(cause) ? cause : undefined;
   const submodule = error?.code === 'INVALID_SUBMODULE_MANIFEST' && error.submodulePath !== undefined;

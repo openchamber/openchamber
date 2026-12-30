@@ -12,7 +12,7 @@ O modo de voz permíteche ditar mensaxes e que che lean as respostas. Actívao e
 Escolle como se din as respostas:
 
 - **Navegador** usa as voces dispoñibles no teu navegador. No escritorio Linux, instala `speech-dispatcher`, a súa biblioteca cliente `libspeechd` e un motor de voz como `espeak-ng`. Activa o servizo speech-dispatcher se a túa distribución non o inicia automaticamente e despois reinicia OpenChamber.
-- **OpenAI**: as voces de OpenAI; pega a túa chave de API e escolle unha voz
+- **OpenAI**: as voces de OpenAI; pega a túa chave de API e escolle unha voz. OpenAI retira o 6 de xaneiro de 2027 o modelo de voz que usa esta opción. Local e Navegador non usan ese modelo, e con OpenCode e Personalizado ti escolles o modelo
 - **Personalizado**: calquera servizo compatible con OpenAI; introduce o seu URL e, se a precisa, unha chave de API. Se o servizo chama doutro xeito ao seu endpoint de voz, pon esa ruta en **Ruta do endpoint**; se o deixas baleiro, mantense `/audio/speech`. Se o servizo lista as súas voces, **Voz** é un despregable que remata en **Personalizada…** para calquera outro nome de voz; se non, escribe o nome
 - **Say**: a orde `say` integrada de macOS, nos Mac que a teñen
 

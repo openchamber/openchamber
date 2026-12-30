@@ -10,7 +10,7 @@ import type { FilePart, TextPart } from '@/lib/opencode/model';
 import { appOwnOrigins } from '@/lib/router/appOrigins';
 import { hasTextSelectionInside } from '@/lib/textSelection';
 import { onNextFrame } from '@/lib/timing/onNextFrame';
-import type { ReferenceLinkChips } from '../../../message/parts/referenceLinkChips';
+import { hasLiteralPage, pageMarkdown, type ReferenceLinkChips } from '../../../message/parts/referenceLinkChips';
 import type { SessionMentionChips } from '../../../message/parts/sessionMentionChips';
 import { prepareUserMarkdownContent } from '../../../message/parts/userTextPartContent';
 import type { AgentMentionInfo } from '../../../message/types';
@@ -52,7 +52,7 @@ function mountMarkdown(text: HTMLElement, part: TextPart, content: string, menti
         guestLinks: context.user?.guestLinks,
         renderUserLink: sessions.size || references.size ? (href) => userMarkdownLink(href, sessions, references, context) : undefined,
     }, context.islands);
-    view.update(prepared, false);
+    view.update(pageMarkdown(prepared, references), false);
     text.append(view.element);
     return view;
 }
@@ -68,7 +68,7 @@ export function buildUserTextPart(
     const root = el('div', 'relative');
     const text = el('div', undefined, { 'data-user-text-part': part.id });
     root.append(text);
-    const markdown = context.settings?.userMessageRenderingMode !== 'plain';
+    const markdown = context.settings?.userMessageRenderingMode !== 'plain' && !hasLiteralPage(visibleText, deps.references);
     const markdownView = markdown
         ? mountMarkdown(text, part, visibleText, mention, deps, context)
         : null;

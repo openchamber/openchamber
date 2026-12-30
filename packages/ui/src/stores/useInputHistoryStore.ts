@@ -10,6 +10,8 @@ import {
 } from '@/lib/inputHistoryScope';
 import { normalizePath } from '@/lib/pathNormalization';
 import type { AttachedFile } from '@/stores/types/sessionTypes';
+import type { QueuedContextPart } from './messageQueueItem';
+import { historyWithPages, historyPageSchema, type InputHistoryPage } from '@/lib/messages/sharedPageHistory';
 
 export type InputHistoryIdentity = {
   runtimeKey: string;
@@ -28,6 +30,7 @@ export type InputHistoryAttachment = {
 };
 
 export type InputHistorySubmission = {
+  pages?: InputHistoryPage[];
   text: string;
   attachmentKeys: string[];
   restorableAttachments: InputHistoryAttachment[];
@@ -128,6 +131,7 @@ const attachmentSchema = z.object({
 });
 
 const entrySchema = z.object({
+  pages: z.array(historyPageSchema).optional(),
   text: z.string(),
   attachmentKeys: z.array(z.string()),
   restorableAttachments: z.array(attachmentSchema),
@@ -175,9 +179,12 @@ const parseNamespaces = (
   return Object.fromEntries(parsedEntries);
 };
 
+let known: { raw: string; snapshot: InputHistorySnapshot } | null = null;
+
 const readDurableSnapshot = (): InputHistorySnapshot => {
   const raw = readPersistedValue();
   if (raw === null) return createEmptySnapshot();
+  if (known?.raw === raw) return known.snapshot;
   try {
     const parsed = JSON.parse(raw);
     const envelopeResult = z.object({
@@ -188,7 +195,7 @@ const readDurableSnapshot = (): InputHistorySnapshot => {
       session: rawNamespaceRecordSchema.default({}),
     }).safeParse(parsed);
     if (!envelopeResult.success) return createEmptySnapshot();
-    return {
+    const snapshot: InputHistorySnapshot = {
       entryLimit: isInputHistoryLimit(envelopeResult.data.entryLimit)
         ? envelopeResult.data.entryLimit
         : DEFAULT_INPUT_HISTORY_LIMIT,
@@ -196,6 +203,8 @@ const readDurableSnapshot = (): InputHistorySnapshot => {
       globalBuckets: parseNamespaces(envelopeResult.data.global, 1),
       sessionBuckets: parseNamespaces(envelopeResult.data.session, 3),
     };
+    known = { raw, snapshot };
+    return snapshot;
   } catch {
     const storage = getDurableStorage();
     if (storage) {
@@ -319,6 +328,7 @@ const writeSnapshot = (snapshot: InputHistorySnapshot): InputHistorySnapshot => 
     storage.setItem(STORAGE_KEY, serialized);
     pendingWrite = null;
     inMemoryStorageValue = serialized;
+    known = { raw: serialized, snapshot: normalized };
     return normalized;
   } catch (error) {
     if (!(error instanceof Error) || !isQuotaError(error)) {
@@ -430,11 +440,18 @@ const toRestorableAttachment = (attachment: AttachedFile): InputHistoryAttachmen
   };
 };
 
+export function queuedHistorySubmission(text: string, attachments: readonly AttachedFile[], context?: readonly QueuedContextPart[]) {
+  const history = historyWithPages(text, context?.filter((part) => part.kind === 'context') ?? []);
+  return createInputHistorySubmission(history.text, attachments, history.pages);
+}
+
 export const createInputHistorySubmission = (
   text: string,
   attachments: readonly AttachedFile[],
+  pages?: InputHistoryPage[],
 ): InputHistorySubmission => ({
   text,
+  pages: pages?.length ? pages : undefined,
   attachmentKeys: attachments.map(buildAttachmentKey),
   restorableAttachments: attachments
     .map(toRestorableAttachment)
@@ -462,6 +479,7 @@ const areAttachmentsEqual = (
 const isDuplicateSubmission = (entry: InputHistoryEntry | undefined, submission: InputHistorySubmission): boolean => (
   entry !== undefined
   && entry.text === submission.text
+  && entry.pages?.length === submission.pages?.length
   && entry.attachmentKeys.length === submission.attachmentKeys.length
   && entry.attachmentKeys.every((key, index) => key === submission.attachmentKeys[index])
   && areAttachmentsEqual(entry.restorableAttachments, submission.restorableAttachments)
@@ -479,6 +497,7 @@ const appendToNamespace = (
     if (isDuplicateSubmission(previous, submission)) continue;
     entries.push({
       text: submission.text,
+      pages: submission.pages,
       attachmentKeys: [...submission.attachmentKeys],
       restorableAttachments: submission.restorableAttachments.map((attachment) => ({ ...attachment })),
       submittedAt: getNextTimestamp(),

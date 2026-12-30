@@ -1,3 +1,4 @@
+import { isInsideOrSameDirectory } from '../git/repository-paths.js';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -9,6 +10,7 @@ import { REMOTE_MACHINES_BLOCKED_ERROR } from '../enterprise-mode.js';
 import { RESOLVED_WORKTREE_START_COMMIT } from '../git/service-contracts.js';
 import { OpenChamberControlError } from '../openchamber-control/error.js';
 import { relativeProjectPath } from './project-files.js';
+import { samePath } from './same-path.js';
 import { parseSatelliteUrl } from './satellite-url.js';
 
 export const SATELLITE_FETCH_INTERVAL_MS = 10 * 60_000;
@@ -72,11 +74,6 @@ interface Entry {
 }
 
 const repoNameOf = (identity: string) => (identity.split('/').filter(Boolean).pop() ?? 'project').replace(/[^\w.-]+/g, '-').replace(/^\.+/, '') || 'project';
-
-const isInside = (root: string, directory: string) => {
-  const relative = path.relative(root, directory);
-  return relative === '' || (!relative.startsWith('..') && !path.isAbsolute(relative));
-};
 
 export interface SatelliteDependencies {
   storeFile: string;
@@ -145,11 +142,10 @@ export function createSatellites({ storeFile, projectsRoot, knownProjects, regis
       const known = (await knownProjects().catch(() => [])).filter((project) => project.identity === entry.project.identity);
       const first = known[0];
       directory = first && prefix ? path.join(await git.topLevel(first.path).catch(() => null) ?? first.path, prefix) : first?.path ?? null;
-      entry.registered = known.some((project) => path.resolve(project.path) === path.resolve(directory ?? ''));
+      entry.registered = known.some((project) => samePath(project.path, directory ?? ''));
     }
     if (!directory) {
       const folder = await freeFolder(entry.project.identity);
-      directory = path.join(folder.directory, prefix);
       if (!folder.adopt) {
         entry.state = 'cloning';
         entry.error = null;
@@ -162,6 +158,7 @@ export function createSatellites({ storeFile, projectsRoot, knownProjects, regis
           return false;
         }
       }
+      directory = path.join(await git.topLevel(folder.directory).catch(() => null) ?? folder.directory, prefix);
     }
     signal.throwIfAborted();
     if (prefix && !await exists(directory)) {
@@ -280,7 +277,7 @@ export function createSatellites({ storeFile, projectsRoot, knownProjects, regis
 
   const entryOf = async (directory: string) => {
     const resolved = path.resolve(directory);
-    const entry = [...entries.values()].find((candidate) => candidate.directory !== null && isInside(path.resolve(candidate.directory), resolved));
+    const entry = [...entries.values()].find((candidate) => candidate.directory !== null && isInsideOrSameDirectory(path.resolve(candidate.directory), resolved));
     if (!entry?.directory) return null;
     const top = await git.topLevel(resolved).catch(() => null);
     const real = (target: string) => fs.promises.realpath(target).catch(() => path.resolve(target));

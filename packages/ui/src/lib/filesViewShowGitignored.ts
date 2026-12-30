@@ -6,7 +6,7 @@ import { updateDesktopSettings } from '@/lib/persistence';
 const SHOW_GITIGNORED_STORAGE_KEY = 'filesViewShowGitignored';
 const SHOW_GITIGNORED_EVENT = 'files-view-show-gitignored-change';
 
-const readStoredShowGitignored = (): boolean => {
+export const getFilesViewShowGitignored = (): boolean => {
   if (typeof window === 'undefined') {
     return false;
   }
@@ -24,8 +24,6 @@ const notifyFilesViewShowGitignoredChanged = () => {
   }
   window.dispatchEvent(new Event(SHOW_GITIGNORED_EVENT));
 };
-
-export const getFilesViewShowGitignored = (): boolean => readStoredShowGitignored();
 
 export const setFilesViewShowGitignored = (
   value: boolean,
@@ -47,14 +45,14 @@ export const setFilesViewShowGitignored = (
 };
 
 export const useFilesViewShowGitignored = (): boolean => {
-  const [showGitignored, setShowGitignored] = React.useState(readStoredShowGitignored);
+  const [showGitignored, setShowGitignored] = React.useState(getFilesViewShowGitignored);
 
   React.useEffect(() => {
     if (typeof window === 'undefined') {
       return;
     }
     const handleChange = () => {
-      setShowGitignored(readStoredShowGitignored());
+      setShowGitignored(getFilesViewShowGitignored());
     };
 
     window.addEventListener('storage', handleChange);

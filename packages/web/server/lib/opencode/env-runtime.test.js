@@ -4,7 +4,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { pathToFileURL } from 'node:url';
 import { createOpenCodeEnvRuntime } from './env-runtime.js';
-import { createLinuxMuslCheck, isSupportedBundledNodeVersion, resolvePackageBundledOpenCodeServerDir } from './bundled-opencode-server.js';
+import { bundledOpenCodeServerLaunch, createLinuxMuslCheck, isSupportedBundledNodeVersion, parseNodeProbe, resolvePackageBundledOpenCodeServerDir } from './bundled-opencode-server.js';
 
 const originalOpencodeBinary = process.env.OPENCODE_BINARY;
 const originalComSpec = process.env.ComSpec;
@@ -113,10 +113,6 @@ const createRuntime = (settings, options = {}) => {
     cachedLoginShellEnvSnapshot: null,
     resolvedOpencodeBinary: null,
     resolvedOpencodeBinarySource: null,
-    useWslForOpencode: false,
-    resolvedWslBinary: null,
-    resolvedWslOpencodePath: null,
-    resolvedWslDistro: null,
     resolvedNodeBinary: null,
     resolvedBunBinary: null,
     managedOpenCodeShellEnvSnapshot: null,
@@ -655,6 +651,64 @@ describe('OpenCode env runtime', () => {
     expect(isSupportedBundledNodeVersion('')).toBe(false);
   });
 
+  // The bundled server's Code Mode sandbox reads Float16Array.BYTES_PER_ELEMENT unguarded, and
+  // Node 22 only has Float16Array behind --js-float16array. The version alone
+  // selects the server; the probe only decides whether the launch needs the flag.
+  it('launches the bundled server with the flag on a Node that has Float16Array only behind it', () => {
+    const probe = () => ({ version: '22.24.0', float16Array: false, float16ArrayWithFlag: true });
+
+    expect(bundledOpenCodeServerLaunch('serve.mjs', () => '/fake/node22', probe).args)
+      .toEqual(['--js-float16array', '--title=OpenCode', 'serve.mjs']);
+  });
+
+  itIf(process.platform !== 'win32')('keeps the bundled server without a standalone CLI when the Node has no Float16Array even with the flag', () => {
+    const bundledEntry = createBundledServer();
+    const fakeNode = path.join(createTempDir('openchamber-node-no-float16-'), 'node');
+    fs.writeFileSync(fakeNode, '#!/bin/sh\n[ "$1" = "--js-float16array" ] && exit 9\nprintf "22.24.0|undefined"\n', { mode: 0o755 });
+    process.env.PATH = createTempDir('openchamber-empty-path-');
+    delete process.env.OPENCHAMBER_BUNDLED_OPENCODE_SERVER_DIR;
+    delete process.env.OPENCODE_BINARY;
+    const emptyHome = createTempDir('openchamber-empty-home-');
+    const { runtime, state } = createRuntime({}, {
+      spawnSync: () => ({ status: 1, stdout: '', stderr: '' }),
+      homedir: () => emptyHome,
+      wellKnownOpencodePaths: [],
+    });
+    const execPath = process.execPath;
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    vi.stubEnv('NODE_BINARY', fakeNode);
+    process.execPath = fakeNode;
+    try {
+      expect(runtime.resolveOpencodeCliPath()).toBe(bundledEntry);
+      expect(state.resolvedOpencodeBinarySource).toBe('bundled');
+      for (let i = 0; i < 2; i += 1) {
+        const launch = runtime.resolveManagedOpenCodeLaunchSpec(bundledEntry);
+        expect(launch.binary).toBe(fakeNode);
+        expect(launch.args).toEqual(['--title=OpenCode', bundledEntry]);
+      }
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('no Float16Array'));
+    } finally {
+      process.execPath = execPath;
+      vi.unstubAllEnvs();
+      warn.mockRestore();
+    }
+  });
+
+  it('parses the bundled Node probe output', () => {
+    expect(parseNodeProbe('22.24.0|undefined')).toEqual({ version: '22.24.0', float16Array: false });
+    expect(parseNodeProbe('24.24.0|function')).toEqual({ version: '24.24.0', float16Array: true });
+    expect(parseNodeProbe('bun|function')).toEqual({ version: null, float16Array: true });
+    expect(parseNodeProbe('')).toEqual({ version: null, float16Array: false });
+  });
+
+  it('does not add the Float16Array flag for a Node that has it by default', () => {
+    const probe = () => ({ version: '24.24.0', float16Array: true, float16ArrayWithFlag: true });
+
+    expect(bundledOpenCodeServerLaunch('serve.mjs', () => '/fake/node24', probe).args)
+      .toEqual(['--title=OpenCode', 'serve.mjs']);
+  });
+
   it('resolves the bundled OpenCode server from Electron resourcesPath', () => {
     const bundledEntry = createBundledServer();
     process.env.PATH = createTempDir('openchamber-empty-path-');
@@ -852,9 +906,6 @@ describe('OpenCode env runtime', () => {
     const { runtime, state } = createRuntime({}, { spawnSync: spawnSyncMock });
 
     expect(runtime.resolveOpencodeCliPath()).toBeNull();
-    expect(state.useWslForOpencode).toBe(false);
-    expect(state.resolvedWslBinary).toBeNull();
-    expect(state.resolvedWslOpencodePath).toBeNull();
     expect(state.resolvedOpencodeBinarySource).toBeNull();
 
     const wslCall = calls.find((call) => call.command === wslBinary);

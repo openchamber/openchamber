@@ -1,6 +1,6 @@
 import React from 'react';
 
-import { listenDesktopUpdateDownloaded } from '@/lib/desktop-auto-update';
+import { listenDesktopTransfer, listenDesktopUpdateDownloaded } from '@/lib/desktop-auto-update';
 import { useUpdateStore } from '@/stores/useUpdateStore';
 
 export function useUpdatePolling() {
@@ -14,6 +14,9 @@ export function useUpdatePolling() {
 
   React.useEffect(() => {
     let disposed = false;
+    const transferCleanup = listenDesktopTransfer((event) => {
+      if (!disposed) useUpdateStore.getState().applyTransfer(event);
+    });
     let cleanup: (() => void) | null = null;
     void listenDesktopUpdateDownloaded((version) => {
       if (!disposed) markDownloaded(version);
@@ -23,6 +26,7 @@ export function useUpdatePolling() {
     });
     return () => {
       disposed = true;
+      void transferCleanup.then((stop) => stop());
       cleanup?.();
     };
   }, [markDownloaded]);

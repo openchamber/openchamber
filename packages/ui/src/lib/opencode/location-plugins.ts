@@ -59,9 +59,8 @@ const waitForLocation = (
 export const waitForLocationPlugins = async (client: Pick<OpenCodeClient, "plugin">, isCurrent?: () => boolean) =>
   await waitForLocation(client, isCurrent) === "plugins"
 
-export const requireLocationPlugins = async (clients: readonly Pick<OpenCodeClient, "plugin">[], isCurrent?: () => boolean) => {
-  const ready = await Promise.all([...new Set(clients)].map((client) => waitForLocationPlugins(client, isCurrent)))
-  if (ready.includes(false)) throw new LocationPluginsNotReadyError()
+export const requireLocationPlugins = async (client: Pick<OpenCodeClient, "plugin">) => {
+  if (!await waitForLocationPlugins(client)) throw new LocationPluginsNotReadyError()
 }
 
 const requireCatalogLocation = async (client: Pick<OpenCodeClient, "plugin" | "debug">, isCurrent?: () => boolean) => {

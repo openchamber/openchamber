@@ -10,10 +10,12 @@ import { createMessageQueueTarget, getMessageQueueKey, useMessageQueueStore } fr
 import { useInlineCommentDraftStore } from '@/stores/useInlineCommentDraftStore';
 import { useInputStore } from './input-store';
 import { transcriptCutForMessage } from './transcript-cut';
+import { restorePageReferences } from './restore-page-references';
+import { contextCarriersForMessage } from './user-message-history';
 import { hideRevertBar, showRevertBar } from './revert-bar-visibility';
+import { getKnownSession } from './known-session';
 import {
   abortCurrentOperation,
-  contextCarriersForMessage,
   dirStoreForSession,
   refetchSessionMessages,
   restoreContextPartsToInput,
@@ -41,7 +43,7 @@ const queueIsEmpty = (sessionId: string, directory: string | undefined) => {
 
 const canTakeBack = (sessionId: string) => {
   const { store, directory } = dirStoreForSession(sessionId);
-  const session = store.getState().session.find((candidate) => candidate.id === sessionId);
+  const session = store.getState().session.find((candidate) => candidate.id === sessionId) ?? getKnownSession(sessionId);
   return Boolean(session && !session.parentID && !session.revert)
     && queueIsEmpty(sessionId, directory)
     && composerIsEmpty(sessionId, directory);
@@ -63,9 +65,11 @@ const settlesIdle = (sessionId: string) => new Promise<boolean>((resolve) => {
 });
 
 const restorePrompt = (sessionId: string, directory: string | undefined, text: string, files: Awaited<ReturnType<typeof historyFilesForDraft>>, carriers: ReturnType<typeof contextCarriersForMessage>) => {
-  const restored = withMissingCitations(text, files.map((file) => ({ filename: attachmentBasename(file.filename) })));
+  const target = createChatDraftIdentity(getRuntimeKey(), directory, sessionId);
+  const pages = restorePageReferences(text, carriers, target);
+  const restored = withMissingCitations(pages.text, files.map((file) => ({ filename: attachmentBasename(file.filename) })));
   if (restored) useInputStore.getState().setPendingSessionRestore(sessionId, restored);
-  if (files.length > 0) restoreFilePartsToInput(files, createChatDraftIdentity(getRuntimeKey(), directory, sessionId));
+  if (files.length > 0) restoreFilePartsToInput(files, target);
   if (carriers.length > 0 && directory) restoreContextPartsToInput(carriers, { directory, sessionKey: sessionId });
 };
 

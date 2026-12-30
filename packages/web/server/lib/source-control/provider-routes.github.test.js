@@ -839,6 +839,75 @@ describe('GET /api/source-control/github/references', () => {
   });
 });
 
+describe('GitHub linked references from a folder without a remote', () => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'openchamber-github-refs-remoteless-'));
+  const project = path.join(dataDir, 'project');
+  let app;
+  let context;
+
+  beforeAll(async () => {
+    process.env.OPENCHAMBER_DATA_DIR = dataDir;
+    fs.mkdirSync(project);
+    execFileSync('git', ['init', '-q', project]);
+    const { setGitHubAuth, setGhCliDisabled } = await import('../github/auth.js');
+    await setGhCliDisabled(true);
+    ({ accountId } = await setGitHubAuth({ accessToken: 'fake-test-token', user: { id: 7, login: 'tester' } }));
+    context = { ...readContext(project), repositoryId: '', bindingRevision: '0', primaryRemote: '' };
+    app = express();
+    registerGitHubRoutes(app, routeOptions());
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  afterAll(() => {
+    if (previousDataDir === undefined) delete process.env.OPENCHAMBER_DATA_DIR;
+    else process.env.OPENCHAMBER_DATA_DIR = previousDataDir;
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  });
+
+  const serve = () => {
+    const fetch = vi.fn(async (url) => {
+      const endpoint = new URL(url);
+      if (endpoint.pathname === '/graphql') {
+        return response({ data: { a0: { issueOrPullRequest: {
+          __typename: 'Issue', number: 4, title: 'Issue 4', url: 'https://github.com/example/project/issues/4', state: 'OPEN', stateReason: null,
+          createdAt: null, updatedAt: null, body: '', author: null, comments: { totalCount: 0 }, labels: { nodes: [] },
+          repository: { name: 'project', owner: { login: 'example' } },
+        } } } });
+      }
+      throw new Error(`Unexpected GitHub request: ${endpoint.pathname}`);
+    });
+    vi.stubGlobal('fetch', fetch);
+    return fetch;
+  };
+
+  it('finds the item the link names', async () => {
+    serve();
+    const found = await request(app).get('/api/source-control/github/references')
+      .query({ ...context, linked: '1', kind: 'issue', query: 'https://github.com/example/project/issues/4' }).expect(200);
+    expect(found.body).toMatchObject({ connected: true, repo: { owner: 'example', repo: 'project' }, items: [{ number: 4 }] });
+  });
+
+  it('never searches for text or a link on another host', async () => {
+    const fetch = serve();
+    for (const query of ['login', 'https://github.example.com/example/project/pull/4']) {
+      const none = await request(app).get('/api/source-control/github/references').query({ ...context, linked: '1', kind: 'pull', query }).expect(200);
+      expect(none.body.items).toEqual([]);
+    }
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it('reads the status of the linked pull request, and refuses it without the link', async () => {
+    serve();
+    const query = { ...context, pulls: 'example/project#4' };
+    await request(app).get('/api/source-control/github/references/status').query({ ...query, linked: '1' }).expect(200);
+    await request(app).get('/api/source-control/github/references/status').query(query).expect(400);
+  });
+});
+
 describe('GitHub Enterprise references on a trusted enterprise checkout', () => {
   let app;
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'openchamber-github-refs-ghe-'));
@@ -950,9 +1019,9 @@ describe('GitHub Enterprise references on a trusted enterprise checkout', () => 
       detail: expect.objectContaining({ number: 4, comments: [], pull: expect.objectContaining({ reviewDecision: 'approved', additions: 1 }) }),
     });
     // Only the named host was used: the request never touched github.com. The
-    // detail, its thread read, its review roster and its stack are four GraphQL calls to that host.
+    // detail, its thread read, its review roster, its stack and its rule bypass are five GraphQL calls to that host.
     expect(fetch.mock.calls.every(([url]) => String(url).startsWith('https://github.example.com/'))).toBe(true);
-    expect(fetch.mock.calls.filter(([url]) => String(url).endsWith('/api/graphql'))).toHaveLength(4);
+    expect(fetch.mock.calls.filter(([url]) => String(url).endsWith('/api/graphql'))).toHaveLength(5);
   });
 });
 

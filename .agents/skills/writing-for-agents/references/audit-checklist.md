@@ -1,65 +1,39 @@
 # Auditing an agent document
 
-The checks below come from `SKILL.md`; each names the section that explains it. An audit reads the whole document, plus every file it points at, and is done when every check below has been applied to every passage, and each finding is written down in the form at the end.
+Follow the paths in scope from a realistic request to the action and its evidence. Use the questions that bear on those paths.
 
 ## Pointer (*Context pointers*)
 
-- The description says what the document covers and when it applies, key use case first, without "I" or "you" ("Use when…" passes).
-- Each trigger names work the agent is about to do, never the symptom of one fixed bug.
-- No two triggers rename the same branch.
-- Nothing in the description repeats what only the body needs.
+Can an agent pick the right document from its description? Look for missing cases, repeated triggers and incidents narrower than the work.
 
 ## Load (*The two loads*)
 
-- Always-loaded text (an `AGENTS.md` line, a description) holds only what most sessions need. A rule only some work needs moves behind a pointer.
-- A rule loaded with every change earns that place on most changes.
+Which tasks pay for guidance they never use? Who would have to remember a document if its pointer disappeared?
 
 ## Structure (*Information hierarchy*, *File mechanics*)
 
-- Steps come first and read in order; reference that only some branches reach is disclosed.
-- One concept's definition, rules and caveats sit under one heading.
-- `SKILL.md` stays under 500 lines; disclosed files link from it directly and say when to read them; a disclosed file over about 100 lines opens with its sections.
-- A repeated deterministic operation is a script, marked run or read.
-- Every step ends on a criterion that tells done from not done.
+Can an agent find the next action, its exceptions and the sign that the work is complete? Check whether a long preview or a chain of links hides anything important. Could a script replace repeated manual work?
 
 ## Freedom (*Degrees of freedom*)
 
-- Fragile sequences give the exact command; open work gives goal, criteria and traps.
-- A strict output shape is shown as a template or an example.
-- Where options are listed, one is the default.
+Does a rule stop, delay or require permission for safe local work? Convert useful methods into examples. Distinguish a strict output format or publication boundary from a preferred way to investigate.
 
 ## Wording (*Leading words*, *Reasons and emphasis*)
 
-- One word per concept throughout.
-- Each prohibition is a guardrail that cannot be said positively, and comes with the positive target. One that already stands next to its positive target ("use X, not Y" with X spelled out) passes.
-- A reason is given where the agent would otherwise revert or overextend the rule, in a clause; incident stories, run numbers and dates are absent from rules.
-- Capitals, MUST and NEVER appear only on a guardrail an agent was seen crossing.
+Does each term keep its meaning? Would a reader understand why a limit applies and what they can still do safely?
 
 ## Pruning (*Pruning*)
 
-- No sentence a capable model already follows by default.
-- No restatement of something one command or one file shows (scripts, a dependency list, config, directory layout). Knowledge the code does not show stays, even when it is about the code: a library's behaviour learned the hard way, why a setting has its value, which file is the reference to copy.
-- No dated or superseded behaviour presented as current.
-- No paragraph that only introduces the next one or summarises the previous one.
+Look for obsolete facts, cheap lookups and instructions that add no information. Preserve the reason behind a surprising choice. Check history if its purpose is unclear.
 
 ## Ownership (*Pruning*, *Skill ownership in this repository*)
 
-- A rule owned by another document appears here only as a pointer plus its local consequence.
-- The same meaning is not stated twice within the document or across documents.
+Do different sources give conflicting instructions? Keep shared policy with its owner and explain local consequences where needed.
 
 ## Proof (*Proving a document works*)
 
-- A document with steps says how their outcome is checked, observably.
-- A rule you doubt is needed at all, after the checks above, is listed for a run instead of cut. Name the few rules you actually doubt; a rule backed by the failure it describes needs no run.
+What would show that the agent took the right action? Identify realistic tests for disputed behavior. Distinguish an inspection from results observed in a run.
 
 ## Findings
 
-One entry per finding, ordered by context saved:
-
-- **Where**: file and line or heading.
-- **Check**: the item above it fails.
-- **Change**: the exact cut or rewrite, with the replacement text when there is one.
-- **Saves**: about how many words, and from always-loaded or loaded-on-use text.
-- **Risk**: what behaviour could change, and whether a run should confirm it before the change lands. "None" only for pure duplication or exposition.
-
-Report a document that passes every check as clean in one line.
+Point to the passage, explain the consequence and give the correction. Include context savings when assessing cost and outstanding uncertainty when it could change the decision.

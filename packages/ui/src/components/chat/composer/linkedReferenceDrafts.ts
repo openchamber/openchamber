@@ -36,8 +36,11 @@ export const connectedComposerReferences = (
     )
 ));
 
+const storedAtStart = readStoredSharedPageChips();
+const storedShareKeys = new Set([...storedAtStart.values()].flat().map((chip) => chip.shareKey));
+
 export const useLinkedReferenceDrafts = create<LinkedReferenceDraftsState>()((set) => ({
-    drafts: new Map<string, ComposerReference[]>(readStoredSharedPageChips()),
+    drafts: new Map<string, ComposerReference[]>(storedAtStart),
     move: (from, to) => {
         if (!from || !to) return;
         const fromKey = getChatDraftIdentityKey(from);
@@ -93,6 +96,19 @@ export const useLinkedReferenceDrafts = create<LinkedReferenceDraftsState>()((se
 export const readLinkedReferences = (target: ChatDraftIdentity | null): ComposerReference[] => {
     if (!target) return NO_REFERENCES;
     return useLinkedReferenceDrafts.getState().drafts.get(getChatDraftIdentityKey(target)) ?? NO_REFERENCES;
+};
+
+const wasStoredAtStart = (reference: ComposerReference): boolean => (
+    reference.kind === 'shared-page' && storedShareKeys.has(reference.shareKey)
+);
+
+export const moveAddedReferences = (from: ChatDraftIdentity | null, to: ChatDraftIdentity | null): void => {
+    const references = readLinkedReferences(from);
+    const added = references.filter((reference) => !wasStoredAtStart(reference));
+    if (!added.length || !to) return;
+    const { set } = useLinkedReferenceDrafts.getState();
+    set(withComposerReferences(added, readLinkedReferences(to)), to);
+    set(references.filter(wasStoredAtStart), from);
 };
 
 export const useDraftLinkedReferences = (target: ChatDraftIdentity | null): ComposerReference[] => {

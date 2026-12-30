@@ -1,9 +1,8 @@
-import type { ComposerReference } from '@/components/chat/composer/composerReferences';
-import type { ComposerReferenceHandoff } from '@/components/chat/composer/pendingComposerReferences';
+import type { ContextWindowMessage } from './protocol';
 
 type OwnerComposerWrite =
   | { kind: 'text'; text: string }
-  | { kind: 'references'; references: ComposerReference[]; target: ComposerReferenceHandoff };
+  | Omit<Extract<ContextWindowMessage, { kind: 'ask-about-page' }>, 'ownerId' | 'runtimeKey'>;
 
 let forward: ((write: OwnerComposerWrite) => void) | null = null;
 

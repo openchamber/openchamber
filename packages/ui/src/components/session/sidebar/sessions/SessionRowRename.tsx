@@ -2,14 +2,12 @@ import React from 'react';
 import { Icon } from '@/components/icon/Icon';
 import { handleSessionRenameKeyDown } from '@/components/session/sessionRenameKeyboard';
 import { useI18n } from '@/lib/i18n';
-import type { ProjectEntry } from '@/lib/api/types';
 import { refTintStyle } from '@/lib/source-control/prVisualState';
 import { cn } from '@/lib/utils';
-import { SessionTimelineRowBody } from './SessionTimelineRowBody';
+import { SessionTimelineRowBody, type TimelineRowProject } from './SessionTimelineRowBody';
 import { sessionDetailedRowPaddingLeft, sessionTreeRowPaddingLeft } from './sessionTreeGeometry';
 import type { SessionRefLine } from './useSessionRefLines';
-import { useRowPlaceMark } from './rowPlace';
-import type { RowPlace } from '../types';
+import type { RowPlaceMark } from './rowPlace';
 
 type SessionRowRenameProps = {
   sessionRowKey: string;
@@ -18,12 +16,12 @@ type SessionRowRenameProps = {
   isOneLineTimelineRow: boolean;
   isActive: boolean;
   repeat: boolean;
-  timelineProject: ProjectEntry | null;
+  timelineProject: TimelineRowProject | null;
   tooltipProjectLabel: string | null;
   tooltipBranchLabel: string | null;
-  branchPlace: RowPlace | null;
-  machineName: string | null;
-  placeBesideLead: React.ReactNode;
+  placeMark: RowPlaceMark | null;
+  leadingMarks: React.ReactNode;
+  leadFace: React.ReactNode;
   primaryRef: SessionRefLine | null;
   moreRefCount: number;
   goal: React.ReactNode;
@@ -45,9 +43,9 @@ export function SessionRowRename({
   timelineProject,
   tooltipProjectLabel,
   tooltipBranchLabel,
-  branchPlace,
-  machineName,
-  placeBesideLead,
+  placeMark,
+  leadingMarks,
+  leadFace,
   primaryRef,
   moreRefCount,
   goal,
@@ -59,7 +57,6 @@ export function SessionRowRename({
   inputRef,
 }: SessionRowRenameProps): React.ReactNode {
   const { t } = useI18n();
-  const placeMark = useRowPlaceMark(branchPlace, machineName);
   const renameForm = (
     <form
       ref={formRef}
@@ -106,7 +103,7 @@ export function SessionRowRename({
         className={cn(
           'group relative my-0.5 flex items-center rounded-md pe-2.5',
           'py-1.5',
-          isActive && !repeat && 'oc-selected text-interactive-selection-foreground',
+          isActive && !repeat && 'oc-selected session-row-raised text-interactive-selection-foreground',
         )}
       >
         <SessionTimelineRowBody
@@ -114,6 +111,7 @@ export function SessionRowRename({
           project={timelineProject}
           projectLabel={tooltipProjectLabel}
           title={renameForm}
+          titleMark={leadFace}
           titleClassName="text-foreground"
           branchLabel={tooltipBranchLabel}
           placeMark={placeMark}
@@ -142,12 +140,14 @@ export function SessionRowRename({
   }
   return (
     <div
-          data-session-row-box=""
+      data-session-row-box=""
       style={{ paddingInlineStart: sessionTreeRowPaddingLeft(depth) }}
-      className="group relative my-0.5 flex items-center gap-1.5 rounded-md py-[5px] pe-2.5"
+      className={cn(
+        'group relative my-0.5 flex items-center gap-1.5 rounded-md py-[5px] pe-2.5',
+        isActive && !repeat && 'oc-selected session-row-raised text-interactive-selection-foreground',
+      )}
     >
-      <span aria-hidden className="h-3.5 w-3.5 flex-shrink-0" />
-      {placeBesideLead}
+      {leadingMarks}
       <div className="flex min-w-0 flex-1 flex-col gap-0">
         {renameForm}
       </div>

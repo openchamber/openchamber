@@ -176,6 +176,21 @@ describe('createSessionMetadataStore', () => {
     expect(openCode.sessions.get('ses_1')).toEqual({ openchamber: { kind: 'review', goal: { status: 'active' } } });
   });
 
+  it('stamps Done with its own clock and drops a waiting sign the client had not seen', async () => {
+    const turnSigns = { forMessageID: 'msg_a', at: 900, waits_reader: true };
+    const openCode = createFakeOpenCode({ ses_1: { openchamber: { work: { state: 'open', openedAt: 1 }, turnSigns, pinned: { at: 1 } } } });
+    const store = createSessionMetadataStore({ dataDir: makeDataDir(), openCode, now: () => 1_000 });
+
+    await store.setSessionMetadata('ses_1', { openchamber: { work: { state: 'done', doneAt: 5 } } });
+    expect(openCode.sessions.get('ses_1')).toEqual({ openchamber: { work: { state: 'done', openedAt: 1, doneAt: 1_000 }, pinned: { at: 1 } } });
+
+    // A question asked after Done stays through unrelated writes and through Track.
+    await store.updateSessionMetadata('ses_1', () => ({ openchamber: { turnSigns } }));
+    await store.setSessionMetadata('ses_1', { openchamber: { pinned: null } });
+    await store.setSessionMetadata('ses_1', { openchamber: { work: { state: 'open', openedAt: 2, doneAt: null } } });
+    expect(openCode.sessions.get('ses_1')).toEqual({ openchamber: { work: { state: 'open', openedAt: 2 }, turnSigns } });
+  });
+
   it('keeps both of two concurrent patches to the same session', async () => {
     const openCode = createFakeOpenCode({ ses_1: {} });
     const { store } = makeStore(openCode);

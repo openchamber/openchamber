@@ -56,7 +56,7 @@ const manualTimers = () => {
 
 const response = (status) => ({ ok: status >= 200 && status < 300, status, body: null });
 
-const createPages = (dataDir, { statuses = [], otherwise = 200, broadcastUiEvent = vi.fn(), readArchiveState, archiveReadTimeoutMs } = {}) => {
+const createPages = (dataDir, { statuses = [], otherwise = 200, broadcastUiEvent = vi.fn(), readArchiveState, archiveReadTimeoutMs, warn = () => {} } = {}) => {
   const { timers, run, delays, delivered } = manualTimers();
   const posts = [];
   const fetchImpl = vi.fn(async (url, init) => {
@@ -77,7 +77,7 @@ const createPages = (dataDir, { statuses = [], otherwise = 200, broadcastUiEvent
     timers,
     retryDelayMs: () => 0,
     slowRetryMs: 300_000,
-    warn: () => {},
+    warn,
   });
   return { pages, posts, run: async (limit) => { await run(limit); await pages.flush(); }, delays, broadcastUiEvent };
 };
@@ -149,8 +149,8 @@ describe('later pages', () => {
     expect(first.posts).toHaveLength(8);
     expect(new Set(first.posts.map((post) => post.body.id)).size).toBe(1);
 
-    // OpenCode refusing the id a second time means an earlier attempt landed.
-    const second = createPages(dataDir, { statuses: [409] });
+    // OpenCode reconciles a repeated synthetic ID in the same session with 200.
+    const second = createPages(dataDir, { statuses: [200] });
     second.pages.start(null);
     await second.pages.load();
     await second.run();
@@ -163,6 +163,37 @@ describe('later pages', () => {
     await third.pages.load();
     await third.run();
     expect(third.posts).toHaveLength(0);
+  });
+
+  it('reconciles a transient promotion-race 409 on the same ID and rotates once on a genuine conflict', async () => {
+    const dataDir = await tempDir();
+    const warnings = [];
+    const race = createPages(dataDir, { statuses: [409, 200], warn: (...args) => warnings.push(args.join(' ')) });
+    await race.pages.open(open);
+    await race.pages.answer({ sessionId: 'ses_1', callId: 'call_1', summary: 'B' });
+    await race.run();
+    expect(race.posts).toHaveLength(2);
+    expect(race.posts[1].body.id).toBe(race.posts[0].body.id);
+    expect(race.pages.snapshot().pages[0]).not.toHaveProperty('undelivered');
+
+    const conflictDir = await tempDir();
+    const conflict = createPages(conflictDir, { statuses: [409, 409, 200], warn: (...args) => warnings.push(args.join(' ')) });
+    await conflict.pages.open(open);
+    await conflict.pages.answer({ sessionId: 'ses_1', callId: 'call_1', summary: 'C' });
+    await conflict.run();
+    expect(conflict.posts).toHaveLength(3);
+    expect(conflict.posts[1].body.id).toBe(conflict.posts[0].body.id);
+    expect(conflict.posts[2].body.id).not.toBe(conflict.posts[0].body.id);
+    expect(conflict.pages.snapshot().pages[0]).not.toHaveProperty('undelivered');
+
+    const stuckDir = await tempDir();
+    const stuck = createPages(stuckDir, { otherwise: 409, warn: (...args) => warnings.push(args.join(' ')) });
+    await stuck.pages.open(open);
+    await stuck.pages.answer({ sessionId: 'ses_1', callId: 'call_1', summary: 'D' });
+    await stuck.run(2);
+    expect(new Set(stuck.posts.map((post) => post.body.id)).size).toBe(2);
+    expect(stuck.pages.snapshot().pages[0]).toMatchObject({ status: 'answered', undelivered: true });
+    expect(warnings.some((line) => line.includes('status=409'))).toBe(true);
   });
 
   it('tells the agent an html page threw, also when it reports after a restart', async () => {

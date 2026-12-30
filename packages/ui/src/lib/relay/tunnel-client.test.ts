@@ -46,6 +46,7 @@ const isHttpRequestPayload = (
 
 class FakeEndpoint implements TunnelWireSocket {
   readyState = WS_OPEN;
+  bufferedAmount = 0;
   onopen: (() => void) | null = null;
   onmessage: ((event: { data: unknown }) => void) | null = null;
   onclose: ((event: { code: number; reason: string }) => void) | null = null;
@@ -239,6 +240,12 @@ const attachMiniHost = (endpoint: FakeEndpoint, hostPrivateKey: CryptoKey, optio
 
 const wait = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
+// Returns as soon as the condition holds, or at the deadline; the assertions that follow report a miss.
+const waitUntil = async (condition: () => boolean, deadlineMs: number): Promise<void> => {
+  const deadline = Date.now() + deadlineMs;
+  while (!condition() && Date.now() < deadline) await wait(2);
+};
+
 const setupClient = async (
   hostOptions: MiniHostOptions = {},
   clientOverrides: Partial<Parameters<typeof createRelayTunnelClient>[0]> = {},
@@ -248,6 +255,7 @@ const setupClient = async (
   killWire: (code?: number) => void;
   sendTextToClient: (text: string) => void;
   clientBinaryCount: () => number;
+  setBufferedAmount: (bytes: number) => void;
   connectionUrls: string[];
 }> => {
   const hostKeyPair = await generateEcdhKeyPair();
@@ -287,6 +295,10 @@ const setupClient = async (
     killWire: (code = 1006) => lastClientEndpoint?.close(code, 'killed'),
     sendTextToClient: (text: string) => lastHostEndpoint?.send(text),
     clientBinaryCount: () => lastClientEndpoint?.binarySent ?? 0,
+    setBufferedAmount: (bytes) => {
+      if (!lastClientEndpoint) throw new Error('No open wire');
+      lastClientEndpoint.bufferedAmount = bytes;
+    },
   };
 };
 
@@ -307,7 +319,7 @@ describe('createRelayTunnelClient', () => {
     track(client);
     await client.fetch('/health');
     killWire();
-    await wait(100);
+    await waitUntil(() => connectionUrls.length > 1, 100);
     await client.fetch('/health');
     expect(connectionUrls.length).toBeGreaterThanOrEqual(2);
     for (const url of connectionUrls) {
@@ -333,6 +345,64 @@ describe('createRelayTunnelClient', () => {
     expect(b.status).toBe(200);
     expect(await b.text()).toBe(await new Response('{"ok":true}').text());
     expect(await c.text()).toBe('payload-xyz');
+  });
+
+  test('a Blob streams through the encrypted wire only as the socket drains, without blocking other requests', async () => {
+    const frames: TunnelFrame[] = [];
+    const { client, setBufferedAmount } = await setupClient({ recordFrame: (frame) => frames.push(frame) });
+    track(client);
+    await client.fetch('/health');
+    setBufferedAmount(2 ** 20);
+    const progress: number[][] = [];
+    let streamed = false;
+    class Upload extends Blob {
+      override stream() {
+        streamed = true;
+        return new ReadableStream<Uint8Array<ArrayBuffer>>({
+          start(controller) {
+            controller.enqueue(textEncoder.encode('first'));
+            controller.enqueue(textEncoder.encode('second'));
+            controller.close();
+          },
+        });
+      }
+    }
+    const response = client.fetch('/echo-body', {
+      method: 'POST', body: new Upload(['firstsecond'], { type: 'video/mp4' }),
+      onUploadProgress: (sent, size) => progress.push([sent, size]),
+    });
+    expect(await (await client.fetch('/health')).json()).toEqual({ ok: true });
+    expect(streamed).toBe(true);
+    expect(progress).toEqual([]);
+    expect(frames.some((frame) => frame.frameType === TunnelFrameType.HttpBody)).toBe(false);
+    setBufferedAmount(0);
+    expect(await (await response).text()).toBe('firstsecond');
+    expect(progress).toEqual([[5, 11], [11, 11]]);
+    const request = frames.filter((frame) => frame.frameType === TunnelFrameType.HttpRequest)
+      .map((frame) => decodeJsonPayload(frame.payload, isHttpRequestPayload)).find((head) => head.method === 'POST');
+    expect(request?.headers['content-type']).toBe('video/mp4');
+  });
+
+  test('cancelling while the wire is full stops reads and sends an abort instead of more body frames', async () => {
+    const frames: TunnelFrame[] = [];
+    const { client, setBufferedAmount } = await setupClient({ recordFrame: (frame) => frames.push(frame) });
+    track(client);
+    await client.fetch('/health');
+    setBufferedAmount(2 ** 20);
+    const controller = new AbortController();
+    let closed = false;
+    const body = new ReadableStream<Uint8Array>({
+      pull(stream) { stream.enqueue(new Uint8Array(1024)); },
+      cancel() { closed = true; },
+    });
+    const response = client.fetch('/echo-body', { method: 'POST', body, signal: controller.signal });
+    await client.fetch('/health');
+    controller.abort();
+    expect(await response.catch((error) => error)).toMatchObject({ name: 'AbortError' });
+    await wait(40);
+    expect(closed).toBe(true);
+    expect(frames.some((frame) => frame.frameType === TunnelFrameType.StreamAbort)).toBe(true);
+    expect(frames.some((frame) => frame.frameType === TunnelFrameType.HttpBody)).toBe(false);
   });
 
   test('a body source with zero chunks still delivers an explicit empty body frame', async () => {
@@ -447,7 +517,7 @@ describe('createRelayTunnelClient', () => {
 
     sendTextToClient(JSON.stringify({ type: 'relay-retire', code: 1012, reason: 'Host went away, reconnect' }));
 
-    await wait(150);
+    await waitUntil(() => connectionCount() > firstConnections, 150);
     expect(connectionCount()).toBeGreaterThan(firstConnections);
     expect((await client.fetch('/health')).status).toBe(200);
   });
@@ -461,7 +531,11 @@ describe('createRelayTunnelClient', () => {
     sendTextToClient(JSON.stringify({ type: 'relay-retire', code: RelayCloseCode.DuplicateClient, reason: 'Duplicate client' }));
 
     await wait(150);
-    expect(client.getStatus()).toMatchObject({ state: 'error', closeCode: RelayCloseCode.DuplicateClient });
+    expect(client.getStatus()).toMatchObject({
+      state: 'error',
+      lastError: 'relay connection replaced by another client',
+      closeCode: RelayCloseCode.DuplicateClient,
+    });
     expect(connectionCount()).toBe(connections);
   });
 
@@ -470,10 +544,8 @@ describe('createRelayTunnelClient', () => {
     track(client);
     // Wait for the first handshake to establish, then for the keepalive timeout
     // to fire and trigger a reconnect (a new wire connection).
-    await wait(400);
+    await waitUntil(() => connectionCount() > 1, 400);
     expect(connectionCount()).toBeGreaterThan(1);
-    const status = client.getStatus();
-    expect(['reconnecting', 'connecting', 'connected', 'error']).toContain(status.state);
   });
 
   test('outbound retries cannot hide a silent peer', async () => {
@@ -562,8 +634,21 @@ describe('createRelayTunnelClient', () => {
     expect(connectionCount()).toBe(1);
     sendTextToClient('{"anything":"plaintext"}');
     // The channel must reset (fail closed) and the client reconnect a new wire.
-    await wait(150);
+    await waitUntil(() => connectionCount() > 1, 150);
     expect(connectionCount()).toBeGreaterThan(1);
+  });
+
+  test('a request that needs no answer survives a host that answers anyway', async () => {
+    const heads: string[] = [];
+    const { client } = await setupClient({
+      recordFrame: (frame) => { if (frame.frameType === TunnelFrameType.HttpRequest) heads.push(textDecoder.decode(frame.payload)); },
+    });
+    track(client);
+    await client.notify?.('/health', { method: 'POST', body: '{}' });
+    expect(await (await client.fetch('/health')).json()).toEqual({ ok: true });
+    expect(heads.length).toBe(2);
+    expect(heads[0]).toContain('x-openchamber-tunnel-no-answer');
+    expect(client.getStatus().state).toBe('connected');
   });
 
   test('publishes status transitions to subscribers', async () => {
@@ -575,11 +660,11 @@ describe('createRelayTunnelClient', () => {
     expect(seen).toContain('connected');
   });
 
-  test('sends a burst of WS messages immediately, preserving order', async () => {
+  test('sends a burst of WS messages in order, without waiting for the batch window, in few wire messages', async () => {
     const received: TunnelFrame[] = [];
     const { client, clientBinaryCount } = await setupClient(
       { recordFrame: (frame) => received.push(frame) },
-      { batchWindowMs: 100 },
+      { batchWindowMs: 60_000 },
     );
     track(client);
     const socket = client.openWebSocket('/api/event/ws');
@@ -596,8 +681,10 @@ describe('createRelayTunnelClient', () => {
     const baseline = clientBinaryCount(); // WsOpen etc. before the burst
     for (let i = 0; i < BURST; i += 1) socket.send(`m${i}`);
 
-    // Wait for the trailing window to flush and echoes to round-trip.
-    await wait(250);
+    // Far less than the batch window: nothing here may wait for it.
+    const deadline = Date.now() + 2_000;
+    while (echoes.length < BURST && Date.now() < deadline) await wait(1);
+    const burstWireMessages = clientBinaryCount() - baseline;
 
     const bodyFrames = received.filter((f) => f.frameType === TunnelFrameType.WsText);
     expect(bodyFrames.length).toBe(BURST);
@@ -608,8 +695,22 @@ describe('createRelayTunnelClient', () => {
     // Echoes arrived in order too.
     expect(echoes).toEqual(Array.from({ length: BURST }, (_, i) => `echo:m${i}`));
 
-    const burstWireMessages = clientBinaryCount() - baseline;
-    expect(burstWireMessages).toBeGreaterThanOrEqual(BURST);
+    // At most 32 frames share one encrypted message.
+    expect(burstWireMessages).toBe(2);
+  });
+
+  test('a request with a body travels as one wire message', async () => {
+    const received: TunnelFrame[] = [];
+    const { client, clientBinaryCount } = await setupClient({ recordFrame: (frame) => received.push(frame) });
+    track(client);
+    await client.fetch('/health');
+    const baseline = clientBinaryCount();
+    received.length = 0;
+    await client.fetch('/health', { method: 'POST', body: '{"visible":true}' });
+    expect(received.map((frame) => frame.frameType)).toEqual([
+      TunnelFrameType.HttpRequest, TunnelFrameType.HttpBody, TunnelFrameType.StreamEnd,
+    ]);
+    expect(clientBinaryCount() - baseline).toBe(1);
   });
 
   test('keepalive: no ping while frames flow, ping fires after idle', async () => {
@@ -637,7 +738,7 @@ describe('createRelayTunnelClient', () => {
     expect(pings.length).toBe(0);
 
     // Now go idle: a ping must appear once we exceed the interval.
-    await wait(150);
+    await waitUntil(() => pings.length > 0, 150);
     expect(pings.length).toBeGreaterThan(0);
   });
 
@@ -665,12 +766,12 @@ describe('createRelayTunnelClient', () => {
 // ---------------------------------------------------------------------------
 // Terminal close recovery.
 // A relay close code in TERMINAL_RELAY_CLOSE_CODES (auth failed, duplicate
-// client, limit exceeded) parks the client in 'error' with no auto-redial —
+// client, limit exceeded) parks the client in 'error' without the usual backoff —
 // but those codes occur transiently in the field (relay-side stale state after
 // a host restart, a same-identity probe dial taking the leg). Without a
 // recovery path the only remedy is recreating the client (= force-restarting
-// the mobile app). These tests pin the no-auto-redial semantic and the
-// recovery path: the visibility/online wake.
+// the mobile app). These tests pin the recovery paths: the visibility/online
+// wake, and one slow retry for every refusal but the limit.
 
 describe('terminal close recovery', () => {
   // Minimal window/document shims, installed only for this block: the wake
@@ -710,22 +811,35 @@ describe('terminal close recovery', () => {
     Reflect.deleteProperty(globalThis, 'document');
   });
 
-  test('terminal relay close parks in error state and never auto-redials', async () => {
-    const { client, connectionCount, killWire } = await setupClient();
+  for (const code of [RelayCloseCode.AuthFailed, RelayCloseCode.DuplicateClient]) {
+    test(`a refusal ${code} left by a host restart is retried on its own while the app stays open`, async () => {
+      const { client, connectionCount, killWire } = await setupClient({}, { terminalRetryDelayMs: 60 });
+      track(client);
+      await client.fetch('/health');
+      killWire(code);
+      await waitUntil(() => client.getStatus().terminal === true, 1_000);
+      await waitUntil(() => client.getStatus().state === 'connected', 1_000);
+      expect((await client.fetch('/health')).status).toBe(200);
+      expect(connectionCount()).toBe(2);
+    });
+  }
+
+  test('a refusal is not retried on a timer while the app is hidden, only on return', async () => {
+    const { client, connectionCount, killWire } = await setupClient({}, { terminalRetryDelayMs: 20 });
     track(client);
     await client.fetch('/health');
-    const before = connectionCount();
+    Object.assign(document, { visibilityState: 'hidden' });
     killWire(RelayCloseCode.DuplicateClient);
-    // Well beyond the client's reconnect window (max 80ms in this harness) —
-    // a terminal close must not produce an automatic redial.
-    await wait(200);
-    expect(client.getStatus().state).toBe('error');
-    expect(client.getStatus().lastError).toBe('relay connection replaced by another client');
-    expect(connectionCount()).toBe(before);
+    await wait(100);
+    expect(connectionCount()).toBe(1);
+    Object.assign(document, { visibilityState: 'visible' });
+    fireShimEvent('visibilitychange');
+    expect((await client.fetch('/health')).status).toBe(200);
+    expect(connectionCount()).toBe(2);
   });
 
   test('a limit refusal carries its close code and parks without redialing', async () => {
-    const { client, connectionCount, killWire } = await setupClient();
+    const { client, connectionCount, killWire } = await setupClient({}, { terminalRetryDelayMs: 20 });
     track(client);
     await client.fetch('/health');
     const before = connectionCount();

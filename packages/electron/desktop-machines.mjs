@@ -1,8 +1,13 @@
 import path from 'node:path';
 
+import { z } from 'zod';
+
 import { createDesktopWindows, readDesktopWindowsSync } from '@openchamber/web/server/lib/nodes/windows.js';
 
 import { buildStoredHostEntry } from './desktop-hosts-storage.mjs';
+
+const HEALTH_TIMEOUT_MS = 3_000;
+const healthSchema = z.object({ serverId: z.string() });
 
 const withIdentity = (entry, built) => {
   if (!built) return null;
@@ -11,9 +16,27 @@ const withIdentity = (entry, built) => {
   return built;
 };
 
+const serverIdAt = async (url) => {
+  try {
+    const answer = await fetch(new URL('/health', url), { redirect: 'error', signal: AbortSignal.timeout(HEALTH_TIMEOUT_MS) });
+    return answer.ok ? healthSchema.parse(await answer.json()).serverId : '';
+  } catch {
+    return '';
+  }
+};
+
 const storedHosts = (entries) => (Array.isArray(entries) ? entries : []).map((entry) => withIdentity(entry, buildStoredHostEntry(entry))).filter(Boolean);
 
 const machinesDirectory = (settingsFilePath) => path.join(path.dirname(settingsFilePath), 'nodes');
+
+export const desktopHostChoices = (config, sshManager, localOrigin, remoteMachinesBlocked) => ({
+  ...config,
+  hosts: config.hosts.map((host) => sshManager.isForwardedApiUrl(host.apiUrl || host.url, host.id)
+    ? { ...host, sshForwarded: true }
+    : host),
+  localOrigin,
+  remoteMachinesBlocked,
+});
 
 export const createDesktopMachines = ({ settingsFilePath, sanitizeSshInstance, onWindowsChanged = () => {}, onMachinesRemoved = () => {}, log = console }) => {
   const directory = machinesDirectory(settingsFilePath);
@@ -49,12 +72,23 @@ export const createDesktopMachines = ({ settingsFilePath, sanitizeSshInstance, o
 
   return {
     readHosts: () => storedHosts(read().hosts),
+    readWindowChoices: () => {
+      const { hosts, unpairedWindows = [] } = read();
+      return { hosts: storedHosts(hosts), unpairedWindows };
+    },
+    attachWindow: changed((entry) => {
+      const host = withIdentity(entry, buildStoredHostEntry(entry));
+      if (!host || (entry.relay && !host.relay)) throw new Error('Invalid desktop connection');
+      return windows.attachWindow(host);
+    }),
     writeHosts: changed((hosts) => windows.writeHosts(storedHosts(hosts))),
     importFromSettings,
     sshStore: {
       readInstances: () => read().sshInstances,
       setInstances: changed((instances) => windows.setSshInstances(instances)),
-      updateHostRuntime: changed((id, label, url, clientToken) => windows.updateSshHostRuntime(id, label, url, clientToken)),
+      updateHostRuntime: changed(async (id, label, url, clientToken, serverId) => (
+        windows.updateSshHostRuntime(id, label, url, clientToken, (typeof serverId === 'string' ? serverId.trim() : '') || await serverIdAt(url))
+      )),
       persistLocalPort: (id, port) => windows.persistSshLocalPort(id, port),
     },
   };

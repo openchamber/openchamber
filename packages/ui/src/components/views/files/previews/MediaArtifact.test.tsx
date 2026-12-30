@@ -30,12 +30,16 @@ const Host: React.FC<{ initial: string; renew: () => Promise<string> }> = ({ ini
   return <MediaArtifact kind="audio" src={src} renewSrc={renewSrc} name="tone.wav" sizeBytes={null} />;
 };
 
-const render = async (initial: string, renew: () => Promise<string>) => {
-  container = document.createElement('div');
-  document.body.appendChild(container);
-  reactRoot = createRoot(container);
-  await act(async () => reactRoot?.render(<I18nProvider><Host initial={initial} renew={renew} /></I18nProvider>));
+const showPlayer = async (player: React.ReactNode) => {
+  if (!reactRoot) {
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    reactRoot = createRoot(container);
+  }
+  await act(async () => reactRoot?.render(<I18nProvider>{player}</I18nProvider>));
 };
+
+const render = (initial: string, renew: () => Promise<string>) => showPlayer(<Host initial={initial} renew={renew} />);
 
 const audio = () => container?.querySelector('audio') ?? null;
 
@@ -53,6 +57,47 @@ afterEach(async () => {
 });
 
 describe('MediaArtifact', () => {
+  test('offers a download for an oversized clip and clears the limit on the next video', async () => {
+    let downloads = 0;
+    const show = (src: string) => showPlayer(
+      <MediaArtifact kind="video" name="clip.mp4" src={src} renewSrc={async () => src} sizeBytes={null}
+        tooLarge={!src} download={<button onClick={() => { downloads++; }}>Download</button>} />,
+    );
+    await show('');
+    expect(container?.textContent).toContain('10 MB');
+    expect(container?.querySelector('video')).toBeNull();
+    container?.querySelector('button')?.click();
+    expect(downloads).toBe(1);
+    await show('blob:next');
+    expect(container?.textContent).not.toContain('10 MB');
+    expect(container?.querySelector('video')?.src).toBe('blob:next');
+  });
+
+  test('switching from a broken video clears its failure, metadata, saved position and retry limit', async () => {
+    const renewed: string[] = [];
+    const show = (src: string) => showPlayer(
+      <MediaArtifact kind="video" name="clip.mp4" src={src} renewSrc={async () => { renewed.push(src); return src; }} sizeBytes={null} />,
+    );
+    await show('broken.mp4');
+    const broken = container?.querySelector('video');
+    if (!broken) throw new Error('no video element');
+    Object.defineProperties(broken, { duration: { value: 85 }, videoWidth: { value: 640 }, videoHeight: { value: 360 } });
+    broken.currentTime = 12;
+    await act(async () => { broken.dispatchEvent(new Event('loadedmetadata')); });
+    expect(container?.textContent).toContain('640 × 360');
+    await act(async () => { broken.dispatchEvent(new Event('error')); });
+    expect(container?.textContent).toContain(UNPLAYABLE);
+    await show('working.mp4');
+    expect(container?.textContent).not.toContain(UNPLAYABLE);
+    expect(container?.textContent).not.toContain('640 × 360');
+    expect(container?.textContent).not.toContain('1:25');
+    const working = container?.querySelector('video');
+    await act(async () => { working?.dispatchEvent(new Event('loadedmetadata')); });
+    expect(working?.currentTime).toBe(0);
+    await act(async () => { working?.dispatchEvent(new Event('error')); });
+    expect(renewed).toEqual(['broken.mp4', 'working.mp4']);
+  });
+
   test('a failed request gets a fresh URL and resumes at the same position and speed', async () => {
     let renewals = 0;
     await render('http://h/api/fs/raw?path=a&oc_url_token=old', async () => {

@@ -20,21 +20,17 @@ export const redactSensitiveUrl = (raw: string): string => {
     return raw;
   }
 
-  try {
-    const url = new URL(normalized);
-    if (url.username || url.password) {
-      url.username = '';
-      url.password = '';
-    }
-
-    const keys = Array.from(new Set(Array.from(url.searchParams.keys())));
-    for (const key of keys) {
-      if (SENSITIVE_QUERY_KEY.test(key)) {
-        url.searchParams.set(key, '[REDACTED]');
-      }
-    }
-    return url.toString();
-  } catch {
-    return normalized;
+  const url = new URL(normalized);
+  if (url.username || url.password) {
+    url.username = '';
+    url.password = '';
   }
+
+  const keys = Array.from(new Set(Array.from(url.searchParams.keys())));
+  for (const key of keys) {
+    if (SENSITIVE_QUERY_KEY.test(key)) {
+      url.searchParams.set(key, '[REDACTED]');
+    }
+  }
+  return url.toString();
 };

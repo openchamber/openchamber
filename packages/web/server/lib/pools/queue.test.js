@@ -67,7 +67,9 @@ it('keeps complete facts past 512, preserves first provenance and pages from the
     const { poolId } = pool;
     const recent = store.latest(poolId);
     expect(recent.newest).toBe(524);
-    expect(recent.facts.map(f => f.text)).toEqual(knowledge.slice(-recent.facts.length));
+    expect(recent.facts.length).toBeGreaterThan(3);
+    expect(recent.facts.map(f => f.text.slice(0, 800))).toEqual(knowledge.slice(-recent.facts.length).map(text => text.slice(0, 800)));
+    expect(JSON.stringify(recent.facts).length).toBeLessThan(5100);
     const next = claim(pool, new Map(), () => recent);
     expect(next.attempt.prompt).toContain(JSON.stringify(recent));
     const one = store.page(poolId, knowledgeInput.parse({ query: 'FIRST', limit: 20 }));
@@ -266,7 +268,10 @@ const runLocalPool = async (check) => {
   try {
     const { squadId } = await runtime.executeAction('squad.create', { squad: { ...goal, tasks: [{ key: 'a', brief: 'Test', resources: ['checkout'] }] } }, 'ses_owner');
     await vi.waitFor(() => expect(opencode.state.prompts).toBe(1));
-    await check({ opencode, open: (owner) => runtime.openStatuses(owner), act: (action) => runtime.executeAction(action, { squadId }, 'ses_owner') });
+    const send = (squad, poolReportId) => runtime.executeAction('report.send', {
+      squadId, poolFence: opencode.state.metadata.openchamber.poolFence, poolReportId, squad,
+    }, 'ses_worker');
+    await check({ opencode, send, open: (owner) => runtime.openStatuses(owner), act: (action) => runtime.executeAction(action, { squadId }, 'ses_owner') });
   } finally {
     runtime.shutdown();
     local.stop();
@@ -275,9 +280,13 @@ const runLocalPool = async (check) => {
 };
 
 it.each([[false, { tokens: 120, cost: 0.5, missing: false }], [true, { tokens: 0, cost: 0, missing: true }]])(
-  'settles a local worker with its spend, usage read failed=%s', (usageFails, spent) => runLocalPool(async ({ opencode, act }) => {
+  'settles a local worker with its spend, usage read failed=%s', (usageFails, spent) => runLocalPool(async ({ opencode, act, send }) => {
     opencode.state.usageFails = usageFails;
-    opencode.endTurn(POOL_REPORT);
+    const report = { state: 'done', ...JSON.parse(POOL_REPORT) };
+    await send(report, 'call_1');
+    await send(report, 'call_1');
+    expect(await act('squad.status')).toMatchObject({ running: 1, done: 0 });
+    opencode.reportTurn();
     await vi.waitFor(async () => expect((await act('squad.status')).tasks[0]).toMatchObject({ state: 'done', spent }));
   }));
 
@@ -297,3 +306,74 @@ it('holds the claim and its resources while the worker waits for its command, un
   expect(open('ses_owner')).toEqual([]);
   expect(opencode.state.interrupts).toBeGreaterThan(0);
 }));
+
+it('recovers a squad outbox wake from a genuine 409 ID conflict by rotating and persisting a fresh outbox note id', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'pool-409-'));
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  const opencode = createFakeOpenCode();
+  const local = createWorkflowAgentSessions({ ...opencode.options, pollMs: 5 });
+  const posted = [];
+  let conflictingId = null;
+  const runtime = createPoolRuntime({
+    dataDir: dir, local, machines: () => null, enabled: async () => true, changed: () => {},
+    postSynthetic: async (_session, body) => {
+      posted.push(body.id);
+      conflictingId ??= body.id;
+      if (body.id === conflictingId) throw Object.assign(new Error('conflict'), { status: 409 });
+    },
+    ownerDirectory: async () => dir,
+  });
+  try {
+    await runtime.executeAction('squad.create', { squad: { ...goal, tasks: [{ key: 'a', brief: 'Test' }] } }, 'ses_owner');
+    await vi.waitFor(() => expect(opencode.state.prompts).toBe(1));
+    opencode.endTurn(POOL_REPORT);
+    await vi.waitFor(() => expect(posted).toHaveLength(3));
+    expect(posted.slice(0, 2)).toEqual([conflictingId, conflictingId]);
+    expect(posted[2]).not.toBe(conflictingId);
+    expect(warn).toHaveBeenCalled();
+  } finally {
+    warn.mockRestore();
+    runtime.shutdown();
+    local.stop();
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
+it('starts no second post of a squad note while its replacement id is still being sent', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'pool-409-'));
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  const store = createPoolStore(dir);
+  const pool = create('ses_owner', dir, goal);
+  settle(pool, claim(pool, new Map()), '', 'Which version?');
+  expect(pool.outbox).toHaveLength(1);
+  const [{ id: conflictingId }] = pool.outbox;
+  store.transaction(save => save(pool));
+  const posted = [];
+  const replacement = Promise.withResolvers();
+  const enabled = vi.fn(async () => false);
+  const runtime = createPoolRuntime({
+    dataDir: dir, local: {}, machines: () => null, enabled, changed: () => {},
+    postSynthetic: async (_session, body) => {
+      posted.push(body.id);
+      if (body.id === conflictingId) throw Object.assign(new Error('conflict'), { status: 409 });
+      await replacement.promise;
+    },
+  });
+  try {
+    runtime.wake();
+    await vi.waitFor(() => expect(posted).toHaveLength(3));
+    expect(store.get(pool.poolId).outbox.map(note => note.id)).toEqual([posted[2]]);
+    runtime.wake();
+    await vi.waitFor(() => expect(enabled).toHaveBeenCalledTimes(2));
+    await enabled.mock.results[1].value;
+    expect(posted).toHaveLength(3);
+    replacement.resolve();
+    await vi.waitFor(() => expect(store.get(pool.poolId).outbox).toEqual([]));
+    expect(posted).toHaveLength(3);
+  } finally {
+    warn.mockRestore();
+    runtime.shutdown();
+    store.close();
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});

@@ -8,6 +8,7 @@ export interface ReleaseNotes {
   date: string;
   title: string | null;
   intro: string | null;
+  presentation?: string;
   groups: { key: GroupKey; bullets: string[] }[];
 }
 
@@ -53,17 +54,21 @@ const parseRelease = (entry: FeedValue): ParsedRelease | null => {
   const date = text(entry.date);
   if (!version || !VERSION_PATTERN.test(version) || !date || !DATE_PATTERN.test(date)) return null;
   const app = isFeedObject(entry.app) ? entry.app : {};
-  return {
+  const presentation = text(entry.presentation);
+  const release: ParsedRelease = {
     version,
     date,
     title: text(entry.title),
     intro: text(entry.intro),
     groups: GROUPS.map(([key, heading]) => ({ key, heading, bullets: bulletList(app[key]) })),
   };
+  if (presentation && presentation.length <= 12_000 && !/[<>\r\n]/.test(presentation)) release.presentation = presentation;
+  return release;
 };
 
 const renderRelease = (release: ParsedRelease) => {
   const lines = [`## [${release.version}] - ${release.date}`, ''];
+  if (release.presentation) lines.push(`<!--oc-art:${release.presentation}-->`);
   if (release.title) lines.push(`**${release.title}**`, '');
   if (release.intro) lines.push(release.intro, '');
   for (const { heading, bullets } of release.groups) {
@@ -147,7 +152,7 @@ const indexFromApiFeed = (feed: FeedValue) => {
   const releases = feed.entries
     .filter(isFeedObject)
     .filter((entry) => entry.groups)
-    .map(({ version, date, title, intro, groups }) => ({ version, date, title, intro, app: groups }));
+    .map(({ version, date, title, intro, groups, presentation }) => ({ version, date, title, intro, app: groups, presentation }));
   return releases.length > 0 ? releases : null;
 };
 
@@ -174,11 +179,12 @@ export async function fetchReleaseNotes(version: string, since: string | undefin
   const releases = since && compareVersions(version, since) > 0
     ? selectBetween(entries, parse, since, version, compareVersions)
     : entries.map(parse).filter((release): release is ParsedRelease => release !== null && release.version === version);
-  return releases.map(({ version: releaseVersion, date, title, intro, groups }) => ({
+  return releases.map(({ version: releaseVersion, date, title, intro, groups, presentation }) => ({
     version: releaseVersion,
     date,
     title,
     intro,
+    ...(presentation && { presentation }),
     groups: groups.filter(({ bullets }) => bullets.length > 0).map(({ key, bullets }) => ({ key, bullets })),
   }));
 }

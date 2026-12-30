@@ -69,6 +69,7 @@ const sourceSchema = z.object({ format: z.enum(['ui', 'html', 'message', 'plan']
 const pageSchema = z.object({
   shareId: z.string(),
   receivedAt: z.number(),
+  archivedAt: z.number().nullish(),
   kind: z.string(),
   wantsAnswer: z.boolean(),
   expiresAt: z.number(),
@@ -164,8 +165,7 @@ export const createPhonePages = ({ gate, credentials, identity, relayOf, fetch, 
   const readIndex = async (own: OwnAccount): Promise<PhonePageIndex> => {
     const raw = await secrets.read(indexAlias(own));
     if (raw === null) return emptyIndex();
-    const parsed = indexSchema.safeParse(JSON.parse(raw));
-    return parsed.success ? parsed.data : emptyIndex();
+    return indexSchema.parse(JSON.parse(raw));
   };
 
   const serialized = <Result>(own: OwnAccount, task: () => Promise<Result>): Promise<Result> => {
@@ -312,6 +312,7 @@ export const createPhonePages = ({ gate, credentials, identity, relayOf, fetch, 
 
   const viewOf = async (accountId: string, page: PhonePage, relayHost: string) => ({
     receivedId: phonePageId(accountId, page.shareId),
+    archivedAt: page.archivedAt ?? null,
     shareId: page.shareId,
     host: relayHost,
     status: page.status === 'open' && now() >= page.expiresAt ? 'expired' as const : page.status,
@@ -335,13 +336,19 @@ export const createPhonePages = ({ gate, credentials, identity, relayOf, fetch, 
 
   const list = async (): Promise<ReceivedPageItem[]> => {
     const items: ReceivedPageItem[] = [];
+    let failed = false;
     for (const credential of await approvedCredentials()) {
-      const index = await readIndex(credential);
+      const index = await readIndex(credential).catch(() => null);
+      if (!index) {
+        failed = true;
+        continue;
+      }
       for (const page of Object.values(index.pages)) {
         const view = await viewOf(credential.accountId, page, hostOf(credential));
         items.push({ ...view, createdAt: page.receivedAt, answer: page.answer ? { summary: page.answer.summary, submittedAt: page.answer.submittedAt } : null });
       }
     }
+    if (failed && !items.length) throw new Error('Could not read pages on this phone');
     return items.sort((left, right) => right.createdAt - left.createdAt);
   };
 
@@ -377,6 +384,19 @@ export const createPhonePages = ({ gate, credentials, identity, relayOf, fetch, 
   };
 
   const notReady = () => refused('This phone\'s account keys are not ready, or pages to the account are off here', 'account_not_ready');
+
+  const setArchived = async (id: string, archived: boolean) => {
+    const startedAt = phoneAccountGenerations();
+    const { credential, page: current } = await find(id);
+    const live = await session(credential, startedAt);
+    if (!live) throw notReady();
+    await commit(credential, live.alive, async (index) => {
+      const page = index.pages[current.shareId];
+      if (!page) throw notFound();
+      page.archivedAt = archived ? page.archivedAt ?? now() : null;
+    });
+    announce();
+  };
 
   const answer = async (id: string, input: { data: JsonValue; summary: string }) => {
     const startedAt = phoneAccountGenerations();
@@ -428,7 +448,7 @@ export const createPhonePages = ({ gate, credentials, identity, relayOf, fetch, 
     return () => { listeners.delete(listener); };
   };
 
-  return { sync, list, get, html, answer, forget, subscribe };
+  return { sync, list, get, html, answer, setArchived, forget, subscribe };
 };
 
 export type PhonePages = ReturnType<typeof createPhonePages>;

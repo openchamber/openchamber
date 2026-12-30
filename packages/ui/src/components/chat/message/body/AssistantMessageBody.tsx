@@ -345,7 +345,6 @@ export const AssistantMessageBody = React.memo(({
              ) : null}
              {isForkDialogOpen ? (
                  <ForkSessionDialog
-                     open={isForkDialogOpen}
                      onOpenChange={setIsForkDialogOpen}
                      projectDirectory={effectiveDirectory ?? null}
                      sourceSessionId={sessionId ?? null}

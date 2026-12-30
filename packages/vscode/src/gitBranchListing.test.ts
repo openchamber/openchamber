@@ -11,7 +11,9 @@ import {
   REMOTE_DEFAULT_BRANCHES_ARGS,
 } from './gitBranchListing';
 
-const gitEnv = { ...process.env, GIT_CONFIG_GLOBAL: os.devNull, GIT_CONFIG_NOSYSTEM: '1' };
+// Git for Windows cannot open Node's name for the null device, \\.\nul.
+const nullDevice = process.platform === 'win32' ? 'NUL' : os.devNull;
+const gitEnv = { ...process.env, GIT_CONFIG_GLOBAL: nullDevice, GIT_CONFIG_NOSYSTEM: '1' };
 const git = (cwd: string, args: string[]) => execFileSync('git', args, { cwd, env: gitEnv, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
 
 const tempDirs: string[] = [];

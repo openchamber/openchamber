@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { installWindowBlurLog } from './linux-window-blur-start.mjs';
 import { createLoadFailureWarningFilter } from './load-failure-warnings.mjs';
 
 export const initializeMainProcessLog = ({ app, log, isDev }) => {
@@ -10,6 +11,7 @@ export const initializeMainProcessLog = ({ app, log, isDev }) => {
   }
   log.transports.console.level = isDev ? 'debug' : 'warn';
   Object.assign(console, log.functions);
+  installWindowBlurLog(log);
 
   const printProcessWarning = process.listeners('warning').find((listener) => listener.name === 'onWarning');
   if (printProcessWarning) {

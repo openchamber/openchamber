@@ -7,6 +7,9 @@ import type { Part, AssistantMessage } from '@/lib/opencode/model';
 import type { ChatMessageEntry, TurnRecord } from '../../../lib/turns/types';
 import { installDom } from '../testing/dom';
 import type { NativeContext } from '../types';
+import type { TimelineRowContextValue } from '../../../timeline/timelineRowContext';
+import type { RenderRow } from '../../../timeline/types';
+import { createLiveTailStore } from '../../../timeline/liveTailStore';
 
 const dom = installDom();
 
@@ -15,6 +18,7 @@ const { projectTurnRecords } = await import('../../../lib/turns/projectTurnRecor
 const { EarlierLinesView, GroupLineView, TurnLineView } = await import('./lines');
 const { IslandHub } = await import('../islandHub');
 const { parityHtml } = await import('../testing/parity');
+const { RowView } = await import('./rowView');
 
 let root: Root;
 const host = document.createElement('div');
@@ -46,6 +50,7 @@ const context = (): NativeContext => {
         device: getDeviceInfo(),
         directory: '/project',
         sessionId: 'session',
+        agents: [],
         settings: { timeFormatPreference: 'auto' },
     };
 };
@@ -91,6 +96,37 @@ const editTool: Part = {
 const turnOf = (messages: ChatMessageEntry[]): TurnRecord => projectTurnRecords(messages).turns[0];
 
 describe('native fold lines match the React lines', () => {
+    test('clicking a nested line closes its own parent after a row is reused', () => {
+        const turn = turnOf([user('u1', 'Run commands'), assistant('a1', [completedTool('c1', 'bash', { command: 'pwd' })])]);
+        const entry = { kind: 'turn' as const, key: 'turn:u1', turn, isLastTurn: true };
+        const calls: string[] = [];
+        const env: TimelineRowContextValue = {
+            turnExpansion: new Map(),
+            onToggleTurnActivity: (key, options) => { if (options?.open === false) calls.push(key); },
+            shouldAnimateUserMessage: () => false,
+            onUserAnimationConsumed: () => {},
+            streamingTailKey: null,
+            liveTail: createLiveTailStore(),
+            sessionIsWorking: false,
+            activeStreamingMessageId: null,
+            activeStreamingPhase: null,
+        };
+        const row: RenderRow = {
+            kind: 'turn-fold', key: 'fold:u1', entry, depth: 2, lineKeys: ['line:u1', 'group:c1'],
+            gapBelow: false, sessionPrompt: false, live: false,
+        };
+        const element = document.createElement('div');
+        const view = new RowView(element, row, env, context());
+        const targets = element.querySelectorAll<HTMLElement>('.pointer-events-auto');
+        expect(targets).toHaveLength(2);
+        targets[0]!.click();
+        targets[1]!.click();
+        view.update({ ...row, lineKeys: ['line:u2', 'group:c2'] }, env, context());
+        targets[1]!.click();
+        expect(calls).toEqual(['line:u1', 'group:c1', 'group:c2']);
+        view.dispose();
+    });
+
     test('a superseded turn line, closed and open, read and unread', () => {
         const turn = turnOf([user('u1', 'Fix the retry'), assistant('a1', [text('t1', 'Done: the retry stops on abort.')])]);
         for (const [open, unread] of [[false, false], [true, false], [false, true]] as const) {

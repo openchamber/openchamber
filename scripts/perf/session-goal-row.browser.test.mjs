@@ -35,7 +35,8 @@ const WIDE_WIDTH = 768;
  * a budget once shared that line and cut the hint down to "Paused w…", so the
  * explanation was gone exactly where a tooltip cannot bring it back. A narrow
  * row now leaves the count to the goal dialog. This renders the real
- * SessionGoalRow with the UI stylesheet in the phone layout, with a long
+ * SessionGoalRow, inline and in the activity card that holds it above the
+ * composer, with the UI stylesheet in the phone layout, with a long
  * objective and a token budget, in every locale and in a normal and a wide
  * font, and reads whether the hint and Resume are whole. Only the row's data
  * hooks and its action are stubbed, so the row's own markup and classes are
@@ -63,6 +64,9 @@ async function createGoalRowFixture() {
     export const setSessionGoalStatus = async () => {};
     export const hasActiveSubagent = () => false;
     export const useGlobalSessionStatusStore = (select) => select({ activeSessionIds: new Set() });
+    export const useGlobalSessionsStore = (select) => select({ entityById: new Map() });
+    const shown = { session: { sessionId: 'ses_fixture', directory: '/repo' }, early: false };
+    export const useShownSession = () => shown;
   `);
   const imports = LOCALES.map((locale, index) => `import { dict as d${index} } from '@/lib/i18n/messages/${locale}';`).join('\n');
   writeFileSync(path.join(fixture, 'fixture.tsx'), `
@@ -70,6 +74,7 @@ async function createGoalRowFixture() {
     import { createRoot } from 'react-dom/client';
     import { flushSync } from 'react-dom';
     import { SessionGoalRow } from '@/components/chat/SessionGoalRow';
+    import { SessionActivity } from '@/components/chat/composer/ui/SessionActivity';
     import { I18nContext } from '@/lib/i18n/react-context';
     import { formatTemplate } from '@/lib/i18n/format';
     import '@/index.css';
@@ -78,16 +83,16 @@ async function createGoalRowFixture() {
     const dicts = { ${LOCALES.map((locale, index) => `'${locale}': d${index}`).join(', ')} };
     const root = createRoot(document.getElementById('root'));
     let revision = 0;
-    window.renderGoalRow = (locale, font) => {
+    window.renderGoalRow = (locale, font, inCard) => {
       document.documentElement.style.setProperty('--font-sans', JSON.stringify(font));
       const direction = locale === 'ar' || locale === 'he' ? 'rtl' : 'ltr';
       document.documentElement.dir = direction;
       document.documentElement.lang = locale;
       const i18n = { locale, direction, locales: [locale], setLocale() {}, label: (value) => value, t: (key, params) => formatTemplate(dicts[locale][key], params) };
-      flushSync(() => root.render(<I18nContext.Provider key={++revision} value={i18n}><SessionGoalRow sessionId="ses_fixture" directory="/repo" /></I18nContext.Provider>));
+      flushSync(() => root.render(<I18nContext.Provider key={++revision} value={i18n}><div style={{ position: 'relative', marginTop: 400 }}><SessionActivity enabled={inCard}><SessionGoalRow sessionId="ses_fixture" directory="/repo" /></SessionActivity></div></I18nContext.Provider>));
     };
     window.measureGoalRow = () => {
-      const row = document.querySelector('[role=group]');
+      const row = document.querySelector('.oc-composer-row');
       const [, , hint, usage] = row.children;
       const resumeLabel = dicts[document.documentElement.lang]['chat.goal.action.resume'];
       const button = [...row.querySelectorAll('button')].find((candidate) => candidate.textContent.trim() === resumeLabel);
@@ -127,6 +132,8 @@ async function createGoalRowFixture() {
     { find: /^@\/sync\/sync-context$/, replacement: stub },
     { find: /^@\/lib\/sessionGoalActions$/, replacement: stub },
     { find: /^@\/sync\/global-session-status$/, replacement: stub },
+    { find: /^@\/stores\/useGlobalSessionsStore$/, replacement: stub },
+    { find: /^(?:\.\.\/)+column\/useShownSession$/, replacement: stub },
   ] }) };
 }
 
@@ -147,7 +154,7 @@ async function assertHintFits(client, url) {
 
   const paintedFonts = async () => {
     const { root } = await client.send('DOM.getDocument', { depth: 0 });
-    const { nodeId } = await client.send('DOM.querySelector', { nodeId: root.nodeId, selector: '[role=group] > :nth-child(3)' });
+    const { nodeId } = await client.send('DOM.querySelector', { nodeId: root.nodeId, selector: '.oc-composer-row > :nth-child(3)' });
     const { fonts } = await client.send('CSS.getPlatformFontsForNode', { nodeId });
     return fonts.map((font) => `${font.familyName}${font.isCustomFont ? ' (web font)' : ''}`);
   };
@@ -165,11 +172,11 @@ async function assertHintFits(client, url) {
       assert.ok(loaded > 0, `the test font ${font.file} did not load`);
     }
     for (const font of TEST_FONTS) {
-      for (const locale of LOCALES) {
-        await evaluate(`window.renderGoalRow(${JSON.stringify(locale)}, ${JSON.stringify(font.family)})`);
+      for (const [locale, inCard] of LOCALES.flatMap((name) => [[name, false], [name, true]])) {
+        await evaluate(`window.renderGoalRow(${JSON.stringify(locale)}, ${JSON.stringify(font.family)}, ${inCard})`);
         await evaluate('document.fonts.ready.then(() => new Promise((resolve) => requestAnimationFrame(() => resolve(true))))');
         const row = await evaluate('window.measureGoalRow()');
-        const where = `${locale} in ${font.family} at ${width}px: ${JSON.stringify(row)}`;
+        const where = `${locale} ${inCard ? 'in the activity card' : 'inline'} in ${font.family} at ${width}px: ${JSON.stringify(row)}`;
         if (!['ar', 'he', 'ja', 'ko', 'zh-CN', 'zh-TW'].includes(locale)) {
           assert.deepEqual(await paintedFonts(), [`${font.painted} (web font)`], `the hint is drawn in the test font, ${where}`);
         }
@@ -177,7 +184,8 @@ async function assertHintFits(client, url) {
         assert.ok(row.resumeLabelWhole, `Resume's label shows whole beside its icon, ${where}`);
         assert.ok(row.expectedHint && row.hint === row.expectedHint, `the localized hint renders, ${where}`);
         assert.ok(row.hintText <= row.hintBox + 0.01, `the paused hint shows whole, ${where}`);
-        assert.ok(row.hintBesideResume, `the hint sits beside Resume, ${where}`);
+        // The activity card may wrap Resume onto its own line; the inline row may not.
+        if (!inCard) assert.ok(row.hintBesideResume, `the hint sits beside Resume, ${where}`);
         assert.ok(row.resumeInside, `Resume stays inside the row, ${where}`);
         assert.equal(row.overflow, 0, `the row does not overflow, ${where}`);
         if (width === WIDE_WIDTH) {

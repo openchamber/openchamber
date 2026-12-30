@@ -267,6 +267,28 @@ describe("OpenCode folder trust in the client", () => {
     }
   })
 
+  for (const [title, clientFolder, refused, pausesClientFolder] of [
+    ["declining the folder a session sits in leaves the folder that asked for it open", "/repo/came-from", "/repo/moved-to", false],
+    ["a session request about the client's own folder pauses that folder's spelling", "C:/repo/own", "C:\\repo\\own", true],
+    ["a session request about a folder on another machine pauses the client's name for it", "/nodes/0f0f0f0f0f0f/home/u/repo", "/home/u/repo", true],
+  ] as const) test(title, async () => {
+    const fetch = spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = new URL(input instanceof Request ? input.url : input.toString())
+      return url.pathname === "/api/opencode/trust" ? assessment(refused, false) : refusal(refused)
+    })
+    try {
+      const client = createRuntimeOpencodeClient({ baseUrl: "https://trust.test/api", directory: clientFolder })
+      const move = client.session.move({ sessionID: "ses_1", directory: refused }).catch(() => "refused")
+      await nextPrompt()
+      await settleOpenCodeTrust("skip")
+      expect(await move).toBe("refused")
+      expect(isOpenCodeTrustPaused(refused)).toBe(true)
+      expect(isOpenCodeTrustPaused(clientFolder)).toBe(pausesClientFolder)
+    } finally {
+      fetch.mockRestore()
+    }
+  })
+
   test("callers that share one prompt each keep their spelling paused", async () => {
     const resolved = "/real/shared"
     const linked = "/link/shared"
@@ -281,6 +303,49 @@ describe("OpenCode folder trust in the client", () => {
       expect(isOpenCodeTrustPaused(resolved)).toBe(true)
       expect(isOpenCodeTrustPaused(linked)).toBe(true)
     } finally {
+      fetch.mockRestore()
+    }
+  })
+
+  test("reviewing a paused folder asks again while a background read is already checking it", async () => {
+    const directory = "/repo/paused-busy"
+    let holdCheck: Promise<void> | null = null
+    let checkStarted = () => {}
+    const fetch = spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = new URL(input instanceof Request ? input.url : input.toString())
+      if (url.pathname !== "/api/opencode/trust") return refusal(directory)
+      checkStarted()
+      await holdCheck
+      return assessment(directory, false)
+    })
+    const prompts: string[] = []
+    const unsubscribe = subscribeOpenCodeTrust(() => {
+      const prompt = getOpenCodeTrustSnapshot()
+      if (prompt) prompts.push(prompt.directory)
+    })
+    try {
+      const client = createRuntimeOpencodeClient({ baseUrl: "https://trust.test/api", directory })
+      const first = client.agent.list().catch(() => "refused")
+      await nextPrompt()
+      await settleOpenCodeTrust("skip")
+      expect(await first).toBe("refused")
+
+      let releaseCheck = () => {}
+      holdCheck = new Promise((resolve) => { releaseCheck = resolve })
+      const started = new Promise<void>((resolve) => { checkStarted = resolve })
+      const read = client.agent.list().catch(() => "refused")
+      await started
+      const review = requestOpenCodeTrust(directory, { deliberate: true })
+      releaseCheck()
+
+      // Without a prompt the review resolves on its own, so the race cannot hang.
+      await Promise.race([nextPrompt(), review])
+      expect(prompts).toEqual([directory, directory])
+      await settleOpenCodeTrust("skip")
+      expect(await review).toBe(false)
+      expect(await read).toBe("refused")
+    } finally {
+      unsubscribe()
       fetch.mockRestore()
     }
   })

@@ -1233,6 +1233,16 @@ describe('createWebSourceControlAPI', () => {
     }));
   });
 
+  it('names a rule bypass only when the merge asks for one', async () => {
+    runtimeFetchMock.mockImplementation(async () => Response.json(mutationReceipt({ merged: true })));
+    const api = createWebSourceControlAPI({ fetch: runtimeFetchMock });
+    await api.changeRequestMerge({ ...mutationContext, method: 'squash' });
+    await api.changeRequestMerge({ ...mutationContext, method: 'squash', bypassRules: true });
+    const bodies = runtimeFetchMock.mock.calls.map(([, init]) => String(init?.body));
+    expect(bodies[0]).not.toContain('bypass');
+    expect(bodies[1]).toContain('"bypassRules":true');
+  });
+
   it('sends an issue and a discussion edit to their own routes', async () => {
     runtimeFetchMock
       .mockResolvedValueOnce(Response.json(mutationReceipt()))
@@ -1537,12 +1547,18 @@ describe('createWebSourceControlAPI', () => {
     await api.capabilities(confirmed);
     await expect(api.authStatus(confirmed)).resolves.toMatchObject({ instance: 'http://192.168.1.20:8080' });
     await api.authSetToken(confirmed, 'secret-token');
+    runtimeFetchMock.mockResolvedValueOnce(Response.json({ disabled: true }));
+    await api.authSetCliDisabled(confirmed, true);
+    runtimeFetchMock.mockResolvedValueOnce(Response.json(status));
+    await api.authActivate(confirmed, 'account-one');
 
     expect(runtimeFetchMock.mock.calls.map(([path, init]) => [path, init?.query])).toEqual([
       ['/api/source-control/gitlab/capabilities', confirmedQuery],
       ['/api/source-control/gitlab/auth/status', confirmedQuery],
       ['/api/source-control/gitlab/auth/token', confirmedQuery],
       ['/api/source-control/gitlab/auth/status', confirmedQuery],
+      ['/api/source-control/gitlab/auth/cli', confirmedQuery],
+      ['/api/source-control/gitlab/auth/activate', confirmedQuery],
     ]);
   });
 

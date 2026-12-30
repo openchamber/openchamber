@@ -7,6 +7,9 @@
 [![Discord](https://img.shields.io/badge/Discord-join.svg?style=flat&labelColor=100F0F&color=8B7EC8&logo=discord&logoColor=FFFCF0)](https://discord.gg/ZYRSdnwwKA)
 [![Support the project](https://img.shields.io/badge/Support-Project-black?style=flat&labelColor=100F0F&color=EC8B49&logo=patreon&logoColor=FFFCF0)](https://www.patreon.com/openchamber)
 
+> [!IMPORTANT]
+> 🎄 我们的团队将于 12 月 25 日至 1 月 2 日放假，回来后会继续处理 issue 和 PR。感谢你的耐心等待，祝节日快乐！
+
 <a href="https://www.blacksmith.sh/"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/references/badges/blacksmith-dark.svg"><img src="docs/references/badges/blacksmith-light.svg" height="28" alt="CI powered by Blacksmith" /></picture></a>
 
 ## 编程智能体之家
@@ -113,7 +116,7 @@ chmod +x OpenChamber-*.AppImage
 ./OpenChamber-*.AppImage
 ```
 
-Linux AppImage 需要 FUSE（`libfuse.so.2`）。没有 FUSE 时，用 `APPIMAGE_EXTRACT_AND_RUN=1` 启动。
+直接运行 OpenChamber 的 `.AppImage` 需要 FUSE（`libfuse.so.2`）。没有 FUSE 时，请安装 `.deb` 或 `.rpm`，或者[解包 AppImage 并运行 `AppRun`](packages/docs/content/docs/zh-cn/install.mdx#桌面)。
 
 ### VS Code
 
@@ -187,7 +190,7 @@ OpenChamber 使用 [OpenCode](https://opencode.ai) 运行编程智能体。我�
 
 其余工作流由 OpenChamber 处理。你可以决定要尝试什么、让智能体保持方向、审查结果、从另一台设备连接，并发布改动。
 
-OpenChamber 是一个独立项目，与 OpenCode 团队没有隶属关系。
+OpenChamber 是由一个小团队开发的独立项目，与 OpenCode 团队没有隶属关系。
 
 ## 参与贡献
 

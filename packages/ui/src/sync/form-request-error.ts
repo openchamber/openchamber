@@ -18,7 +18,29 @@ export function isFormRequestNotFoundError(error: unknown): boolean {
   return /Form(?:\.)?NotFoundError|Form request not found/i.test(message)
 }
 
+export function isPermissionRequestNotFoundError(error: unknown): boolean {
+  if (error && typeof error === "object") {
+    const status = (error as { status?: unknown }).status
+    if (status === 404) return true
+  }
+
+  let message = ""
+  if (error instanceof Error) {
+    message = error.message
+  } else if (typeof error === "string") {
+    message = error
+  }
+
+  return /Permission(?:\.)?NotFoundError|Permission request not found/i.test(message)
+}
+
 export const isFormAlreadySettledError = (error: Error): boolean => "tag" in error && error.tag === "FormAlreadySettledError"
+
+export const isFormGoneError = (error: Error): boolean => isFormRequestNotFoundError(error) || isFormAlreadySettledError(error)
+
+const SETTLED_REQUEST_TAGS = new Set<unknown>(["FormNotFoundError", "FormAlreadySettledError", "PermissionNotFoundError"])
+
+export const isRequestSettledError = (error: Error): boolean => "tag" in error && SETTLED_REQUEST_TAGS.has(error.tag)
 
 export function agentUnavailableFrom(error: Error | null): string | null {
   if (error instanceof AgentUnavailableError) return error.agent

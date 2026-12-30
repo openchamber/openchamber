@@ -23,6 +23,7 @@ export const JAVASCRIPT_ENTRIES = [
   'server/lib/routing/iuliia/worker-process.js',
   'server/lib/git/repository-credential-helper.js',
   'server/lib/git/ssh-wrapper.js',
+  'server/lib/package-manager-worker.js',
 ];
 
 const NOT_IMPLEMENTATION = /(?:\.(?:test|spec|fixture|test-support|bench)\.|(?:^|\/)(?:tests?|__tests__|test-support)(?:\/|$)|-live-support\.)/;
@@ -58,7 +59,7 @@ export function findPairedDeclarations(files) {
 
 export function checkServerTypes(root = webRoot, lint = process.argv.includes('--lint')) {
   const repo = path.resolve(webRoot, '../..');
-  const cache = root === webRoot && process.env.OPENCHAMBER_FAST_GATE === '1' && gateCache(repo);
+  const cache = root === webRoot && gateCache(repo);
   const files = findServerTypeScript(root);
   const paired = findPairedDeclarations(files);
   if (paired.length) {

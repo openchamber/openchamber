@@ -1,3 +1,4 @@
+import { MachineIcon } from '@/components/icon/MachineIcon';
 import React from 'react';
 import { Icon } from '@/components/icon/Icon';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
@@ -28,7 +29,7 @@ export function SettingsTargetSelectionProvider({ children }: { children: React.
 function MachineLabel({ machine, name }: { machine: string | null; name: string }) {
   return (
     <>
-      <Icon name={machine ? 'server' : 'computer'} className="size-3 shrink-0" />
+      <MachineIcon nodeId={machine} className="size-3 shrink-0" />
       <span dir="auto" className="truncate">{name}</span>
     </>
   );
@@ -66,7 +67,7 @@ export function SettingsMachinePicker({ area }: { area: SettingsTargetArea }) {
           <DropdownMenuTrigger asChild>
             <button type="button" aria-label={t(PICKER_HINT_KEYS[area], { machine: name })} className={cn(
               'oc-row-icon-button after:absolute after:top-auto! after:bottom-0! -my-0.5 -me-1 inline-flex min-w-0 items-center gap-1 rounded-md px-1 py-0.5 normal-case tracking-normal font-normal text-muted-foreground outline-hidden',
-              'hover:bg-interactive-hover hover:text-foreground focus-visible:bg-interactive-hover focus-visible:text-foreground data-[popup-open]:bg-interactive-hover data-[popup-open]:text-foreground',
+              'oc-control-focus hover:text-foreground focus-visible:text-foreground data-[popup-open]:text-foreground',
             )}>
               <MachineLabel machine={machine} name={name} />
               <Icon name="arrow-down-s" className="-ms-0.5 size-3 shrink-0" />
@@ -91,13 +92,13 @@ export function SettingsMachineMark({ machine }: { machine: string }) {
   const name = node.name || machine;
   return (
     <span className="inline-flex min-w-0 items-center gap-1 typography-meta font-normal normal-case tracking-normal text-muted-foreground">
-      <Icon name="server" className="size-3 shrink-0" /><span dir="auto" className="truncate">{name}</span>
+      <MachineIcon nodeId={machine} className="size-3 shrink-0" /><span dir="auto" className="truncate">{name}</span>
     </span>
   );
 }
 
-export function SettingsNavGroup({ group, first, mobile, children }: {
-  group: SettingsPageMeta['group']; first: boolean; mobile: boolean; children: React.ReactNode;
+export function SettingsNavGroup({ group, first, children }: {
+  group: SettingsPageMeta['group']; first: boolean; children: React.ReactNode;
 }) {
   const { t } = useI18n();
   const area = isVSCodeRuntime() ? null : settingsTargetArea(group);
@@ -105,8 +106,7 @@ export function SettingsNavGroup({ group, first, mobile, children }: {
   return (
     <div className="space-y-0.5">
       <div className={cn(
-        'flex items-center justify-between gap-1 px-3 pb-1 text-muted-foreground sm:px-2 sm:pb-0.5',
-        mobile ? 'typography-micro font-semibold uppercase tracking-wide' : 'typography-ui-label font-medium',
+        'flex items-center justify-between gap-1 px-3 pb-1 typography-ui-label font-medium text-muted-foreground sm:px-2 sm:pb-0.5',
         first ? 'pt-1' : 'pt-4 sm:pt-3',
       )}>
         {area && hasMachines ? (

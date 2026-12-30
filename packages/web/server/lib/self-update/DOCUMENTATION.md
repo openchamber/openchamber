@@ -10,9 +10,8 @@ This module owns OpenChamber's own update routes: the update check, release note
   scripts (POSIX and Windows) run the restart command after the install
   whatever its result, so a failure brings back the version still installed.
   A failure also leaves `<data dir>/update-install.failed`; the systemd job
-  and the in-place container install on Linux leave it too, with their server
-  still running. A Windows container gets no mark: Node quotes the one-line
-  `cmd.exe /c` argument so the quoted mark path would break. Starting an install deletes the file, and while it exists
+  and the Supervisor install leave it too, with their server still running.
+  Starting an install deletes the file, and while it exists
   completion polls (`updateStatus=true`) get 503 `UPDATE_INSTALL_FAILED` with
   the running `currentVersion`, so the update dialog says the update failed
   and which version still runs. `openchamber update` likewise starts the
@@ -48,7 +47,11 @@ version still runs instead of waiting out the deadline; a timed-out check is no
 proof of a restart and does not count.
 
 - `registerOpenChamberRoutes(app, dependencies)`: registers OpenChamber endpoints:
+  - `GET /api/openchamber/update-shells` returns the serving PID, the systemd unit that owns the server (or null, also under Supervisor), and `idle`, `busy` or `unknown` for the CLI. The normal API authentication applies. It returns no command text or directories. Only shells owned by the managed OpenCode can block the restart. External and shared servers keep running independently.
   - `GET /api/openchamber/update-check`
+    - Web server checks compare against the running process's startup
+      `openchamberVersion`, so files replaced on disk while an update is still
+      installing cannot report the new version before the server restarts.
     - A server installed from npm follows the update channel picked in
       Settings → About (`serverUpdateChannel` in `settings.json`; without a
       pick, Canary for a Canary build and Stable otherwise). On Canary the
@@ -57,7 +60,11 @@ proof of a restart and does not count.
       `latest` dist-tag even though it is older, which is the way back. Both
       read npm, since the website API serves only the release; it still gets
       the check-in. The install route and `openchamber update` read the same
-      channel through `checkForUpdates`. The desktop app keeps its own
+      channel through `checkForUpdates`. A registry that cannot be read makes
+      the check fail with the cause in `error`, also when the website API
+      offers a release, since npm must confirm it before an install. The
+      cause is the HTTP status, the network error code or the error's name,
+      never its message: Node's fetch quotes an invalid `Authorization` value. The desktop app keeps its own
       `desktopUpdateChannel`. The Android app ships only as Canary until it
       has a store release: every Android build, an APK from an earlier release
       included, is offered the newest APK of the `canary` GitHub pre-release, downloaded from the R2 mirror (`downloads.openchamber.dev/desktop/canary/`) once canary.yml put it there. Other app types stay on releases.
@@ -79,7 +86,9 @@ proof of a restart and does not count.
     - A release that needs a newer OpenCode than this server runs answers 409
       `OPENCODE_TOO_OLD` before any command runs, and the update check marks
       it `installBlocked: 'opencode-version'` with `requiredOpenCodeVersion`
-      and `openCodeVersion`, ahead of the other blocks; clients keep the Update
+      and `openCodeVersion`, ahead of the other blocks except `container`,
+      whose answer carries both versions so clients add the warning to the host
+      steps; clients keep the Update
       button disabled with the reason under it. The new build would refuse to
       start against that OpenCode, and an external one cannot be updated from
       the app. The requirement is `engines.opencode` (`>=2.2.4`) in the
@@ -104,8 +113,22 @@ proof of a restart and does not count.
       server service answers the check itself from the desktop release
       manifests (`packages/electron/server-service/DOCUMENTATION.md`); the npm
       channel and dist-tags never decide for a desktop host.
-    - Foreground servers running under a systemd unit queue installation in
-      a separate transient unit and restart the configured service afterwards.
+    - Foreground servers running under a systemd unit check for managed shell
+      commands before queuing the install. A running command or an incomplete
+      check returns 409. The transient unit installs the package and sets the
+      new release aside (*Why the old release stays in place until the
+      restart*). The running server checks again when the unit ends and
+      restarts only on a confirmed idle result. A late refusal leaves the
+      original process running on its own files. Completion polls return
+      `UPDATE_RESTART_FAILED`, and a retry restarts into the release already
+      set aside instead of installing it again. Polls report the running
+      version until the new process answers them.
+    - `systemd-run --wait` tracks each transient unit. A slow start is not a
+      failure: after five seconds the route answers and keeps tracking. If the
+      client dies or reports an error, the unit may still be running, so the
+      guard against a second install holds until `systemctl show` reports the
+      unit inactive. Installer output stays in the unit's journal, which is why
+      the client runs without `--pipe`.
       `OPENCHAMBER_SYSTEMD_UNIT` overrides the default `openchamber.service`.
       The job goes to the manager that started the server: the user manager when
       systemd set `MANAGERPID` (it does so only for user units), else the system
@@ -126,6 +149,28 @@ proof of a restart and does not count.
       `~/Library/LaunchAgents/dev.openchamber.web.plist`. The server counts as the
       LaunchAgent only when the plist exists and launchd set `XPC_SERVICE_NAME` to
       its label, so a manual `serve --foreground` keeps the 409.
+    - Foreground servers running under Supervisor update only when
+      `supervisorctl pid <group>:<program>` answers with this server's own pid.
+      That proves both that supervisord owns the process and that this account
+      may control it; `SUPERVISOR_ENABLED` alone is inherited by every child, a
+      terminal included. The route then runs the install and
+      `supervisorctl restart` in one detached shell while the server stays
+      online. A failed install or a refused restart writes
+      `update-install.failed` and leaves the server running. A second request
+      during the install answers with the version being installed. An unconfirmed
+      Supervisor server is refused like any other foreground server, and its
+      inherited systemd `INVOCATION_ID` is ignored, because that names
+      supervisord's unit.
+    - In a container (`/.dockerenv`, `CONTAINER`, `container=docker`) an update is
+      offered only when Supervisor is confirmed as above, or when the systemd
+      unit can queue the job and `systemctl show` gives this server as its
+      `MainPID`: the default unit name is a guess, and restarting another unit
+      would leave this server on replaced files. Everything else, a CLI daemon and the published image
+      included, reports `installBlocked: 'container'`, and the install route
+      answers 409 `CONTAINER_UPDATE_MANUAL` before any file is replaced. Both
+      read `resolveInstallBlock`, so the button and the refusal agree. Clients
+      show how to update from the host. They never name `openchamber update`:
+      it stops the server, which ends a container whose PID 1 is that server.
     - On Windows the install-and-restart script is written to
       `<data dir>/update-install.cmd` before the response and run with
       `cmd.exe /c <file>`. A newline ends a `cmd.exe /c` command line, so the
@@ -142,6 +187,56 @@ proof of a restart and does not count.
       in use" and the update ended with no server.
   - `GET /api/openchamber/models-metadata`
   - `GET /api/zen/models`
+
+### Why the running server checks shells twice
+
+A session shell can run with no active agent or background job. The server
+checks the shell list of each loaded OpenCode location under one deadline.
+Reading every saved project would start locations and their MCP servers.
+On Linux a command can survive location eviction in OpenCode's process
+daemon. When the API lists no running commands, the server also checks
+`/proc` for live children without a controlling terminal under OpenCode's
+`opencode-pty` child. The PID from `/api/info` must be the managed launcher
+or one of its descendants: a wrapper may stay alive as the server's parent.
+Interactive PTYs have a controlling terminal.
+An unreadable process tree leaves the state unknown.
+
+The systemd service stays online during installation, so a command can start
+after the first check. Keeping the second check in the server keeps its
+OpenCode credentials out of the transient unit. Neither check reserves the
+server against new work after the last read.
+
+### Why the old release stays in place until the restart
+
+The running server loads modules, workers and UI files from its package folder
+long after start. When a command started during the install and the restart was
+held, the old process went on with the new release's files. `retained-release.ts`
+copies the folder before the install. After it, the copy goes back to the live
+path and the new release waits beside it as `.<folder>.openchamber-next-<version>`.
+Two renames activate it right before the restart. A restart that fails or is
+cancelled swaps them back, so a server that is still alive always has its own
+files. The restart runs in its own transient unit: it outlives the server and
+deletes the old copy once the server's process is gone.
+
+The package manager still works on the live path, so files change under the
+running server during the install itself. Installing elsewhere and moving the
+result was rejected: pnpm shims and lock files record absolute paths, and each
+manager needs its own redirection. The unit of swapping is the package folder
+for npm, which nests dependencies inside it, and the shared `node_modules` (or
+pnpm's `global` folder) for the others. If another global package changed in the
+meantime, the release set aside is stale and the retry installs again.
+
+The copy gets its `previous` name by a rename, so a folder under that name is
+always complete. When an install unit is killed (out of memory, a cancelled
+job), its script cannot clean up: the server puts that copy back once systemd
+confirms the unit stopped, before it allows another install.
+
+A browser install and `openchamber update` are separate processes working on the
+same folder. Both take the lock file beside it (`release-lock.ts`) before they
+touch anything and keep it until the restart or the recovery. The lock names its
+process and, for the server, the transient unit: the unit outlives a server
+that stops midway. A lock is stale only when both are gone. An unreadable unit
+state counts as held.
 
 ### Why launch options retain decoded JSON types
 
@@ -173,3 +268,14 @@ say it. The npm server installs that release from the registry, so
 `bun publish`, with no change to the website API, the R2 mirror or the release
 workflows. npm (even with `engine-strict`) and bun install a package whose
 `engines` names OpenCode.
+
+### Why Supervisor updates restart through `supervisorctl`
+
+Exiting after the install and counting on `autorestart` was rejected: with
+`autorestart=false`, or with the exit code listed in `exitcodes`, the server
+stays down, and Supervisor reports neither `autorestart` to its children nor
+through its API. `supervisorctl restart` stops and starts the program whatever
+its policy, and needs the same control access the pid check has just proved.
+The install runs before the restart so supervisord never starts a half-replaced
+package. Leaving the old process running after an in-place install was rejected
+too: its lazy imports ask for chunks npm has already removed (#8862).

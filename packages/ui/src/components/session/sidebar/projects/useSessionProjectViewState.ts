@@ -212,7 +212,7 @@ export const useSessionProjectViewState = ({
       entry.kind === 'custom' && entry.grouping === 'time' ? [sidebarSectionActivityKey(entry.id)] : []
     ));
     const machineZoneKeys = !isSplitByComputer(display) ? [] : machineSidebarsOf(useNodesStore.getState().nodes).flatMap(({ nodeId, sections }) => (
-      sections.flatMap((entry) => ((entry.kind === 'custom' ? entry.grouping === 'time' : entry.id === 'pinned' || entry.id === 'work')
+      sections.flatMap((entry) => ((entry.kind === 'custom' ? entry.grouping === 'time' : entry.id === 'chats' || entry.id === 'pinned' || entry.id === 'work')
         ? [sidebarSectionActivityKey(`${nodeId}/${entry.id}`)] : []))
     ));
     setCollapsedActivities((current) => new Set([...current, ...SIDEBAR_ACTIVITY_KEYS, ...customZoneKeys, ...machineZoneKeys]));

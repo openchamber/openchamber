@@ -24,6 +24,8 @@ type MachineFrame = {
   isOpen: () => boolean;
   showChat?: () => void;
   answerBlock?: (text: string) => Promise<void>;
+  popoverBlock?: string | null;
+  closePopoverBlock?: (reason: 'closed' | 'escape') => void;
   resize?: (height: number) => void;
   subscriptions: ReturnType<typeof createGuestFrameSubscriptions>;
   post: (message: HostMessage) => void;
@@ -105,6 +107,7 @@ export const answerMachineGuest = async (message: GuestMessage, frame: MachineFr
         return answer.ok ? okResult(message.id, answer.result) : errorResult(message.id, answer.message, answer.code);
       }
       case 'block-answer':
+        if (frame.popoverBlock) return errorResult(message.id, 'A block opened in a popover cannot answer the agent.');
         if (!answerBlock) break;
         if (!frame.clicked) return errorResult(message.id, 'answerBlock works only from a click.');
         if (!frame.isActive()) return errorResult(message.id, 'The machine has not said that this extension is on.', 'HOST_UNAVAILABLE');
@@ -112,6 +115,11 @@ export const answerMachineGuest = async (message: GuestMessage, frame: MachineFr
           () => okResult(message.id),
           (error: Error) => errorResult(message.id, error.message),
         );
+      case 'popover-close':
+        if (!frame.popoverBlock || !frame.closePopoverBlock) break;
+        if (message.payload.id !== frame.popoverBlock) return errorResult(message.id, 'A block in a popover may close only itself.');
+        frame.closePopoverBlock(message.payload.reason ?? 'closed');
+        return okResult(message.id);
       case 'resize':
         if (!resize) break;
         resize(message.payload.height);

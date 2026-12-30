@@ -242,7 +242,7 @@ const readyPayloadSchema = z.object({
   connection: guestConnectionSchema,
   settings: guestSettingsSchema,
   item: guestItemSchema.nullable(),
-  block: z.object({ name: z.string().min(1), args: z.record(z.string(), z.string()), answered: z.string().nullable() }).optional(),
+  block: z.object({ name: z.string().min(1), args: z.record(z.string(), z.string()), answered: z.string().nullable(), placement: z.literal('popover').optional() }).optional(),
   popover: z.object({ id: z.string().min(1).max(80), data: guestPopoverDataSchema }).strict().optional(),
   features: hostFeaturesSchema.optional(),
   device: deviceContextSchema.optional(),

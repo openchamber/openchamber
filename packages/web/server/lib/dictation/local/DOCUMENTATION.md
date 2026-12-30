@@ -122,6 +122,12 @@ before the decode, which is quadratic in the segment's length and would
 otherwise hold the IPC past the parent's request timeout;
 `sherpa-recognizer.test.js` guards that order.
 
+### Why TTS sets the thread count on `model`
+
+The `sherpa-onnx-node` 2.0.4 JSDoc lists `numThreads` and `provider` on the
+outer TTS config. The native `GetOfflineTtsModelConfig` reads both from
+`model`. At the top level Sherpa ignores them and synthesizes on one thread.
+
 ### Why TTS copies the generated samples
 
 Electron's V8 memory cage rejects external-backed native typed arrays, so

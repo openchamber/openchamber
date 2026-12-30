@@ -45,7 +45,7 @@ describe('the received pages feed', () => {
     expect(useReceivedPagesStore.getState().pages).toHaveLength(1);
   });
 
-  test('counts only account pages that are waiting for this person, and removes them on answer or withdrawal', async () => {
+  test('counts only account pages that are waiting for this person and not archived, and removes them on answer or withdrawal', async () => {
     const plan: ReceivedPageItem = {
       ...page, receivedId: 'ra_plan', title: 'Migration plan', kind: 'plan', via: 'account',
       sender: { label: 'Alex', contact: 'confirmed' },
@@ -53,6 +53,7 @@ describe('the received pages feed', () => {
     const question = { ...plan, receivedId: 'ra_question', title: 'Which branch?', kind: 'questionnaire' };
     const readOnly = { ...plan, receivedId: 'ra_read', wantsAnswer: false };
     const expired = { ...plan, receivedId: 'ra_expired', expiresAt: Date.now() - 1000 };
+    const archived = { ...plan, receivedId: 'ra_archived', archivedAt: 5 };
     const change = async (pages: ReceivedPageItem[]) => {
       reads.push(async () => pages);
       emit({ type: 'received-page-changed', receivedId: plan.receivedId });
@@ -61,7 +62,7 @@ describe('the received pages feed', () => {
     };
 
     ensureReceivedPagesFeed(false);
-    let state = await change([plan, question, readOnly, expired, page]);
+    let state = await change([plan, question, readOnly, expired, archived, page]);
     expect(state.waitingForAnswer.map(({ title }) => title)).toEqual(['Migration plan', 'Which branch?']);
     expect(countWaitingReceivedPages(state)).toBe(2);
 

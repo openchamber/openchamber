@@ -41,6 +41,7 @@ import { TRACKER_PROVIDER_HEALTH_REASON_MAX } from './tracker-provider-health.ts
 import { TRACKER_PROVIDER_FIELD_LABEL_MAX, TRACKER_PROVIDER_FIELD_VALUE_MAX, TRACKER_PROVIDER_FIELDS_MAX } from './tracker-provider-items.ts';
 import { SESSION_EVENT_ERROR_MAX, type GuestSessionEventResult } from './session-events.ts';
 import { SOURCE_CONTROL_REVIEW_STATES } from './source-control-reviews.ts';
+import { httpUrlSchema } from './wire-schemas.ts';
 
 export const browserProviderResultSchema = z.union([
   z.object({ ok: z.literal(true), data: z.object({}).passthrough() }),
@@ -244,10 +245,6 @@ const reviewerStateSchema = z.object({
   state: z.enum(['pending', 'approved', 'changes_requested', 'commented', 'dismissed']),
 }).passthrough();
 
-const referenceUrlSchema = z.string().min(1).max(2_048).refine(
-  (value) => /^https?:\/\//i.test(value) && URL.canParse(value), { message: 'must be an http(s) URL' },
-);
-
 const referenceAuthorSchema = z.object({
   login: z.string().min(1).max(256),
   avatarUrl: z.string().max(2_048).optional(),
@@ -256,7 +253,7 @@ const referenceAuthorSchema = z.object({
 const referenceLinkSchema = z.object({
   kind: z.enum(['issue', 'pull']),
   number: positiveInteger,
-  url: referenceUrlSchema,
+  url: httpUrlSchema,
   createdAt: z.string().max(64).nullable(),
   title: z.string().max(4_096).optional(),
   repo: z.string().min(1).max(1_024).optional(),
@@ -454,7 +451,6 @@ export const notificationsProviderMethodSchema = z.enum(NOTIFICATIONS_PROVIDER_M
 
 const trackerText = z.string().min(1).max(1_024);
 const trackerTitle = z.string().max(4_096);
-const trackerUrl = z.string().min(1).max(2_048).refine((value) => /^https?:\/\//i.test(value) && URL.canParse(value), { message: 'must be an http(s) URL' });
 const trackerCategory = z.enum(['triage', 'backlog', 'todo', 'in-progress', 'done', 'canceled']);
 const trackerPriority = z.enum(['none', 'urgent', 'high', 'medium', 'low']);
 const trackerPerson = z.object({ name: z.string().max(256).nullable(), avatarUrl: z.string().max(2_048).nullable() }).strict();
@@ -469,7 +465,7 @@ const trackerItemFields = {
   id: trackerText,
   identifier: z.string().min(1).max(128),
   title: trackerTitle,
-  url: trackerUrl,
+  url: httpUrlSchema,
   state: trackerState.nullable(),
   priority: trackerPriority.nullable().optional(),
   labels: z.array(z.object({ id: trackerText, name: z.string().min(1).max(256), color: z.string().max(32).nullable() }).strict()).max(TRACKER_PROVIDER_LIST_MAX).optional(),

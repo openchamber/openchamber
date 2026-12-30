@@ -43,7 +43,7 @@ describe('referenceLinkChipsOf', () => {
         ]);
         expect(chips.get(ISSUE_URL)).toMatchObject({ chip: { label: '#6308 Let a project pick its model', icon: 'record-circle' }, url: ISSUE_URL });
         expect(chips.get(ISSUE_URL)?.part).toBe(displayParts[0]);
-        expect(chips.get('https://github.com/openchamber/openchamber/pull/12/files')?.chip.icon).toBe('git-pull-request');
+        expect(chips.get('https://github.com/openchamber/openchamber/pull/12/files')).toMatchObject({ chip: { icon: 'git-pull-request' } });
     });
 
     test('resolved source links draw each chip and open its canonical change request', () => {
@@ -55,7 +55,7 @@ describe('referenceLinkChipsOf', () => {
         ], (id) => urls.descriptorOf(id ?? 'github'));
         const chips = referenceLinkChipsOf([links.join(' ')], parts, urls, trackers);
         expect([...chips.keys()]).toEqual(links);
-        expect(links.map((link) => chips.get(link)?.url)).toEqual([canonical[0], canonical[0], canonical[1]]);
+        links.forEach((link, index) => expect(chips.get(link)).toMatchObject({ url: canonical[index < 2 ? 0 : 1] }));
         expect(links.map((link) => chips.get(link)?.part)).toEqual([parts[0], parts[0], parts[1]]);
         expect(referenceLinkChipsOf([`\`${links[0]}\``], parts, urls, trackers).size).toBe(0);
     });

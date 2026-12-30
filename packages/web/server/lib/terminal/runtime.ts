@@ -1,4 +1,6 @@
 import { randomUUID } from 'node:crypto';
+import { loadTerminalPtyProvider, windowsPty } from './pty-provider.js';
+export { loadTerminalPtyProvider };
 import { WebSocketServer } from 'ws';
 import {
   TERMINAL_WS_MAX_PAYLOAD_BYTES,
@@ -10,9 +12,9 @@ import { sanitizeTerminalHistoryChunk } from './history.js';
 import { terminalPlainText } from './plain-text.js';
 import { consumeTerminalThemeQueries, terminalThemeModeReport } from './theme-response.js';
 import { buildTerminalShellLaunch, createTerminalShellResolver, normalizeTerminalShell, terminalShellLaunches } from './shells.js';
-import { stripAppImageArgv0Leak, stripAppImageLauncherEnv, resolvePosixPtyLaunch } from '../inherited-env.js';
+import { resolvePosixPtyLaunch } from '../inherited-env.js';
+import { terminalChildEnv } from './child-env.js';
 import { shutdownTerminalProcesses } from './shutdown.js';
-import { bunVersionRunsBunPty } from './bun-pty-support.js';
 import { isString as isText } from '../shared/object-guards.js';
 import type { Server } from 'node:http';
 import type { Duplex } from 'node:stream';
@@ -37,7 +39,7 @@ type PtyOptions = IPtyForkOptions & IWindowsPtyForkOptions;
 type PtyExit = { exitCode: number; signal?: number | string | undefined };
 type Disposable = { dispose(): void };
 
-interface TerminalPty {
+export interface TerminalPty {
   pid: number;
   onData(listener: (data: string) => void): Disposable;
   onExit(listener: (event: PtyExit) => void): Disposable;
@@ -46,7 +48,7 @@ interface TerminalPty {
   kill(signal?: string): void;
 }
 
-interface TerminalPtyModule {
+export interface TerminalPtyModule {
   spawn(executable: string, args: string[], options: PtyOptions): TerminalPty | Promise<TerminalPty>;
 }
 
@@ -375,17 +377,6 @@ const appendHistory = (history: TerminalHistory, text: string) => {
   if (history.head > 128) { history.chunks = history.chunks.slice(history.head); history.head = 0; }
 };
 
-export async function loadTerminalPtyProvider(
-  bunVersion: string | null | undefined = globalThis.Bun?.version,
-  importPty: (name: TerminalBackend) => Promise<TerminalPtyModule> = (name) => name === 'bun-pty' ? import('bun-pty') : import('node-pty'),
-): Promise<TerminalPtyProvider> {
-  if (bunVersionRunsBunPty(bunVersion)) {
-    try { const pty = await importPty('bun-pty'); return { spawn: pty.spawn, backend: 'bun-pty' }; } catch { void 0; }
-  }
-  const pty = await importPty('node-pty');
-  return { spawn: pty.spawn, backend: 'node-pty' };
-}
-
 export function createTerminalRuntime({
   app, server, fs, path, uiAuthController, tunnelAuthController, buildAugmentedPath, searchPathFor, isExecutable,
   isRequestOriginAllowed, rejectWebSocketUpgrade, TERMINAL_INPUT_WS_HEARTBEAT_INTERVAL_MS,
@@ -421,16 +412,14 @@ export function createTerminalRuntime({
     let lastError = null;
     for await (const { executable, loginShell: login } of terminalShellLaunches(resolvedShell, loginShell)) {
       try {
-        const env: NodeJS.ProcessEnv = { ...inheritedEnv, TERM: 'xterm-256color', COLORTERM: 'truecolor', COLORFGBG: themeMode === 'light' ? '0;15' : '15;0' };
-        delete env.NODE_CHANNEL_FD;
-        delete env.BASH_XTRACEFD; delete env.BASH_ENV; delete env.ENV; delete env.ELECTRON_RUN_AS_NODE;
-        stripAppImageArgv0Leak(env);
-        stripAppImageLauncherEnv(env);
+        const env = terminalChildEnv(inheritedEnv, themeMode === 'light');
         const shellLaunch = buildTerminalShellLaunch(executable, { mode, command, loginShell: login });
         const launch = resolvePosixPtyLaunch(shellLaunch.executable, shellLaunch.args);
         const options: PtyOptions = { name: 'xterm-256color', cwd, cols, rows, env };
         if (process.platform === 'win32') options.useConpty = true;
-        return { process: await provider.spawn(launch.executable, launch.args, options), backend: provider.backend, shell: resolvedShell.id, shellExecutable: executable, loginShell: login };
+        const pty = await provider.spawn(launch.executable, launch.args, options);
+        const terminal = process.platform === 'win32' && provider.backend === 'node-pty' ? windowsPty(pty) : pty;
+        return { process: terminal, backend: provider.backend, shell: resolvedShell.id, shellExecutable: executable, loginShell: login };
       } catch (error) { lastError = error; }
     }
     throw lastError ?? new Error('No executable shell found');
@@ -897,15 +886,13 @@ export function createTerminalRuntime({
   });
   const closeTerminal = async (sessionId: string | undefined) => {
     const session = sessionId === undefined ? undefined : sessions.get(sessionId);
+    const pending = sessionId === undefined ? undefined : pendingSessionCreates.get(sessionId);
+    if (pending) pending.cancelled = true;
     if (!session) {
-      const pending = sessionId === undefined ? undefined : pendingSessionCreates.get(sessionId);
-      if (!pending) return false;
-      pending.cancelled = true;
-      try { await pending.promise; }
-      catch (error) {
+      await pending?.promise?.catch((error) => {
         if (!hasErrorFields(error) || error.message !== 'Terminal session was closed during creation') throw error;
-      }
-      return true;
+      });
+      return Boolean(pending);
     }
     sessions.delete(session.id);
     announceSessionsChanged();
@@ -913,6 +900,7 @@ export function createTerminalRuntime({
     session.retired = true;
     closeAttachments(session.id, 'CLOSED', 'Terminal closed');
     await terminateProcess(session.process);
+    await pending?.promise?.catch(() => undefined);
     return true;
   };
   app.delete('/api/terminal/:sessionId', async (req, res) => (await closeTerminal(req.params.sessionId) ? res.json({ success: true }) : res.status(404).json({ error: 'Terminal session not found' })));
@@ -938,7 +926,7 @@ export function createTerminalRuntime({
     }
   }, 5 * 60 * 1000);
 
-  const stop = async () => {
+  const stop = async (limitMs?: number) => {
     server.off('upgrade', upgradeHandler); clearInterval(idleSweep);
     for (const session of sessions.values()) { session.retired = true; discardOutput(session); }
     for (const client of wsServer?.clients ?? []) client.terminate();
@@ -953,7 +941,7 @@ export function createTerminalRuntime({
     const hadSessions = sessions.size > 0;
     sessions.clear();
     if (hadSessions) announceSessionsChanged();
-    await shutdownProcesses(terminals);
+    await shutdownProcesses(terminals, { limitMs });
     await Promise.allSettled([...pendingTerminations]);
     if (!wsServer) return;
     const closingServer = wsServer;
@@ -965,8 +953,8 @@ export function createTerminalRuntime({
     ]);
     wsServer = null;
   };
-  const shutdown = () => {
-    if (!shutdownPromise) shutdownPromise = stop();
+  const shutdown = (limitMs?: number) => {
+    if (!shutdownPromise) shutdownPromise = stop(limitMs);
     return shutdownPromise;
   };
   return { shutdown, listTerminals, readTerminal, closeTerminal, createSession: (fields: TerminalRequestFields, agentSessionId?: string) => createSession(fields, agentSessionId).then(({ id }) => id) };

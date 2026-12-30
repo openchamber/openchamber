@@ -1,3 +1,66 @@
+## [2.12.1] - 2026-12-26
+
+### Improvements
+
+- The chat panel loads only the language you're using at startup.
+- Running scripts show the current action on one line. Expand the row to follow individual calls.
+
+### Fixes
+
+- **Worktrees:** Project setup commands can run longer than 30 seconds. Git reports conflicts and unfinished merges in linked worktrees and shows the branch in an empty repository.
+- Chat: `.jpg` files arrive as images. A mention of a folder that doesn't exist no longer prevents you from sending the message.
+- Git: dollar signs in commit prompts reach the model unchanged.
+- Notifications: the extension could announce that a session had finished while it was still working. Goal notifications follow your settings.
+- Sessions: activity updates work when the OpenCode address has no explicit port.
+- Updates: the extension displays the result of an update check again (thanks to @IbrahimKhan12).
+- Usage: Cursor shows the reset time. Timeout messages identify Wafer and NeuralWatt.
+- Settings: permission counts include global `opencode.jsonc` rules. The plugin editor recognizes `file:` paths, and the skill catalog rejects URLs without a repository.
+
+## [2.12.0] - 2026-12-24
+
+### New
+
+- **Sessions:** Deleted the wrong session? Click Undo within 5 seconds and it comes back. (thanks to @IbrahimKhan12)
+- Chat: When Enter steers the agent, press Ctrl/Cmd+Enter to queue that message for later. When Enter queues, the same shortcut steers. (thanks to @unadamlar and @calebchongc)
+
+### Improvements
+
+- Chat: Subagent chats show their agent, model and branch. (thanks to @mv2sa)
+
+### Fixes
+
+- **Agents:** Loading many agent files no longer blocks the extension for seconds. (thanks to @IbrahimKhan12)
+- Chat: Attaching a file to a message you'd left unsent no longer erases its text and files.
+- Chat: Permission cards no longer go missing after a reconnect. (thanks to @KonTy)
+- OpenCode Zen: Long chats on free models can be compacted again after the agent has used the shell. (thanks to @KonTy)
+- Chat: Messages sent while OpenCode is still starting wait for it instead of failing with "Connection lost". (thanks to @KonTy)
+- Chat: Clicking a short file link opens the right file or tells you why it can't. (thanks to @IbrahimKhan12)
+- Sessions: Archived sessions show their tool results, model and context again. (thanks to @gaojunran)
+- OpenCode: A custom OpenCode path can start with `~`. If OpenCode can't start, exported diagnostics include the reason.
+- Goals: Resuming a goal uses the model you just picked. (thanks to @starflowerH)
+- Composer: Typing right after an attached issue no longer drops the attachment. (thanks to @dancvv)
+- Composer: You no longer get warnings about files attached in another chat. (thanks to @mv2sa)
+- Usage: Zhipu team plans show their limits. (thanks to @BD7PIL)
+- Work status: Subagent costs are no longer cut off under Context. (thanks to @HewJhong)
+- Providers: Saving an older custom provider no longer makes its requests fail over a prompt cache setting. (thanks to @dancvv)
+
+## [2.11.2] - 2026-12-22
+
+### New
+
+- Model picker: Copy the provider, model ID and visible thinking variant without changing the model for your chat.
+
+### Improvements
+
+- **Work status:** Expand cards to see finished subagents and inactive MCP servers. Drag providers to reorder them in Usage and see each provider's tightest limit at a glance.
+- Chat: Searching a long conversation takes less time.
+
+### Fixes
+
+- Privacy: Chat no longer sends private hostnames to Google to fetch link icons.
+- Work status: Switching sessions no longer makes the cards jump as image counts load. Opening the panel beside chat also keeps messages from wrapping repeatedly.
+- Sidebar: Worktrees keep their icons when row actions are always visible.
+
 ## [2.11.1] - 2026-12-20
 
 ### New

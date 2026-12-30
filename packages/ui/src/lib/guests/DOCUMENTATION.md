@@ -89,6 +89,8 @@ Requests always go to the active host. A host switch fails the edits still queue
 
 ### Why the keyboard guard uses a private press channel
 
+If the window was busy, a second click in the page can already be queued when the app field receives `focusin`. Protection starts at the trusted primary `mousedown` that focused that field. The composer focuses while handling a press on a line. A press on its padding lands outside the editor and is canceled before the editor takes focus, so `hostMouseDown` names the editor through `forwardPressFocus`; that counts only for that editor, during the same dispatch, and not for a press canceled earlier. After dispatch, only a trusted focus on the press target with matching non-null `sourceCapabilities` counts. Those capabilities can be shared by different gestures, so the first focus change consumes the press and cancellation, keydown, mouseup or the next task ends its eligibility. Without that evidence, protection starts at focus time.
+
 The outer frame's activation stays fresh for seconds after a click, and a short press can end before the outer frame observes `:active`. The script inserted before any guest script sends timestamps of trusted pointer presses over a private port. The outer frame accepts only the first port from its inner frame and briefly waits for delayed press delivery, since Chromium can report the frame's focus before dispatching the pointer event. The press must still fall inside the time covered by the check. Pointer input goes directly to the guest, including the first click back into it.
 
 ### Why a machine's page unloads when it leaves the screen
@@ -168,6 +170,18 @@ An address from the conversation can carry tracking, fragments or unrelated para
 
 `KEY-123` is only a claim when it stands alone. Inside a word, a path, a URL or a version (`a/DEMO-1`, `DEMO-1-old`, `DEMO-1.5`) it is ordinary text, and an `attach` claim without a link stays text because a chip without its link is not what the user would click.
 
+### Why label accents match independently
+
+A guest can color a label without replacing another guest's title, icon or result. Both lists use the active machine's catalog and the same precedence. The winning accent reads one input path. A missing value leaves the original color in place, even when a broader rule could supply one.
+
+Accents are resolved to concrete colors in `useGuestToolAccents.ts`, not to the `--status-*-text` variables: those are corrected for a status banner, while a theme can give the chat its own background. `lib/theme/chatPalette.ts` works out that background. The shared agent resolver skips hidden agents, so an accent reads the named agent's configured color from the full roster first.
+
+### Why a widget's service answer is kept per window and not per message
+
+`inline-widget-content.ts` keys what a service answered, and what is busy, by server, extension (its id names the machine it runs on), installation (`storageId`, version and revision), widget name and args, so the same build in three replies is asked for once and updates everywhere, and an image export draws what the screen shows. The store keeps the last 256 answers; a reload asks again. A failed answer keeps the previous one, and a widget with none draws its template. A widget whose rule declares no `content` never reads the store.
+
+A switch to another server empties the store. An answer is written only while the request that asked for it still owns the entry, so one that arrives after a switch, or after a newer request, is dropped. A rule carries the server it was compiled for, and a claim from another server neither asks nor acts. Each request also names the installation, and the server that runs the extension refuses it once that package was replaced or updated.
+
 ### Why the tool rules are compiled once per catalog array
 
 Every rendered tool part asks for a rule, and tools stream. Compiling on the catalog array's identity means one pass per catalog change, not per part. The hook subscribes to that array only, which changes on load, install, pause, approval and runtime switch but never while a tool streams.
@@ -234,6 +248,8 @@ The `ScriptProcessor` only runs while it is connected to the destination, so a m
 
 The user's font settings reach the root element in layout effects (`ThemeProvider`, `useAppFontEffects`). A passive effect runs after all of them, so it reads the values the new settings already produced. The frame's `1rem` is the app's body text in pixels, not the root font size, because body text is authored in rem and the interface size scales the root under it.
 
+The `radius` token is in pixels for the same reason: a rem value would resolve against the frame's smaller root. It is computed from the app's root font size and the theme's `corners`, not read from `--radius`, whose computed value is still a `calc()` in rem and, during the render that switches themes, still the previous theme's.
+
 ### Why the device metrics come from probes
 
 The mobile shell pads itself with `--oc-safe-area-*`, which carry the platform fixes (Android's injected insets, the status bar the WebView already sits below), so those variables win over raw `env()`. Keyboard coverage differs by runtime: the iOS shell overlays the keyboard and publishes `--oc-keyboard-inset`, a mobile browser shrinks the visual viewport over an unchanged layout, and Android resizes the window so nothing is covered. The form factor follows the shell, and the value is republished only when something in it changes, so a frame hears a new `ready` on rotation or a keyboard opening, never on an unrelated resize.
@@ -241,6 +257,10 @@ The mobile shell pads itself with `--oc-safe-area-*`, which carry the platform f
 ### Why an expired frame URL is not retried as it is
 
 A socket refusal before open is most often an expired URL token. The client drops the token and mints a fresh one on the next attempt instead of retrying the same refusal. An `ended` is different: the host closed on purpose, so reconnecting would only get the same answer, and the pane offers a retry instead.
+
+### Why a host popover mounts a block and not a popover surface
+
+A block popover opens from a click on a host element, such as an inline widget, not from inside a guest frame, so there is no owner frame to inherit an opening from. Mounting the extension's declared block reuses an entry, arguments and grants the user already approved, and `placement: 'popover'` tells the block it cannot answer. The opener's chat travels with the request (`chat`: session, directory and column) and pins the pane, because the popover mounts outside the chat columns, where the pane would otherwise read the window's main chat. A switch to another server closes it. The host element is the popover's owner (`guestPopoverOwnerBlocked` and `watchGuestPopoverOwner` take any element), so the one-popover-per-document lease and the close rules are the ones guest popovers have.
 
 ### Why a popover closes under a host dialog
 

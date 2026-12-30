@@ -14,16 +14,26 @@ const accountFields = {
   email: optionalText,
 };
 
-const recipientSchema = z.object({
+const sentRecipientSchema = z.object({
   recipientId: z.string().min(1),
   label: z.string(),
   ...accountFields,
   status: z.enum(SHARE_RECIPIENT_STATUSES).catch('preparing'),
+  expiresAt: optionalTime,
+  sentAt: optionalTime,
+  openedAt: optionalTime,
+  answeredAt: optionalTime,
+  delivered: z.boolean().nullable().default(null),
+});
+
+export type SentPageRecipient = z.infer<typeof sentRecipientSchema>;
+
+const recipientSchema = sentRecipientSchema.extend({
+  dismissed: z.boolean().optional(),
   link: optionalText,
   pin: optionalText,
-  expiresAt: optionalTime,
   opens: z.array(z.number().finite()).catch([]),
-  answeredAt: optionalTime,
+  answer: z.object({ summary: z.string(), data: z.json(), submittedAt: optionalTime }).nullable().default(null),
   answerSummary: optionalText,
   error: optionalText,
 });
@@ -34,12 +44,26 @@ const planStepSchema = z.object({ id: z.string().min(1), title: z.string(), deta
 
 export type SharePlanStep = z.infer<typeof planStepSchema>;
 
-const sharePageGroupSchema = z.object({
+const sentPageSchema = z.object({
+  sessionId: z.string().min(1),
+  callId: z.string().min(1),
+  createdAt: z.number().finite(),
+  archivedAt: optionalTime,
   title: z.string().catch(''),
   kind: z.string().catch(''),
   expectAnswer: z.boolean().catch(true),
-  summary: optionalText,
   expiresAt: optionalTime,
+  documentReady: z.boolean(),
+  recipients: z.array(sentRecipientSchema).min(1),
+});
+
+export type SentPageItem = z.infer<typeof sentPageSchema>;
+
+const sharePageGroupSchema = sentPageSchema.omit({ documentReady: true }).extend({
+  sessionId: z.string().default(''),
+  callId: z.string().default(''),
+  createdAt: z.number().finite().default(0),
+  summary: optionalText,
   documentState: z.enum(['preparing', 'ready']).catch('ready'),
   message: optionalText,
   plan: z.array(planStepSchema).nullish().catch(null).transform((value) => value ?? null),
@@ -80,6 +104,24 @@ export async function fetchSharePageGroup(sessionId: string, callId: string): Pr
   const response = await runtimeFetch(groupPath(sessionId, callId));
   if (!response.ok) throw await shareRequestFailure(response, 'Could not read the shared page');
   return sharePageGroupSchema.parse(await response.json());
+}
+
+export async function fetchSentPages(): Promise<SentPageItem[]> {
+  const response = await runtimeFetch('/api/openchamber/share-pages/sent');
+  if (!response.ok) throw await shareRequestFailure(response, 'Could not read sent pages');
+  const { pages } = z.object({ pages: z.array(z.unknown()) }).parse(await response.json());
+  const valid = pages.flatMap((entry) => {
+    const page = sentPageSchema.safeParse(entry);
+    return page.success ? [page.data] : [];
+  });
+  if (pages.length && !valid.length) throw new Error('Could not read sent pages');
+  return valid;
+}
+
+export async function setSentPageArchived(sessionId: string, callId: string, archived: boolean): Promise<void> {
+  const response = await runtimeFetch(`${groupPath(sessionId, callId)}/archive`, postJson({ archived }));
+  if (!response.ok) throw await shareRequestFailure(response, 'Could not update the page archive');
+  z.object({ archived: z.literal(archived) }).parse(await response.json());
 }
 
 export type SharePageSource = { format: 'ui' | 'html' | 'message' | 'plan'; text: string; summary: string | null };
@@ -126,38 +168,4 @@ export async function sendSharePageMessage(sessionId: string, callId: string, me
   const response = await runtimeFetch(`${groupPath(sessionId, callId)}/send`, postJson({ message }));
   if (!response.ok) throw await shareRequestFailure(response, 'Could not send the message');
   return sharePageGroupSchema.parse(await response.json());
-}
-
-const waitingRecipientSchema = z.object({
-  recipientId: z.string().min(1),
-  label: z.string(),
-  ...accountFields,
-  status: z.enum(SHARE_RECIPIENT_STATUSES).catch('preparing'),
-  link: optionalText,
-  pin: optionalText,
-  sentAt: z.number().finite(),
-  expiresAt: optionalTime,
-  opens: z.array(z.number().finite()).catch([]),
-  error: optionalText,
-});
-
-
-const waitingPageSchema = z.object({
-  sessionId: z.string().min(1),
-  callId: z.string().min(1),
-  title: z.string().catch(''),
-  documentReady: z.boolean().catch(true),
-  recipients: z.array(waitingRecipientSchema),
-});
-
-export type WaitingPage = z.infer<typeof waitingPageSchema>;
-
-export async function fetchWaitingAnswers(): Promise<WaitingPage[]> {
-  const response = await runtimeFetch('/api/openchamber/share-pages/waiting');
-  if (!response.ok) throw await shareRequestFailure(response, 'Could not read the pages waiting for answers');
-  const { pages } = z.object({ pages: z.array(z.unknown()) }).parse(await response.json());
-  return pages.flatMap((entry) => {
-    const page = waitingPageSchema.safeParse(entry);
-    return page.success ? [page.data] : [];
-  });
 }

@@ -26,6 +26,7 @@ interface Stats {
   coverage: { agents: string; activeAgents: string; activeMs: string; tokens: string; cost: string };
 }
 interface CompactRow {
+  poolIds: string[];
   id: string; title: string; goal: string | null; line: string; state: string; closedAt: number | null;
   updatedAt: number; results: string[]; stats: Stats;
   sessions: { sessionId: string; title: string | null; machineId: string | null }[];
@@ -371,7 +372,7 @@ export function createDirections({ journal, entries, complete, listPools, create
       const { row: { pools: _pools, sessions, ...row }, advances, expires } = render(item);
       if (advances || expires < Infinity) state.ticking.set(item.id, { at: now, advances, expires });
       else state.ticking.delete(item.id);
-      return { ...row, sessions: sessions.map(({ sessionId, title, machineId }) => ({ sessionId, title, machineId })) };
+      return { ...row, poolIds: item.poolIds, sessions: sessions.map(({ sessionId, title, machineId }) => ({ sessionId, title, machineId })) };
     };
     const aggregate = previous && !state.usageDirty
       ? updateActivity(previous.aggregate, state, live, known, timed, elapsed, owner)

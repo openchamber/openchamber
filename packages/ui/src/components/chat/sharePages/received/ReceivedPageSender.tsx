@@ -7,7 +7,7 @@ import { OpenChamberBadge } from '../accountBadges';
 export function ReceivedPageSender({ sender }: { sender: Sender }) {
   const { t } = useI18n();
   return (
-    <div className="flex shrink-0 flex-col gap-1.5 px-3 pt-1.5 text-[0.8125rem]">
+    <div className="flex min-w-0 flex-col gap-1.5 text-[0.8125rem]">
       <div className="flex min-w-0 items-center gap-1.5">
         <span dir="auto" className="min-w-0 truncate text-foreground">{t('chat.sharedPage.account.from', { label: sender.label })}</span>
         <OpenChamberBadge />

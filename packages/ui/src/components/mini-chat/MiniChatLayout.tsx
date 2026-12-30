@@ -14,7 +14,7 @@ import { invokeDesktop, isElectronShell } from '@/lib/desktop';
 import { useDesktopWindowControlsLayout } from '@/hooks/useDesktopWindowControlsLayout';
 import { useTrafficLightHeaderHeight } from '@/hooks/useTrafficLightHeaderHeight';
 import { useSessionUIStore } from '@/sync/session-ui-store';
-import { useSessionMessages, useSessions } from '@/sync/sync-context';
+import { useSession, useSessionMessages } from '@/sync/sync-context';
 import { useDirectoryStore } from '@/stores/useDirectoryStore';
 import { Icon } from "@/components/icon/Icon";
 import { useContextWindowLimits } from '@/hooks/useContextWindowLimits';
@@ -43,7 +43,6 @@ const MiniChatHeader: React.FC<{ mode: MiniChatMode }> = ({ mode }) => {
   const draftTarget = useSessionUIStore((state) => state.newSessionDraft.target);
   const draftProjectId = useSessionUIStore((state) => state.newSessionDraft?.selectedProjectId ?? null);
   const currentDirectory = useDirectoryStore((state) => state.currentDirectory);
-  const sessions = useSessions();
   const currentSessionMessages = useSessionMessages(currentSessionId ?? '');
   const draftDirectory = useSessionUIStore((state) => {
     if (!state.newSessionDraft?.open) return '';
@@ -66,10 +65,7 @@ const MiniChatHeader: React.FC<{ mode: MiniChatMode }> = ({ mode }) => {
         : ''
     : '';
 
-  const session = React.useMemo(
-    () => currentSessionId ? sessions.find((entry) => entry.id === currentSessionId) ?? null : null,
-    [currentSessionId, sessions],
-  );
+  const session = useSession(currentSessionId) ?? null;
 
   React.useEffect(() => {
     if (!isElectronShell()) return;
@@ -97,18 +93,8 @@ const MiniChatHeader: React.FC<{ mode: MiniChatMode }> = ({ mode }) => {
   const noDragRegionStyle = { WebkitAppRegion: 'no-drag' } as React.CSSProperties;
 
   React.useEffect(() => {
-    if (!currentSessionId) {
-      setStableContextUsage((prev) => (prev === null ? prev : null));
-      return;
-    }
-
-    if (contextUsage) {
-      setStableContextUsage((prev) => (isSameContextUsage(prev, contextUsage) ? prev : contextUsage));
-      return;
-    }
-
-    setStableContextUsage((prev) => (prev === null ? prev : null));
-  }, [contextUsage, currentSessionId]);
+    setStableContextUsage((prev) => (isSameContextUsage(prev, contextUsage) ? prev : contextUsage));
+  }, [contextUsage]);
 
 
   const handleTogglePinned = React.useCallback(() => {
@@ -161,9 +147,9 @@ const MiniChatHeader: React.FC<{ mode: MiniChatMode }> = ({ mode }) => {
           type="button"
           aria-label={t('sessions.switcher.openAria')}
           style={noDragRegionStyle}
-          className="flex min-w-0 max-w-full flex-col items-start rounded-md px-1 py-0.5 text-start transition-colors hover:bg-interactive-hover/60 focus-visible:outline-none focus-visible:bg-interactive-hover/60"
+          className="oc-control-focus group/title flex min-w-0 max-w-full flex-col items-start rounded-md px-1 py-0.5 text-start outline-none"
         >
-          <span dir="auto" className="oc-ui-start-align oc-truncate typography-ui-label text-[0.875rem] font-normal leading-tight text-foreground max-w-full">
+          <span dir="auto" className="oc-ui-start-align oc-truncate typography-ui-label text-[0.875rem] font-normal leading-tight text-[var(--oc-text-intermediate)] transition-colors group-hover/title:text-foreground group-focus-visible/title:text-foreground group-data-[popup-open]/title:text-foreground max-w-full">
             {title}
           </span>
           {!isChatContext ? <span className="flex min-w-0 max-w-full items-center gap-1.5 oc-truncate typography-micro text-[0.65625rem] font-normal leading-tight text-muted-foreground">
@@ -179,9 +165,7 @@ const MiniChatHeader: React.FC<{ mode: MiniChatMode }> = ({ mode }) => {
           contextLimit={stableContextUsage.contextLimit}
           outputLimit={stableContextUsage.outputLimit ?? 0}
           className="h-9 shrink-0 ps-1 pe-1 typography-ui-label"
-          valueClassName="font-semibold leading-none"
-          hideIcon
-          showPercentIcon
+          valueClassName="font-medium leading-none"
           percentIconClassName="h-4.5 w-4.5"
         />
       ) : null}
@@ -189,6 +173,7 @@ const MiniChatHeader: React.FC<{ mode: MiniChatMode }> = ({ mode }) => {
         type="button"
         variant="ghost"
         size="icon"
+        className={pinned ? 'text-foreground' : undefined}
         onClick={handleTogglePinned}
         aria-label={pinned ? t('miniChat.actions.unpinAria') : t('miniChat.actions.pinAria')}
         title={pinned ? t('miniChat.actions.unpin') : t('miniChat.actions.pin')}
@@ -226,9 +211,9 @@ export const MiniChatLayout: React.FC<MiniChatLayoutProps> = ({ mode, autoOpenDr
         {!unavailable && <ThemeBackdrop />}
         {unavailable ? (
           <div className="flex h-full items-center justify-center px-6 text-center typography-ui-label text-muted-foreground">
-            <div className="max-w-sm rounded-lg border border-[var(--interactive-border)] bg-[var(--surface-elevated)] px-4 py-3">
+            <div className="max-w-sm">
               <div className="font-medium text-foreground">{t('miniChat.unavailable.title')}</div>
-              <div className="mt-1 typography-small text-muted-foreground">{t('miniChat.unavailable.description')}</div>
+              <div className="mt-1 typography-meta text-muted-foreground">{t('miniChat.unavailable.description')}</div>
             </div>
           </div>
         ) : (

@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { Window } from 'happy-dom';
 
 import {
@@ -15,6 +15,11 @@ import {
   buildSnapshotScript,
   buildWaitConditionScript,
 } from './pageActions';
+import { startIdleClock } from '@/test/idle-clock';
+
+let restoreClock: () => void = () => undefined;
+beforeEach(() => { restoreClock = startIdleClock(); });
+afterEach(() => restoreClock());
 
 /**
  * These scripts are source text evaluated inside another page: nothing

@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it, mock, spyOn } from 'bun:test';
+import { execFileSync } from 'node:child_process';
 import * as fs from 'fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
@@ -6,6 +7,7 @@ import * as path from 'node:path';
 const readLimit = 50 * 1024 * 1024;
 const readRoutes = ['/api/fs/read', '/api/fs/raw'];
 const workspace = { workspaceFolders: [] };
+let gitExtension;
 let fixtureRoot;
 let workspaceRoot;
 let secondRoot;
@@ -15,6 +17,7 @@ mock.module('vscode', () => ({
     file: (fsPath) => ({ fsPath }),
   },
   workspace,
+  extensions: { getExtension: () => gitExtension },
 }));
 
 const { tryHandleLocalFsProxy } = await import('./bridge-localfs-proxy-runtime');
@@ -90,6 +93,44 @@ describe('bridge local fs proxy', () => {
   it('does not forward directory availability probes to OpenCode', async () => {
     const response = await tryHandleLocalFsProxy('GET', '/api/fs/directory-stat?path=%2Fmissing-dir');
     expect(response?.status).toBe(501);
+  });
+
+  it('finds file names in the session directory and refuses one outside the workspace', async () => {
+    const project = path.join(workspaceRoot, 'named');
+    await fs.promises.mkdir(path.join(project, 'docs'), { recursive: true });
+    await fs.promises.writeFile(path.join(project, 'docs/setup.md'), '# test\n');
+    execFileSync('git', ['init', '-q', project]);
+    const find = (name, directory = project) => tryHandleLocalFsProxy('GET', `/api/fs/find-by-name?name=${encodeURIComponent(name)}`, directory);
+
+    expect(JSON.parse(responseText(await find('setup.md')))).toEqual({ paths: [path.join(project, 'docs/setup.md')] });
+    expect(JSON.parse(responseText(await find('gone.md')))).toEqual({ paths: [] });
+    await fs.promises.writeFile(path.join(project, 'docs/later.md'), '# test\n');
+    expect(JSON.parse(responseText(await find('later.md')))).toEqual({ paths: [] });
+    const live = await tryHandleLocalFsProxy('GET', '/api/fs/find-by-name?name=later.md&live=true', project);
+    expect(JSON.parse(responseText(live))).toEqual({ paths: [path.join(project, 'docs/later.md')] });
+    expect((await find('../setup.md'))?.status).toBe(400);
+    expect((await find('setup.md', fixtureRoot))?.status).toBe(403);
+    expect((await find('setup.md', '.'))?.status).toBe(400);
+    expect((await tryHandleLocalFsProxy('POST', '/api/fs/find-by-name?name=setup.md', project))?.status).toBe(405);
+  });
+
+  it('lists file names with the git VS Code found, and reports a listing that cannot run', async () => {
+    const find = (folder) => tryHandleLocalFsProxy('GET', '/api/fs/find-by-name?name=setup.md', path.join(workspaceRoot, folder));
+    for (const folder of ['git-off-path', 'vscode-git']) {
+      await fs.promises.mkdir(path.join(workspaceRoot, folder));
+      await fs.promises.writeFile(path.join(workspaceRoot, folder, 'setup.md'), '# test\n');
+      execFileSync('git', ['init', '-q', path.join(workspaceRoot, folder)]);
+    }
+    const gitPath = Bun.which('git');
+    const pathEnv = process.env.PATH;
+    process.env.PATH = path.join(fixtureRoot, 'bin-without-git');
+    try {
+      expect((await find('git-off-path'))?.status).toBe(500);
+      gitExtension = { isActive: true, exports: { enabled: true, getAPI: () => ({ git: { path: gitPath } }), onDidChangeEnablement: () => {} } };
+      expect(JSON.parse(responseText(await find('vscode-git')))).toEqual({ paths: [path.join(workspaceRoot, 'vscode-git/setup.md')] });
+    } finally {
+      process.env.PATH = pathEnv;
+    }
   });
 
   it('reads from the active directory when it is the second workspace root', async () => {

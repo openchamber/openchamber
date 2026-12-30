@@ -57,9 +57,30 @@ source:
 | `openchamber.response-style` | the user's current response style |
 | `openchamber.extensions` | what active extensions add: their UI block components and their instructions (`../guests/agent-context.js`) |
 | `openchamber.lead` | for a lead only: how a lead works (`../session-lead/`) |
-| `openchamber.lead-brief` | for a lead only: its brief, also written right after `lead.brief` saves it |
+| `openchamber.lead-brief` | for a lead only: its file paths, current direction and any size warning, refreshed on file changes |
+| `openchamber.lead-decisions` | current decision index at compaction, separate so a brief edit only resends the brief |
+| `openchamber.team-rules` | the lead's current `<sessionId>.team.md` for its owned children and squad workers |
+| `openchamber.authority` | decisions delegated to the child or to the worker on its current task |
+
+The brief directory watcher updates team rules with instruction writes only.
+There is no message or wake. A worker sees a change on its next step. Keep
+the file around 1,000 characters because every edit adds the whole changed
+entry to each worker's history. An empty or deleted file clears that entry.
+An unreadable file preserves the last value. The authority entry is separate
+so a rules edit cannot replace a worker's assignment.
+An edit cannot restore instructions removed by the agent's permissions.
+
+Local children read the file at sync. Remote children and squad workers get
+the text with the initial dispatch. The hub sends edits through the paired
+agent channel and refreshes the remote entries on reconnect. Each recipient
+checks the authenticated hub and owner session or squad against its own
+metadata. While offline it keeps the last instructions it received. A local
+sync on that machine leaves the hub's entry alone.
 
 `sync` compares against OpenCode's current entry list and writes only changes.
+Brief refreshes share the session's sync queue and reread the file inside
+it so an older sync cannot overwrite an edit. A refresh requires the active
+lead instruction, which a full sync removes when the control tool is disabled.
 If the list fails, it sends every intended put and removal. Keys owned by other
 plugins are left alone. Group rules that change together: an instruction update
 adds the entire changed value to the model's history, even for a one-line edit.
@@ -134,6 +155,8 @@ fact must stay out of the repository. Told only to skip what the docs already
 held, agents saved every new project rule to memory, the one-call path: a store
 grew to hundreds of entries, many copying module docs, and the rules never
 reached a teammate's agents. Unfinished work goes to project todos and plans.
+A lead gets a narrower save rule: corrections to how it leads go in its brief
+(`../session-lead/`).
 
 The save rule also says to save before the final reply. The chat shows only the
 last step's text as the answer, so an agent that answered, then saved, then
@@ -146,7 +169,11 @@ already has. When the session's pins or the project's notes and plans cannot be
 read, the pinned entry is left out, so the session keeps the one it holds: an
 empty block would remove the user's pinned context over a read that failed. A
 session with nothing pinned clears the entry without reading the project, so an
-unpin still takes effect while the project cannot be read. A pinned plan whose
+unpin still takes effect while the project cannot be read. The tool entries stay as the session
+holds them too while its metadata cannot be read: only the metadata says
+whether it is a lead or a Squad worker, and guessing "ordinary" would swap in
+rules that contradict its own and append both versions to its history. Entries
+the agent has no tool for are still removed. A pinned plan whose
 markdown cannot be read stays in the block marked `(plan content unavailable)`
 rather than disappearing, so one broken attachment does not shrink the context
 silently. The summary fails when the session's pins or its pinned notes and

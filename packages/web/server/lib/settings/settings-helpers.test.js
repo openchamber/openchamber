@@ -1,8 +1,6 @@
-import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 
 import { LOCALES } from '../../../../ui/src/lib/i18n/runtime.ts';
@@ -15,7 +13,6 @@ import { isRecord, isString } from '../shared/object-guards.js';
 import { createSettingsNormalizationRuntime } from './settings-normalization-runtime.js';
 
 const testFilePath = fileURLToPath(import.meta.url);
-const packagesWebDir = join(dirname(testFilePath), '..', '..', '..');
 
 const createTestHelpers = () => createSettingsHelpers({
   normalizePathForPersistence: (value) => value,
@@ -28,7 +25,6 @@ const createTestHelpers = () => createSettingsHelpers({
   normalizeManagedRemoteTunnelHostname: (value) => value,
   normalizeManagedRemoteTunnelPresets: () => undefined,
   normalizeManagedRemoteTunnelPresetTokens: () => undefined,
-  sanitizeTypographySizesPartial: () => undefined,
   normalizeStringArray: (input) => input,
   sanitizeModelRefs: () => undefined,
   sanitizeSkillCatalogs: () => undefined,
@@ -63,7 +59,6 @@ const createTestHelpersWithRealSanitizers = () => {
     normalizeManagedRemoteTunnelHostname: (value) => value,
     normalizeManagedRemoteTunnelPresets: () => undefined,
     normalizeManagedRemoteTunnelPresetTokens: () => undefined,
-    sanitizeTypographySizesPartial: () => undefined,
     normalizeStringArray: runtime.normalizeStringArray,
     sanitizeModelRefs: runtime.sanitizeModelRefs,
     sanitizeSkillCatalogs: () => undefined,
@@ -245,8 +240,12 @@ describe('settings helpers', () => {
         work: ['in-work'],
         exclude: {
           states: ['running', 'running', 'unknown', 42], activity: 'stalled',
-          work: ['done'], pins: [' list ', 'list'], kinds: ['scheduled'], links: ['plan'],
-          projectIds: ['p1'], folders: ['f1'], text: [' noise ', 'noise'],
+          work: ['done', 'in-work', 'done', 'unknown', null],
+          pins: [' list ', 'list', '', 42, 'x'.repeat(65)],
+          kinds: ['scheduled', 'lead', 'scheduled', 'unknown', false],
+          links: ['plan', 'pr', 'plan', 'unknown', {}],
+          projectIds: [' p1 ', 'p1', '', 42, 'x'.repeat(4097)],
+          folders: [' f1 ', 'f1', '', null, 'x'.repeat(65)], text: [' noise ', 'noise'],
           exclude: { states: ['unread'] },
         },
       },
@@ -255,8 +254,8 @@ describe('settings helpers', () => {
     const reloaded = helpers.formatSettingsResponse(JSON.parse(JSON.stringify(saved)));
     expect(reloaded.sidebarSections[0].filter).toEqual({
       work: ['in-work'],
-      exclude: { states: ['running'], activity: 'stalled', work: ['done'], pins: ['list'], kinds: ['scheduled'],
-        links: ['plan'], projectIds: ['p1'], folders: ['f1'], text: ['noise'] },
+      exclude: { states: ['running'], activity: 'stalled', work: ['done', 'in-work'], pins: ['list'], kinds: ['scheduled', 'lead'],
+        links: ['plan', 'pr'], projectIds: ['p1'], folders: ['f1'], text: ['noise'] },
     });
     const updated = helpers.mergePersistedSettings(saved, helpers.sanitizeSettingsUpdate({ sidebarShowChatsSection: false }));
     expect(helpers.formatSettingsResponse(updated).sidebarSections).toEqual(reloaded.sidebarSections);
@@ -265,7 +264,21 @@ describe('settings helpers', () => {
       expect(clean.sidebarSections[0].filter.states).toEqual(['unread']);
       expect(clean.sidebarSections[0].filter.exclude).toBeUndefined();
     }
+    const invalidLists = { states: null, work: 'done', pins: 42, kinds: {}, links: false, projectIds: 'p1', folders: null };
+    const clean = helpers.sanitizeSettingsUpdate({ sidebarSections: [{
+      kind: 'custom', id: 'invalid', name: 'Invalid', filter: { ...invalidLists, exclude: invalidLists },
+    }] });
+    const emptyLists = { states: [], work: [], pins: [], kinds: [], links: [], projectIds: [], folders: [] };
+    expect(clean.sidebarSections[0].filter).toEqual({ ...emptyLists, exclude: emptyLists });
   });
+  it('keeps the sidebar section state for a reply that waits for the reader, included and excluded', () => {
+    const helpers = createTestHelpers();
+    const filter = { states: ['waiting-on-you'], exclude: { states: ['waiting-on-you'] } };
+    const saved = helpers.mergePersistedSettings({}, helpers.sanitizeSettingsUpdate({ sidebarSections: [{ kind: 'custom', id: 'w', name: 'W', filter }] }));
+    const reloaded = helpers.formatSettingsResponse(JSON.parse(JSON.stringify(saved)));
+    expect(reloaded.sidebarSections[0].filter).toEqual(filter);
+  });
+
   it('round-trips telemetry opt-in with the hidden list and preserves it across unrelated writes', () => {
     const helpers = createTestHelpers();
     const legacy = helpers.sanitizeSettingsUpdate({ workStatusHiddenSections: [] });
@@ -280,81 +293,14 @@ describe('settings helpers', () => {
     expect(helpers.sanitizeSettingsUpdate({ workStatusHiddenSectionsExplicit: 'true' }).workStatusHiddenSectionsExplicit).toBeUndefined();
   });
   // Packing runs the real prepack build and compression beside the full suite.
-  it('imports from the packed @openchamber/web tarball without escaping the published package', async () => {
-    const tempRoot = mkdtempSync(join(tmpdir(), 'settings-helpers-pack-'));
-    const packDir = join(tempRoot, 'pack');
-    const extractDir = join(tempRoot, 'extract');
-
-    try {
-      mkdirSync(packDir);
-      mkdirSync(extractDir);
-      execFileSync('npm', ['pack', '--silent', '--pack-destination', packDir], {
-        cwd: packagesWebDir,
-        stdio: 'pipe',
-      });
-
-      const tarballName = readdirSync(packDir).find((entry) => entry.endsWith('.tgz'));
-      expect(tarballName).toBeTruthy();
-
-      execFileSync('tar', ['-xzf', join(packDir, tarballName), '-C', extractDir], {
-        stdio: 'pipe',
-      });
-      // An install resolves the package's declared dependencies from
-      // node_modules; only relative imports must stay inside it. Resolution
-      // goes through the tarball's bundled copies in package/node_modules, then
-      // the workspace's own modules, then the hoisted root ones.
-      const linkModules = (from, to) => {
-        if (existsSync(from)) symlinkSync(from, to, 'dir');
-      };
-      linkModules(join(packagesWebDir, 'node_modules'), join(extractDir, 'node_modules'));
-      linkModules(join(packagesWebDir, '..', '..', 'node_modules'), join(tempRoot, 'node_modules'));
-
-      const extractedModule = await import(
-        pathToFileURL(join(extractDir, 'package', 'build', 'server', 'lib', 'settings', 'settings-helpers.js')).href
-      );
-
-      const helpers = extractedModule.createSettingsHelpers({
-        normalizePathForPersistence: (value) => value,
-        normalizeDirectoryPath: (value) => value,
-        normalizeTunnelBootstrapTtlMs: (value) => value,
-        normalizeTunnelSessionTtlMs: (value) => value,
-        normalizeTunnelProvider: (value) => value,
-        normalizeTunnelMode: (value) => value,
-        normalizeOptionalPath: (value) => value,
-        normalizeManagedRemoteTunnelHostname: (value) => value,
-        normalizeManagedRemoteTunnelPresets: () => undefined,
-        normalizeManagedRemoteTunnelPresetTokens: () => undefined,
-        sanitizeTypographySizesPartial: () => undefined,
-        normalizeStringArray: (input) => input,
-        sanitizeModelRefs: () => undefined,
-        sanitizeSkillCatalogs: () => undefined,
-        sanitizeProjects: () => undefined,
-      });
-
-      expect(helpers.sanitizeSettingsUpdate({ inputHistoryScope: 'global' })).toEqual({
-        inputHistoryScope: 'global',
-      });
-      expect(helpers.sanitizeSettingsUpdate({ inputHistoryScope: 'session' })).toEqual({
-        inputHistoryScope: 'session',
-      });
-      expect(helpers.sanitizeSettingsUpdate({ inputHistoryLimit: 40 })).toEqual({
-        inputHistoryLimit: 40,
-      });
-      expect(helpers.formatSettingsResponse({})).toMatchObject({
-        inputHistoryScope: 'session',
-        inputHistoryLimit: DEFAULT_INPUT_HISTORY_LIMIT,
-      });
-    } finally {
-      rmSync(tempRoot, { recursive: true, force: true });
-    }
-  }, 120_000);
-
   it('accepts only booleans for draft starter visibility', () => {
     const helpers = createTestHelpers();
 
     expect(helpers.sanitizeSettingsUpdate({ draftStartersVisible: true })).toEqual({ draftStartersVisible: true });
     expect(helpers.sanitizeSettingsUpdate({ draftStartersVisible: false })).toEqual({ draftStartersVisible: false });
     expect(helpers.sanitizeSettingsUpdate({ draftStartersVisible: 'false' })).toEqual({});
+    expect(helpers.sanitizeSettingsUpdate({ leadModelApprovalEnabled: false })).toEqual({ leadModelApprovalEnabled: false });
+    expect(helpers.sanitizeSettingsUpdate({ leadModelApprovalEnabled: 'false' })).toEqual({});
   });
 
   it('keeps known selection quick reply icons, caps the list and drops malformed entries', () => {
@@ -1213,10 +1159,10 @@ describe('settings registry gate', () => {
   // registry exists to end.
   const validValues = {
     nodeAgentSlots: 4,
+    nodeIcon: 'laptop',
     autoIncludesLocal: false,
     nodeProjectsRoot: '~/projects',
     themeId: 'openchamber-dark', locale: 'zh-CN', useSystemTheme: true, themeVariant: 'dark', lightThemeId: 'openchamber-light', darkThemeId: 'openchamber-dark',
-    splashBgLight: '#fff', splashFgLight: '#000', splashBgDark: '#000', splashFgDark: '#fff',
     lastDirectory: '/home/testuser/project', homeDirectory: '/home/testuser', opencodeBinary: '/usr/local/bin/opencode', useGlobalOpenCodeService: true,
     outboundProxyUrl: 'http://proxy.example:3128',
     projects: [{ id: 'p', path: '/home/testuser/project' }], activeProjectId: 'p',
@@ -1243,7 +1189,7 @@ describe('settings registry gate', () => {
     codeBlockLineWrap: true, tableCellWrap: true, copyMessagesAsPlainText: true, imageExportTarget: 'both', showTurnChangedFiles: true, mcpSwitchRuntimeOnly: true, keepEarlierReplies: true, keepStepNotes: true, expandAllSteps: true, toolJsonViewMode: 'raw',
     timeFormatPreference: '24h', weekStartPreference: 'monday', messageStreamTransport: 'ws', diffLayoutPreference: 'inline', diffWrapLines: true, diffHideWhitespace: true, referencePreviewNewestFirst: true, referencePreviewCollapseDescription: false,
     gitChangesViewMode: 'tree', gitChangesViewModeExplicit: true, gitmojiEnabled: true, defaultFileViewerPreview: true, directoryShowHidden: true, filesViewShowGitignored: true,
-    fileEditorKeymap: 'vim', fileEditorVimMappings: 'inoremap jk <Esc>', autoSaveEnabled: true, fileEditorWrapLines: false, confirmFileTreeMove: false, layoutAnimations: false, sidebarEdgePeekEnabled: false, openLinksInBrowserPanel: true, liveBrowserTabLimit: 8, agentBrowserSharesLogins: true, openTrackerLinksOnBoard: true, fileTreeSide: 'left', autoCreateWorktree: true, sessionTabsEnabled: true, sessionTabsPerWorkspace: true,
+    fileEditorKeymap: 'vim', fileEditorVimMappings: 'inoremap jk <Esc>', autoSaveEnabled: true, fileEditorWrapLines: false, fileEditorLineBlame: true, confirmFileTreeMove: false, layoutAnimations: false, sidebarEdgePeekEnabled: false, openLinksInBrowserPanel: true, liveBrowserTabLimit: 8, agentBrowserSharesLogins: true, openTrackerLinksOnBoard: true, fileTreeSide: 'left', autoCreateWorktree: true, sessionTabsEnabled: true, sessionTabsPerWorkspace: true,
     allowPromptingSubagentSessions: true, inputSpellcheckEnabled: true, enterToSend: true, enterToSendConfigured: true, mobileReturnKeySends: true,
     largeTextPasteBehavior: 'attach', documentAttachBehavior: 'save', attachmentSaveMode: 'all', snippetPickerEnabled: false, keepModelOnAgentSwitch: true, followUpBehavior: 'steer', queueModeEnabled: true, inputHistoryScope: 'global', inputHistoryLimit: 40,
     draftStarters: [{ type: 'command', name: 'plan-feature' }], draftStartersVisible: true, draftStartersCraftGoalAdded: true, draftStartersScheduleTaskAdded: true,
@@ -1253,6 +1199,7 @@ describe('settings registry gate', () => {
     walkthroughModelOverride: 'anthropic/claude', walkthroughModelVariant: 'high', titleModelOverride: 'anthropic/haiku', titleModelVariant: 'low', zenModel: 'zen/model', fallbackModel: 'openai/gpt', fallbackVariant: 'high', accountSwitchProviders: ['anthropic'],
     favoriteModels: [{ providerID: 'anthropic', modelID: 'claude' }], hiddenModels: [{ providerID: 'openai', modelID: 'gpt' }], collapsedModelProviders: ['openai'],
     recentModels: [{ providerID: 'anthropic', modelID: 'claude' }], lastSelectedModel: 'anthropic/claude', recentAgents: ['build'], favoriteAgents: ['build'], recentEfforts: { 'anthropic/claude': ['high'] }, lastUsedEfforts: { 'anthropic/claude': 'high', 'openai/gpt-5': null }, providerOrder: ['anthropic'],
+    leadModelApprovalEnabled: false,
     sessionRecapEnabled: true, sessionSuggestionEnabled: true, sessionWorkEnabled: true, sessionWorkIncludesPinned: true, sessionDoneHintEnabled: true, sessionWorkAutoDoneDays: 7, sessionReviewOfferEnabled: true, sessionGoalEnabled: true, sessionGoalChecker: 'small-model', sessionGoalMaxAutoTurns: 50, sessionGoalAuditTimeout: 'custom', sessionGoalAuditTimeoutSeconds: 90, sessionGoalDefaultBudgetEnabled: true, sessionGoalDefaultBudget: 5,
     sessionCostAlertsEnabled: true, sessionCostWarnThreshold: 2.5, sessionCostCriticalThreshold: 10,
     summarizeLastMessage: true, summaryThreshold: 100, summaryLength: 50, maxLastMessageLength: 200, showDeletionDialog: true,

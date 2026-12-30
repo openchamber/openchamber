@@ -43,6 +43,7 @@ const storedNamespaceSchema = z.object({
   cutover: z.object({ generation: z.number().int().min(1), objects: z.record(z.string(), z.tuple([z.number(), z.string()])) }).nullable(),
   retired: z.boolean(),
   confirmedDeletes: z.string().nullable(),
+  pausedDeletes: z.array(z.string()).optional(),
   items: z.array(z.tuple([z.string(), itemStateSchema])),
   rejected: z.array(rejectedSchema),
 });
@@ -62,6 +63,7 @@ const journalSchema = z.object({
   phase: z.enum(['apply', 'commit']),
   keys: z.array(z.string()),
   startedAt: z.number(),
+  imports: z.array(z.tuple([z.string(), z.string()])).optional(),
 });
 export type Journal = z.infer<typeof journalSchema>;
 
@@ -72,7 +74,7 @@ export const keyedRecord = <Value>(entries: Iterable<[string, Value]> = []): Rec
 };
 
 export const emptyNamespaceState = (): NamespaceState => ({
-  schemaVersion: 1, cursor: 0, cutover: null, retired: false, confirmedDeletes: null, items: keyedRecord(), rejected: [],
+  schemaVersion: 1, cursor: 0, cutover: null, retired: false, confirmedDeletes: null, pausedDeletes: [], items: keyedRecord(), rejected: [],
 });
 
 

@@ -1,4 +1,4 @@
-import { afterAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
@@ -37,6 +37,20 @@ describe('entity modules speak OpenCode 2 shapes', () => {
   afterAll(() => {
     fs.rmSync(root, { recursive: true, force: true });
     delete process.env.XDG_CONFIG_HOME;
+  });
+
+  it('counts the rules of a global opencode.jsonc beside opencode.json', () => {
+    const globalDir = path.join(root, 'xdg', 'opencode');
+    fs.mkdirSync(globalDir, { recursive: true });
+    try {
+      fs.writeFileSync(path.join(globalDir, 'opencode.json'), '{}');
+      fs.writeFileSync(path.join(globalDir, 'opencode.jsonc'), '{ "permission": { "edit": "deny" } }');
+      expect(getAgentPermissions('reviewer', projectDir).effective).toEqual([
+        { action: 'edit', resource: '*', effect: 'deny', source: 'global' },
+      ]);
+    } finally {
+      fs.rmSync(globalDir, { recursive: true, force: true });
+    }
   });
 
   it('reads a v1 agent markdown file and answers the v2 shape', () => {
@@ -289,6 +303,22 @@ describe('entity modules speak OpenCode 2 shapes', () => {
     }
   });
 
+  it('deletes a user agent from whichever global file defines it', () => {
+    const configDir = path.join(process.env.XDG_CONFIG_HOME, 'opencode');
+    const files = ['opencode.json', 'opencode.jsonc'].map((name) => path.join(configDir, name));
+    fs.mkdirSync(configDir, { recursive: true });
+    try {
+      fs.writeFileSync(files[0], '{ "agents": { "first": { "mode": "all" } } }');
+      fs.writeFileSync(files[1], '{ "agents": { "second": { "mode": "all" } } }');
+      deleteAgent('second', projectDir, 'user');
+      deleteAgent('first', projectDir, 'user');
+      expect(() => deleteAgent('second', projectDir, 'user')).toThrow('User agent second not found');
+      for (const file of files) expect(fs.readFileSync(file, 'utf8')).not.toMatch(/first|second/);
+    } finally {
+      for (const file of files) fs.rmSync(file, { force: true });
+    }
+  });
+
   it('finds, edits and removes a provider from a global opencode.jsonc next to opencode.json in place', () => {
     const configDir = path.join(process.env.XDG_CONFIG_HOME, 'opencode');
     const jsonPath = path.join(configDir, 'opencode.json');
@@ -463,6 +493,58 @@ describe('entity modules speak OpenCode 2 shapes', () => {
     expect(parseMdFile(filePath).frontmatter).toEqual({ name: 'my-plan', mode: 'all' });
     deleteAgent('my-plan', projectDir);
     expect(fs.existsSync(filePath)).toBe(false);
+  });
+
+  it('keeps agent file reads linear when the agent list asks for every agent', () => {
+    const names = Array.from({ length: 20 }, (_, index) => `team-${index % 4}/agent-${index}`);
+    for (const name of names) write(`.opencode/agents/${name}.md`, `---\ndescription: ${name}\n---\n`);
+    const reads = vi.spyOn(fs, 'readFileSync');
+    try {
+      for (const name of names) expect(getAgentSources(name, projectDir).md.exists).toBe(true);
+      const agentFileReads = reads.mock.calls.filter(([file]) => String(file).startsWith(projectDir) && String(file).endsWith('.md'));
+      expect(agentFileReads.length).toBeGreaterThanOrEqual(names.length);
+      expect(agentFileReads.length).toBeLessThanOrEqual(3 * names.length);
+    } finally {
+      reads.mockRestore();
+    }
+  });
+
+  it('finds an agent by the name its file declares after a rewrite that puts back its modification time', () => {
+    const filePath = write('.opencode/agents/helper.md', '---\nname: alpha\n---\n');
+    const mtime = 1_700_000_000;
+    fs.utimesSync(filePath, mtime, mtime);
+    expect(getAgentSources('alpha', projectDir).md.path).toBe(filePath);
+    const before = fs.statSync(filePath, { bigint: true });
+
+    // Like cp -p or rsync -a; repeated until the coarse file clock moves the change time.
+    let after = before;
+    const deadline = Date.now() + 5000;
+    while (after.ctimeNs === before.ctimeNs && Date.now() < deadline) {
+      fs.writeFileSync(filePath, '---\nname: bravo\n---\n');
+      fs.utimesSync(filePath, mtime, mtime);
+      after = fs.statSync(filePath, { bigint: true });
+    }
+    expect([after.ino, after.size, after.mtimeNs]).toEqual([before.ino, before.size, before.mtimeNs]);
+    expect(after.ctimeNs).not.toBe(before.ctimeNs);
+    expect(getAgentSources('alpha', projectDir).md.exists).toBe(false);
+    expect(getAgentSources('bravo', projectDir).md.path).toBe(filePath);
+  });
+
+  it('finds an agent by its declared name after a failed read of its file', () => {
+    const filePath = write('.opencode/agents/helper.md', '---\nname: alpha\n---\n');
+    const readFileSync = fs.readFileSync;
+    let failed = false;
+    const reads = vi.spyOn(fs, 'readFileSync').mockImplementation((file, ...rest) => {
+      if (file !== filePath || failed) return readFileSync(file, ...rest);
+      failed = true;
+      throw Object.assign(new Error('resource busy'), { code: 'EBUSY' });
+    });
+    try {
+      expect(getAgentSources('alpha', projectDir).md.exists).toBe(false);
+      expect(getAgentSources('alpha', projectDir).md.path).toBe(filePath);
+    } finally {
+      reads.mockRestore();
+    }
   });
 
   it.each([

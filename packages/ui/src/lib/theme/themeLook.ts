@@ -51,18 +51,18 @@ function partRules(parts: ThemeParts): Rule[] {
     const list = declarations(entries);
     if (list.length > 0) rules.push([selector, list]);
   };
-  add(part('header'), [['background-color', parts.header?.background]]);
   add(part('chat'), [['background-color', parts.chat?.background]]);
   const panel = parts.contextPanel?.background;
   if (panel) {
     // The card paints the tint once. Nested canvas fills must not stack its alpha.
     add(part('context-panel'), [['background-color', panel], ['--background', colorAlpha(panel) === 1 ? panel : 'transparent']]);
   }
-  add(part('sidebar'), [['background-color', parts.sidebar?.background]]);
 
-  const workStatus = parts.workStatus?.background;
-  add(part('work-status'), [['background-color', workStatus], ['--oc-status-fill', workStatus]]);
-  if (workStatus) add(`${part('work-status')} .oc-glass-panel`, [['background-color', 'transparent'], ['backdrop-filter', 'none']]);
+  if (parts.workStatus?.background) {
+    const workStatus = `${part('work-status')}:not(.oc-status-column)`;
+    add(workStatus, [['background-color', parts.workStatus.background]]);
+    add(`${workStatus} .oc-glass-panel`, [['background-color', 'transparent'], ['backdrop-filter', 'none']]);
+  }
 
   const message = parts.userMessage;
   if (message) {
@@ -100,9 +100,8 @@ function partRules(parts: ThemeParts): Rule[] {
       const look = row[activity];
       add(`${part('session-row')}[data-session-activity="${activity}"]`, [['background-color', look?.background], ['color', look?.foreground], ['--foreground', look?.foreground]]);
     }
-    add(selected, [
+    add(':is(.oc-selected.session-row-raised, .session-tab-raised)', [
       ['background-color', row.selectedBackground],
-      ['--interactive-selection', row.selectedBackground],
       ['color', row.selectedForeground],
       ['--foreground', row.selectedForeground],
       ['--interactive-selection-foreground', row.selectedForeground],
@@ -136,11 +135,6 @@ function lookRules(theme: Theme, look: ThemeStateVariant & { background?: Partia
       `--oc-shell-base: color-mix(in srgb, ${opaqueColor(look.windowTint)} ${alpha * 100}%, var(--oc-shell-default));`,
     ]]);
   }
-  if (paintsBackdrop(look.background)) {
-    rules.push([`.oc-chat-frame .oc-status-column${part('work-status')}`, [
-      'background-color: color-mix(in srgb, var(--oc-status-fill, var(--background)) 40%, transparent) !important;',
-    ]]);
-  }
   if (variables.length > 0) rules.push(['', variables]);
   const customCanvas = paintsBackdrop(look.background) || look.parts?.chat?.background;
   if (customCanvas) rules.push(['.chat-scroll-fade', ['display: none !important;']]);
@@ -163,14 +157,10 @@ const attribute = (name: string, value: string) => `[${name}=${JSON.stringify(va
 export function themeLookCss(theme: Theme, generate: (theme: Theme) => string): string {
   const blocks: string[] = [];
   if (themes.includes(theme)) {
-    const activeTab = '.session-tabs-scroll [role="tab"][aria-selected="true"]';
-    blocks.push(`:root [data-left-sidebar] [data-session-row-box].oc-selected,
-:root ${activeTab} {
+    blocks.push(`:root [data-left-sidebar] [data-session-row-box].oc-selected:not(.session-row-raised) {
   background-color: color-mix(in srgb, var(--surface-foreground) ${theme.metadata.variant === 'light' ? '7%' : '13%'}, transparent);
   background-image: none;
 }`);
-    const title = theme.parts?.sessionRow?.selectedForeground;
-    if (title) blocks.push(`:root ${activeTab} { --interactive-selection-foreground: ${title}; }`);
   }
   if (theme.corners !== undefined && theme.corners !== 1) blocks.push(`:root {\n  --oc-corners: ${theme.corners} !important;\n}`);
   const states = theme.states;

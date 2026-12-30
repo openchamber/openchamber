@@ -18,6 +18,7 @@ before loading TypeScript through the existing `.js` import specifiers.
   lookup semantics, including inherited properties.
 - Prompts require both input and output TTYs and are disabled in JSON and quiet
   modes. Progress receives the installed Clack configuration type.
+- `update` trusts the system CA store, as the server does. On Node it sends only its version check through `HTTP_PROXY`/`HTTPS_PROXY`: discovery, shutdown and restart reach running servers directly, also on a LAN address. On Bun, fetch applies the environment proxy to every request itself, as before. Other commands skip both, since reading the store can add about 100 ms to a start.
 
 ## Decisions
 

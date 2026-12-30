@@ -3,6 +3,7 @@ import { opencodeClient } from '@/lib/opencode/client';
 import { switchRuntimeEndpoint } from '@/lib/runtime-switch';
 import { captureChatDirectoryCleanup, createChatDirectory, deleteChatDirectory, ensureChatsRootDirectory, getChatsRoot, getChatsRootFromDirectory, isChatDirectoryForHome, isChatDirectoryPath, subscribeChatsRoot, warmChatsRootDirectory } from './chatDirectories';
 import { getRuntimeKey } from './runtime-switch';
+import { applyNodeMarks, parseNodeMarks } from './locations/nodes-store';
 
 let runtime = 0;
 const nextRuntime = () => switchRuntimeEndpoint({ apiBaseUrl: 'https://chats.test', runtimeKey: `chats-${++runtime}` });
@@ -17,7 +18,7 @@ beforeEach(() => {
   mkdir = spyOn(opencodeClient, 'createDirectory').mockResolvedValue({ success: true, path: '/unused' });
   request = spyOn(globalThis, 'fetch').mockResolvedValue(new Response('{}'));
 });
-afterEach(() => { home.mockRestore(); mkdir.mockRestore(); request.mockRestore(); });
+afterEach(() => { home.mockRestore(); mkdir.mockRestore(); request.mockRestore(); applyNodeMarks([]); });
 
 describe('server-owned chat directories', () => {
   test('creates beneath the relocated root and uses the legacy root only for an older response', async () => {
@@ -48,6 +49,22 @@ describe('server-owned chat directories', () => {
     expect(isChatDirectoryPath('/srv/chats-other/session-a')).toBe(false);
     expect(getChatsRootFromDirectory('/srv/chats/day/session-a')).toBe('/srv/chats');
     expect(isChatDirectoryForHome('/other/.config/openchamber/chats/session-a', '/home/user')).toBe(false);
+  });
+
+  test('classifies a machine chat by the roots its machine reported, and never deletes it here', async () => {
+    applyNodeMarks(parseNodeMarks([{
+      id: 'abcdef012345', name: 'studio', state: 'complete', reach: 'online', projects: [],
+      chatsRoots: ['/nodes/abcdef012345/srv/chats', '/nodes/012345abcdef/home/other/.config/openchamber/chats'],
+    }]));
+    const machineChat = '/nodes/abcdef012345/srv/chats/2026-09-05/session-a';
+    expect(isChatDirectoryPath(machineChat)).toBe(true);
+    expect(getChatsRootFromDirectory(machineChat)).toBe('/nodes/abcdef012345/srv/chats');
+    // Another machine's root, and a chats-shaped folder no machine reported, stay project folders.
+    expect(isChatDirectoryPath('/nodes/abcdef012345/home/other/.config/openchamber/chats/session-a')).toBe(false);
+    expect(isChatDirectoryPath('/nodes/012345abcdef/home/other/.config/openchamber/chats/session-a')).toBe(false);
+    expect(isChatDirectoryPath('/nodes/abcdef012345/work/backup/.config/openchamber/chats/project')).toBe(false);
+    await deleteChatDirectory(machineChat);
+    expect(deleteRequests()).toHaveLength(0);
   });
 
   test('classifies a folder against the roots of the runtime it is asked on', async () => {

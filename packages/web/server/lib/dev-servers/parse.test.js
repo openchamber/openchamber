@@ -85,16 +85,11 @@ describe('netstat listener parsing', () => {
     '  TCP    127.0.0.1:5173         127.0.0.1:60123        ESTABLISHED     9003',
   ].join('\n');
 
-  test('takes listening loopback and wildcard sockets with their pid', () => {
+  test('takes listening loopback and wildcard sockets with their pid, not established or LAN-only ones', () => {
     expect(parseNetstatListeners(output)).toEqual([
       { port: 5173, pid: 4242, command: '' },
       { port: 8000, pid: 9001, command: '' },
     ]);
-  });
-
-  test('ignores established connections and LAN-only binds', () => {
-    const ports = parseNetstatListeners(output).map((entry) => entry.port);
-    expect(ports).not.toContain(9999);
   });
 
   test('tolerates empty output', () => {
@@ -122,7 +117,7 @@ describe('candidate selection', () => {
     { port: 3000, pid: 13, command: 'node' },
   ];
 
-  test('drops OpenChamber own ports so the app never offers itself', () => {
+  test('drops OpenChamber own ports and known infrastructure ports', () => {
     const ports = selectDevServerCandidates(listeners, { ownPorts: [4096] }).map((entry) => entry.port);
     expect(ports).toEqual([5173, 3000]);
   });
@@ -130,11 +125,6 @@ describe('candidate selection', () => {
   test('drops sockets owned by our own process', () => {
     const ports = selectDevServerCandidates(listeners, { ownPids: [13] }).map((entry) => entry.port);
     expect(ports).toEqual([5173, 4096]);
-  });
-
-  test('drops well-known infrastructure ports that are never previewable', () => {
-    const ports = selectDevServerCandidates(listeners).map((entry) => entry.port);
-    expect(ports).not.toContain(5432);
   });
 
   test('keeps everything else, including unusual ports', () => {

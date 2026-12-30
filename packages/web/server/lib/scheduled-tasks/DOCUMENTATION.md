@@ -222,7 +222,12 @@ started with lost the edit and recreated the deleted task, so `consume` turns of
 the stored task, and only while it still names the same time. A task moved to
 another time keeps that time armed, and a deleted one stays deleted. The write's
 `guard` refuses when the definition changed after the read, and `consume` reads
-it again.
+it again. Another save can land between consumption and the outcome write.
+Each outcome attempt resolves the next time under the project write lock.
+An unchanged schedule keeps the finish time as its reference so crossing a
+cron boundary while waiting for the lock cannot drop a run. An edited schedule
+uses the time of the write. A save can still carry the previous `nextRunAt`
+until its scheduler syncs, so that value alone cannot establish a new occurrence.
 
 ### Why target discovery caches directory membership and not each session
 
@@ -369,8 +374,16 @@ in shared project config under the project write lock:
 
 - Writes `state.lastScheduledFor` to the armed `nextRunAt` timestamp and advances
   `state.nextRunAt` to the following occurrence.
-- A second instance that loses the claim skips session creation and reschedules
-  from the winner's persisted `nextRunAt`.
+- Each timer keeps the schedule and time that armed it across minute checks and
+  queueing. A session record can refresh the cached task without changing that
+  timer. Both execution paths check the schedule and target under the lock.
+  After an edit the losing server follows the new schedule. A delivery retry
+  or a folder wait has its own timer and cannot serve as a regular occurrence.
+- Recovery of a timed-out admission requires the stored retry for the same due
+  time and attempt. A successful admission clears it but keeps `lastScheduledFor`.
+  A failed admission releases `lastScheduledFor` before retrying, so a second
+  server must also check that its attempt follows the stored attempt. Otherwise
+  both servers can spend the same attempt and start separate retry loops.
 - Project config writes also take a cross-process `.json.lock` file so the
   read-modify-write is serialized across processes, not only within one process.
 - `syncAllProjects` (startup and every full resync) syncs each registered
@@ -447,8 +460,29 @@ and cancels queued prompts. Run now can still admit a new prompt on a paused tas
 A paused task can keep a stale target. The
 target must be active and belong to the task project or its linked worktree.
 Another registered project owns its exact checkout. Chats targets must remain
-inside the chats scope. Missing targets return 404; archived or foreign targets
-return 409, including through Run now.
+inside the chats scope. Missing targets return 404; foreign targets return 409.
+An archived target returns 409 on save, on a timer attempt, before a queued
+prompt is sent, and for `schedule.run` from an agent or the CLI.
+
+Only the app's **Run now** button brings an archived target back. Its POST route
+passes `restoreArchived`, which defaults to off everywhere else, so a new caller
+of the task service cannot revive a session the user put away. The flag also
+follows the button into a one-time task already waiting for its folder or a
+retry. That click still claims, retries and consumes the scheduled occurrence,
+and the timer attempts after it do not restore.
+
+The restore is the last step before the prompt is queued: after the target's
+ownership and trust, the caller's permission and the task's own check. A run the
+check skips leaves the session archived. The target, the task and the permission
+are read again right before the write, inside the archive's per-session queue
+(`unarchiveIf`), so a task deleted while an earlier archive operation runs leaves
+the session archived. The target is validated as active after the write. A subsession comes back only while its parent (`sessionParentId`)
+exists and is active, the rule the Archive page follows; `archiveState` decides
+that because it honors the legacy archive entry and reports an unreadable state
+instead of calling it active. A refused or failed restore returns 409 and queues
+nothing. If OpenCode restored the session but its legacy archive entry could not
+be removed, the session still counts as archived here and the next click tries
+again.
 
 `resolveExecutionDirectory` on the task service returns the project checkout
 or Chats root after scope ID normalization. For a target task it reuses
@@ -635,8 +669,7 @@ directory wins.
   just "own worktree". Kept worktrees accumulate across runs.
 - `state.lastRunIsolated` records isolation, and `state.lastRunBranch` records
   the generated branch when cleanup is off. The session-creation callback
-  captures these before dispatch so timeout state and the task-run event retain
-  them. Successful dispatch still records `sent` as described above.
+  captures these before dispatch so timeout state retains them. Successful dispatch still records `sent` as described above.
 
 ### Why cleanup follows execution separately
 
@@ -744,8 +777,7 @@ lets `Error` coerce the message and stores the status unchanged. Guest service
 callbacks use the specific session actions' result contracts; general control
 execution can still return unchecked results from other actions.
 
-Status falls back to reading project configs when the injected runtime has no
-callable status reader. The worktree resolver normally reports the input
+The worktree resolver normally reports the input
 directory when Git cannot resolve a checkout. A resolver that throws also
 falls through to the directory-not-found response.
 
@@ -800,7 +832,7 @@ retain the journal when absence cannot be confirmed.
 - `packages/web/server/lib/scheduled-tasks/runtime.ts`
   - Next-run computation (daily/weekly/cron compatibility)
   - Timer scheduling and queueing
-  - Concurrency controls
+  - Concurrency controls: a queued run holds its slot from the moment it leaves the queue, since a one-time task checks its folder before it starts and several due together would otherwise all see the same free slot
   - Session create + prompt_async execution
   - Emits OpenChamber task-run events
 
@@ -808,6 +840,7 @@ retain the journal when absence cannot be confirmed.
   - Discovery of `.agents/loops/*.md` (project scope, ancestors up to the worktree root) and `~/.agents/loops/*.md` (user scope)
   - Frontmatter parsing into scheduled-task definitions
   - `syncProject` reconciles discovered loops with the persisted task list on every project sync (startup, task list load, task save/delete)
+  - A loop that takes over a plain task records that task's deletion for account sync before the write, as deleting it through the API does. Account sync never infers a task delete from a task missing on disk (`../account-sync/DOCUMENTATION.md`, *tasks*)
 
 - `packages/web/server/lib/scheduled-tasks/routes.ts`
   - Scheduled task CRUD endpoints
@@ -1017,7 +1050,7 @@ project write lock on every `syncProject` when the project path is known:
   - `stop()`
   - `syncAllProjects()`
   - `syncProject(projectId)`
-  - `runNow(projectId, taskId)`
+  - `runNow(projectId, taskId, mayStart?, restoreArchived?)`
 
 ## Public exports (routes.js)
 

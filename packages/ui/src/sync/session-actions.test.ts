@@ -260,6 +260,7 @@ mock.module("@/lib/opencode/client", () => ({
     }),
     cancelForm: mock(async (sessionId: string, formId: string, directory?: string | null, message?: string) => {
       replyCalls.push({ method: "form.cancel", params: { sessionID: sessionId, formID: formId, directory, message } })
+      formReplyGate?.()
       if (formCancelError) throw formCancelError
       return true
     }),
@@ -278,13 +279,19 @@ type ComposerSelectionState = {
   currentAgentName?: string
 }
 let configState: ComposerSelectionState = { currentProviderId: "", currentModelId: "" }
+let configConnected = true
+const configSubscribers = new Set<(state: { isConnected: boolean }) => void>()
+const setConfigConnected = (connected: boolean) => {
+  configConnected = connected
+  for (const listener of [...configSubscribers]) listener({ isConnected: connected })
+}
 // Agents listed in the folder catalog for the current test; empty by default
 // (nothing listed) so the unchanged-agent-not-in-catalog case passes through.
 let listedAgents: string[] = []
 mock.module("@/stores/useConfigStore", () => ({
   useConfigStore: {
     getState: () => ({
-      isConnected: true,
+      isConnected: configConnected,
       hasEverConnected: true,
       currentProviderId: configState.currentProviderId,
       currentModelId: configState.currentModelId,
@@ -292,6 +299,12 @@ mock.module("@/stores/useConfigStore", () => ({
       currentVariantSelection: { override: configState.variantOverride },
       currentAgentName: configState.currentAgentName,
     }),
+    subscribe: (listener: (state: { isConnected: boolean }) => void) => {
+      configSubscribers.add(listener)
+      return () => {
+        configSubscribers.delete(listener)
+      }
+    },
   },
   selectConfigAgentsForDirectory: () => listedAgents.map((id) => ({ id })),
   selectProvidersForDirectory: () => [],
@@ -523,6 +536,9 @@ mock.module("@/lib/runtime-fetch", () => ({
       const sessionID = decodeURIComponent(conversation[1])
       const record = sessionRecords.get(sessionID)
       if (!record) return new Response(null, { status: 404 })
+      if (record.revert?.snapshot && record.revert.files?.length) {
+        return Response.json({ code: "openchamber:staged-file-revert" }, { status: 409 })
+      }
       const previous = payload.clear ? payload.messageID : payload.expectedMessageID
       const partID = "openchamber:conversation-revert:v1"
       if (previous && (record.revert?.partID !== partID || record.revert.messageID !== previous)) {
@@ -568,6 +584,8 @@ mock.module("./global-session-status", () => ({
       statusById: new Map<string, { type: string }>(),
     }),
   },
+  applyGlobalSessionStatusSnapshot: () => {},
+  getDirectoryOwnedSessionIds: () => [],
 }))
 
 mock.module("./session-message-loader", () => ({
@@ -582,7 +600,6 @@ mock.module("./session-message-loader", () => ({
 }))
 
 mock.module("../lib/runtime-switch", () => ({
-  getRuntimeApiBaseUrl: () => "http://session-actions.test",
   getRuntimeKey: () => runtimeKey,
   captureRuntimeInstance: () => {
     const captured = runtimeKey
@@ -590,8 +607,12 @@ mock.module("../lib/runtime-switch", () => ({
     return () => captured === runtimeKey && generation === runtimeGeneration
   },
   switchRuntimeEndpoint: ({ runtimeKey: nextRuntimeKey }: { runtimeKey: string }) => {
+    const previousRuntimeKey = runtimeKey
     if (nextRuntimeKey !== runtimeKey) runtimeGeneration += 1
     runtimeKey = nextRuntimeKey
+    if (previousRuntimeKey !== nextRuntimeKey) {
+      globalThis.window?.dispatchEvent?.(new Event("openchamber:runtime-endpoint-changed"))
+    }
   },
   subscribeRuntimeEndpointWillChange: () => () => {},
   subscribeRuntimeEndpointChanged: () => () => {},
@@ -920,6 +941,27 @@ describe("moveSessionToDirectory", () => {
     expect(source.getState().session[0]?.id).toBe("session-a")
     expect(destination.getState().session).toHaveLength(0)
     expect(globalUpsertedSessions).toHaveLength(0)
+  })
+
+  test("moves an archived session's records without listing it in the destination", async () => {
+    const message: Message = { id: "message-a", sessionID: "session-a", role: "user", time: { created: 1 } }
+    const archived: Session = {
+      id: "session-a", projectID: "project", title: "Archived", directory: "/source", cost: 0,
+      tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+      time: { created: 1, updated: 1, archived: 2 },
+    }
+    const source = createStore({}, { session: [archived], sessionTotal: 1, message: { "session-a": [message] } })
+    const destination = createStore({})
+    const { moveSessionToDirectory, setActionRefs } = await import("./session-actions")
+    setActionRefs(createChildStores([["/source", source], ["/destination", destination]]), () => "/source")
+
+    await moveSessionToDirectory(archived, "/source", "/destination")
+
+    expect(source.getState().session).toEqual([])
+    expect(source.getState().sessionTotal).toBe(0)
+    expect(destination.getState().session).toEqual([])
+    expect(destination.getState().sessionTotal).toBe(0)
+    expect(destination.getState().message["session-a"]).toEqual([message])
   })
 
   test("an event-applied move updates the global directory and the worktree attachment", async () => {
@@ -2934,6 +2976,405 @@ describe("optimisticSend target directory", () => {
   })
 })
 
+describe("optimisticSend backgrounded ambiguous confirmation", () => {
+  const originalWindowDescriptor = Object.getOwnPropertyDescriptor(globalThis, "window")
+  const originalDocumentDescriptor = Object.getOwnPropertyDescriptor(globalThis, "document")
+  let fakeWindow: EventTarget
+  let fakeDocument: EventTarget & { visibilityState: "visible" | "hidden" }
+
+  const setVisibility = (state: "visible" | "hidden") => {
+    fakeDocument.visibilityState = state
+    fakeDocument.dispatchEvent(new Event("visibilitychange"))
+  }
+
+  const flushMicrotasks = async () => {
+    for (let i = 0; i < 8; i += 1) await Promise.resolve()
+  }
+
+  beforeEach(() => {
+    replyCalls.length = 0
+    commitRevertError = null
+    cursorMessagePages = null
+    afterMessagePageRead = null
+    messageReadGate = null
+    sessionMessageRead = null
+    sessionMessageRecords.clear()
+    setConfigConnected(true)
+    switchRuntimeEndpoint({ apiBaseUrl: "http://session-actions.test", runtimeKey: "default-runtime" })
+    fakeWindow = new EventTarget()
+    fakeDocument = Object.assign(new EventTarget(), { visibilityState: "visible" as const })
+    Object.defineProperty(globalThis, "window", { configurable: true, writable: true, value: fakeWindow })
+    Object.defineProperty(globalThis, "document", { configurable: true, writable: true, value: fakeDocument })
+  })
+
+  afterEach(() => {
+    cursorMessagePages = null
+    afterMessagePageRead = null
+    messageReadGate = null
+    sessionMessageRead = null
+    sessionMessageRecords.clear()
+    setConfigConnected(true)
+    switchRuntimeEndpoint({ apiBaseUrl: "http://session-actions.test", runtimeKey: "default-runtime" })
+    if (originalWindowDescriptor) Object.defineProperty(globalThis, "window", originalWindowDescriptor)
+    else Reflect.deleteProperty(globalThis, "window")
+    if (originalDocumentDescriptor) Object.defineProperty(globalThis, "document", originalDocumentDescriptor)
+    else Reflect.deleteProperty(globalThis, "document")
+  })
+
+  test("waits for foreground visibilitychange and stream reconnect before confirming an admitted message", async () => {
+    const targetStore = createStore({})
+    const childStores = createChildStores([["/target/project", targetStore]])
+    const removed: OptimisticRemoveCall[] = []
+    const confirmed: OptimisticRemoveCall[] = []
+    let sentMessageID = ""
+
+    const { markAmbiguousTransportFailure } = await import("@/lib/relay/transport-error")
+    const { optimisticSend, setActionRefs, setOptimisticRefs } = await import("./session-actions")
+    setActionRefs(childStores, () => "/target/project")
+    setOptimisticRefs(
+      () => {},
+      (input) => { removed.push(input) },
+      (input) => { confirmed.push(input) },
+    )
+
+    let settled = false
+    const sending = optimisticSend({
+      sessionId: "session-bg-admitted",
+      directory: "/target/project",
+      content: "hello from ios",
+      send: async (messageID) => {
+        sentMessageID = messageID
+        setVisibility("hidden")
+        throw markAmbiguousTransportFailure(new DOMException("The operation was aborted", "AbortError"))
+      },
+    }).finally(() => { settled = true })
+
+    await flushMicrotasks()
+    expect(settled).toBe(false)
+    expect(removed).toHaveLength(0)
+    expect(replyCalls.filter((call) => call.method === "session.messages")).toHaveLength(0)
+
+    sessionMessageRecords.set("session-bg-admitted", [{
+      info: { id: sentMessageID, role: "user", sessionID: "session-bg-admitted", time: { created: 1 } },
+      parts: [{ id: "part-admitted", sessionID: "session-bg-admitted", messageID: sentMessageID, type: "text", text: "hello from ios" }],
+    }])
+
+    setConfigConnected(false)
+    setVisibility("visible")
+    await flushMicrotasks()
+    expect(settled).toBe(false)
+    expect(replyCalls.filter((call) => call.method === "session.messages")).toHaveLength(0)
+
+    setConfigConnected(true)
+    await sending
+
+    expect(removed).toHaveLength(0)
+    expect(confirmed[0]?.messageID).toBe(sentMessageID)
+    expect(targetStore.getState().message["session-bg-admitted"]?.[0]?.id).toBe(sentMessageID)
+    expect(targetStore.getState().part[sentMessageID]?.[0]?.id).toBe("part-admitted")
+    expect(replyCalls.filter((call) => call.method === "session.messages")).toHaveLength(1)
+  })
+
+  test("resumes backgrounded confirmation on openchamber:system-resume even if visibilityState lags as hidden", async () => {
+    const targetStore = createStore({})
+    const childStores = createChildStores([["/target/project", targetStore]])
+    const removed: OptimisticRemoveCall[] = []
+    const confirmed: OptimisticRemoveCall[] = []
+    let sentMessageID = ""
+
+    const { markAmbiguousTransportFailure } = await import("@/lib/relay/transport-error")
+    const { optimisticSend, setActionRefs, setOptimisticRefs } = await import("./session-actions")
+    setActionRefs(childStores, () => "/target/project")
+    setOptimisticRefs(
+      () => {},
+      (input) => { removed.push(input) },
+      (input) => { confirmed.push(input) },
+    )
+
+    const sending = optimisticSend({
+      sessionId: "session-bg-system-resume",
+      directory: "/target/project",
+      content: "hello native resume",
+      send: async (messageID) => {
+        sentMessageID = messageID
+        setVisibility("hidden")
+        setConfigConnected(false)
+        throw markAmbiguousTransportFailure(new TypeError("Load failed"))
+      },
+    })
+
+    await flushMicrotasks()
+    expect(replyCalls.filter((call) => call.method === "session.messages")).toHaveLength(0)
+
+    sessionMessageRecords.set("session-bg-system-resume", [{
+      info: { id: sentMessageID, role: "user", sessionID: "session-bg-system-resume", time: { created: 1 } },
+      parts: [{ id: "part-resume", sessionID: "session-bg-system-resume", messageID: sentMessageID, type: "text", text: "hello native resume" }],
+    }])
+
+    fakeWindow.dispatchEvent(new Event("openchamber:system-resume"))
+    setConfigConnected(true)
+    await sending
+
+    expect(removed).toHaveLength(0)
+    expect(confirmed[0]?.messageID).toBe(sentMessageID)
+    expect(targetStore.getState().message["session-bg-system-resume"]?.[0]?.id).toBe(sentMessageID)
+  })
+
+  test("settles a finished turn when the app left and returned before the request failed", async () => {
+    const store = createStore({})
+    const { markAmbiguousTransportFailure } = await import("@/lib/relay/transport-error")
+    const { optimisticSend, setActionRefs, setOptimisticRefs } = await import("./session-actions")
+    setActionRefs(createChildStores([["/target/project", store]]), () => "/target/project")
+    setOptimisticRefs(() => {}, () => {}, () => {})
+    activeStatusSnapshot = {}
+
+    await optimisticSend({
+      sessionId: "session-bg-returned",
+      directory: "/target/project",
+      content: "answered while away",
+      send: async (messageID) => {
+        setVisibility("hidden")
+        setVisibility("visible")
+        sessionMessageRecords.set("session-bg-returned", [{
+          info: { id: messageID, role: "user", sessionID: "session-bg-returned", time: { created: 1 } },
+          parts: [],
+        }])
+        throw markAmbiguousTransportFailure(new TypeError("Load failed"))
+      },
+    })
+    await flushMicrotasks()
+
+    expect(store.getState().session_status["session-bg-returned"]?.type).toBe("idle")
+  })
+
+  test("rolls back and rethrows after foreground return when the backgrounded prompt never reached the server", async () => {
+    const targetStore = createStore({})
+    const childStores = createChildStores([["/target/project", targetStore]])
+    const removed: OptimisticRemoveCall[] = []
+    const confirmed: OptimisticRemoveCall[] = []
+    let sentMessageID = ""
+
+    const { markAmbiguousTransportFailure, isAmbiguousTransportFailure } = await import("@/lib/relay/transport-error")
+    const { optimisticSend, setActionRefs, setOptimisticRefs } = await import("./session-actions")
+    setActionRefs(childStores, () => "/target/project")
+    setOptimisticRefs(
+      () => {},
+      (input) => { removed.push(input) },
+      (input) => { confirmed.push(input) },
+    )
+
+    let settled = false
+    const sending = optimisticSend({
+      sessionId: "session-bg-missing",
+      directory: "/target/project",
+      content: "never delivered",
+      send: async (messageID) => {
+        sentMessageID = messageID
+        setVisibility("hidden")
+        throw markAmbiguousTransportFailure(new DOMException("The operation was aborted", "AbortError"))
+      },
+    }).then(() => null, (error: Error) => {
+      settled = true
+      return error
+    })
+
+    await flushMicrotasks()
+    expect(settled).toBe(false)
+    expect(removed).toHaveLength(0)
+    expect(replyCalls.filter((call) => call.method === "session.messages")).toHaveLength(0)
+
+    setVisibility("visible")
+    const caught = await sending
+
+    expect(caught).toBeInstanceOf(Error)
+    expect(isAmbiguousTransportFailure(caught)).toBe(true)
+    expect(removed[0]?.messageID).toBe(sentMessageID)
+    expect(confirmed).toHaveLength(0)
+    expect(targetStore.getState().session_status["session-bg-missing"]?.type).toBe("idle")
+    expect(replyCalls.filter((call) => call.method === "session.messages")).toHaveLength(3)
+  })
+
+  test("cancels backgrounded confirmation immediately when the runtime changes", async () => {
+    const targetStore = createStore({})
+    const childStores = createChildStores([["/target/project", targetStore]])
+    const removed: OptimisticRemoveCall[] = []
+
+    const { markAmbiguousTransportFailure } = await import("@/lib/relay/transport-error")
+    const { optimisticSend, setActionRefs, setOptimisticRefs } = await import("./session-actions")
+    setActionRefs(childStores, () => "/target/project")
+    setOptimisticRefs(
+      () => {},
+      (input) => { removed.push(input) },
+    )
+
+    switchRuntimeEndpoint({ apiBaseUrl: "http://runtime-a.test", runtimeKey: "runtime-a" })
+    const sending = optimisticSend({
+      runtimeKey: "runtime-a",
+      sessionId: "session-bg-runtime-switch",
+      directory: "/target/project",
+      content: "switch while away",
+      send: async () => {
+        setVisibility("hidden")
+        setConfigConnected(false)
+        throw markAmbiguousTransportFailure(new DOMException("aborted", "AbortError"))
+      },
+    }).then(() => null, (error: Error) => error)
+
+    await flushMicrotasks()
+    switchRuntimeEndpoint({ apiBaseUrl: "http://runtime-b.test", runtimeKey: "runtime-b" })
+    const caught = await sending
+
+    expect(caught).toBeInstanceOf(Error)
+    expect(removed[0]?.sessionID).toBe("session-bg-runtime-switch")
+    expect(replyCalls.filter((call) => call.method === "session.messages")).toHaveLength(0)
+  })
+
+  test("drops stale optimistic shadow, refreshes tail, and reconciles idle status when an admitted prompt is older than the 30-record tail", async () => {
+    const targetStore = createStore({})
+    const childStores = createChildStores([["/target/project", targetStore]])
+    const removed: OptimisticRemoveCall[] = []
+    const confirmed: OptimisticRemoveCall[] = []
+    let sentMessageID = ""
+    refreshStarted = false
+    activeStatusSnapshot = {}
+
+    const { markAmbiguousTransportFailure } = await import("@/lib/relay/transport-error")
+    const { optimisticSend, setActionRefs, setOptimisticRefs } = await import("./session-actions")
+    setActionRefs(childStores, () => "/target/project")
+    setOptimisticRefs(
+      (input) => {
+        createOptimisticItem(input.message, input.parts)
+        const current = targetStore.getState().message[input.sessionID] ?? []
+        targetStore.setState({ message: { ...targetStore.getState().message, [input.sessionID]: [...current, input.message] } })
+      },
+      (input) => {
+        removed.push(input)
+        const current = targetStore.getState().message[input.sessionID] ?? []
+        targetStore.setState({
+          message: {
+            ...targetStore.getState().message,
+            [input.sessionID]: current.filter((row) => row.id !== input.messageID),
+          },
+        })
+      },
+      (input) => { confirmed.push(input) },
+    )
+
+    const sending = optimisticSend({
+      sessionId: "session-bg-older-tail",
+      directory: "/target/project",
+      content: "older than tail",
+      send: async (messageID) => {
+        sentMessageID = messageID
+        setVisibility("hidden")
+        setConfigConnected(false)
+        throw markAmbiguousTransportFailure(new DOMException("aborted", "AbortError"))
+      },
+    })
+
+    await flushMicrotasks()
+    const newerRecords = Array.from({ length: 30 }, (_, index) => ({
+      info: {
+        id: `msg_newer_${index}`,
+        role: "assistant" as const,
+        sessionID: "session-bg-older-tail",
+        time: { created: 100 + index },
+        agent: "build",
+        providerID: "test",
+        modelID: "test",
+      },
+      parts: [],
+    }))
+    // Simulate a reconnect tail replace that placed newer records ahead of the trailing optimistic shadow.
+    targetStore.setState({
+      message: {
+        ...targetStore.getState().message,
+        "session-bg-older-tail": [
+          ...newerRecords.map((record) => record.info),
+          ...(targetStore.getState().message["session-bg-older-tail"] ?? []),
+        ],
+      },
+    })
+    sessionMessageRecords.set("session-bg-older-tail", newerRecords)
+    sessionMessageRead = (_sessionID, messageID) => ({
+      info: { id: messageID, role: "user", sessionID: "session-bg-older-tail", time: { created: 1 } },
+      parts: [{ id: "part-older", sessionID: "session-bg-older-tail", messageID, type: "text", text: "older than tail" }],
+    })
+
+    setVisibility("visible")
+    setConfigConnected(true)
+    await sending
+    await flushMicrotasks()
+
+    expect(confirmed).toHaveLength(0)
+    expect(removed[0]?.messageID).toBe(sentMessageID)
+    expect(refreshStarted).toBe(true)
+    expect(targetStore.getState().message["session-bg-older-tail"]?.some((row) => row.id === sentMessageID)).toBe(false)
+    expect(targetStore.getState().session_status["session-bg-older-tail"]?.type).toBe("idle")
+  })
+
+  test("keeps prompt and context rows the stream already echoed when the sent prompt is older than the tail and the refresh fails", async () => {
+    const sessionID = "session-bg-echoed"
+    const directory = "/target/echoed"
+    const store = createStore({})
+    const removed: string[] = []
+    const confirmed: string[] = []
+    const { markAmbiguousTransportFailure } = await import("@/lib/relay/transport-error")
+    const { optimisticSend, setActionRefs, setOptimisticRefs } = await import("./session-actions")
+    setActionRefs(createChildStores([[directory, store]]), () => directory)
+    setOptimisticRefs(
+      ({ message, parts }) => {
+        createOptimisticItem(message, parts)
+        const state = store.getState()
+        store.setState({
+          message: { ...state.message, [sessionID]: [...(state.message[sessionID] ?? []), message] },
+          part: { ...state.part, [message.id]: parts },
+        })
+      },
+      ({ messageID }) => {
+        removed.push(messageID)
+        const state = store.getState()
+        store.setState({ message: { ...state.message, [sessionID]: (state.message[sessionID] ?? []).filter((row) => row.id !== messageID) } })
+      },
+      ({ messageID }) => { confirmed.push(messageID) },
+    )
+    sessionMessageRecords.set(sessionID, Array.from({ length: 30 }, (_, index) => ({
+      info: { id: `msg_later_${index}`, role: "user" as const, sessionID, time: { created: 100 + index } },
+      parts: [],
+    })))
+    sessionMessageRead = (_sessionID, messageID) => ({
+      info: { id: messageID, role: "user", sessionID, time: { created: 1 } },
+      parts: [],
+    })
+    // The loader reports a failed refresh through its snapshot, so the transcript gets nothing back.
+    refreshStarted = false
+    let sentID = ""
+
+    await optimisticSend({
+      sessionId: sessionID,
+      directory,
+      content: "echoed prompt",
+      context: [{ id: "msg_context_echoed", text: "echoed" }, { id: "msg_context_local", text: "local" }],
+      send: async (messageID) => {
+        sentID = messageID
+        const state = store.getState()
+        const echoed = new Set([messageID, "msg_context_echoed"])
+        store.setState({ message: {
+          ...state.message,
+          [sessionID]: (state.message[sessionID] ?? []).map((row) => echoed.has(row.id) ? { ...row } : row),
+        } })
+        throw markAmbiguousTransportFailure(new TypeError("Load failed"))
+      },
+    })
+
+    expect(refreshStarted).toBe(true)
+    expect(removed).toEqual(["msg_context_local"])
+    expect(confirmed).toEqual(["msg_context_echoed", sentID])
+    expect(store.getState().message[sessionID]?.map((row) => row.id)).toEqual(["msg_context_echoed", sentID])
+    expect(store.getState().part[sentID]?.[0]).toMatchObject({ type: "text", text: "echoed prompt" })
+  })
+})
+
 describe("respondToPermission passes directory", () => {
   beforeEach(() => {
     replyCalls.length = 0
@@ -4127,8 +4568,8 @@ describe("revertToMessage passes session directory", () => {
     })
   }
 
-  for (const stagedIn of [null, "parent", "child", "grandchild"] as const) {
-    test(stagedIn ? `keeps every session and file unchanged when ${stagedIn} has a staged file rewind` : "refuses an affected cascade without changing any session or workspace bytes", async () => {
+  for (const stagedIn of [null, "child", "grandchild"] as const) {
+    test(stagedIn ? `rewinds only the parent and leaves ${stagedIn}'s staged file rewind untouched` : "rewinds only the parent and leaves descendants untouched", async () => {
       const directory = await fsPromises.mkdtemp(nodePath.join(os.tmpdir(), "conversation-rewind-"))
       const files = ["tracked.txt", "untracked.txt", "ignored.txt"]
       const bytes = Buffer.from([0, 1, 13, 10, 255])
@@ -4149,19 +4590,28 @@ describe("revertToMessage passes session directory", () => {
           sessionRecords.set(session.id, session)
           sessionMessageRecords.set(session.id, [{ info: prompt(session.id), parts: [] }])
         }
-        const { setActionRefs, revertToMessage } = await import("./session-actions")
+        const { setActionRefs, revertToMessage, clearStagedRevert } = await import("./session-actions")
         setActionRefs(createChildStores([[directory, store]]), () => directory)
         openchamberRouteRequests.length = 0
         restoreWorkspaceFiles = async () => { await fsPromises.writeFile(path("tracked.txt"), "overwritten by file rewind") }
 
-        const result = revertToMessage("parent", "parent-prompt", { files: false })
-        await expect(result).rejects.toThrow("cannot safely change several sessions together")
-        expect([...sessionRecords.values()]).toEqual(sessions)
-        expect(inputState.pendingSessionRestores.size).toBe(0)
-        expect(openchamberRouteRequests.filter(({ path }) => path.includes("/revert/conversation-only"))).toEqual([])
-        for (const file of files) expect(await fsPromises.readFile(path(file))).toEqual(bytes)
-        expect(openchamberRouteRequests.filter(({ path }) => path.startsWith("/api/fs/reverted-folders"))).toEqual([])
+        await revertToMessage("parent", "parent-prompt", { files: false })
+        expect(sessionRecords.get("parent")?.revert).toEqual({ messageID: "parent-prompt", partID: "openchamber:conversation-revert:v1", files: [] })
+        expect(sessionRecords.get("child")).toEqual(sessions[1])
+        expect(sessionRecords.get("grandchild")).toEqual(sessions[2])
+        expect(openchamberRouteRequests.filter(({ path }) => path.includes("/revert/") || path.startsWith("/api/fs/reverted-folders")))
+          .toEqual([{ path: "/api/session/parent/revert/conversation-only", body: { messageID: "parent-prompt" } }])
         expect(replyCalls.filter(({ method }) => method === "session.revert.stage")).toEqual([])
+        for (const file of files) expect(await fsPromises.readFile(path(file))).toEqual(bytes)
+
+        openchamberRouteRequests.length = 0
+        await clearStagedRevert("parent")
+        expect(sessionRecords.get("parent")?.revert).toBeUndefined()
+        expect(sessionRecords.get("child")).toEqual(sessions[1])
+        expect(sessionRecords.get("grandchild")).toEqual(sessions[2])
+        expect(openchamberRouteRequests.filter(({ path }) => path.includes("/revert/") || path.startsWith("/api/fs/reverted-folders")))
+          .toEqual([{ path: "/api/session/parent/revert/conversation-only", body: { messageID: "parent-prompt", clear: true } }])
+        for (const file of files) expect(await fsPromises.readFile(path(file))).toEqual(bytes)
       } finally {
         restoreWorkspaceFiles = undefined
         await fsPromises.rm(directory, { recursive: true, force: true })
@@ -4169,17 +4619,84 @@ describe("revertToMessage passes session directory", () => {
     })
   }
 
+  for (const busy of ["parent", "child"] as const) {
+    test(busy === "child" ? "conversation-only rewind leaves a running subagent running" : "refuses conversation-only rewind while the selected session is running", async () => {
+      const parent = sessionFixture("parent")
+      const child: Session = { ...sessionFixture("child"), parentID: parent.id }
+      const prompt = (sessionID: string): Message => ({ id: `${sessionID}-prompt`, sessionID, role: "user", time: { created: 2 } })
+      const store = createStore({}, { session: [parent, child], message: { parent: [prompt("parent")] }, session_status: { [busy]: { type: "busy" } } })
+      for (const session of [parent, child]) {
+        sessionRecords.set(session.id, session)
+        sessionMessageRecords.set(session.id, [{ info: prompt(session.id), parts: [] }])
+      }
+      const { setActionRefs, revertToMessage } = await import("./session-actions")
+      setActionRefs(createChildStores([[parent.directory, store]]), () => parent.directory)
+
+      const result = revertToMessage("parent", "parent-prompt", { files: false })
+      if (busy === "parent") await expect(result).rejects.toThrow("Cannot rewind while a session is active")
+      else await result
+      expect(sessionRecords.get("parent")?.revert?.messageID).toBe(busy === "child" ? "parent-prompt" : undefined)
+      expect(sessionRecords.get("child")).toEqual(child)
+      expect(replyCalls.filter(({ method }) => method === "session.abort")).toEqual([])
+      expect(store.getState().session_status[busy]).toEqual({ type: "busy" })
+    })
+  }
+
+  test("refuses conversation-only rewind without changes when the parent has a staged file rewind", async () => {
+    const directory = await fsPromises.mkdtemp(nodePath.join(os.tmpdir(), "conversation-rewind-"))
+    const files = ["tracked.txt", "untracked.txt", "ignored.txt"]
+    const bytes = Buffer.from([0, 1, 13, 10, 255])
+    const path = (file: string) => nodePath.join(directory, file)
+    try {
+      execFileSync("git", ["init", "-q"], { cwd: directory })
+      await fsPromises.writeFile(path(".gitignore"), "ignored.txt\n")
+      for (const file of files) await fsPromises.writeFile(path(file), bytes)
+      execFileSync("git", ["add", "tracked.txt"], { cwd: directory })
+      const existingRevert = { messageID: "old-cut", snapshot: "original", files: [{ file: "tracked.txt", patch: "", additions: 0, deletions: 1, status: "modified" as const }] }
+      const sessions = ["parent", "child", "grandchild"].map((id, index, ids) => {
+        const session = { ...sessionFixture(id), directory, parentID: ids[index - 1] }
+        return id === "parent" ? { ...session, revert: existingRevert } : session
+      })
+      const prompt = (sessionID: string): Message => ({ id: `${sessionID}-prompt`, sessionID, role: "user", time: { created: 2 } })
+      const store = createStore({}, { session: sessions, message: { parent: [prompt("parent")] } })
+      for (const session of sessions) {
+        sessionRecords.set(session.id, session)
+        sessionMessageRecords.set(session.id, [{ info: prompt(session.id), parts: [] }])
+      }
+      const { setActionRefs, revertToMessage } = await import("./session-actions")
+      setActionRefs(createChildStores([[directory, store]]), () => directory)
+      openchamberRouteRequests.length = 0
+      restoreWorkspaceFiles = async () => { await fsPromises.writeFile(path("tracked.txt"), "overwritten by file rewind") }
+
+      await expect(revertToMessage("parent", "parent-prompt", { files: false })).rejects.toThrow("A file rewind is already staged")
+      expect([...sessionRecords.values()]).toEqual(sessions)
+      expect(inputState.pendingSessionRestores.size).toBe(0)
+      expect(openchamberRouteRequests.filter(({ path }) => path.includes("/revert/conversation-only"))).toEqual([])
+      for (const file of files) expect(await fsPromises.readFile(path(file))).toEqual(bytes)
+      expect(openchamberRouteRequests.filter(({ path }) => path.startsWith("/api/fs/reverted-folders"))).toEqual([])
+      expect(replyCalls.filter(({ method }) => method === "session.revert.stage")).toEqual([])
+    } finally {
+      restoreWorkspaceFiles = undefined
+      await fsPromises.rm(directory, { recursive: true, force: true })
+    }
+  })
+
   test("redo and restore keep a conversation-only boundary out of the file rewind paths after reload", async () => {
     const parent = sessionFixture("parent")
     const olderChild: Session = {
       ...sessionFixture("child"), parentID: parent.id,
       revert: { messageID: "earlier-child", snapshot: "child-snapshot", files: [{ file: "shared.txt", patch: "", additions: 0, deletions: 1, status: "modified" }] },
     }
+    const independentChild: Session = {
+      ...sessionFixture("child-conversation"), parentID: parent.id,
+      revert: { messageID: "child-cut", partID: "openchamber:conversation-revert:v1", files: [] },
+    }
     const first: Message = { id: "first", sessionID: parent.id, role: "user", time: { created: 10 } }
     const second: Message = { ...first, id: "second", time: { created: 20 } }
-    const store = createStore({}, { session: [parent, olderChild], message: { parent: [first, second] } })
+    const store = createStore({}, { session: [parent, olderChild, independentChild], message: { parent: [first, second] } })
     sessionRecords.set(parent.id, parent)
     sessionRecords.set(olderChild.id, olderChild)
+    sessionRecords.set(independentChild.id, independentChild)
     sessionMessageRecords.set(olderChild.id, [{ info: { ...first, id: "earlier-child", sessionID: olderChild.id, time: { created: 2 } }, parts: [] }])
     const { setActionRefs, revertToMessage, clearStagedRevert } = await import("./session-actions")
     setActionRefs(createChildStores([[parent.directory, store]]), () => parent.directory)
@@ -4187,7 +4704,7 @@ describe("revertToMessage passes session directory", () => {
 
     await revertToMessage(parent.id, first.id, { files: false })
     // The server record outlives a renderer that has lost the mode (or its detail record).
-    store.setState({ session: [{ ...parent, revert: { messageID: first.id } }, olderChild] })
+    store.setState({ session: [{ ...parent, revert: { messageID: first.id } }, olderChild, independentChild] })
     await revertToMessage(parent.id, second.id, { redoFrom: first.id })
     expect(sessionRecords.get(parent.id)?.revert?.messageID).toBe(second.id)
     await clearStagedRevert(parent.id)
@@ -4195,6 +4712,7 @@ describe("revertToMessage passes session directory", () => {
 
     expect(sessionRecords.get(parent.id)?.revert).toBeUndefined()
     expect(sessionRecords.get(olderChild.id)).toEqual(olderChild)
+    expect(sessionRecords.get(independentChild.id)).toEqual(independentChild)
     expect(replyCalls.filter(({ method }) => method.startsWith("session.revert"))).toEqual([])
     const requests = [{ messageID: first.id }, { messageID: second.id, expectedMessageID: first.id }, { messageID: second.id, clear: true }]
     expect(openchamberRouteRequests.filter(({ path }) => path.includes("/revert/") || path.startsWith("/api/fs/reverted-folders")))
@@ -4267,6 +4785,24 @@ describe("revertToMessage passes session directory", () => {
     await expect(revertToMessage(session.id, second.id, { redoFrom: first.id })).rejects.toThrow("cannot guarantee a conversation-only rewind")
     await expect(clearStagedRevert(session.id)).rejects.toThrow("cannot guarantee a conversation-only rewind")
     expect(openchamberRouteRequests.filter(({ path }) => path.includes("/revert/conversation-only"))).toEqual([])
+  })
+
+  test("commits a staged revert when the global snapshot is stale and only the live store has the marker", async () => {
+    const session = sessionFixture("stale-global-revert")
+    const message: Message = { id: "msg_1", sessionID: session.id, role: "user", time: { created: 1 } }
+    const staged = { ...session, revert: { messageID: message.id } }
+    const store = createStore({}, { session: [staged], message: { [session.id]: [message] } })
+    sessionRecords.set(session.id, staged)
+    const previousGlobal = globalActiveSessions
+    globalActiveSessions = [session]
+    try {
+      const { setActionRefs, commitStagedRevert } = await import("./session-actions")
+      setActionRefs(createChildStores([["/test/project", store]]), () => "/test/project")
+      await commitStagedRevert(session.id, "/test/project")
+      expect(commitRevertCalls).toBe(1)
+    } finally {
+      globalActiveSessions = previousGlobal
+    }
   })
 
   test("waits before committing a revert for non-prompt input", async () => {
@@ -5584,6 +6120,57 @@ describe("form dismissal clears pending state without the SSE echo (issues #2911
     expect(store.getState().form["session-a"]).toBe(undefined)
   })
 
+  for (const action of ["reply", "cancel"] as const) {
+    test(`a late ${action} leaves a form that took the same id, and one replaced before the request is not sent to`, async () => {
+      const next: FormRequest = { ...buildForm("q-1", "session-a"), title: "Another question" }
+      sessionRecords.set("session-a", sessionFixture("session-a"))
+      const { resetGlobalBlockingRequests, useGlobalBlockingRequestsStore } = await import("./global-blocking-requests")
+      const { setActionRefs, cancelForm, replyToForm } = await import("./session-actions")
+      const run = () => action === "reply" ? replyToForm("session-a", "q-1", { choice: true }) : cancelForm("session-a", "q-1")
+      const seed = () => {
+        const form = buildForm("q-1", "session-a")
+        const store = createStore({}, { session: [sessionFixture("session-a")], form: { "session-a": [form] } })
+        setActionRefs(createChildStores([["/test/project", store]]), () => "/test/project")
+        const index = (value: FormRequest) => useGlobalBlockingRequestsStore.setState({
+          bySession: new Map([["session-a", { directory: "/test/project", permissions: [], forms: [value], pages: [] }]]),
+        })
+        index(form)
+        const replace = () => {
+          store.setState({ form: { "session-a": [next] } })
+          index(next)
+        }
+        const kept = () => [store.getState().form["session-a"], useGlobalBlockingRequestsStore.getState().bySession.get("session-a")?.forms.map(({ title }) => title)]
+        return { replace, kept }
+      }
+      const outcome = (promise: Promise<void>) => promise.then(() => "done", (error: Error) => error.message)
+      try {
+        for (const refusal of [null, Object.assign(new Error("settled"), { tag: "FormAlreadySettledError" })]) {
+          formReplyError = formCancelError = refusal
+          const { replace, kept } = seed()
+          formReplyGate = replace
+          expect(await outcome(run())).toBe(refusal ? "settled" : "done")
+          expect(kept()).toEqual([[next], ["Another question"]])
+        }
+        formReplyGate = null
+        formReplyError = formCancelError = null
+        replyCalls.length = 0
+        const { replace, kept } = seed()
+        setConfigConnected(false)
+        const waiting = outcome(run())
+        replace()
+        setConfigConnected(true)
+        expect(await waiting).toContain("Form request not found")
+        expect(replyCalls.filter(({ method }) => method.startsWith("form."))).toEqual([])
+        expect(kept()).toEqual([[next], ["Another question"]])
+      } finally {
+        formReplyGate = null
+        formReplyError = formCancelError = null
+        setConfigConnected(true)
+        resetGlobalBlockingRequests()
+      }
+    })
+  }
+
   test("dismissOpenFormsForSession leaves the store cleared when the reject succeeds", async () => {
     const form = buildForm("q-root", "session-a")
     const store = createStore({}, {
@@ -6892,6 +7479,21 @@ describe("setSessionWorkState", () => {
     expect(globalUpsertedSessions).toHaveLength(0)
   })
 
+  test("Done asks the server to drop the waiting sign the row shows, whatever the browser's clock says", async () => {
+    const { setSessionWorkState } = await import("./session-actions")
+    const turnSigns = { forMessageID: "msg_a", at: Date.now() + 60_000, waits_reader: true }
+    globalActiveSessions = [{ ...sessionFixture("ses-work"), metadata: { openchamber: { work: { state: "open" }, turnSigns } } }]
+    try {
+      await setSessionWorkState("ses-work", "/test/project", "done")
+
+      const request = openchamberRouteRequests.find((entry) => entry.path.endsWith("/ses-work/metadata"))
+      expect(request?.body).toMatchObject({ patch: { openchamber: { work: { state: "done" }, turnSigns: null } } })
+      expect(globalUpsertedSessions[0]).not.toHaveProperty("metadata.openchamber.turnSigns")
+    } finally {
+      globalActiveSessions = []
+    }
+  })
+
   test("a session the sidebar shows is tracked with one request and shown as tracked before it answers", async () => {
     const { setSessionWorkState } = await import("./session-actions")
     globalActiveSessions = [{ ...sessionFixture("ses-work"), metadata: {} }]
@@ -7091,4 +7693,146 @@ describe("a session created with a title", () => {
     const created = replyCalls.find((call) => call.method === "session.create")
     expect(created?.params.metadata).toBeUndefined()
   })
+})
+
+describe("replies and the cross-directory request index", () => {
+  const taggedError = (tag: string, status?: number) => Object.assign(new Error(tag), { tag, status })
+  const waiting = (id: string) => ({ id, sessionID: "session-a", title: "Questions" })
+  const asking = (id: string) => ({ id, sessionID: "session-a", action: "bash", resources: ["ls"] })
+  const hostRead = (sessionID: string, pending: { forms?: ReturnType<typeof waiting>[]; permissions?: ReturnType<typeof asking>[] }) =>
+    async () => ({ sessions: {}, pending: { [sessionID]: { forms: [], permissions: [], pages: [], ...pending } }, serverTime: 0 })
+  const seed = async (sessionID: string, pending: Parameters<typeof hostRead>[1], directory = "/test/project") => {
+    const { readHostBlockingRequestsSnapshot } = await import("./global-blocking-requests")
+    await readHostBlockingRequestsSnapshot(hostRead(sessionID, pending), () => directory)
+  }
+  const indexed = async (kind: "forms" | "permissions") => {
+    const { useGlobalBlockingRequestsStore } = await import("./global-blocking-requests")
+    return (useGlobalBlockingRequestsStore.getState().bySession.get("session-a")?.[kind] ?? []).map((request) => request.id)
+  }
+  const rejectionOf = (sent: Promise<void>) => sent.then(() => null, (caught: Error) => caught)
+  const actions = async () => {
+    const module = await import("./session-actions")
+    module.setActionRefs(createChildStores([]), () => "/test/project")
+    return module
+  }
+
+  beforeEach(async () => {
+    const { resetGlobalBlockingRequests } = await import("./global-blocking-requests")
+    resetGlobalBlockingRequests()
+    replyCalls.length = 0
+    formReplyError = null
+    formCancelError = null
+    permissionReplyError = null
+    sessionRecords.clear()
+    fetchedSessionRecords.clear()
+    sessionRecords.set("session-a", sessionFixture("session-a"))
+  })
+  afterEach(async () => {
+    const { resetGlobalBlockingRequests } = await import("./global-blocking-requests")
+    resetGlobalBlockingRequests()
+    formReplyError = null
+    formCancelError = null
+    permissionReplyError = null
+    sessionRecords.clear()
+    fetchedSessionRecords.clear()
+  })
+
+  for (const [outcome, error] of [
+    ["succeeded", null],
+    ["found the form already settled", taggedError("FormAlreadySettledError", 409)],
+    ["found the form gone", taggedError("FormNotFoundError", 404)],
+  ] as const) {
+    for (const action of ["replyToForm", "cancelForm"] as const) {
+      test(`${action} that ${outcome} settles the form for good`, async () => {
+        const module = await actions()
+        const { readHostBlockingRequestsSnapshot } = await import("./global-blocking-requests")
+        await seed("session-a", { forms: [waiting("q-1")] })
+        formReplyError = error
+        formCancelError = error
+
+        // The host read starts before the reply and answers after it.
+        await readHostBlockingRequestsSnapshot(async () => {
+          const sent = action === "replyToForm" ? module.replyToForm("session-a", "q-1", { choice: true }) : module.cancelForm("session-a", "q-1")
+          expect(await rejectionOf(sent)).toBe(error)
+          expect(await indexed("forms")).toEqual([])
+          return hostRead("session-a", { forms: [waiting("q-1")] })()
+        }, () => "/test/project")
+        expect(await indexed("forms")).toEqual([])
+
+        await seed("session-a", { forms: [waiting("q-1"), waiting("q-2")] })
+        expect(await indexed("forms")).toEqual(["q-2"])
+      })
+    }
+  }
+
+  for (const [failure, error] of [
+    ["a missing location", taggedError("LocationNotFoundError")],
+    ["a lost connection", new Error("transport failure")],
+    ["a 404 that names no request", Object.assign(new Error("unexpected status"), { status: 404 })],
+  ] as const) {
+    test(`${failure} settles nothing`, async () => {
+      const module = await actions()
+      await seed("session-a", { forms: [waiting("q-1")], permissions: [asking("p-1")] })
+      formReplyError = error
+      formCancelError = error
+      permissionReplyError = error
+
+      expect(await rejectionOf(module.replyToForm("session-a", "q-1", { choice: true }))).toBe(error)
+      expect(await rejectionOf(module.cancelForm("session-a", "q-1"))).toBe(error)
+      expect(await rejectionOf(module.respondToPermission("session-a", "p-1", "once"))).toBe(error)
+      expect(await rejectionOf(module.dismissPermission("session-a", "p-1"))).toBe(error)
+
+      expect(await indexed("forms")).toEqual(["q-1"])
+      expect(await indexed("permissions")).toEqual(["p-1"])
+    })
+  }
+
+  for (const action of ["respondToPermission", "dismissPermission"] as const) {
+    test(`${action} on a permission that is gone settles it for good`, async () => {
+      const module = await actions()
+      await seed("session-a", { permissions: [asking("p-1")] })
+      permissionReplyError = taggedError("PermissionNotFoundError", 404)
+
+      const sent = action === "respondToPermission" ? module.respondToPermission("session-a", "p-1", "once") : module.dismissPermission("session-a", "p-1")
+      expect(await rejectionOf(sent)).toBe(permissionReplyError)
+      await seed("session-a", { permissions: [asking("p-1"), asking("p-2")] })
+
+      expect(await indexed("permissions")).toEqual(["p-2"])
+    })
+  }
+
+  test("a send leaves an already settled form removed", async () => {
+    const store = createStore({}, { session: [sessionFixture("session-a")], form: { "session-a": [buildForm("q-1", "session-a")] } })
+    const { setActionRefs, dismissOpenFormsForSession } = await import("./session-actions")
+    setActionRefs(createChildStores([["/test/project", store]]), () => "/test/project")
+    formCancelError = taggedError("FormAlreadySettledError", 409)
+
+    await dismissOpenFormsForSession("session-a")
+
+    expect(replyCalls.filter((call) => call.method === "form.cancel")).toHaveLength(1)
+    expect(store.getState().form["session-a"]).toBe(undefined)
+  })
+
+  // SAFETY: the reply reads only the record's id and directory fields.
+  for (const [where, record, expected] of [
+    ["the folder the index names", { id: "session-far" } as Session, "/other/project"],
+    ["its record's own folder", { id: "session-far", directory: "/other/project/wt" } as Session, "/other/project/wt"],
+  ] as const) {
+    test(`a reply to a session the client does not know goes to ${where}`, async () => {
+      const module = await actions()
+      await seed("session-far", {
+        forms: [{ id: "q-far", sessionID: "session-far", title: "Questions" }],
+        permissions: [{ id: "p-far", sessionID: "session-far", action: "bash", resources: ["ls"] }],
+      }, "/other/project")
+      fetchedSessionRecords.set("session-far", record)
+
+      await module.replyToForm("session-far", "q-far", { choice: true })
+      await module.respondToPermission("session-far", "p-far", "once")
+
+      const directoriesOf = (method: string) => replyCalls.filter((call) => call.method === method).map((call) => call.params.directory)
+      expect(directoriesOf("session.get")).toEqual(["/other/project", "/other/project"])
+      expect(directoriesOf("form.reply")).toEqual([expected])
+      expect(directoriesOf("permission.reply")).toEqual([expected])
+    })
+  }
 })

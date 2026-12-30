@@ -5,6 +5,7 @@ import { readEnterprisePolicy } from '../../web/server/lib/enterprise-mode.js';
 import { isRetiredBundledCliSetting } from '../../web/server/lib/opencode/bundled-opencode-server.js';
 import { parseJsonFileText } from '../../web/server/lib/shared/json-values.js';
 import { readMachineSetting } from './machine-settings';
+import { expandTildePath } from './pathUtils';
 import { isExecutable, isKnownOpenCodeDesktopAppPath, resolveDetectedOpencodeCliPath } from './opencodeCliDiscovery';
 
 export function readOpenChamberSettings(): Record<string, unknown> {
@@ -31,7 +32,7 @@ function normalizeConfiguredOpencodeBinary(raw: unknown): string | null {
   if (typeof raw !== 'string') {
     return null;
   }
-  const trimmed = stripWrappingQuotes(raw);
+  const trimmed = expandTildePath(stripWrappingQuotes(raw));
   if (!trimmed) {
     return null;
   }
@@ -54,7 +55,7 @@ function createConfiguredOpencodeBinaryError(raw: string, normalized: string): E
   }
 
   try {
-    const rawStat = fs.statSync(raw);
+    const rawStat = fs.statSync(expandTildePath(stripWrappingQuotes(raw)));
     if (rawStat.isDirectory()) {
       return new Error(`Configured OpenCode binary directory does not contain an executable ${process.platform === 'win32' ? 'opencode.exe' : 'opencode'}: ${raw}. ${messageSuffix}`);
     }

@@ -226,6 +226,8 @@ jobs:
             packages/electron/dist/OpenChamber-*.zip
             packages/electron/dist/OpenChamber-*.blockmap
           if-no-files-found: error
+          # Installers are compressed already; zipping them again only costs time.
+          compression-level: 0
           retention-days: 3
 
       - name: Upload macOS update manifest
@@ -237,7 +239,12 @@ jobs:
           retention-days: 3
 
   build-windows:
-    needs: [prepare, shared-web]
+    # Starts with the shared web build, not after it: most of this job needs
+    # no web output, and the restore step waits for the rest.
+    needs: prepare
+    permissions:
+      contents: read
+      actions: read
     if: ${{ needs.prepare.outputs.build == 'true' }}
     name: Build Windows (${{ matrix.arch }})
     # windows-latest resolves to a runner with Visual Studio 18, which this
@@ -292,18 +299,6 @@ jobs:
           restore-keys: |
             opencode-server-${{ runner.os }}-${{ matrix.arch }}-
 
-      - name: Restore shared web assets
-        uses: ./.github/actions/restore-shared-web
-        with:
-          artifact_id: ${{ needs.shared-web.outputs.artifact_id }}
-          web_digest: ${{ needs.shared-web.outputs.web_digest }}
-
-      - name: Build web assets
-        env:
-          OPENCHAMBER_REUSE_WEB_ASSETS: '1'
-        working-directory: packages/electron
-        run: bun run build:web-assets
-
       - name: Prepare bundled OpenCode server
         working-directory: packages/electron
         shell: bash
@@ -316,16 +311,25 @@ jobs:
           bun run prepare:ripgrep
           bun run build:notifier
 
-      - name: Bundle main process
-        working-directory: packages/electron
-        run: bun run bundle:main
-
       - name: Rebuild native modules
         working-directory: packages/electron
         shell: bash
         env:
           ELECTRON_BUILDER_ARCH: ${{ matrix.arch }}
         run: node ./scripts/rebuild-native.mjs
+
+      - name: Restore shared web assets
+        uses: ./.github/actions/await-shared-web
+
+      - name: Build web assets
+        env:
+          OPENCHAMBER_REUSE_WEB_ASSETS: '1'
+        working-directory: packages/electron
+        run: bun run build:web-assets
+
+      - name: Bundle main process
+        working-directory: packages/electron
+        run: bun run bundle:main
 
       - name: Build Canary
         working-directory: packages/electron
@@ -344,6 +348,8 @@ jobs:
             packages/electron/dist/OpenChamber-*.exe
             packages/electron/dist/OpenChamber-*.blockmap
           if-no-files-found: error
+          # Installers are compressed already; zipping them again only costs time.
+          compression-level: 0
           retention-days: 3
 
       - name: Upload Windows update manifest
@@ -355,7 +361,12 @@ jobs:
           retention-days: 3
 
   build-linux:
-    needs: [prepare, shared-web]
+    # Starts with the shared web build, not after it: most of this job needs
+    # no web output, and the restore step waits for the rest.
+    needs: prepare
+    permissions:
+      contents: read
+      actions: read
     if: ${{ needs.prepare.outputs.build == 'true' }}
     name: Build Linux (${{ matrix.arch }})
     strategy:
@@ -369,7 +380,9 @@ jobs:
             deb_arch: amd64
             rpm_arch: x86_64
             manifest: latest-linux.yml
-          - runner: blacksmith-4vcpu-ubuntu-2404-arm
+          # An arm64 core packages two to three times slower than an x64 one.
+          # The .deb and the native parts use all 8; the .rpm stops at four.
+          - runner: blacksmith-8vcpu-ubuntu-2404-arm
             arch: arm64
             host_arch: aarch64
             artifact_arch: arm64
@@ -437,11 +450,20 @@ jobs:
           restore-keys: |
             opencode-server-${{ runner.os }}-${{ matrix.arch }}-
 
+      - name: Prepare the OpenCode server and native parts
+        working-directory: packages/electron
+        env:
+          OPENCHAMBER_TARGET_ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          bun run prepare:opencode-server
+          bun run verify:opencode-server
+          bun run prepare:ripgrep
+          bun run build:notifier
+          bun run rebuild:native
+
       - name: Restore shared web assets
-        uses: ./.github/actions/restore-shared-web
-        with:
-          artifact_id: ${{ needs.shared-web.outputs.artifact_id }}
-          web_digest: ${{ needs.shared-web.outputs.web_digest }}
+        uses: ./.github/actions/await-shared-web
 
       - name: Build Canary AppImage, .deb and .rpm
         working-directory: packages/electron
@@ -452,12 +474,7 @@ jobs:
         run: |
           set -euo pipefail
           bun run build:web-assets
-          bun run prepare:opencode-server
-          bun run verify:opencode-server
-          bun run prepare:ripgrep
-          bun run build:notifier
           bun run bundle:main
-          bun run rebuild:native
           node ./scripts/package.mjs --linux --${{ matrix.arch }} --publish=never
           bun run verify:opencode-server:packaged
           node ./scripts/verify-linux-appimage.mjs "dist/OpenChamber-${VERSION}-linux-${{ matrix.artifact_arch }}.AppImage"
@@ -487,6 +504,8 @@ jobs:
             packages/electron/dist/OpenChamber-*.rpm
             packages/electron/dist/${{ matrix.manifest }}
           if-no-files-found: error
+          # Installers are compressed already; zipping them again only costs time.
+          compression-level: 0
           retention-days: 3
 
   # The same build for servers installed from npm: `@openchamber/web` (and the
@@ -496,7 +515,7 @@ jobs:
   publish-npm:
     needs: prepare
     if: ${{ needs.prepare.outputs.build == 'true' }}
-    runs-on: ubuntu-latest
+    runs-on: blacksmith-4vcpu-ubuntu-2404
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -529,10 +548,9 @@ jobs:
       - name: Build packages
         run: bun run build
 
-      # bun-patches/ reach users only through bundleDependencies.
-      - name: Check patched dependencies in an install of the tarball
+      - name: Build and verify the npm canary archive
         working-directory: packages/web
-        run: bun run check:packed-install
+        run: bun run check:packed-install --keep-tarball
 
       # A re-run after the web publish failed finds this SDK already there.
       - name: Publish SDK to npm
@@ -549,9 +567,8 @@ jobs:
 
       # A re-run after a desktop build failed finds this version already there;
       # the `canary` tag then already points at it, or at a newer night's build.
-      - name: Build server and publish to npm
+      - name: Publish the verified archive to npm
         working-directory: packages/web
-        # bun publish runs prepack, including the server build.
         env:
           NPM_CONFIG_TOKEN: ${{ secrets.NPM_TOKEN }}
           VERSION: ${{ needs.prepare.outputs.version }}
@@ -559,7 +576,7 @@ jobs:
           if npm view "@openchamber/web@$VERSION" version >/dev/null 2>&1; then
             echo "@openchamber/web@$VERSION is already published."
           else
-            bun publish --access public --tag canary
+            bun publish "./openchamber-web-${VERSION}.tgz" --access public --tag canary
           fi
 
   # The phone apps are Canary only until they have store releases: the
@@ -620,8 +637,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.prepare.outputs.sha }}
-          # The whole history and the tags, for this night's notes.
+          # The whole history and the tags, for this night's notes, which read
+          # commit subjects only: old file contents stay on the server.
           fetch-depth: 0
+          filter: blob:none
 
       - name: Setup Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -629,20 +648,20 @@ jobs:
           node-version: '26'
 
       - name: Download update manifests
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: latest-yml-*
           path: manifests
 
       - name: Download files
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: canary-files-*
           path: files
           merge-multiple: true
 
       - name: Download Android files
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: openchamber-android-*
           path: android

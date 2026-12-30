@@ -1,7 +1,9 @@
 
 import React from 'react';
+import type { InputHistoryPage } from '@/lib/messages/sharedPageHistory';
 
 export type MessageHistoryValue<TAttachment> = {
+    pages?: readonly InputHistoryPage[];
     text: string;
     attachments: readonly TAttachment[];
 };
@@ -81,12 +83,12 @@ function readCursorValue<TAttachment>(
 }
 
 function withOverlay<TAttachment>(
-    overlays: ReadonlyMap<number, MessageHistoryValue<TAttachment>>,
-    cursor: number,
+    { overlays, cursor, history }: HistoryState<TAttachment>,
     value: MessageHistoryValue<TAttachment>,
 ): ReadonlyMap<number, MessageHistoryValue<TAttachment>> {
     const nextOverlays = new Map(overlays);
-    nextOverlays.set(cursor, value);
+    const previous = overlays.get(cursor) ?? history[cursor];
+    nextOverlays.set(cursor, previous?.pages && previous.text === value.text ? { ...value, pages: previous.pages } : value);
     return nextOverlays;
 }
 
@@ -147,7 +149,7 @@ export function stepOlder<TAttachment>(
         return { state: { ...state, history }, value: null };
     }
 
-    const overlays = withOverlay(state.overlays, state.cursor, currentValue);
+    const overlays = withOverlay(state, currentValue);
     const cursor = state.cursor - 1;
     return {
         state: { ...state, cursor, history, overlays },
@@ -164,7 +166,7 @@ export function stepNewer<TAttachment>(
         return { state: { ...state, history }, value: null };
     }
 
-    const overlays = withOverlay(state.overlays, state.cursor, currentValue);
+    const overlays = withOverlay(state, currentValue);
     const cursor = state.cursor + 1;
     return {
         state: { ...state, cursor, history, overlays },
@@ -187,7 +189,7 @@ export function jumpToEntry<TAttachment>(
     const target = history[index]!;
     if (!valuesEqual(target, expectedValue)) return { state: synchronizedState, value: null };
 
-    const overlays = new Map(withOverlay(synchronizedState.overlays, synchronizedState.cursor, currentValue));
+    const overlays = new Map(withOverlay(synchronizedState, currentValue));
     overlays.delete(index);
     return {
         state: { ...synchronizedState, cursor: index, overlays },

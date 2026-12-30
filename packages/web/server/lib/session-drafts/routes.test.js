@@ -163,6 +163,21 @@ describe('session drafts', () => {
     expect(saved.body.draft.text).toBe('after');
   });
 
+  it('keeps a note about a file too large to upload until the client that holds it removes it', async () => {
+    const { call } = setup();
+    const save = (body) => call('PUT', '/api/session-drafts/:id', { params: { id: 'd1' }, body: { directory: '/repo', text: 'Watch [clip.mp4]', ...body } });
+    const notes = async () => (await call('GET', '/api/session-drafts')).body.drafts[0].attachmentNotes;
+    const note = { id: 'aclip', reason: 'too-large', filename: 'clip.mp4', size: 15_000_000 };
+    expect((await save({ attachmentNotes: [note] })).body.draft).toMatchObject({ attachments: [], attachmentNotes: [note] });
+    await save({ attachmentNotes: [note] });
+    expect(await notes()).toEqual([note]);
+    // A client without the file saves text and its own upload.
+    await save({ text: 'Edited elsewhere', attachmentNotes: [{ ...note, id: 'aother', filename: 'map.bin' }] });
+    expect(await notes()).toEqual([note, { ...note, id: 'aother', filename: 'map.bin' }]);
+    await save({ removedAttachmentNotes: ['aclip', 'aother'] });
+    expect(await notes()).toBeUndefined();
+  });
+
   it('leaves no attachment bytes behind when a later attachment is invalid', async () => {
     const { call, dataDir } = setup();
     const rejected = await call('PUT', '/api/session-drafts/:id', {

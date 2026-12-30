@@ -7,7 +7,8 @@ import { useI18n } from '@/lib/i18n';
 import { canResumeWorkflowRun, groupWorkflowAgentsByPhase, isWorkflowRunOpen, type WorkflowAgent, type WorkflowRun } from '@/lib/workflows/model';
 import { openWorkflowRunInPanel } from '@/lib/workflows/panel';
 import { useSessionWorkflowRuns } from '@/lib/workflows/store';
-import { WorkStatusCollapsibleSection, WorkStatusRow, WorkStatusRowAction, WorkStatusValue } from './WorkStatusPrimitives';
+import { shouldFoldRows, useListFold } from './listFold';
+import { WorkStatusCollapsibleSection, WorkStatusFoldRow, WorkStatusRow, WorkStatusRowAction, WorkStatusValue } from './WorkStatusPrimitives';
 import { useReportWorkStatusPresence } from './presenceContext';
 import { useOpenChildSession } from './useOpenChildSession';
 import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
@@ -18,6 +19,7 @@ type Props = {
 };
 
 const SECTION_ID = 'workflows';
+const FINISHED_SHOWN = 1;
 
 const StateGlyph: React.FC<{ icon: React.ComponentProps<typeof Icon>['name']; color?: string }> = ({ icon, color }) => (
   <span className="flex size-[0.8125rem] shrink-0 items-center justify-center">
@@ -57,15 +59,29 @@ export const WorkStatusWorkflowsSection: React.FC<Props> = ({ sessionId, directo
   const { t } = useI18n();
   const runs = useSessionWorkflowRuns(sessionId);
   const openChildSession = useOpenChildSession(directory);
-  const { pending, act } = useWorkflowRunAction();
+  const { pendingOf, act } = useWorkflowRunAction();
   const panelAvailable = !isVSCodeRuntime();
   const [toggled, setToggled] = React.useState<ReadonlySet<string>>(() => new Set());
+
+  const [foldOpen, toggleFold] = useListFold(sessionId);
 
   useReportWorkStatusPresence('workflows', runs.length > 0);
   if (runs.length === 0) return null;
 
   const newestFirst = runs.slice().reverse();
-  const openRuns = runs.filter(isWorkflowRunOpen).length;
+  const open = newestFirst.filter(isWorkflowRunOpen);
+  const ordered = [...open, ...newestFirst.filter((run) => !isWorkflowRunOpen(run))];
+  const openRuns = open.length;
+  const limit = openRuns + FINISHED_SHOWN;
+  const folds = shouldFoldRows(ordered.length, limit);
+  const shown = folds && !foldOpen ? ordered.slice(0, limit) : ordered;
+  const foldRow = folds ? (
+    <WorkStatusFoldRow
+      open={foldOpen}
+      onToggle={toggleFold}
+      label={t('chat.workStatus.list.earlier', { count: ordered.length - limit })}
+    />
+  ) : null;
 
   if (panelAvailable && sessionId && directory) {
     return (
@@ -77,9 +93,9 @@ export const WorkStatusWorkflowsSection: React.FC<Props> = ({ sessionId, directo
         summary={openRuns > 0 ? `${openRuns}/${runs.length}` : runs.length}
       >
         <ScrollableOverlay outerClassName="max-h-72" disableHorizontal>
-          {newestFirst.map((run) => {
+          {shown.map((run) => {
             const look = workflowRunLook(run.state);
-            const busy = pending === run.id;
+            const sending = pendingOf(run.id);
             const progress = run.state === 'running' ? runProgress(run) : null;
             return (
               <WorkStatusRow
@@ -92,11 +108,11 @@ export const WorkStatusWorkflowsSection: React.FC<Props> = ({ sessionId, directo
                 ariaLabel={[t('chat.workStatus.workflow.openRun', { name: run.name }), t(look.labelKey)].join('. ')}
                 value={run.state === 'awaiting-approval' ? (
                   <>
-                    <WorkStatusRowAction tone="info" disabled={busy} onClick={() => act(run, 'approve')}>{t('chat.workflow.action.run')}</WorkStatusRowAction>
-                    <WorkStatusRowAction disabled={busy} onClick={() => act(run, 'decline')}>{t('chat.workflow.action.decline')}</WorkStatusRowAction>
+                    <WorkStatusRowAction tone="info" disabled={sending !== null} pending={sending === 'approve'} onClick={() => act(run, 'approve')}>{t('chat.workflow.action.run')}</WorkStatusRowAction>
+                    <WorkStatusRowAction disabled={sending !== null} pending={sending === 'decline'} onClick={() => act(run, 'decline')}>{t('chat.workflow.action.decline')}</WorkStatusRowAction>
                   </>
                 ) : canResumeWorkflowRun(run) ? (
-                  <WorkStatusRowAction disabled={busy} onClick={() => act(run, 'resume')}>{t('chat.workflow.action.resume')}</WorkStatusRowAction>
+                  <WorkStatusRowAction disabled={sending !== null} pending={sending === 'resume'} onClick={() => act(run, 'resume')}>{t('chat.workflow.action.resume')}</WorkStatusRowAction>
                 ) : run.state === 'waiting' ? (
                   <WorkStatusValue tone="warning">{t(look.labelKey)}</WorkStatusValue>
                 ) : progress ? (
@@ -106,6 +122,7 @@ export const WorkStatusWorkflowsSection: React.FC<Props> = ({ sessionId, directo
             );
           })}
         </ScrollableOverlay>
+        {foldRow}
       </WorkStatusCollapsibleSection>
     );
   }
@@ -118,20 +135,20 @@ export const WorkStatusWorkflowsSection: React.FC<Props> = ({ sessionId, directo
   });
 
   const runAction = (run: WorkflowRun): React.ReactNode => {
-    const busy = pending === run.id;
+    const sending = pendingOf(run.id);
     if (run.state === 'awaiting-approval') {
       return (
         <>
-          <WorkStatusRowAction tone="info" disabled={busy} onClick={() => act(run, 'approve')}>{t('chat.workflow.action.run')}</WorkStatusRowAction>
-          <WorkStatusRowAction disabled={busy} onClick={() => act(run, 'decline')}>{t('chat.workflow.action.decline')}</WorkStatusRowAction>
+          <WorkStatusRowAction tone="info" disabled={sending !== null} pending={sending === 'approve'} onClick={() => act(run, 'approve')}>{t('chat.workflow.action.run')}</WorkStatusRowAction>
+          <WorkStatusRowAction disabled={sending !== null} pending={sending === 'decline'} onClick={() => act(run, 'decline')}>{t('chat.workflow.action.decline')}</WorkStatusRowAction>
         </>
       );
     }
     if (run.state === 'running' || run.state === 'waiting') {
-      return <WorkStatusRowAction disabled={busy} onClick={() => act(run, 'stop')}>{t('chat.workflow.action.stop')}</WorkStatusRowAction>;
+      return <WorkStatusRowAction disabled={sending !== null} pending={sending === 'stop'} onClick={() => act(run, 'stop')}>{t('chat.workflow.action.stop')}</WorkStatusRowAction>;
     }
     if (canResumeWorkflowRun(run)) {
-      return <WorkStatusRowAction disabled={busy} onClick={() => act(run, 'resume')}>{t('chat.workflow.action.resume')}</WorkStatusRowAction>;
+      return <WorkStatusRowAction disabled={sending !== null} pending={sending === 'resume'} onClick={() => act(run, 'resume')}>{t('chat.workflow.action.resume')}</WorkStatusRowAction>;
     }
     return null;
   };
@@ -145,7 +162,7 @@ export const WorkStatusWorkflowsSection: React.FC<Props> = ({ sessionId, directo
       summary={openRuns > 0 ? `${openRuns}/${runs.length}` : runs.length}
     >
       <ScrollableOverlay outerClassName="max-h-72" disableHorizontal>
-        {newestFirst.map((run) => {
+        {shown.map((run) => {
           const look = workflowRunLook(run.state);
           const expanded = isWorkflowRunOpen(run) !== toggled.has(run.id);
           return (
@@ -179,6 +196,7 @@ export const WorkStatusWorkflowsSection: React.FC<Props> = ({ sessionId, directo
           );
         })}
       </ScrollableOverlay>
+      {foldRow}
     </WorkStatusCollapsibleSection>
   );
 };

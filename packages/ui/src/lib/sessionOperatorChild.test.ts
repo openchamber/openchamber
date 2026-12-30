@@ -32,7 +32,7 @@ describe('operator child sessions', () => {
 
   test('a session a hub on another computer runs is an operator child with no parent here, and taking it over drops that owner', () => {
     const remoteOwner = { hub: 'hub-server-id-0123456789', hubLabel: 'Laptop', sessionId: 'ses_hubparent' };
-    const metadata = { openchamber: { kind: 'operator-child', remoteOwner, report: { state: 'done', summary: 'Done', at: 1 } } };
+    const metadata = { openchamber: { kind: 'operator-child', remoteOwner, authority: 'Choose the release branch', report: { state: 'done', summary: 'Done', at: 1 } } };
     expect(isOperatorChildSession(child(metadata))).toBe(true);
     expect(operatorChildParentId(metadata)).toBeUndefined();
     expect(operatorChildRemoteOwner(metadata)).toEqual(remoteOwner);

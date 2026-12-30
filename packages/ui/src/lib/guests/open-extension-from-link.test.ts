@@ -22,6 +22,11 @@ import {
 } from './page-dirty.ts';
 import { useGuestsStore } from './store.ts';
 import type { InstalledGuest } from './types.ts';
+import { startIdleClock } from '@/test/idle-clock';
+
+let restoreClock: () => void = () => undefined;
+beforeEach(() => { restoreClock = startIdleClock(); });
+afterEach(() => restoreClock());
 
 const baseGuest = (overrides: Partial<InstalledGuest> = {}): InstalledGuest => ({
   id: 'codex-forecast',

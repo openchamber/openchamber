@@ -9,7 +9,6 @@ import {
   withoutRetiredSettings,
   isPerSurfaceSettingsKey,
   instancePartOf,
-  isDeviceSettingsKey,
   isProfileSettingsKey,
   parsePreferencesDocument,
   preferencesFilePathFor,
@@ -107,8 +106,7 @@ describe('scope helpers', () => {
   test('classify keys by the checked-in registry snapshot', () => {
     assert.equal(isProfileSettingsKey('themeId'), true);
     assert.equal(isProfileSettingsKey('opencodeBinary'), false);
-    assert.equal(isDeviceSettingsKey(deviceKey), true);
-    assert.equal(isDeviceSettingsKey('themeId'), false);
+    assert.equal(isProfileSettingsKey(deviceKey), false);
     assert.equal(isProfileSettingsKey('constructor'), false);
     assert.equal(isProfileSettingsKey('nope'), false);
   });

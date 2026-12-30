@@ -13,12 +13,11 @@ import {
     type PermissionModeMap,
     type PermissionPolicySnapshot,
 } from "./utils/permissionAutoAccept";
-import { getAllSyncSessionMap } from "@/sync/sync-refs";
+import { getKnownSession } from "@/sync/known-session";
 import { runtimeFetch, type RuntimeFetchOptions } from "@/lib/runtime-fetch";
 import { isVSCodeRuntime } from "@/lib/desktop";
 import { createDeferredSafeJSONStorage } from "./utils/safeStorage";
 import { useSessionUIStore } from "@/sync/session-ui-store";
-import { useGlobalSessionsStore } from "./useGlobalSessionsStore";
 import { opencodeClient } from "@/lib/opencode/client";
 import { getRuntimeKey } from "@/lib/runtime-switch";
 
@@ -56,9 +55,7 @@ const putSessionMode = (sessionId: string, mode: PermissionMode, directory?: str
     },
 );
 
-const knownSession = (sessionId: string): Session | undefined => (
-    getAllSyncSessionMap().get(sessionId) ?? useGlobalSessionsStore.getState().entityById.get(sessionId)
-);
+const knownSession = (sessionId: string): Session | undefined => getKnownSession(sessionId);
 
 const sessionDirectoryOf = (sessionId: string): string | null => (
     knownSession(sessionId)?.directory ?? useSessionUIStore.getState().getDirectoryForSession(sessionId)
@@ -172,7 +169,15 @@ export const usePermissionStore = create<PermissionStore>()(persist((set, get) =
         if (!isVSCodeRuntime()) return metadataModeOf(get().pending, sessionId);
         const modes = get().modes;
         if (Object.keys(modes).length === 0) return "ask";
-        return resolvePermissionMode({ modes, sessions: [], sessionById: getAllSyncSessionMap(), sessionID: sessionId });
+        const sessionById = new Map<string, Session>();
+        let current: string | undefined = sessionId;
+        for (let depth = 0; current && depth < LINEAGE_LIMIT; depth += 1) {
+            const session = getKnownSession(current);
+            if (!session) break;
+            sessionById.set(current, session);
+            current = session.parentID ?? undefined;
+        }
+        return resolvePermissionMode({ modes, sessions: [], sessionById, sessionID: sessionId });
     },
 
     setSessionMode: async (sessionId, mode) => {

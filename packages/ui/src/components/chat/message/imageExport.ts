@@ -1,4 +1,5 @@
 import { isCapacitorMobileApp } from '@/apps/mobileNativeChrome';
+import type { GuestInlineWidgetRule } from '@/lib/guests/inline-widgets';
 import { themeFontEmbedCSS } from '@/lib/theme/themeFonts';
 import type { VSCodeAPI } from '@/lib/api/types';
 import { isVSCodeRuntime } from '@/lib/desktop';
@@ -268,7 +269,7 @@ export const saveMessageImageExport = async ({ source, width, fileName, vscode, 
 export const buildTurnImageExportSource = async (
     segments: readonly string[],
     syntaxStyle: string | null,
-    options: { width?: number; theme?: Theme } = {},
+    options: { width?: number; theme?: Theme; inlineWidgets?: readonly GuestInlineWidgetRule[] } = {},
 ): Promise<HTMLElement> => {
     const { renderMarkdownForExport } = await import('../markdown/renderMarkdownForExport');
     const source = document.createElement('div');

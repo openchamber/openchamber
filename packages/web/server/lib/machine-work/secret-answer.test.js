@@ -236,14 +236,31 @@ describe('a secret card answered from the hub', () => {
     expect(stand.sentToMachine).toEqual([]);
   });
 
-  it('refuses a browser that reached the hub over plain HTTP through a proxy, and sends nothing', async () => {
+  it('takes no typed value from a browser that reached the hub over plain HTTP, sends the machine nothing of it, and keeps the card waiting', async () => {
     const stand = await createStand();
+    const pending = stand.requests.run(printToken, { sessionId: 'ses_1', callId: 'call_1', directory: stand.directory, authorized: true });
+    await stand.waitForCard();
+
     const fields = await request(stand.hub).get(`/api/openchamber/nodes/${NODE}/secret/fields`).set('X-Forwarded-Proto', 'http').query({ sessionId: 'ses_1', callId: 'call_1' });
-    const answer = await request(stand.hub).post(`/api/openchamber/nodes/${NODE}/secret/answer`).set('X-Forwarded-For', '192.168.1.20').send({ sessionId: 'ses_1', callId: 'call_1', value: FAKE_TOKEN });
+    expect([fields.status, fields.body.card?.fields]).toEqual([200, ['API_TOKEN']]);
+    const typed = { sessionId: 'ses_1', callId: 'call_1', values: { API_TOKEN: FAKE_TOKEN }, remember: [], save: [], saveGlobally: [], saved: [] };
+    const answer = await request(stand.hub).post(`/api/openchamber/nodes/${NODE}/secret/answer`).set('X-Forwarded-For', '192.168.1.20').send(typed);
     const appended = await request(stand.hub).post(`/api/openchamber/nodes/${NODE}/secret/answer`).set('X-Forwarded-Proto', ['https', 'http']).send({ sessionId: 'ses_1', callId: 'call_1', value: FAKE_TOKEN });
-    expect([fields.status, answer.status, appended.status]).toEqual([403, 403, 403]);
-    expect([fields.body.code, answer.body.code, appended.body.code]).toEqual(['insecure_connection', 'insecure_connection', 'insecure_connection']);
-    expect(stand.sentToMachine).toEqual([]);
+    expect([answer.status, appended.status]).toEqual([403, 403]);
+    expect([answer.body.code, appended.body.code]).toEqual(['insecure_connection', 'insecure_connection']);
+    expect(stand.sentToMachine).toEqual(['']);
+    expect(stand.requests.isWaiting({ sessionId: 'ses_1', callId: 'call_1' })).toBe(true);
+
+    await request(stand.hub).post(`/api/openchamber/nodes/${NODE}/secret/answer`).send(typed).expect(200);
+    expect((await pending).stdout.trim()).toBe(`token-length=${FAKE_TOKEN.length}`);
+  });
+
+  it('lets a browser over plain HTTP decline a machine card', async () => {
+    const stand = await createStand();
+    const pending = stand.requests.run(printToken, { sessionId: 'ses_1', callId: 'call_1', directory: stand.directory, authorized: true });
+    await stand.waitForCard();
+    await request(stand.hub).post(`/api/openchamber/nodes/${NODE}/secret/answer`).set('X-Forwarded-Proto', 'http').send({ sessionId: 'ses_1', callId: 'call_1', declined: true }).expect(200);
+    await expect(pending).resolves.toMatchObject({ answer: { status: 'declined' } });
   });
 });
 
@@ -264,6 +281,17 @@ describe('isSecureOrLocalConnection', () => {
     ['a proxy that appended HTTPS after a plain HTTP hop', peer('127.0.0.1', { 'x-forwarded-proto': 'http, https' }), false],
     ['the protocol header sent twice, once plain HTTP', peer('127.0.0.1', { 'x-forwarded-proto': ['https', 'http'] }), false],
     ['an empty protocol entry', peer('127.0.0.1', { 'x-forwarded-proto': 'https,' }), false],
+    ['a local proxy that says HTTPS in the standard Forwarded header', peer('127.0.0.1', { forwarded: 'for=203.0.113.9;proto=https' }), true],
+    ['proxies that all saw HTTPS in Forwarded, one quoted', peer('127.0.0.1', { forwarded: 'for=203.0.113.9;Proto="https", for=10.0.0.2;proto=https' }), true],
+    ['a Forwarded hop that saw plain HTTP', peer('127.0.0.1', { forwarded: 'for=203.0.113.9;proto=https, for=10.0.0.2;proto=http' }), false],
+    ['a Forwarded hop that does not say its protocol', peer('127.0.0.1', { forwarded: 'for=203.0.113.9;proto=https, for=10.0.0.2' }), false],
+    ['a Forwarded hop that names two protocols, HTTPS first', peer('127.0.0.1', { forwarded: 'for=203.0.113.9;proto=https;proto=http' }), false],
+    ['a Forwarded protocol only inside a quoted value', peer('127.0.0.1', { forwarded: 'for="203.0.113.9;proto=https"' }), false],
+    ['a Forwarded quoted value with an escaped quote before a plain HTTP protocol', peer('127.0.0.1', { forwarded: 'for="x\\";proto=https";proto=http' }), false],
+    ['a Forwarded quoted value left open', peer('127.0.0.1', { forwarded: 'for="203.0.113.9;proto=https' }), false],
+    ['a Forwarded quoted value holding a comma in a hop that saw HTTPS', peer('127.0.0.1', { forwarded: 'for="_proxy, east";proto=https' }), true],
+    ['Forwarded says HTTPS but X-Forwarded-Proto says plain HTTP', peer('127.0.0.1', { forwarded: 'proto=https', 'x-forwarded-proto': 'http' }), false],
+    ['another computer that claims HTTPS in Forwarded itself', peer('192.168.1.20', { forwarded: 'proto=https' }), false],
     ['a local proxy that does not say how the browser came', peer('127.0.0.1', { 'x-forwarded-for': '192.168.1.20' }), false],
     ['another computer over plain HTTP', peer('192.168.1.20'), false],
     ['another computer that claims HTTPS itself', peer('192.168.1.20', { 'x-forwarded-proto': 'https' }), false],

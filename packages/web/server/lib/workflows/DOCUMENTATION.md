@@ -177,7 +177,9 @@ workflow in `../session-knowledge/runtime.js` (`WORKFLOW_GUIDANCE`).
    `{ source: 'openchamber-workflow', runId, name, state }`, goes into the
    proposing session. A completed or failed run wakes it (`resume: true`); a
    declined or stopped one does not, because the user is the one who acted,
-   and neither does a triggered run (*Triggers*).
+   and neither does a triggered run (*Triggers*). For a lead, run results
+   stay on the board. A run ending checks the same one-time last-stop alarm
+   as a child finishing. A round that needs a decision still asks directly.
 
 `workflow.status` and `workflow.result` read a run's progress and any agent's
 full answer by key or session id; the agent can only reach runs its own
@@ -192,6 +194,19 @@ Squad uses the same agent sessions and machine admission protocol. Its
 Local squad workers inherit permissions from the owner but keep the squad's
 original checkout if the owner moves. Both local and machine workers carry
 `metadata.openchamber.poolId` so model failover respects the approved model.
+An assigned worker has a session allow rule for `openchamber_report` and a
+`poolFence` equal to its current request id. Reuse changes the fence before
+prompting and follows the new turn from the previous idle cursor. A completed
+turn carries its own `idleId` through the machine outbox so the hub can save
+the next cursor. An accepted final tool record only shortens the wait for a
+wake. The queue owns the durable report and commits its effects at idle.
+
+Squad workers use direct tools. Denying `execute` closes its separate API and
+agent calls. OpenCode applies its direct tool policy, so ordinary workers keep
+their permitted code, web, skill and MCP tools. A standby reply runs in a new
+read-only session with read, grep, glob, Squad actions and reporting. Reuse
+repairs older workers' permissions before a prompt. Only the owner arranges
+independent review when required by the repository.
 
 `agent(prompt, { target })` takes the target the agent tool's `session.create`
 takes, parsed by the same `parseWorkTarget` (`../nodes/delegation.ts`):
@@ -632,7 +647,9 @@ delivery-id header of a `generic` sender.
 - A script is at most 100 000 characters and its `args` at most 50 000 as JSON;
   a run without `args` reads `{}`.
 - A report is minted with its message id before the first delivery attempt
-  and saved, so a retry never delivers twice (409 counts as delivered).
+  and saved, so an idempotent retry receives HTTP 200 from OpenCode without
+  delivering twice; HTTP 409 reconciles once on the same id and persists at most
+  one fresh id on a confirmed conflict (`../opencode/synthetic-conflict.ts`).
 - `save()` captures an isolated snapshot at call time and rejects its own caller
   on failure. Later queued writes still run in order. A failed first write never
   publishes a run; a failed replacement retains the previous working object.
@@ -656,7 +673,7 @@ delivery-id header of a `generic` sender.
   failure. Restart reads
   the last successful disk snapshot and never reruns agents automatically.
 - A failed delivered-marker save retains the delivered flag and the same report
-  ID in memory. Restart reconciles that ID through OpenCode's 409 response; it
+  ID in memory. Restart reconciles that ID through OpenCode's idempotent 200 response; it
   neither rolls back the posted report nor reruns its agents. Recovery failure of
   one stale run withholds that report without blocking other runs.
 - A run that was `running` when the server stopped continues on the next
@@ -721,9 +738,16 @@ delivery-id header of a `generic` sender.
   with the pruned run's parent session so its live list updates.
 - An agent waits for its session's idle event and falls back to a poll when an
   event is missed, such as across a reconnect of the event hub. An unknown
-  status is never taken as the turn being over. A squad worker's turn without a
-  report also waits for its running background jobs (`../pools/DOCUMENTATION.md`).
-  A wait without a run id, such as a machine's attach, reads `poolId` from the
+  status is never taken as the turn being over. Every squad worker waits for
+  running background jobs (`../pools/DOCUMENTATION.md`), even after reporting.
+  The worker's own machine follows `waitingOn` or the jobs seen at idle.
+  If a job ends without a new turn, it gives the worker one check-in after
+  30 seconds. The job snapshot and message ID use the idle record of the
+  turn that submitted `waiting`. A reconnect retries the same check-in.
+  A later turn without a report cannot renew it. Once the jobs end, that
+  turn goes to the squad as a missing result. A failed job read leaves
+  the wait undecided.
+  A wait without a run id reads `poolId` from the
   session's metadata.
 - An agent whose parent session cannot be read does not start, so it never runs
   on permission rules looser than the parent's. Its allow rules are appended
@@ -739,8 +763,9 @@ delivery-id header of a `generic` sender.
   Deleting also cancels the run's throttled broadcast, which would otherwise
   put the run back on screen.
 - Report delivery re-checks the report object at every attempt. A resume that
-  replaced the report is never delivered or marked by an older attempt, and
-  both a 409 and a 404 mark the report delivered.
+  replaced the report is never delivered or marked by an older attempt. HTTP 404
+  marks the report delivered; HTTP 409 reconciles once and rotates at most one
+  fresh id before failing into normal retries when unresolved.
 - An agent's session id is saved and announced immediately, before the agent
   works: the chat leaves workflow agents out of its subagent rows by that id,
   and a restart needs it to attach to the agent. The idle record before each
@@ -1264,3 +1289,11 @@ Webhooks live in the server: the desktop app's background server keeps
 collecting the mailbox and starting runs after its window closes, and no
 client needs to be connected. VS Code has no OpenChamber server, so no
 webhook. On a phone the drawer's Workflows tab shows the same webhook row.
+
+### Why an agent wait follows OpenCode to its new address
+
+OpenCode comes back from a restart on another port. A wait keeps one client for
+the whole turn, and it swallows failed reads because OpenCode may be busy. With
+the old address every read failed, so squad workers that had already reported
+stayed held until OpenChamber itself restarted, some for a day. Requests of
+these clients go to the current address with the current credentials.

@@ -494,3 +494,19 @@ test('temperature, Top P, and Steps save on change without waiting for blur', as
     { temperature: 0.6, top_p: 0.3, steps: 19 },
   ]);
 });
+
+test('the pane names the agent the way chat does, keeping the file id for edits', async () => {
+  const writes: string[] = [];
+  useAgentsStore.setState({
+    selectedAgentName: 'build', agentDraft: null,
+    agentsByDirectory: { __default__: [{ id: 'build', name: 'build', displayName: 'Race Engineer', request: emptyRequest, hidden: false, permissions: [], mode: 'primary' }] },
+    getAgentByName: (name: string) => useAgentsStore.getState().agentsByDirectory.__default__?.find((entry) => entry.name === name),
+    fetchAgentEntity: async () => ({ source: 'none', scope: null, path: null, legacy: false, config: {}, revision: 'none' }),
+    fetchAgentPermissions: async () => ({ global: [], agent: [], effective: [], source: 'md', path: null, revision: 'none' }),
+    updateAgent: async (name) => { writes.push(name); return { ok: true, written: true, revision: 'next' }; },
+  });
+  await renderPage();
+  expect(container.textContent).toContain('Race Engineer');
+  await click(modeButton('Subagent'));
+  expect(writes).toEqual(['build']);
+});

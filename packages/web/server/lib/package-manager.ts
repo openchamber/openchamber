@@ -9,7 +9,7 @@ import { getWebPackagePaths } from './web-package-paths.js';
 import { fetchUpdateNotes } from './changelog/update-notes.js';
 import { compareVersions } from './version-order.js';
 import { isUsageReportingAllowed } from './usage-reporting.js';
-import { getCommandOutput, getSpawnSyncBaseOptions, spawnPackageManagerProbe } from './package-manager-probe.js';
+import { detectPackageManagerInWorker, getCommandOutput, getSpawnSyncBaseOptions, spawnPackageManagerProbe } from './package-manager-probe.js';
 import {
   getComparablePaths,
   getNpmGlobalNodeModulesRoot,
@@ -243,7 +243,6 @@ function getCurrentPackagePath(): string {
 }
 
 function getPackagePathForGlobalRoot(rootPath: string) {
-  if (!rootPath) return null;
   return path.join(rootPath, ...PACKAGE_PATH_SEGMENTS);
 }
 
@@ -358,10 +357,6 @@ function getOwnedPackagePathsFromGlobalBins(pm: string) {
   return getUniquePaths(packagePaths);
 }
 
-function detectPackageManagerFromCurrentInstallPath() {
-  return detectPackageManagerFromInstallPath(getCurrentPackagePath());
-}
-
 function packageManagerOwnsCurrentInstall(pm: string) {
   const currentPackagePath = getCurrentPackagePath();
   const currentPackagePaths = getComparablePaths(currentPackagePath);
@@ -371,7 +366,6 @@ function packageManagerOwnsCurrentInstall(pm: string) {
   ];
 
   for (const candidatePath of candidatePackagePaths) {
-    if (!candidatePath) continue;
     if (sharesAnyPath(currentPackagePaths, getComparablePaths(candidatePath))) {
       return true;
     }
@@ -409,7 +403,7 @@ function rememberDetection(packageManager: PackageManager, reason: DetectionReas
   return { ...cachedDetection };
 }
 
-export function detectPackageManagerDetails(): PackageManagerDetection {
+export function detectPackageManagerDetails(fromWorker?: PackageManagerDetection): PackageManagerDetection {
   if (process.env.OPENCHAMBER_RUNTIME === 'desktop') {
     return {
       packageManager: 'electron',
@@ -420,9 +414,8 @@ export function detectPackageManagerDetails(): PackageManagerDetection {
     };
   }
 
-  if (cachedDetection) {
-    return { ...cachedDetection };
-  }
+  cachedDetection ??= fromWorker ?? null;
+  if (cachedDetection) return { ...cachedDetection };
 
   const forcedPm = process.env.OPENCHAMBER_PACKAGE_MANAGER?.trim();
   if (forcedPm && isPackageManager(forcedPm)) {
@@ -431,7 +424,7 @@ export function detectPackageManagerDetails(): PackageManagerDetection {
     }
   }
 
-  const installPathPm = detectPackageManagerFromCurrentInstallPath();
+  const installPathPm = detectPackageManagerFromInstallPath(getCurrentPackagePath());
   if (installPathPm && packageManagerOwnsCurrentInstall(installPathPm)) {
     return rememberDetection(installPathPm, 'install-path-owner');
   }
@@ -503,7 +496,6 @@ export function detectPackageManager() {
 }
 
 function detectPackageManagerFromInstallPath(pkgPath: string) {
-  if (!pkgPath) return null;
   const normalized = pkgPath.replace(/\\/g, '/').toLowerCase();
   if (normalized.includes('/.pnpm/') || normalized.includes('/pnpm/') || normalized.includes('/pnpm-store/')) return 'pnpm';
   if (normalized.includes('/.yarn/')) return 'yarn';
@@ -699,6 +691,7 @@ export function readUpdateChannel(currentVersion = getCurrentVersion()) {
 }
 
 async function fetchDistTags() {
+  const failure = (detail: string) => new Error(`Unable to read the latest version from the npm registry (${detail})`);
   try {
     const request = resolveNpmRegistryRequest(PACKAGE_NAME);
     const response = await fetchWithOutboundProxy(request.url, {
@@ -706,14 +699,14 @@ async function fetchDistTags() {
       signal: AbortSignal.timeout(10000),
     });
 
-    if (!response.ok) {
-      throw new Error(`Registry responded with ${response.status}`);
-    }
+    if (!response.ok) return failure(`HTTP ${response.status}`);
 
     const data: JsonValue = await response.json();
     return (hasJsonFields(data) ? data['dist-tags'] : undefined) ?? {};
-  } catch {
-    return null;
+  } catch (error) {
+    const cause = error instanceof Error && error.cause instanceof Error ? error.cause : error;
+    const code = cause instanceof Error && 'code' in cause && isText(cause.code) ? cause.code : undefined;
+    return failure(code ?? (error instanceof Error ? error.name : 'unknown error'));
   }
 }
 
@@ -737,7 +730,7 @@ export async function fetchRequiredOpenCodeVersion(version: VersionValue) {
 
 async function getLatestVersion() {
   const tags = await fetchDistTags();
-  return (hasJsonFields(tags) && tags.latest) || null;
+  return tags instanceof Error ? tags : (hasJsonFields(tags) && tags.latest) || null;
 }
 
 async function fetchChangelogNotes(fromVersion: VersionValue, toVersion: VersionValue) {
@@ -749,8 +742,8 @@ async function checkChannelForUpdates(channel: string, currentVersion: VersionVa
     checkForUpdatesFromApi(currentVersion, options),
     fetchDistTags(),
   ]);
-  if (!distTags) {
-    return { available: false, currentVersion, error: 'Unable to determine versions' };
+  if (distTags instanceof Error) {
+    return { available: false, currentVersion, error: distTags.message };
   }
   const target = normalizeTargetVersion(hasJsonFields(distTags) ? (channel === 'canary' ? distTags.canary : distTags.latest) : undefined);
   if (!target) {
@@ -768,7 +761,8 @@ async function checkChannelForUpdates(channel: string, currentVersion: VersionVa
 
 export async function checkForUpdates(options: UpdateCheckOptions = {}): Promise<UpdateCheckResult> {
   const currentVersion = options.currentVersion || getCurrentVersion();
-  const pm = detectPackageManager();
+  const detection = cachedDetection ?? await detectPackageManagerInWorker(detectPackageManagerDetails);
+  const pm = detection.packageManager;
   const appType = normalizeAppType(options.appType);
   const platform = normalizePlatform(options.platform);
 
@@ -807,9 +801,8 @@ export async function checkForUpdates(options: UpdateCheckOptions = {}): Promise
     if (remote) {
       if (remote.available && appType === 'web') {
         const npmLatest = await getLatestVersion();
-        if (!npmLatest || compareVersions(npmLatest, remote.version) < 0) {
-          remote.available = false;
-        }
+        if (npmLatest instanceof Error) return { available: false, currentVersion, error: npmLatest.message };
+        if (!npmLatest || compareVersions(npmLatest, remote.version) < 0) remote.available = false;
       }
       return {
         ...remote,
@@ -820,7 +813,7 @@ export async function checkForUpdates(options: UpdateCheckOptions = {}): Promise
   }
 
   const latestVersion = await getLatestVersion();
-
+  if (latestVersion instanceof Error) return { available: false, currentVersion, error: latestVersion.message };
   if (!latestVersion || currentVersion === 'unknown') {
     return {
       available: false,

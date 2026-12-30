@@ -3,7 +3,7 @@ import type { ConflictRegion, JsonObject, SyncOverview, PullPage, SnapshotPage, 
 export type ItemBody = { body: Uint8Array; contentType: string; meta: JsonObject };
 export type LocalItem = { key: string; scope: string; fingerprint: string };
 export type ScopeListing = { id: string; complete: boolean };
-export type Listing = { scopes: ScopeListing[]; items: LocalItem[]; incompleteKeys?: string[]; skipped?: { key: string; title: string; reason: 'machine-bound' }[] };
+export type Listing = { scopes: ScopeListing[]; items: LocalItem[]; incompleteKeys?: string[]; deletedKeys?: string[]; skipped?: { key: string; title: string; reason: 'machine-bound' }[] };
 
 export type ApplyOp =
   | { type: 'put'; key: string; scope: string; item: ItemBody; expectedRevision: string | null }
@@ -35,6 +35,7 @@ export interface SyncAdapter {
   pad: boolean;
   lazy?(key: string): boolean;
   replicas?: { matches(key: string): boolean; read(key: string): Promise<{ item: ItemBody; revision: string } | null> };
+  recordedDeletes?: { matches(key: string): boolean; forget(keys: string[]): Promise<void> };
   available(): Availability;
   list(): Promise<Listing>;
   read(key: string): Promise<{ item: ItemBody; revision: string }>;

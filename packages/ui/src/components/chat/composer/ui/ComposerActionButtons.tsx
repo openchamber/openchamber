@@ -57,7 +57,7 @@ export const ComposerActionButtons = React.memo(function ComposerActionButtons(p
     const abortShortcut = escapeKey ? `${escapeKey} ${escapeKey}` : undefined;
 
     const discSized = !isMobile && !isVSCodeRuntime();
-    const actionSlotClass = cn(footerIconButtonClass, discSized && 'h-7 w-7', isMobile && 'justify-end');
+    const actionSlotClass = cn(footerIconButtonClass, 'oc-control-focus-outside rounded-full', discSized && 'h-7 w-7', isMobile && 'justify-end');
     const discClass = cn('oc-action-disc', isMobile ? 'size-7' : 'size-full');
     const stopText = t(offline ? 'connection.unavailable.reconnectToStop' : 'chat.chatInput.actions.stopGeneratingAria');
 
@@ -86,9 +86,7 @@ export const ComposerActionButtons = React.memo(function ComposerActionButtons(p
     }
 
     const followUp = canAbort;
-    const sendEnabled = !offline && (followUp
-        ? Boolean(currentSessionId)
-        : canSend && Boolean(currentSessionId || newSessionDraftOpen));
+    const sendEnabled = !offline && canSend && Boolean(currentSessionId || (!followUp && newSessionDraftOpen));
     const sendText = offline ? t('connection.unavailable.reconnectToSend') : followUp
         ? t(queuesFollowUp ? 'chat.chatInput.actions.queueMessageAria' : 'chat.chatInput.actions.sendMessageAria')
         : sendLabel ?? t('chat.chatInput.actions.sendMessageAria');

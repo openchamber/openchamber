@@ -1,8 +1,6 @@
-import type { AgentEntity, AgentScope } from '@/stores/useAgentsStore';
+import type { AgentEntity } from '@/stores/useAgentsStore';
 
-export interface FormState {
-  draftName: string;
-  draftScope: AgentScope;
+export interface AgentFormFields {
   description: string;
   mode: 'primary' | 'subagent' | 'all';
   model: string;
@@ -14,10 +12,8 @@ export interface FormState {
   color: string;
 }
 
-export type AgentFormFields = Omit<FormState, 'draftName' | 'draftScope'>;
-
 export interface Baseline {
-  form: FormState;
+  form: AgentFormFields;
   entity: AgentEntity;
 }
 

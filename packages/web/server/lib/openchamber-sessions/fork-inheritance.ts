@@ -132,7 +132,7 @@ export const sourceOwnedLinksPatch = (metadata: SessionInfo['metadata']) => {
   const namespace = openChamberNamespace(metadata);
   if (!namespace) return null;
   const patch: ForkNamespacePatch = {};
-  for (const key of ['btwSessionID', 'reviewSessionID', 'lead', 'report', 'movedTo', 'chosenByAuto']) {
+  for (const key of ['btwSessionID', 'reviewSessionID', 'lead', 'report', 'movedTo', 'chosenByAuto', 'turnSigns']) {
     if (key in namespace) patch[key] = null;
   }
   if (namespace.kind === 'btw') {
@@ -144,6 +144,8 @@ export const sourceOwnedLinksPatch = (metadata: SessionInfo['metadata']) => {
   if (namespace.kind === OPERATOR_CHILD_KIND) {
     patch.kind = null;
     patch.parentID = null;
+    if ('authority' in namespace) patch.authority = null;
+    if ('remoteOwner' in namespace) patch.remoteOwner = null;
   }
   const goal = namespace.goal;
   if (goal && isActiveGoal(goal)) {

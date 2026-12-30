@@ -14,7 +14,7 @@ import type { useComposerDraftText } from './useComposerDraftText';
 import type { useComposerDraftHistory } from './useComposerDraftHistory';
 import type { useComposerAutocompleteState } from './useComposerAutocompleteState';
 import { useUIStore } from '@/stores/useUIStore';
-import { shouldSubmitEnter } from '../../composer/keyboardPolicy';
+import { resolveEffectiveFollowUpBehavior, shouldSubmitEnter } from '../../composer/keyboardPolicy';
 import { getDropdownNavigationKey } from '@/components/ui/dropdown-navigation';
 import type { InlinePickerHandle } from '@/components/inline-picker/useInlinePicker';
 import { isIMECompositionEvent } from '@/lib/ime';
@@ -221,8 +221,8 @@ export function createComposerKeyHandler({
             return;
         }
 
-        const isCtrlEnter = e.ctrlKey || e.metaKey;
-        if (e.key === 'Enter' && shouldSubmitEnter({
+        if (e.key !== 'Enter') return;
+        const enterPolicyInput = {
             isMobile,
             isDesktopExpanded,
             enterToSend,
@@ -232,25 +232,21 @@ export function createComposerKeyHandler({
             ctrlKey: e.ctrlKey,
             metaKey: e.metaKey,
             altKey: e.altKey,
-        })) {
+        };
+        if (shouldSubmitEnter(enterPolicyInput)) {
             e.preventDefault();
             if (pendingFirstSend) return;
 
-
             const canQueue = !isBtwActive && !isPageWaiting && inputMode === 'normal' && getCurrentInputSnapshot().hasContent && currentSessionId && (currentSessionPhase !== 'idle' || autoReviewRunning);
+            if (!canQueue) {
+                void handleSubmit();
+                return;
+            }
 
-            if (followUpBehavior === 'queue') {
-                if (isCtrlEnter || !canQueue) {
-                    handleSubmit();
-                } else {
-                    void handleQueueMessage();
-                }
+            if (resolveEffectiveFollowUpBehavior(enterPolicyInput, followUpBehavior) === 'queue') {
+                void handleQueueMessage();
             } else {
-                if (isCtrlEnter || !canQueue) {
-                    handleSubmit();
-                } else {
-                    handleSubmit({ delivery: 'steer' });
-                }
+                void handleSubmit({ delivery: 'steer' });
             }
         }
     };

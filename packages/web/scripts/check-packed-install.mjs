@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { packRuntimeDependencies } from './pack-runtime-dependencies.mjs';
 
 const webRoot = fileURLToPath(new URL('../', import.meta.url));
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'oc-packed-install-'));
@@ -42,7 +43,7 @@ const checksFromInstalledPackage = {
 
 const installers = {
   bun: (tarball) => ['bun', ['add', '--ignore-scripts', tarball]],
-  npm: (tarball) => ['npm', ['install', '--ignore-scripts', '--no-audit', '--no-fund', tarball]],
+  npm: (tarball) => ['npm', ['install', '--global', '--prefix', '.', '--ignore-scripts', '--no-audit', '--no-fund', tarball]],
 };
 
 const readJson = (file) => JSON.parse(fs.readFileSync(file, 'utf8'));
@@ -54,16 +55,37 @@ const unbundled = patched.filter((name) => manifest.dependencies[name] && !manif
 const failures = unbundled.map((name) => `${name} is patched in bun-patches/ but missing from bundleDependencies`);
 try {
   const sdkTarball = pack(path.join(webRoot, '..', 'sdk'));
-  const webTarball = pack(webRoot);
+  const webTarball = packRuntimeDependencies(root, pack(webRoot), sdkTarball);
+  const packed = readJson(path.join(root, 'package', 'package.json'));
   for (const [installer, command] of Object.entries(installers)) {
     const project = path.join(root, installer);
     fs.mkdirSync(project);
-    fs.writeFileSync(path.join(project, 'package.json'), JSON.stringify({ private: true, overrides: { '@openchamber/sdk': `file:${sdkTarball}` } }));
+    const unpublishedSdk = { '@openchamber/sdk': `file:${sdkTarball}` };
+    fs.writeFileSync(path.join(project, 'package.json'), JSON.stringify({ private: true, overrides: unpublishedSdk }));
     run(...command(webTarball), project);
-    const installed = path.join(project, 'node_modules', '@openchamber', 'web');
-    for (const name of manifest.bundleDependencies ?? []) {
-      if (!fs.existsSync(path.join(installed, 'node_modules', name, 'package.json'))) {
-        failures.push(`${installer}: ${name} is not in the tarball packed by bun ${run('bun', ['--version'], webRoot).trim()}; bun 1.4.2 leaves symlinked bundleDependencies out`);
+    const prefix = installer === 'npm' && process.platform !== 'win32' ? path.join(project, 'lib') : project;
+    const installed = path.join(prefix, 'node_modules', '@openchamber', 'web');
+    for (const [name, version] of Object.entries(packed.dependencies)) {
+      const file = path.join(installed, 'node_modules', name, 'package.json');
+      if (!fs.existsSync(file) || readJson(file).version !== version) {
+        failures.push(`${installer}: expected bundled ${name}@${version}`);
+      }
+    }
+    for (const [native, version] of Object.entries(packed.optionalDependencies)) {
+      const search = [installed, prefix].map((dir) => path.join(dir, 'node_modules', native, 'package.json'));
+      const file = search.find((candidate) => fs.existsSync(candidate));
+      if (!file) {
+        if (native === `@vscode/ripgrep-${process.platform}-${process.arch}`) {
+          failures.push(`${installer}: missing platform binary ${native}`);
+        }
+        continue;
+      }
+      const binary = readJson(file);
+      if (binary.version !== version || !binary.os.includes(process.platform) || (binary.cpu && !binary.cpu.includes(process.arch))) {
+        failures.push(`${installer}: unexpected platform binary ${native}@${binary.version}`);
+      }
+      if (Object.keys({ ...binary.dependencies, ...binary.optionalDependencies, ...binary.peerDependencies }).length) {
+        failures.push(`${installer}: ${native} introduces unpinned dependencies`);
       }
     }
     for (const [name, [checkCommand, args]] of Object.entries(checksFromInstalledPackage)) {
@@ -76,11 +98,14 @@ try {
       }
     }
   }
+  if (!failures.length && process.argv.includes('--keep-tarball')) {
+    fs.copyFileSync(webTarball, path.join(webRoot, `openchamber-web-${manifest.version}.tgz`));
+  }
 } finally {
   fs.rmSync(root, { recursive: true, force: true });
 }
 
 if (failures.length > 0) {
-  console.error(`Patched dependencies missing from the packed @openchamber/web:\n${failures.join('\n')}`);
+  console.error(`Packed @openchamber/web failed verification:\n${failures.join('\n')}`);
   process.exit(1);
 }

@@ -9,6 +9,7 @@ import {
 import { useColumnComposerReferenceCleanup } from '@/hooks/useColumnComposerReferenceCleanup';
 import { MobileCommentComposerContext, type useMobileCommentComposerOwner } from '../composer/comment/MobileCommentComposerContext';
 import { ChatGuestMachine } from './ChatGuestMachine';
+import { DraftTitleProvider } from './DraftTitleProvider';
 import { ChatQuoteHighlightContext, type useChatQuoteHighlightStore } from '../hooks/chatQuoteHighlightStore';
 
 export const ChatColumnProviders: React.FC<{
@@ -26,7 +27,7 @@ export const ChatColumnProviders: React.FC<{
                 <ChatColumnActionsContext.Provider value={actions}>
                     <MobileCommentComposerContext.Provider value={mobileCommentComposer}>
                         <ChatQuoteHighlightContext.Provider value={quoteHighlights}>
-                            <ChatGuestMachine>{children}</ChatGuestMachine>
+                            <DraftTitleProvider><ChatGuestMachine>{children}</ChatGuestMachine></DraftTitleProvider>
                         </ChatQuoteHighlightContext.Provider>
                     </MobileCommentComposerContext.Provider>
                 </ChatColumnActionsContext.Provider>

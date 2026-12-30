@@ -3,6 +3,7 @@ import { useHasPairedMachines } from '@/hooks/useMachines';
 import { isVSCodeRuntime } from '@/lib/desktop';
 import { nodeIdOfLocation } from '@/lib/locations/location';
 import { useNodesStore } from '@/lib/locations/nodes-store';
+import { machineGlyphs } from '@/lib/locations/machine-icons';
 import { normalizePath } from '@/lib/pathNormalization';
 import { updateDesktopSettings } from '@/lib/persistence';
 import { captureRuntimeInstance } from '@/lib/runtime-switch';
@@ -41,7 +42,7 @@ export const useMachineProjects = (registered: ReadonlyArray<{ path: string }>) 
   const machineProjects = useNodesStore((state) => (allowed && showOtherMachines ? JSON.stringify(unmatchedMachineProjects(state.nodes, hubRoots)) : '[]'));
   return React.useMemo(() => {
     const entries: MachineProjectEntry[] = JSON.parse(machineProjects);
-    return entries.map(({ icon, color, ...entry }) => ({ ...entry, normalizedPath: entry.path, ...(split ? { icon, color } : { icon: 'server' }) }));
+    return entries.map(({ icon, color, machineIcon, ...entry }) => ({ ...entry, normalizedPath: entry.path, ...(split ? { icon, color } : { icon: machineGlyphs[machineIcon ?? 'server'] }) }));
   }, [machineProjects, split]);
 };
 

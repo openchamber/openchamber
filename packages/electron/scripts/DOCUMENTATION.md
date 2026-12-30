@@ -6,6 +6,12 @@ These scripts own desktop asset staging, Electron bundling and native-module rep
 
 ## Invariants
 
+- The web build carries both patched Windows terminal addons. Electron keeps
+  the target's `conpty.node` unpacked and excludes stock copies. The package
+  check verifies its PE architecture and digest. The desktop smoke workflow
+  starts a real terminal with the installed executable on each Windows CPU.
+  The managed OpenCode server has its own separate `@lydell/node-pty`.
+
 - The macOS vibrancy addon uses the Node-API headers from the build Node
   installation. `afterPack` compiles for the target architecture into Resources
   before signing. Development loads its separate build from `.cache`.
@@ -26,7 +32,7 @@ These scripts own desktop asset staging, Electron bundling and native-module rep
   TypeScript stack-trace mapping enabled and keep the same server layout as the CLI.
 
 - Local packaging rebuilds the SDK before bundling the web server because the server imports its built exports. Linux and Windows release and Canary jobs restore the verified web build after installation and use the SDK that their own postinstall built. Asset-copy failure removes partially staged output so a later package cannot consume it.
-- `early-startup.mjs` remains a shared runtime import of both main bundles. Inlining it gives entry and main separate handoff slots. The web server and native dependencies remain external: inlining the server can promote bun-pty's guarded dynamic import into a load-time `bun:ffi` import that Node cannot resolve.
+- `early-startup.mjs` and `linux-window-blur-start.mjs` remain shared runtime imports of the main bundles. Inlining them gives entry and main separate handoff slots, and the start failure and log lines recorded before main loads never reach it. The web server and native dependencies remain external: inlining the server can promote bun-pty's guarded dynamic import into a load-time `bun:ffi` import that Node cannot resolve.
 - Canary and Stable keep the same app identity, installation, profile, and protocol handler so updates replace each other. Channel-specific icon paths remain complete when the release configuration gains another icon.
 - macOS executable UUIDs derive from appId and remain stable across versions so Local Network consent survives updates. Rewriting the UUID precedes signing. ARM64 receives an ad-hoc signature after the rewrite so unsigned builds launch; x64 runs unsigned and its unsigned Electron framework prevents the same codesign operation.
 - macOS icon assets for old and new OS versions come from the same icon document and the selected channel's directory.
@@ -48,9 +54,25 @@ These scripts own desktop asset staging, Electron bundling and native-module rep
 
 ## Decisions
 
+### Why local macOS builds prefer Apple Development
+
+macOS can tie privacy grants to the exact bytes of an ad-hoc build. Local builds select a valid Apple Development identity by fingerprint so changed builds satisfy the same signing requirement. Without one they use ad-hoc signing. Neither needs notarization. CI and explicit signing settings keep their own selection.
+
+Local signing passes `timestamp=none` because the default makes a network request for each signed file, including Electron locale packs. The signing requirement macOS uses for privacy grants stays the same.
+
 ### Why release builds reuse only the portable web output
 
 The release and Canary matrices can share emitted server and CLI JavaScript and browser assets for the same source commit and web package version. Each target still compacts the server locally and stages its own bundled OpenCode and native dependencies. macOS packages through the existing local build path, so a macOS-only release recovery needs no shared artifact.
+
+Windows and Linux jobs start together with the shared web build. They install, stage OpenCode and rebuild native modules first, then `.github/actions/await-shared-web` waits for the producer job of the same run and takes its newest artifact. The artifact name carries the digest that the restore step checks. Listing the producer under `needs` was simpler, but every build then sat idle until the web build ended.
+
+### Why the Intel Mac app is built on Apple Silicon
+
+The hosted Intel runner was the slowest part of a release. The Canary builds the same app on an Apple Silicon runner, and the release does too. An arm64 Node would check only the file headers of an Intel app, so the release job then runs the packaged check under an Intel Node, where Rosetta starts the packaged executable itself.
+
+### Why Linux packages compress on every core
+
+fpm compresses the `.deb` with single-threaded xz. `package.mjs` sets `XZ_DEFAULTS`, which adds threads and leaves the level to fpm, because fpm overwrites `XZ_OPT`. The `.deb` grows by about 1% because each block is compressed on its own. The `.rpm` already uses threads, but its level 9 works in 192 MB blocks, so more than four cores do not help it. A lower level would be faster and would change the download size.
 
 ### Why executable headers and not installation metadata alone
 

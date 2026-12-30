@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useConfigStore } from '@/stores/useConfigStore';
 import { runtimeFetch } from '@/lib/runtime-fetch';
 import type { ReadingPlayback } from '@/lib/voice/readingAudioFocus';
+import { openCodeVoiceFailure } from '@/lib/voice/openCodeVoiceFailure';
 
 interface ServerTTSStatusCache {
   available: boolean;
@@ -201,7 +202,7 @@ async function fetchTTSAudioChunk(
     const errorData = await response
       .json()
       .catch(() => ({ error: 'Unknown error' }));
-    throw new Error(errorData.error || `HTTP ${response.status}`);
+    throw new Error(openCodeVoiceFailure(errorData.reasonCode, opencodeModel, errorData.error || `HTTP ${response.status}`));
   }
 
   const audioBlob = await response.blob();

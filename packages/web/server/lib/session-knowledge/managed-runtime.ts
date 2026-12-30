@@ -10,11 +10,12 @@ interface ToolSettings {
   agentControlToolEnabled?: unknown;
   agentRenderToolEnabled?: unknown;
   agentSecretToolEnabled?: unknown;
+  leadModelApprovalEnabled?: unknown;
 }
 
 type ManagedKnowledgeDependencies = Pick<SessionKnowledgeDependencies,
   'projectContextRuntime' | 'agentMemoryRuntime' | 'resolveProjectId' | 'readExtensionInstructions' | 'readLeadBrief'
-  | 'readCheckoutBranch' | 'readPlaceholderBranch' | 'readSessionMetadata' | 'persistSessionMetadata'> & {
+  | 'readCheckoutBranch' | 'readPlaceholderBranch' | 'readSessionMetadata' | 'persistSessionMetadata' | 'readTeamRules'> & {
   hasProjectActions: (directory: string) => Promise<boolean>;
   isManagedOpenCode: () => boolean;
   readExternalBridgeToken: () => string | null;
@@ -63,6 +64,7 @@ export const createManagedSessionKnowledgeRuntime = ({
     },
     isMemoryToolAvailable: isAgentMemoryEnabled,
     isSessionLinkingAvailable: toolSettingOn('agentControlToolEnabled'),
+    isLeadModelApprovalEnabled: toolSettingOn('leadModelApprovalEnabled'),
     isWorkNamingAvailable: async (directory) => {
       if (remoteDirectoryKind(directory) === 'space') return true;
       return linkedWorktreeOf(directory, await listWorktrees(directory)) !== null;

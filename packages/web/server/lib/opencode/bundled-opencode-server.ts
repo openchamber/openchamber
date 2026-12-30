@@ -9,7 +9,17 @@ const MANIFEST = path.join('assets', 'manifest.json');
 const MIN_BUNDLED_NODE_MAJOR = 22;
 const MIN_BUNDLED_NODE_MINOR_FOR_22 = 16;
 const MIN_BUNDLED_NODE_MAJOR_AFTER_22 = 24;
-const nodeVersionCache = new Map<string, string>();
+const FLOAT16_FLAG = '--js-float16array';
+
+type BundledNodeProbe = {
+  version: string | null;
+  float16Array: boolean;
+  float16ArrayWithFlag: boolean;
+};
+
+type BundledNodeProbeFn = (nodeBinary: string) => BundledNodeProbe;
+
+const bundledNodeProbes = new Map<string, BundledNodeProbe>();
 
 export type BundledOpenCodeServerLaunch = {
   binary: string;
@@ -177,30 +187,56 @@ const fileIdentity = (file: string): string => {
   }
 };
 
-const externalNodeVersion = (nodeBinary: string): string => {
-  const key = fileIdentity(canonicalPath(nodeBinary));
-  const cached = nodeVersionCache.get(key);
-  if (cached !== undefined) return cached;
+const NODE_PROBE_SCRIPT = 'process.stdout.write((process.versions.bun ? "bun" : (process.versions.node || "")) + "|" + typeof Float16Array)';
+
+const runNodeProbe = (nodeBinary: string, withFlag: boolean): string => {
   const result = spawnSync(nodeBinary, [
+    ...(withFlag ? [FLOAT16_FLAG] : []),
     '-e',
-    'process.stdout.write(process.versions.bun ? "bun" : (process.versions.node || ""))',
+    NODE_PROBE_SCRIPT,
   ], {
     encoding: 'utf8',
     timeout: 5_000,
     windowsHide: true,
     stdio: ['ignore', 'pipe', 'ignore'],
   });
-  const output = result.status === 0 ? result.stdout.trim() : '';
-  nodeVersionCache.set(key, output);
-  return output;
+  return result.status === 0 ? result.stdout.trim() : '';
 };
 
-export const bundledOpenCodeNodeVersion = (resolveNodeBinary: () => string | null | undefined): string | null => {
+export const parseNodeProbe = (output: string) => {
+  const separator = output.lastIndexOf('|');
+  const version = separator >= 0 ? output.slice(0, separator) : output;
+  return {
+    version: version && version !== 'bun' ? version : null,
+    float16Array: separator >= 0 && output.slice(separator + 1) === 'function',
+  };
+};
+
+const probeBundledNode = (nodeBinary: string): BundledNodeProbe => {
+  const key = fileIdentity(canonicalPath(nodeBinary));
+  const cached = bundledNodeProbes.get(key);
+  if (cached !== undefined) return cached;
+  const plain = parseNodeProbe(runNodeProbe(nodeBinary, false));
+  const probe: BundledNodeProbe = {
+    version: plain.version,
+    float16Array: plain.float16Array,
+    float16ArrayWithFlag: plain.float16Array || parseNodeProbe(runNodeProbe(nodeBinary, true)).float16Array,
+  };
+  bundledNodeProbes.set(key, probe);
+  if (isSupportedBundledNodeVersion(probe.version) && !probe.float16ArrayWithFlag) {
+    console.warn(`${nodeBinary} provides no Float16Array, even with ${FLOAT16_FLAG}. Chat works on the bundled OpenCode server, but Code Mode scripts will fail. Use Node 24 or newer to run them.`);
+  }
+  return probe;
+};
+
+export const bundledOpenCodeNodeVersion = (
+  resolveNodeBinary: () => string | null | undefined,
+  probe: BundledNodeProbeFn = probeBundledNode,
+): string | null => {
   if (!process.versions.bun) return process.versions.node ?? null;
   const nodeBinary = resolveNodeBinary()?.trim();
   if (!nodeBinary) return null;
-  const version = externalNodeVersion(nodeBinary);
-  return version && version !== 'bun' ? version : null;
+  return probe(nodeBinary).version;
 };
 
 export const canRunBundledOpenCodeServer = (
@@ -254,13 +290,21 @@ const bundledServerEnv = () => {
 export const bundledOpenCodeServerLaunch = (
   entry: string,
   resolveNodeBinary: () => string | null | undefined,
-): BundledOpenCodeServerLaunch => ({
-  binary: process.versions.bun ? (resolveNodeBinary() || 'node') : titledExecutable(PROCESS_TITLES.openCode),
-  args: [titleArg(PROCESS_TITLES.openCode), entry],
-  env: bundledServerEnv(),
-  wrapperType: 'bundled-server',
-  nodeVersion: bundledOpenCodeNodeVersion(resolveNodeBinary),
-});
+  probe: BundledNodeProbeFn = probeBundledNode,
+): BundledOpenCodeServerLaunch => {
+  const binary = process.versions.bun ? (resolveNodeBinary() || 'node') : titledExecutable(PROCESS_TITLES.openCode);
+  const needsFloat16Flag = !process.versions.electron && (() => {
+    const probed = probe(process.versions.bun ? binary : process.execPath);
+    return !probed.float16Array && probed.float16ArrayWithFlag;
+  })();
+  return {
+    binary,
+    args: [...(needsFloat16Flag ? [FLOAT16_FLAG] : []), titleArg(PROCESS_TITLES.openCode), entry],
+    env: bundledServerEnv(),
+    wrapperType: 'bundled-server',
+    nodeVersion: bundledOpenCodeNodeVersion(resolveNodeBinary, probe),
+  };
+};
 
 export const isRetiredBundledCliSetting = (configured: string): boolean => {
   const candidate = configured.trim().replace(/^(["'])(.*)\1$/, '$2').trim().replace(/[\\/]+$/, '');

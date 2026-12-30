@@ -40,6 +40,7 @@ const {
   getUpdateCommand,
   readUpdateChannel,
 } = await import('./package-manager.js');
+detectPackageManager();
 
 /** Helper: create a fetch mock that routes by URL pattern */
 function createFetchMock() {
@@ -473,14 +474,39 @@ describe('checkForUpdates', () => {
 
   // --- Scenario: Both API and npm are unreachable ---
 
-  it('returns available=false when both sources are unreachable', async () => {
+  it.each([
+    ['Node', () => new TypeError('fetch failed', { cause: Object.assign(new Error('getaddrinfo ENOTFOUND registry.npmjs.org'), { code: 'ENOTFOUND' }) })],
+    ['Bun', () => Object.assign(new TypeError('getaddrinfo ENOTFOUND registry.npmjs.org'), { code: 'ENOTFOUND' })],
+  ])('reports the registry failure when both sources are unreachable on %s', async (_runtime, offline) => {
     fetchMock
       .when('api.openchamber.dev', Promise.reject(new Error('Network error')))
-      .when('registry.npmjs.org', Promise.reject(new Error('Registry unreachable')));
+      .when('registry.npmjs.org', Promise.reject(offline()));
 
     const result = await checkForUpdates({ currentVersion: '1.9.10' });
 
     expect(result.available).toBe(false);
+    expect(result.error).toBe('Unable to read the latest version from the npm registry (ENOTFOUND)');
+  });
+
+  it('keeps the registry token out of the error', async () => {
+    fetchMock
+      .when('api.openchamber.dev', Promise.reject(new Error('Network error')))
+      .when('registry.npmjs.org', Promise.reject(new TypeError('Headers.append: "Bearer npm_secret\nx" is an invalid header value.')));
+
+    const result = await checkForUpdates({ currentVersion: '1.9.10' });
+
+    expect(result.error).toBe('Unable to read the latest version from the npm registry (TypeError)');
+  });
+
+  it('reports an unreadable registry when the API offers an update', async () => {
+    fetchMock
+      .when('api.openchamber.dev', { ok: true, json: async () => ({ latestVersion: '1.10.0', updateAvailable: true }) })
+      .when('registry.npmjs.org', { ok: false, status: 503 });
+
+    const result = await checkForUpdates({ currentVersion: '1.9.10' });
+
+    expect(result.available).toBe(false);
+    expect(result.error).toBe('Unable to read the latest version from the npm registry (HTTP 503)');
   });
 
   it.each([7, true, ['2.7.2'], { version: '2.7.2' }])('preserves a truthy registry tag %j in the fallback result', async (latest) => {
@@ -567,14 +593,15 @@ describe('checkForUpdates on the update channels', () => {
 
   it('reports an unreadable registry as a failed check, not as up to date', async () => {
     pickChannel('canary');
+    const refused = Object.assign(new AggregateError([]), { code: 'ECONNREFUSED' });
     fetchMock
       .when('api.openchamber.dev', { ok: true, json: async () => ({ latestVersion: '2.5.3', updateAvailable: false }) })
-      .when('registry.npmjs.org', Promise.reject(new Error('Registry unreachable')));
+      .when('registry.npmjs.org', Promise.reject(new TypeError('fetch failed', { cause: refused })));
 
     const result = await checkForUpdates({ currentVersion: '2.5.3' });
 
     expect(result.available).toBe(false);
-    expect(result.error).toBe('Unable to determine versions');
+    expect(result.error).toBe('Unable to read the latest version from the npm registry (ECONNREFUSED)');
   });
 
   it('offers the older release on Stable from a Canary build', async () => {

@@ -10,7 +10,8 @@ import { AGENT_SHELL_PLUGIN_HELPERS, createAgentShellSetupCode } from '../enviro
 import { createShellDescriptionHookCode, SHELL_DESCRIPTION_PLUGIN_HELPERS } from './shell-description-plugin.js';
 import { isSharingAvailable } from '../share-pages/relay-client.js';
 import { readProcessInstance } from '../scheduled-tasks/process-instance.js';
-import { isRecord } from '../shared/guards.js';
+import { asNonEmptyString, isRecord } from '../shared/guards.js';
+import { parseMdContent } from './markdown-files.js';
 import { isString } from '../shared/object-guards.js';
 import type { Application } from '../shared/http-contracts.js';
 import type { OpenCodePluginDelivery } from '../guests/opencode-plugin.js';
@@ -453,13 +454,10 @@ const parseSkillMarkdown = (raw: string, fallbackId: string, filePath: string): 
   let content = raw;
   if (match && match[1] !== undefined && match[2] !== undefined) {
     content = match[2];
-    for (const line of match[1].split(/\r?\n/)) {
-      const idx = line.indexOf(':');
-      if (idx <= 0) continue;
-      const key = line.slice(0, idx).trim();
-      const value = line.slice(idx + 1).trim().replace(/^['"]|['"]$/g, '');
-      if (key === 'name' && value) name = value;
-      if (key === 'description' && value) description = value;
+    const { frontmatter } = parseMdContent(raw, filePath);
+    if (isRecord(frontmatter)) {
+      name = asNonEmptyString(frontmatter.name) || fallbackId;
+      description = asNonEmptyString(frontmatter.description) || undefined;
     }
   }
   return description
@@ -516,8 +514,12 @@ export const createExternalPluginBridgeRuntime = ({
 
   const materializePlugin = async () => {
     await fsPromises.mkdir(pluginDirectory, { recursive: true });
-    await writeFileAtomic(fsPromises, path.join(pluginDirectory, 'package.json'), PLUGIN_PACKAGE_JSON);
-    await writeFileAtomic(fsPromises, path.join(pluginDirectory, 'index.js'), createExternalBridgePluginSource(bridgeFilePath));
+    const files = { 'package.json': PLUGIN_PACKAGE_JSON, 'index.js': createExternalBridgePluginSource(bridgeFilePath) };
+    for (const [name, content] of Object.entries(files)) {
+      const target = path.join(pluginDirectory, name);
+      const current = await fsPromises.readFile(target, 'utf8').catch(() => null);
+      if (current !== content) await writeFileAtomic(fsPromises, target, content);
+    }
     materialized = true;
     return pluginDirectory;
   };

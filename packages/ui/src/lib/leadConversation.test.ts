@@ -1,7 +1,9 @@
 import { describe, expect, test } from 'bun:test';
 
-import type { CompactionMessage, Message, Part } from './opencode/model';
-import { leadConversation } from './leadConversation';
+import type { CompactionMessage, Message, Part, ToolPart } from './opencode/model';
+import { leadConversation, withLeadStream } from './leadConversation';
+import { compareLeadStream } from '@/components/chat/column/leadStream';
+import { getShownPages } from '@/components/chat/lib/turns/liveActivity';
 
 type Entry = { info: Message; parts: Part[] };
 
@@ -15,6 +17,38 @@ const text = (messageID: string, value: string): Part => ({
 });
 
 describe('lead conversation projection', () => {
+  test('shows a background secret prompt in Chat only while it waits, including inside a script', () => {
+    const wake = entry({ id: 'wake', sessionID: 'synthetic-session', role: 'synthetic', time: { created: 1 },
+      text: 'done', metadata: { source: 'openchamber-session' } });
+    const input = { action: 'secret.run', parameters: { program: 'deploy', reason: 'Preview',
+      inputs: [{ env: 'PASSWORD', label: 'Password' }] } };
+    const secret: ToolPart = { type: 'tool', id: 'secret', tool: 'openchamber_secret', callID: 'ask',
+      sessionID: 'synthetic-session', messageID: 'step', state: { status: 'running', input, time: { start: 2 } } };
+    const script: ToolPart = { ...secret, tool: 'execute', id: 'script', callID: 'outer',
+      state: { status: 'running', input: {}, time: { start: 2 }, metadata: { toolCalls: [
+        { tool: 'search', status: 'completed' },
+        { tool: secret.tool, input, status: 'running', metadata: { openchamberCallID: 'ask' } },
+      ] } } };
+    const same = compareLeadStream('step', true);
+    for (const part of [secret, script]) {
+      const privateParts = [text('step', 'internal')];
+      const parts = [...privateParts, part];
+      const step = assistant('step', 2, parts);
+      const chat = leadConversation([wake, step], undefined, undefined, 'step');
+      const visible = chat.messages.flatMap((message) => message.parts);
+      expect(visible.map((card) => card.type === 'tool' && [card.tool, card.callID, card.messageID]))
+        .toEqual([[secret.tool, 'ask', 'step']]);
+      expect(getShownPages(chat.messages)).toHaveLength(1);
+      const before = { step: privateParts };
+      const waiting = { step: parts };
+      const done = { step: [{ ...part, state: { status: 'completed', input, output: '', time: { start: 2, end: 3 } } } satisfies ToolPart] };
+      expect(same(before, waiting, before)).toBe(false);
+      expect(same(waiting, done, waiting)).toBe(false);
+      expect(withLeadStream(chat, done.step).messages).toEqual([]);
+      expect(withLeadStream(leadConversation([wake, assistant('step', 2)], undefined, undefined, 'step'), parts).messages).toEqual(chat.messages);
+    }
+  });
+
   test('keeps ordered compaction notices without exposing unpublished background replies', () => {
     const human = entry({ id: 'human', sessionID: 'synthetic-session', role: 'user', time: { created: 1 } });
     const direct = assistant('direct', 2, [text('direct', 'Visible direct reply')]);

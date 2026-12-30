@@ -3,6 +3,9 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { pacoteGitFallbackPlugin } from './pacote-git-fallback-plugin.mjs';
+import { retryKindPlugin } from './retry-kind-plugin.mjs';
+import { wildcardMatchPlugin } from './wildcard-match-plugin.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 export const webRoot = path.resolve(__dirname, '..');
@@ -445,6 +448,9 @@ const sqliteStatementsPlugin = (rewritten) => ({
     build.onResolve({ filter: /^openchamber:sqlite-statements$/ }, () => ({
       path: path.join(webRoot, 'opencode-server', 'sqlite-statements.mjs'),
     }));
+    build.onResolve({ filter: /^openchamber:history-pack$/ }, () => ({
+      path: path.join(webRoot, 'opencode-server', 'history-pack.mjs'),
+    }));
     build.onLoad({ filter: /[/\\]@effect[/\\]sql-sqlite-node[/\\]dist[/\\]SqliteClient\.js$/ }, async (args) => {
       const code = await Bun.file(args.path).text();
       const cache = `const prepareCache = yield* Cache.makeWith(prepare, {
@@ -457,12 +463,19 @@ const sqliteStatementsPlugin = (rewritten) => ({
       if (!code.includes(cache) || code.split(lookup).length !== 3 || !code.includes(prepare)) {
         throw new Error('SQLite preparation changed. Check whether cached queries still retain Effect fibers.');
       }
+      const opened = 'setLoadExtensionEnabled(db, false);';
+      const read = 'return statement.all(...params);';
+      if (!code.includes(opened) || code.split(read).length !== 4) {
+        throw new Error('SQLite reads changed. Every row must pass through the history unpacker.');
+      }
       const next = code
         .replace(prepare, 'const prepare = (sql, source = db) => Effect.try({ try: () => source.prepare(sql),')
         .replace(cache, 'const cached = { prepare: cacheStatements(db, options.prepareCacheSize ?? 200, Duration.toMillis(prepareCacheTTL)) };')
-        .replaceAll(lookup, 'prepare(sql, cached)');
+        .replaceAll(lookup, 'prepare(sql, cached)')
+        .replace(opened, `${opened}\n    const { unpackRows } = createUnpacker(db);`)
+        .replaceAll(read, 'return unpackRows(statement.all(...params));');
       rewritten.add(args.path);
-      return { loader: 'js', contents: `import { cacheStatements } from "openchamber:sqlite-statements";\n${next}` };
+      return { loader: 'js', contents: `import { cacheStatements } from "openchamber:sqlite-statements";\nimport { createUnpacker } from "openchamber:history-pack";\n${next}` };
     });
   },
 });
@@ -477,27 +490,6 @@ const clientTlsHttp1Plugin = (rewritten) => ({
       if (!code.includes(CLIENT_TLS_AGENT)) return undefined;
       rewritten.add(args.path);
       return { loader: 'js', contents: code.replace(CLIENT_TLS_AGENT, 'new Agent({ allowH2: false, connect: {') };
-    });
-  },
-});
-
-// external: #7966 OpenCode's patches/pacote@21.5.1.patch does not reach npm installs of @opencode/core
-const PACOTE_GIT_FALLBACK = 'if (er.constructor.name.match(/^Http/)) {';
-
-const pacoteGitFallbackPlugin = (rewritten) => ({
-  name: 'opencode-pacote-git-fallback',
-  setup(build) {
-    build.onLoad({ filter: /[/\\]pacote[/\\]lib[/\\]git\.js$/ }, async (args) => {
-      const code = await Bun.file(args.path).text();
-      if (!code.includes(PACOTE_GIT_FALLBACK)) return undefined;
-      rewritten.add(args.path);
-      return {
-        loader: 'js',
-        contents: code.replace(
-          PACOTE_GIT_FALLBACK,
-          "if ((typeof er.statusCode === 'number' && er.statusCode >= 400) || /^TAR_/.test(er.code)) {",
-        ),
-      };
     });
   },
 });
@@ -633,6 +625,7 @@ export const bundleOpenCodeServer = async ({
   const worktreeReleases = new Set();
   const chatCards = new Set();
   const quietSubagentReports = new Set();
+  const retryKinds = new Set();
   const mcpPoolCwds = new Set();
   const generateLocations = new Set();
   const preserveRevertFiles = new Set();
@@ -641,6 +634,7 @@ export const bundleOpenCodeServer = async ({
   const sqliteClients = new Set();
   const rewrittenPluginOptions = new Set();
   const pacoteGitFallbacks = new Set();
+  const wildcardMatches = new Set();
   const result = await Bun.build({
     entrypoints: [entry],
     outdir: outputDir,
@@ -654,6 +648,7 @@ export const bundleOpenCodeServer = async ({
     define: {
       __OPENCODE_SERVER_VERSION__: JSON.stringify(serverVersion),
       'process.env.WS_NO_BUFFER_UTIL': JSON.stringify('1'),
+      'process.env.NODE_ENV': 'process.env.NODE_ENV',
     },
     plugins: [
       claudeAgentSdkPlugin(claudeAgentSdkEntry),
@@ -661,6 +656,7 @@ export const bundleOpenCodeServer = async ({
       headWatchPlugin(headWatches),
       worktreeReleasePlugin(worktreeReleases),
       quietSubagentReportPlugin(quietSubagentReports),
+      retryKindPlugin(retryKinds),
       mcpPoolCwdPlugin(mcpPoolCwds),
       generateLocationPlugin(generateLocations),
       pluginOptionsPlugin(rewrittenPluginOptions, path.join(webRoot, 'opencode-server', 'plugin-secrets.mjs')),
@@ -670,6 +666,7 @@ export const bundleOpenCodeServer = async ({
       undiciPlugin,
       sqliteStatementsPlugin(sqliteClients),
       pacoteGitFallbackPlugin(pacoteGitFallbacks),
+      wildcardMatchPlugin(wildcardMatches),
       v1MigrationPlugin(coreDir),
       nativeLoaderPlugin,
     ],
@@ -680,6 +677,7 @@ export const bundleOpenCodeServer = async ({
   }
   if (headWatches.size === 0) throw new Error('Failed to rewrite the HEAD watch');
   if (!quietSubagentReports.size) throw new Error('Failed to hold interim subagent notes');
+  if (retryKinds.size !== 2) throw new Error('Failed to pass the request kind and session model to the OpenCode retry hook');
   if (!chatCards.size) throw new Error('Failed to bundle Code Mode chat cards');
   if (worktreeReleases.size !== 5) throw new Error('Failed to bundle Windows worktree release');
   if (preserveRevertFiles.size !== 6) throw new Error('Failed to bundle conversation-only revert staging');
@@ -688,6 +686,7 @@ export const bundleOpenCodeServer = async ({
   if (!sqliteClients.size) throw new Error('Failed to isolate SQLite statements from request contexts');
   if (rewrittenPluginOptions.size === 0) throw new Error('Failed to rewrite OpenCode plugin option resolution');
   if (pacoteGitFallbacks.size === 0) throw new Error("Failed to rewrite pacote's git clone fallback");
+  if (wildcardMatches.size === 0) throw new Error('Failed to replace the OpenCode wildcard regex');
   for (const part of ['defaults', 'shared-directory', 'pool-key']) {
     if (!mcpPoolCwds.has(part)) throw new Error(`Failed to rewrite MCP pooling ${part}`);
   }
@@ -698,6 +697,7 @@ export const bundleOpenCodeServer = async ({
   const workerEntries = [
     path.join(coreDir, 'dist', 'image', 'photon-worker.js'),
     path.join(coreDir, 'dist', 'plugin', 'provider', 'claude-agent', 'claude', 'claude-folder-worker.js'),
+    path.join(webRoot, 'opencode-server', 'history-compact.mjs'),
   ];
   for (const workerEntry of workerEntries) {
     if (!fs.existsSync(workerEntry)) throw new Error(`Missing OpenCode worker entrypoint: ${workerEntry}`);
@@ -715,6 +715,7 @@ export const bundleOpenCodeServer = async ({
     define: {
       __OPENCODE_SERVER_VERSION__: JSON.stringify(serverVersion),
       'process.env.WS_NO_BUFFER_UTIL': JSON.stringify('1'),
+      'process.env.NODE_ENV': 'process.env.NODE_ENV',
     },
     plugins: [claudeAgentSdkPlugin(claudeAgentSdkEntry), workerUrlPlugin(new Set()), nativeLoaderPlugin],
   });

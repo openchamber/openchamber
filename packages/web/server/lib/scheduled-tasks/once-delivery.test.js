@@ -21,7 +21,7 @@ afterEach(async () => {
 
 // The real task store, queue and scheduler against a fake OpenCode. The task's first attempt has
 // already failed, so the scheduler picks the wait up at start, as it does after a restart.
-const setUp = async ({ down = true, retry = { maxAttempts: 4, delayMs: () => 20 }, synced = null } = {}) => {
+const setUp = async ({ down = true, retry = { maxAttempts: 4, delayMs: () => 20 }, synced = null, sessionArchive = undefined } = {}) => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'oc-send-retry-'));
   cleanups.push(() => rm(root, { recursive: true, force: true, maxRetries: 5 }));
   const store = synced?.store ?? createProjectConfigRuntime({ fsPromises, path, projectsDirPath: root });
@@ -69,6 +69,7 @@ const setUp = async ({ down = true, retry = { maxAttempts: 4, delayMs: () => 20 
   scheduler.current = createScheduledTasksRuntime({
     projectConfigRuntime: store,
     messageQueueRuntime: queue,
+    sessionArchive,
     listProjects: async () => [{ id: projectID, path: root }],
     buildOpenCodeUrl: (route) => `http://opencode.test${route}`,
     getOpenCodeAuthHeaders: () => ({}),
@@ -174,6 +175,27 @@ describe('a once task whose session does not answer', () => {
     expect(state.prompts).toEqual(['Witness']);
   });
 
+  it('does not retry a delivery another scheduler finished after the recovery timer was armed', async () => {
+    const { store, scheduler, state, task, stored } = await setUp({ down: false });
+    await store.updateScheduledTaskState('proj', task.id, { lastScheduledFor: DUE, nextRunAt: Date.now() - 1 });
+    const update = store.updateScheduledTaskStateIf;
+    let recovery;
+    store.updateScheduledTaskStateIf = async (...args) => {
+      if (args[3].sendRetry && args[3].lastStatus === 'queued') {
+        await store.updateScheduledTaskState('proj', task.id, {
+          sendRetry: undefined, nextRunAt: undefined, lastStatus: 'queued', lastSessionId: SESSION,
+        });
+        recovery = await update(...args);
+        return recovery;
+      }
+      return update(...args);
+    };
+    await scheduler.start();
+    await expect.poll(() => recovery?.updated).toBe(false);
+    expect((await stored()).state.sendRetry).toBeUndefined();
+    expect(state.prompts).toEqual([]);
+  });
+
   it('never sends after the task was deleted', async () => {
     const { store, scheduler, state, task, witnessSent } = await setUp();
     await scheduler.start();
@@ -193,5 +215,59 @@ describe('a once task whose session does not answer', () => {
     expect((await stored()).state.sendRetry).toBeUndefined();
     await witnessSent();
     expect(state.prompts).toEqual(['Write it', 'Witness']);
+  });
+});
+
+describe('a waiting once task whose session is archived', () => {
+  const archive = () => {
+    const held = new Set([SESSION]);
+    const unarchive = vi.fn(async (ids) => {
+      for (const id of ids) held.delete(id);
+      return { failedIds: [] };
+    });
+    return { isArchived: (id) => held.has(id), archiveState: async (id) => (held.has(id) ? 'archived' : 'active'), unarchive,
+      unarchiveIf: async (id, mayRestore) => {
+        if (!await mayRestore()) return 'refused';
+        return (await unarchive([id])).failedIds.length > 0 ? 'failed' : 'restored';
+      } };
+  };
+
+  it.each(['sendRetry', 'waitingForFolder'])('Run now restores the session, sends the %s occurrence once and turns the task off', async (wait) => {
+    const sessionArchive = archive();
+    const { store, scheduler, state, task, stored, witnessSent } = await setUp({ down: false, sessionArchive });
+    if (wait === 'waitingForFolder') await store.updateScheduledTaskState('proj', task.id, { sendRetry: undefined, waitingForFolder: DUE });
+    // Not started yet, so no timer competes with the button.
+    await scheduler.syncProject('proj');
+    expect(await scheduler.runNow('proj', task.id, undefined, true)).toMatchObject({ ok: true, sessionID: SESSION });
+    await expect.poll(async () => (await stored()).enabled).toBe(false);
+    expect((await stored()).state).toMatchObject({ lastStatus: 'sent', lastScheduledFor: DUE });
+    expect((await stored()).state.sendRetry).toBeUndefined();
+    expect(sessionArchive.unarchive).toHaveBeenCalledExactlyOnceWith([SESSION]);
+    await scheduler.start();
+    await witnessSent();
+    expect(state.prompts).toEqual(['Write it', 'Witness']);
+  });
+
+  it('timer attempts never restore it', async () => {
+    const sessionArchive = archive();
+    const { scheduler, state, stored } = await setUp({ down: false, sessionArchive });
+    await scheduler.start();
+    await expect.poll(async () => (await stored()).enabled).toBe(false);
+    expect((await stored()).state).toMatchObject({ lastStatus: 'failed', lastError: 'Scheduled target is archived' });
+    expect(sessionArchive.unarchive).not.toHaveBeenCalled();
+    expect(state.prompts).toEqual([]);
+  });
+
+  it('a button attempt that fails to restore leaves the retries to the timer, which do not restore', async () => {
+    const sessionArchive = archive();
+    sessionArchive.unarchive.mockResolvedValue({ failedIds: [SESSION] });
+    const { scheduler, state, task, stored } = await setUp({ down: false, sessionArchive });
+    await scheduler.syncProject('proj');
+    expect(await scheduler.runNow('proj', task.id, undefined, true)).toMatchObject({ ok: false, statusCode: 409 });
+    expect(await stored()).toMatchObject({ enabled: true, state: { lastStatus: 'queued', sendRetry: { due: DUE, attempts: 2 } } });
+    await scheduler.start();
+    await expect.poll(async () => (await stored()).enabled).toBe(false);
+    expect(sessionArchive.unarchive).toHaveBeenCalledOnce();
+    expect(state.prompts).toEqual([]);
   });
 });

@@ -1,3 +1,6 @@
+import type React from 'react';
+import { openSearchPanel, searchPanelOpen } from '@codemirror/search';
+import { isEditableEventTarget } from '@/hooks/keyboard-shortcut-dom';
 import { useKeybinds, useKeybind } from '@/hooks/useKeybind';
 import { type useFileSaving } from './useFileSaving';
 import { type useFileCanvasState } from './useFileCanvas';
@@ -6,16 +9,19 @@ import { type useFileMarkdownPreview } from './useFileMarkdownPreview';
 import { type useFileKinds } from './useFileKinds';
 import { type useFileViewModes } from './useFilePreviewModes';
 
-export function useFileKeybinds({ canvasState, editor, fileSaving, markdownPreview, isMarkdownPreview, isMobile }: {
+export function useFileKeybinds({ canvasState, editor, fileSaving, markdownPreview, isMarkdownPreview, isMobile, hasFile, rootRef, visible }: {
   canvasState: Pick<ReturnType<typeof useFileCanvasState>, 'canvasWrapperRef'>;
-  editor: Pick<ReturnType<typeof useFileEditor>, 'editorWrapperRef' | 'setIsSearchOpen'>;
+  editor: Pick<ReturnType<typeof useFileEditor>, 'editorViewRef' | 'editorWrapperRef' | 'setIsSearchOpen'>;
   fileSaving: Pick<ReturnType<typeof useFileSaving>, 'saveNow'>;
   markdownPreview: Pick<ReturnType<typeof useFileMarkdownPreview>, 'mdPreviewContainerRef' | 'setMdPreviewFindFocusNonce' | 'setMdPreviewFindOpen'>;
   isMarkdownPreview: () => boolean;
   isMobile: boolean;
+  hasFile: boolean;
+  rootRef: React.RefObject<HTMLDivElement | null>;
+  visible: boolean;
 }) {
   const { canvasWrapperRef } = canvasState;
-  const { editorWrapperRef, setIsSearchOpen } = editor;
+  const { editorViewRef, editorWrapperRef, setIsSearchOpen } = editor;
   const { saveNow } = fileSaving;
   const { mdPreviewContainerRef, setMdPreviewFindFocusNonce, setMdPreviewFindOpen } = markdownPreview;
 
@@ -27,17 +33,25 @@ export function useFileKeybinds({ canvasState, editor, fileSaving, markdownPrevi
     },
     find_in_file: (event) => {
       if (!(event.target instanceof Node)) return false;
+      const target = event.target;
+      const inPreview = Boolean(mdPreviewContainerRef.current?.contains(target));
+      const inEditor = Boolean(editorWrapperRef.current?.contains(target));
+      const panel = rootRef.current?.closest('[data-context-panel]');
+      const inFilePanel = visible && hasFile && Boolean(panel?.contains(target)) && !isEditableEventTarget(target);
+      if (!inPreview && !inEditor && !inFilePanel) return false;
 
       if (isMarkdownPreview()) {
         if (isMobile) return false;
-        if (!mdPreviewContainerRef.current?.contains(event.target)) return false;
+        if (!inPreview && !mdPreviewContainerRef.current) return false;
         setMdPreviewFindOpen(true);
         setMdPreviewFindFocusNonce((value) => value + 1);
         return;
       }
 
-      if (!editorWrapperRef.current?.contains(event.target)) return false;
+      if (!inEditor && !editorWrapperRef.current) return false;
       setIsSearchOpen(true);
+      const view = editorViewRef.current;
+      if (view && searchPanelOpen(view.state)) openSearchPanel(view);
     },
   });
 }

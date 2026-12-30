@@ -234,6 +234,7 @@ const isolatedEnv = (home, extra = {}) => ({
   XDG_STATE_HOME: join(home, ".local", "state"),
   XDG_CACHE_HOME: join(home, ".cache"),
   OPENCHAMBER_DATA_DIR: join(home, ".config", "openchamber"),
+  OPENCHAMBER_SKIP_ONBOARDING: "1",
   OPENCHAMBER_DESKTOP_USER_DATA_DIR: join(home, "userData"),
   OPENCHAMBER_STARTUP_PERF: "1",
   ...extra,

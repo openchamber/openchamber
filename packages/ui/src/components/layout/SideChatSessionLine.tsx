@@ -3,23 +3,24 @@ import React from 'react';
 import { shownEffortLabel } from '@/components/chat/mobileControlsUtils';
 import { HeaderPlaceMark } from '@/components/session/spaces/HeaderPlaceMark';
 import { useSessionPlace } from '@/components/session/useSessionPlace';
-import { builtinAgentLabel } from '@/lib/agentLabel';
+import { agentLabelById } from '@/lib/agentLabel';
 import { isChatDirectoryPath } from '@/lib/chatDirectories';
 import { useI18n } from '@/lib/i18n';
 import { getProviderModelDisplayName } from '@/lib/modelDisplay';
 import { modelVariantNames } from '@/lib/modelVariants';
 import { findCatalogModel } from '@/lib/opencode/model';
 import { normalizePath } from '@/lib/pathNormalization';
-import { useConfigStore } from '@/stores/useConfigStore';
+import { selectConfigAgentsForDirectory, useConfigStore } from '@/stores/useConfigStore';
 import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
 import { useSession } from '@/sync/sync-context';
 
 export const SideChatSessionLine: React.FC<{ sessionId: string; directory: string | null }> = ({ sessionId, directory }) => {
-  const { t, locale } = useI18n();
+  const { t } = useI18n();
   const live = useSession(sessionId);
   const listed = useGlobalSessionsStore((state) => state.entityById.get(sessionId));
   const session = live ?? listed;
   const providers = useConfigStore((state) => state.providers);
+  const agents = useConfigStore((state) => selectConfigAgentsForDirectory(state, session?.directory ?? directory));
   const chatContext = isChatDirectoryPath(normalizePath(session?.directory ?? null));
   const { openDirectory, projectLabel, branchLabel } = useSessionPlace({
     sessionId,
@@ -29,7 +30,7 @@ export const SideChatSessionLine: React.FC<{ sessionId: string; directory: strin
     activeProjectFallback: false,
   });
 
-  const agent = session?.agent ? (locale !== 'en' && builtinAgentLabel(session.agent, t)) || session.agent : null;
+  const agent = session?.agent ? agentLabelById(agents, session.agent, t) : null;
   const provider = providers.find((entry) => entry.id === session?.model?.providerID);
   const modelId = session?.model?.id;
   const modelName = modelId ? getProviderModelDisplayName(provider, modelId) || null : null;

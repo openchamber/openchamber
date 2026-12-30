@@ -12,6 +12,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import { readPresentation } from '../../packages/ui/src/components/update/presentation.ts';
 
 export const GROUPS = ['New', 'Improvements', 'Fixes', 'SDK', 'Misc'];
 const LEGACY_BANNER = '<!-- Legacy copy for app versions up to 1.22.1, which fetch this file for their update notes. Generated from changelog/*.md while it exists; delete it after 2026-09-19 and nothing will recreate it. -->';
@@ -22,7 +23,7 @@ const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 
 /**
  * @typedef {{ [group: string]: string[] }} Groups  group name → bullet lines without the leading "- "
- * @typedef {{ version: string | null, date: string | null, title: string | null, intro: string[], app: Groups | null, vscode: Groups | null, file: string }} Release
+ * @typedef {{ version: string | null, date: string | null, title: string | null, presentation?: string, intro: string[], app: Groups | null, vscode: Groups | null, file: string }} Release
  */
 
 const fail = (file, line, message) => {
@@ -113,6 +114,13 @@ export const parseRelease = (text, file) => {
     }
     fail(file, number, `unexpected text inside a section; only "- " bullets belong under a group: ${JSON.stringify(line)}`);
   }
+  if (meta.presentation !== undefined) {
+    const art = readPresentation(meta.presentation);
+    if (!art) fail(file, 1, 'invalid presentation: check icons, paths and the 12000 character limit');
+    const highlights = GROUPS.flatMap((key) => release.app?.[key] ?? []).filter((line) => line.startsWith('**'));
+    if (art.icons.length !== highlights.length) fail(file, 1, 'provide one icon per bold App highlight, in group order');
+    release.presentation = JSON.stringify(art);
+  }
   return release;
 };
 
@@ -128,14 +136,12 @@ const compareVersionsDesc = (a, b) => {
 /** Read `changelog/`: every `x.y.z.md` plus `unreleased.md`, newest first. */
 export const loadReleases = (directory) => {
   const releases = [];
-  let unreleased = null;
   for (const name of fs.readdirSync(directory)) {
     if (!name.endsWith('.md') || name === 'README.md') continue;
     const file = path.join(directory, name);
     const release = parseRelease(fs.readFileSync(file, 'utf8'), path.relative(process.cwd(), file));
     if (name === 'unreleased.md') {
       if (release.version || release.date) fail(release.file, 1, 'unreleased.md carries no version or date');
-      unreleased = release;
       continue;
     }
     const stem = name.slice(0, -3);
@@ -145,12 +151,7 @@ export const loadReleases = (directory) => {
     releases.push(release);
   }
   releases.sort((a, b) => compareVersionsDesc(a.version, b.version));
-  const seen = new Set();
-  for (const release of releases) {
-    if (seen.has(release.version)) fail(release.file, 1, `version ${release.version} appears twice`);
-    seen.add(release.version);
-  }
-  return { unreleased, releases };
+  return { releases };
 };
 
 const renderGroups = (groups) => {
@@ -206,6 +207,7 @@ export const renderIndex = ({ releases }) => `${JSON.stringify(releases.map((rel
   date: release.date,
   title: release.title,
   intro: release.intro.join('\n') || null,
+  ...(release.presentation && { presentation: release.presentation }),
   app: groupsToJson(release.app),
   vscode: groupsToJson(release.vscode),
 })), null, 2)}\n`;
@@ -250,7 +252,8 @@ export const promoteUnreleased = (directory, version, date) => {
   if (bullets.length === 0) throw new Error('changelog/unreleased.md has no bullets; write the release notes before releasing');
   if (!release.title) throw new Error('changelog/unreleased.md has no title; add a `title:` line to its front matter before releasing');
   const body = text.replace(/^---\n[\s\S]*?\n---\n/, '');
-  fs.writeFileSync(target, `---\nversion: ${version}\ndate: ${date}\ntitle: ${release.title}\n---\n\n${body.replace(/^\n+/, '')}`);
+  const presentation = release.presentation ? `presentation: ${release.presentation}\n` : '';
+  fs.writeFileSync(target, `---\nversion: ${version}\ndate: ${date}\ntitle: ${release.title}\n${presentation}---\n\n${body.replace(/^\n+/, '')}`);
   fs.writeFileSync(source, UNRELEASED_TEMPLATE);
   return target;
 };

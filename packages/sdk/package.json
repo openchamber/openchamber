@@ -1,6 +1,6 @@
 {
   "name": "@openchamber/sdk",
-  "version": "2.11.1",
+  "version": "2.12.1",
   "description": "Contract for OpenChamber guests: manifest parse and iframe host bridge.",
   "private": false,
   "license": "MIT",
@@ -38,7 +38,7 @@
     "type-check": "bun check",
     "lint": "oxlint -c ../../oxlint.config.ts --report-unused-disable-directives src examples",
     "bundle": "bun scripts/bundle-guest.ts",
-    "test": "node ../../scripts/run-isolated-tests.mjs src scripts",
+    "test": "node ../../scripts/run-isolated-tests.mjs src scripts --",
     "clean": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\""
   },
   "files": [

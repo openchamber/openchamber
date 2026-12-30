@@ -12,7 +12,7 @@ Le mode vocal vous permet de dicter des messages et d’entendre les réponses l
 Choisissez comment les réponses sont lues :
 
 - **Navigateur** utilise les voix disponibles dans votre navigateur. Sur Linux de bureau, installez `speech-dispatcher`, sa bibliothèque cliente `libspeechd` et un moteur vocal comme `espeak-ng`. Activez le service speech-dispatcher si votre distribution ne le démarre pas automatiquement, puis redémarrez OpenChamber.
-- **OpenAI** — les voix d’OpenAI ; collez votre clé API et choisissez une voix
+- **OpenAI** — les voix d’OpenAI ; collez votre clé API et choisissez une voix. OpenAI arrête le 6 janvier 2027 le modèle vocal utilisé par ce choix. Local et Navigateur n’utilisent pas ce modèle, et avec OpenCode et Personnalisé, c’est vous qui choisissez le modèle
 - **Personnalisé** — tout service qui parle le format OpenAI ; saisissez son URL et, s’il en demande une, une clé API. Si le service fournit la liste de ses voix, **Voix** est une liste déroulante qui se termine par **Personnalisée…** pour tout autre nom de voix ; sinon, saisissez le nom
 - **Dire** — la commande intégrée `say`, sur les Mac qui l’ont
 

@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import type { I18nKey } from '@/lib/i18n';
 import type { Part } from '@/lib/opencode/model';
+import { isShellTool } from '@/lib/opencode/tools';
 
 export type PermissionTarget = {
   value: string;
@@ -103,7 +104,7 @@ const shellCallInputSchema = z.object({ command: z.string().refine((command) => 
 export const shellCommandOfCall = (parts: readonly Part[] | undefined, callID: string): string | null | undefined => {
   const part = parts?.find((candidate) => candidate.type === 'tool' && candidate.callID === callID);
   if (part?.type !== 'tool') return undefined;
-  if (!isShellAction(part.tool)) return null;
+  if (!isShellTool(part.tool) && !isShellAction(part.tool)) return null;
   const input = shellCallInputSchema.safeParse(part.state.input);
   return input.success ? input.data.command : null;
 };
@@ -114,3 +115,15 @@ export const describeSavePatterns = (action: string, save: readonly string[]): s
   if (save.length === 0 || save.every((pattern) => pattern === '*')) return [];
   return action.toLowerCase() === 'external_directory' ? save.map(stripDirectoryGlob) : [...save];
 };
+
+const SAFETY_KIND_LABEL_KEYS = new Map<string, I18nKey>([
+  ['read_only', 'routing.safetyKind.readOnly'],
+  ['writes_project', 'routing.safetyKind.writesProject'],
+  ['git_history', 'routing.safetyKind.gitHistory'],
+  ['deletes_data', 'routing.safetyKind.deletesData'],
+  ['system_change', 'routing.safetyKind.systemChange'],
+  ['external_side_effect', 'routing.safetyKind.externalSideEffect'],
+  ['data_exfiltration', 'routing.safetyKind.dataExfiltration'],
+]);
+
+export const safetyKindLabelKey = (kind: string): I18nKey => SAFETY_KIND_LABEL_KEYS.get(kind) ?? 'routing.safetyKind.unknown';

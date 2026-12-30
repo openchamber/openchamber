@@ -23,10 +23,8 @@ the user can want independently:
   another machine is session guidance, given only while one allows agents
   (`../session-knowledge/DOCUMENTATION.md`, *Other machines*).
   `session.create`, `session.send` and `session.fork` share the dispatch
-  allowlist, including `directionId`. The control service validates the
-  calling lead and the open direction before routing the prompt. The nested
-  `lead.digest` track schema accepts `assignmentIds` for earlier work and
-  `reportIds` for citations without importing usage.
+  allowlist. `accepted-input.ts` drops `directionId` and `tracks`, which leads
+  of earlier versions still send.
 - `openchamber_schedule` — the `schedule.*` actions of the same control
   service, for scheduled tasks. Enabled while `agentScheduleToolEnabled` is not
   `false`. It used to be part of `openchamber`; reading settings sets it to
@@ -139,7 +137,8 @@ the user can want independently:
   the control service refuses the action when it is not. Never behind Code
   Mode, like render: the chat draws the images in place of the call's row from
   its stored result, which an `execute` script would hide.
-- `openchamber_secret` — `secret.run`, `secret.request` and `secret.forget`.
+- `openchamber_secret` — `secret.run`, `secret.request`, `secret.forget` and
+  `secret.list`.
   Its description and parameters live in `secret-tool.ts`, under names of
   their own, since `label` means something else in the web tool. `secret.run`
   asks OpenCode's shell permission for its command line in the
@@ -161,7 +160,9 @@ the user can want independently:
   that ends the wait when the user writes in the chat and leaves it running
   for an agent's or a queued prompt, the inbox events for the user's prompt
   moved to steer, and the inbox check
-  for a message sent before the card appeared). The value never
+  for a message sent before the card appeared). `secret.list` waits on
+  nothing: it names the saved secrets and answers, so the chat never ends it
+  as a card. The value never
   travels through the call: the chat posts it to the server, which writes it
   to a private file, and the call returns only `{ status, file }`
   (`../openchamber-control/secret-request.js`). Direct, never behind Code
@@ -223,8 +224,9 @@ the user can want independently:
   and the sessions that see it are the ones that need it.
 - `openchamber_report` — `report.send`, how a session another agent runs
   states where it stands as its turn ends: `state` (`done`, `waiting`,
-  `needs-decision`, `failed`) with `summary`, plus `waitingFor`, `minutes`
-  and `waitingOn` (the ids the wait is bound to) for a wait, `question` for
+  `needs-decision`, `failed`) with `summary`, plus `waitingFor` for a wait.
+  `waitingOn` selects the IDs to follow. Optional `minutes` gives the board
+  an estimate without setting any timer. Use `question` for
   a decision and `waitOver` when an earlier wait has ended
   (`../openchamber-control/session-report.ts`). A report that cannot reach
   the server (no connection at all) is sent again every half second for up
@@ -246,6 +248,16 @@ the user can want independently:
   callback takes the session OpenCode reported, never a payload field, so one
   session cannot report for another. Its description and inputs live in
   `gated-tools.ts`, next to the workflow answer tool's and the deny rules.
+  For a Squad worker, both plugin variants replace the model request's
+  report schema with `workerReport` from `../pools/contracts.ts`. The registered
+  tool accepts `progress` so OpenCode can validate a worker call before
+  execution. The ordinary operator sees its original four states. The plugin
+  captures the session's `poolFence` before the first HTTP attempt and sends
+  it outside model input on reports and Squad calls. Retries keep that fence,
+  the message id and the tool call id, even when the session takes new work.
+  OpenCode uses the `edit` permission for `opencode_worktree_remove`. Squad
+  workers still edit source, so the request hook hides that tool and the
+  execution hook removes its required directory if a call reaches it.
 
 Both default to on, are toggled in Settings → General → OpenChamber Tools, and take
 effect in the running OpenCode within a couple of seconds: OpenChamber rewrites
@@ -286,8 +298,9 @@ both settings are `false`.
   `openchamber_image` and `openchamber_workflow` use Code Mode on hosts with
   nested chat cards (`card-tools.ts`). Other hosts keep direct calls. A
   script without a visible row, including a background check, can call
-  `workflow.status`, `workflow.result`, `workflow.list` and `workflow.check`
-  through the usual session-scoped callback. These reads need no card.
+  `workflow.status`, `workflow.result`, `workflow.list`, `workflow.check` and
+  `secret.list` through the usual session-scoped callback. These reads need no
+  card.
   All other actions of the four tools require a visible row before the
   callback. Only the host can mark a call as visible. The result
   adds saved image paths or the proposed run ID to the row; no secret value
@@ -307,7 +320,9 @@ both settings are `false`.
   with the other tools nested under it made them stop calling it.
 - The plugin accepts the action's inputs either inside `parameters` or beside
   `action`, because models produce both shapes; an explicit `parameters` object
-  wins on a conflict. Rejecting the flattened shape turned a call that plainly
+  wins on a conflict. It trims `action` once where it builds the arguments, as
+  the server and the chat do, so a padded `" secret.run "` meets the same
+  permission check and wait rule as `secret.run` instead of skipping them. Rejecting the flattened shape turned a call that plainly
   carried a `url` into "url is required", which reads as a broken tool rather
   than a malformed call. The schema declares the inputs only inside
   `parameters`. The input schema leaves fields open so OpenCode delivers
@@ -321,6 +336,8 @@ both settings are `false`.
   value. `secret.run` checks field names before requesting shell approval too.
   Stale `wait` or `timeout` on session actions still explain how to get a
   result without waiting inside the call.
+  Older leads can still send `news` to `lead.digest` so the action can
+  explain its retirement and apply the other fields in the same call.
 - A new action input needs both its declaration in the tool's shared schema
   and its name in the action's allowlist. Cover the new field with a valid
   call so it cannot be documented yet refused.
@@ -687,7 +704,10 @@ Each generated tool sends its own name with every callback. Models routinely
 drop the namespace their tool's name appears to supply — `openchamber_memory`
 asked for `memory.read` gets called as `read` — and resolving the bare name
 inside the calling tool's action set makes that unambiguous even where it is not
-globally (`delete` belongs to both schedule and memory).
+globally (`delete` belongs to both schedule and memory). OpenCode checks a call
+against the tool's schema before it runs, so the action `enum` lists each bare
+name that means one action of that tool, after the full names, and the
+generated plugin turns it into the full name.
 
 Resolution never reaches outside the tool that asked: `open` from the memory
 tool fails rather than driving the browser. An unresolvable action answers with

@@ -18,4 +18,15 @@ describe('shared page translations', () => {
       }
     }
   });
+
+  test('every locale keeps the English placeholders', () => {
+    for (const locale of locales) {
+      const dictionary = new Map<string, string>(Object.entries(sharePagesI18n[locale]));
+      for (const [key, englishText] of Object.entries(sharePagesI18n.en)) {
+        const placeholders = (text: string) => (text.match(/\{\w+\}/g) ?? []).sort();
+        expect(`${locale} ${key}: ${placeholders(dictionary.get(key) ?? '')}`)
+          .toBe(`${locale} ${key}: ${placeholders(englishText)}`);
+      }
+    }
+  });
 });

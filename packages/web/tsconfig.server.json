@@ -26,7 +26,8 @@
     "server/lib/git/credential-helper.js",
     "server/lib/routing/iuliia/worker-process.js",
     "server/lib/git/repository-credential-helper.js",
-    "server/lib/git/ssh-wrapper.js"
+    "server/lib/git/ssh-wrapper.js",
+    "server/lib/package-manager-worker.js"
   ],
   "exclude": [
     "**/*.d.ts",

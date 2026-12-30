@@ -1,7 +1,8 @@
 import { z } from 'zod';
 import { runtimeFetch } from '@/lib/runtime-fetch';
+import { machineIcon, type MachineIconId } from './machine-icons';
 
-const nodesPath = '/api/openchamber/nodes';
+export const nodesPath = '/api/openchamber/nodes';
 const routeKind = z.enum(['direct', 'ssh', 'relay']);
 const slots = z.object({
   total: z.number().int().positive(),
@@ -19,6 +20,7 @@ const satelliteProject = z.object({
   keptFiles: z.array(z.string()).optional(),
 });
 const machine = z.object({
+  icon: machineIcon.optional().catch(undefined),
   id: z.string(),
   linked: z.boolean().default(true),
   removal: z.literal('pending').nullable().default(null),
@@ -61,7 +63,7 @@ export class MachineRequestError extends Error {
   }
 }
 
-async function request<T>(path: string, schema: z.ZodType<T>, init?: RequestInit): Promise<T> {
+export async function request<T>(path: string, schema: z.ZodType<T>, init?: RequestInit): Promise<T> {
   const response = await runtimeFetch(path, {
     ...init,
     headers: init?.body == null
@@ -77,7 +79,7 @@ async function request<T>(path: string, schema: z.ZodType<T>, init?: RequestInit
   return schema.parse(payload);
 }
 
-const machinePath = (id: string) => `${nodesPath}/${encodeURIComponent(id)}`;
+export const machinePath = (id: string) => `${nodesPath}/${encodeURIComponent(id)}`;
 
 export async function listMachines(signal: AbortSignal): Promise<Machine[]> {
   const result = await request(nodesPath, z.object({ nodes: z.array(machine) }), { signal });
@@ -91,7 +93,7 @@ export function addMachine(input: AddMachineRequest) {
   });
 }
 
-export function updateMachine(id: string, input: { name: string } | { auto: boolean } | { agents: boolean } | { slots: number }) {
+export function updateMachine(id: string, input: { name: string } | { auto: boolean } | { agents: boolean } | { slots: number } | { icon: MachineIconId }) {
   return request(machinePath(id), z.object({ ok: z.literal(true) }), {
     method: 'PATCH',
     body: JSON.stringify(input),

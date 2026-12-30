@@ -40,7 +40,8 @@ import {
   toPublicGuest,
 } from './catalog.js';
 import { readInstallFolders, readUploadFolders, registerGuestAvailabilityRoutes } from './availability-routes.js';
-import { guestMarks, mayGuestShowMarks } from './marks.js';
+import { guestMarks } from './marks.js';
+import { registerGuestPushedStateRoutes } from './pushed-state-routes.js';
 import { createGuestPackageWatch } from './package-watch.js';
 import { runGuestFileOperation } from './files.js';
 import { createGuestFrameGrants } from './frame-grants.js';
@@ -57,6 +58,7 @@ import { guestUploadMaxBytes, readGuestUploadBody } from './upload.js';
 import { withGuestUpdate } from './updates.js';
 import { registerGuestUpdateRoutes } from './update-routes.js';
 import { registerGuestServiceTransferRoute, sendServiceRequestFailure, withRequesterLocale } from './service-transfer-routes.js';
+import { registerInlineWidgetRoutes } from './inline-widget-routes.js';
 import type { GuestUpdateErrorResponse } from './update-routes.js';
 import type { GuestGitAccounts } from './clone.js';
 import { extensionsPersistPath, readExtensionStore } from './persist.js';
@@ -71,7 +73,6 @@ import {
 import {
   GuestOAuthError,
   consumeGuestAuthorization,
-  disconnectGuestAuth,
   saveGuestOAuthClient,
   guestRedirectUri,
   saveGuestAccessToken,
@@ -90,6 +91,7 @@ import {
   setServiceSocketOverride,
   stopGuestService,
 } from './service.js';
+import { renderOauthCallbackPage } from '../shared/oauth-callback-page.js';
 
 const json16 = express.json({ limit: '16kb' });
 const json80 = express.json({ limit: '80kb' });
@@ -162,37 +164,6 @@ export const requestOrigin = (req: Pick<Request, 'headers' | 'secure'>) => {
   }
   return `${proto}://${host}`;
 };
-
-const escapeHtml = <Value>(value: Value) => String(value)
-  .replace(/&/g, '&amp;')
-  .replace(/</g, '&lt;')
-  .replace(/>/g, '&gt;')
-  .replace(/"/g, '&quot;')
-  .replace(/'/g, '&#39;');
-
-export const renderOauthCallbackPage = <Message>({ title, message }: { title: string; message: Message }) => `<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${escapeHtml(title)} — OpenChamber</title>
-<style>
-  :root { color-scheme: light dark; }
-  body { margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center;
-         font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-         background: Canvas; color: CanvasText; }
-  main { max-width: 34rem; padding: 2.5rem 2rem; text-align: center; }
-  h1 { font-size: 1.25rem; margin: 0 0 0.75rem; }
-  p { margin: 0; line-height: 1.5; opacity: 0.85; }
-</style>
-</head>
-<body>
-<main>
-<h1>${escapeHtml(title)}</h1>
-<p>${escapeHtml(message)}</p>
-</main>
-</body>
-</html>`;
 
 type GuestInstallErrorResponse = GuestUpdateErrorResponse & { capabilities?: string[] | undefined; id?: string; reason?: string };
 
@@ -368,17 +339,8 @@ export const registerGuestRoutes = (app: Application, {
     }
   });
 
-  app.get(/^\/api\/guests\/marks$/, async (_req, res) => {
-    try {
-      const guests = await listInstalledGuests({ persistPath });
-      res.json({
-        marks: guests.filter(mayGuestShowMarks).flatMap((guest) => marks.list(guest.id).map(({ target, mark }) => ({ guestId: guest.id, target, mark }))),
-      });
-    } catch (error) {
-      console.error('Failed to list extension marks:', error);
-      res.status(500).json({ error: 'Failed to list extension marks' });
-    }
-  });
+  registerGuestPushedStateRoutes(app, { persistPath, marks });
+  registerInlineWidgetRoutes(app, { persistPath, loadGuest, panelIdleStopMs: PANEL_SERVICE_IDLE_MS });
 
   app.post('/api/guests/:id/mentions/resolve', json16, async (req, res) => {
     const body = isRecord(req.body) ? req.body : {};
@@ -683,7 +645,7 @@ export const registerGuestRoutes = (app: Application, {
         return res.status(404).json({ error: 'not-found' });
       }
       await disconnectHostGuest(guest.integration, trackers);
-      await disconnectGuestAuth(guest.id, authPath);
+      await dropGuestTokens(guest.id, authPath);
       const stored = await getGuestAuth(guest.id, authPath);
       res.json(await toGuestAuthResponse(guest.integration, stored, trackers, guest.settings));
     } catch (error) {

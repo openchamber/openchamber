@@ -1,15 +1,21 @@
 import { recordRuntimeRequestDirectory } from './directoryRequests';
+import { askForHeldDeltas } from './relay/held-deltas';
 import { getActiveRelayTunnel } from './relay/runtime-tunnel';
+import type { RelayTunnelClient } from './relay/tunnel-client';
 import { TUNNEL_PARSE_BASE } from './relay/tunnel-payloads';
 import { buildRuntimeAuthHeaders, getRuntimeExtraHeadersSync, isRuntimeRelayPending } from './runtime-auth';
 import { observeRuntimeAuthResponse } from './runtime-auth-expiry';
+import { subscribeRuntimeEndpointChanged } from './runtime-switch';
 import { getRuntimeUrlResolver, type RuntimeUrlQuery } from './runtime-url';
+import { isVSCodeBootstrapPresent } from './vscodeBootstrap';
 import { remoteDirectoryHeaders } from './locations/location';
 
 export interface RuntimeFetchOptions extends RequestInit {
+  unanswered?: boolean;
   query?: RuntimeUrlQuery;
   directory?: string | null;
   isCurrentVisit?: () => boolean;
+  onUploadProgress?: (loaded: number, total: number) => void;
 }
 
 const shouldResolveApiPath = (input: string): boolean => {
@@ -71,7 +77,7 @@ const hasDirectoryHeader = (headers: HeadersInit | undefined): boolean => {
   return false;
 };
 
-const withRemoteDirectory = (input: string | URL | Request, init: RequestInit, directory: string | null | undefined): RequestInit => {
+const withRemoteDirectory = (input: string | URL | Request, init: RuntimeFetchOptions, directory: string | null | undefined): RuntimeFetchOptions => {
   const remoteHeaders = remoteDirectoryHeaders(directory);
   if (remoteHeaders === null || hasDirectoryHeader(init.headers)) return init;
   if (input instanceof Request && input.headers.has('x-opencode-directory')) return init;
@@ -165,6 +171,70 @@ const credentialRedirectPolicy = (input: string | URL | Request, init?: RequestI
     ? { ...init, redirect: 'error' }
     : init;
 
+const uploadResponse = (xhr: XMLHttpRequest): Response => {
+  const headers = new Headers();
+  for (const line of xhr.getAllResponseHeaders().split(/\r?\n/)) {
+    const colon = line.indexOf(':');
+    if (colon > 0) headers.append(line.slice(0, colon), line.slice(colon + 1).trim());
+  }
+  const { status, statusText } = xhr;
+  const body = status === 204 || status === 205 || status === 304 ? null : xhr.response;
+  return new Response(body, { status, statusText, headers });
+};
+
+const uploadAbortError = () => new DOMException('Upload aborted.', 'AbortError');
+
+interface DirectUpload {
+  method: string;
+  headers: Headers;
+  body: Blob;
+  credentials: RequestCredentials;
+  signal?: AbortSignal | null;
+  isCurrentVisit?: () => boolean;
+  onUploadProgress: (loaded: number, total: number) => void;
+}
+
+const uploadBlob = (url: string, upload: DirectUpload): Promise<Response> => new Promise((resolve, reject) => {
+  const { body, signal, isCurrentVisit, onUploadProgress } = upload;
+  const aborted = () => reject(uploadAbortError());
+  if (signal?.aborted) return aborted();
+  const xhr = new XMLHttpRequest();
+  const abort = () => xhr.abort();
+  xhr.upload.onprogress = ({ loaded }) => {
+    if (isCurrentVisit?.() === false) return abort();
+    onUploadProgress(Math.min(loaded, body.size), body.size);
+  };
+  xhr.open(upload.method, url);
+  xhr.withCredentials = upload.credentials === 'include';
+  xhr.responseType = 'arraybuffer';
+  upload.headers.forEach((value, key) => xhr.setRequestHeader(key, value));
+  xhr.onabort = aborted;
+  xhr.onerror = xhr.ontimeout = () => reject(new TypeError('Upload failed.'));
+  xhr.onload = () => {
+    if (isCurrentVisit?.() === false) return aborted();
+    try {
+      resolve(uploadResponse(xhr));
+    } catch (error) {
+      reject(error);
+    }
+  };
+  const unsubscribe = isCurrentVisit && subscribeRuntimeEndpointChanged(() => {
+    if (!isCurrentVisit()) abort();
+  });
+  signal?.addEventListener('abort', abort, { once: true });
+  const cleanup = () => {
+    signal?.removeEventListener('abort', abort);
+    unsubscribe?.();
+  };
+  xhr.onloadend = cleanup;
+  try {
+    xhr.send(body);
+  } catch (error) {
+    cleanup();
+    reject(error);
+  }
+});
+
 // external: https://fetch.spec.whatwg.org/#headers-class Headers values are ByteStrings; non-Latin-1 directory hints need marked encoding.
 export const isLatin1Safe = (value: string): boolean => {
   for (let i = 0; i < value.length; i += 1) {
@@ -172,8 +242,6 @@ export const isLatin1Safe = (value: string): boolean => {
   }
   return true;
 };
-
-const shouldEncodeHeaderValue = (_key: string, value: string): boolean => !isLatin1Safe(value);
 
 export const sanitizeHeadersForBrowser = (init?: HeadersInit): [string, string][] | undefined => {
   if (!init) return undefined;
@@ -187,7 +255,7 @@ export const sanitizeHeadersForBrowser = (init?: HeadersInit): [string, string][
   let dirty = false;
   let encodedDirectoryHint = false;
   for (const [key, value] of sourceEntries) {
-    if (shouldEncodeHeaderValue(key, value)) {
+    if (!isLatin1Safe(value)) {
       entries.push([key, encodeURIComponent(value)]);
       dirty = true;
       if (key.toLowerCase() === 'x-opencode-directory') encodedDirectoryHint = true;
@@ -238,11 +306,10 @@ const extractRelayPath = (input: string | URL | Request, query?: RuntimeUrlQuery
 const tryRelayFetch = async (
   input: string | URL | Request,
   requestInit: RequestInit,
-  query?: RuntimeUrlQuery,
 ): Promise<Response | null> => {
   const relay = getActiveRelayTunnel();
   if (!relay) return null;
-  const path = extractRelayPath(input, query);
+  const path = extractRelayPath(input);
   if (path === null) return null;
   const inputHeaders = input instanceof Request ? input.headers : undefined;
   const headers = await mergeHeaders(inputHeaders, requestInit.headers, true);
@@ -265,6 +332,18 @@ const resolveRuntimeFetchInput = (input: string | URL | Request, query?: Runtime
   return target === input.url ? input : new Request(target, input);
 };
 
+export const fetchThroughTunnel = (
+  tunnel: Pick<RelayTunnelClient, 'fetch'>,
+  path: string,
+  { directory, ...init }: Pick<RuntimeFetchOptions, 'method' | 'headers' | 'body' | 'signal' | 'directory'>,
+  token: string | undefined,
+): Promise<Response> => {
+  const requestInit = withRemoteDirectory(path, init, directory);
+  const headers = new Headers(sanitizeHeadersForBrowser(requestInit.headers) ?? requestInit.headers);
+  if (token) headers.set('Authorization', `Bearer ${token}`);
+  return tunnel.fetch(path, { ...requestInit, headers });
+};
+
 const COALESCE_READ_PATH = /\/api\/(config|path|app\/agents|agent|project|command)(\b|\/|\?|$)/;
 const READ_COALESCE = new Map<string, Promise<Response>>();
 
@@ -285,9 +364,8 @@ export const setRuntimeRequestObserver = (observer: RuntimeRequestObserver | nul
   runtimeRequestObserver = observer;
 };
 
-export const runtimeFetch = async (rawInput: string | URL | Request, init: RuntimeFetchOptions = {}): Promise<Response> => {
-  const { query, directory, isCurrentVisit, ...ownInit } = init;
-  const input = rawInput;
+export const runtimeFetch = async (input: string | URL | Request, init: RuntimeFetchOptions = {}): Promise<Response> => {
+  const { query, directory, isCurrentVisit, unanswered, ...ownInit } = init;
   const requestInit = withRemoteDirectory(input, ownInit, directory);
 
   const relay = getActiveRelayTunnel();
@@ -301,6 +379,11 @@ export const runtimeFetch = async (rawInput: string | URL | Request, init: Runti
   if (relay && relayPath !== null) {
     const inputHeaders = input instanceof Request ? input.headers : undefined;
     const headers = await mergeHeaders(inputHeaders, requestInit.headers, true);
+    askForHeldDeltas(relayPath, headers);
+    if (unanswered && relay.notify) {
+      await relay.notify(relayPath, { ...requestInit, headers });
+      return Response.json({ ok: true });
+    }
     doFetch = input instanceof Request
       ? () => relay.fetch(input, { ...requestInit, headers })
       : () => relay.fetch(relayPath, { ...requestInit, headers });
@@ -312,31 +395,39 @@ export const runtimeFetch = async (rawInput: string | URL | Request, init: Runti
       throw new Error('Relay runtime is not connected');
     }
     const resolvedInput = resolveRuntimeFetchInput(input, query);
-    const inputHeaders = resolvedInput instanceof Request ? resolvedInput.headers : undefined;
-    const headers = await mergeHeaders(inputHeaders, requestInit.headers, shouldAttachRuntimeAuth(resolvedInput));
-    const resolvedUrl =
-      resolvedInput instanceof Request ? resolvedInput.url
-      : resolvedInput instanceof URL ? resolvedInput.toString()
-      : String(resolvedInput);
-    addRuntimeProxyHeaders(resolvedUrl, headers);
-    const networkInit = credentialRedirectPolicy(resolvedInput, { ...requestInit, headers });
-    const send = isCurrentVisit && globalThis.fetch === installedRuntimeFetchBridge
-      ? fetchBypassingRuntimeBridge
-      : globalThis.fetch.bind(globalThis);
-    doFetch = resolvedInput instanceof Request
-      ? () => send(new Request(resolvedInput, networkInit))
-      : () => send(resolvedInput, networkInit);
+    const request = resolvedInput instanceof Request ? resolvedInput : undefined;
+    const { body, onUploadProgress } = requestInit;
+    const signal = requestInit.signal === undefined ? request?.signal : requestInit.signal;
+    if (onUploadProgress && signal?.aborted) throw uploadAbortError();
+    const beforeAuth = onUploadProgress ? credentialRedirectPolicy(resolvedInput, requestInit) : requestInit;
+    const headers = await mergeHeaders(request?.headers, requestInit.headers, shouldAttachRuntimeAuth(resolvedInput));
+    url = request?.url ?? String(resolvedInput);
+    addRuntimeProxyHeaders(url, headers);
+    const networkInit = credentialRedirectPolicy(resolvedInput, { ...beforeAuth, headers });
     scopeHeaders = headers;
-    url = resolvedUrl;
-    method = String(
-      requestInit.method ?? (resolvedInput instanceof Request ? resolvedInput.method : 'GET'),
-    ).toUpperCase();
+    method = String(requestInit.method ?? request?.method ?? 'GET').toUpperCase();
+    const credentials = requestInit.credentials ?? request?.credentials ?? 'same-origin';
+    if (onUploadProgress && body instanceof Blob && globalThis.XMLHttpRequest != null
+      && !isVSCodeBootstrapPresent() && /^https?:/i.test(new URL(url, globalThis.window?.location?.href).protocol)
+      && (networkInit?.redirect ?? request?.redirect ?? 'follow') === 'follow'
+      && (requestInit.mode ?? request?.mode ?? 'cors') === 'cors' && credentials !== 'omit'
+      && !(requestInit.integrity ?? request?.integrity)
+      && method !== 'GET' && method !== 'HEAD') {
+      doFetch = () => uploadBlob(url, { method, headers, body, credentials, signal, onUploadProgress, isCurrentVisit });
+    } else {
+      const send = isCurrentVisit && globalThis.fetch === installedRuntimeFetchBridge
+        ? fetchBypassingRuntimeBridge
+        : globalThis.fetch.bind(globalThis);
+      doFetch = resolvedInput instanceof Request
+        ? () => send(new Request(resolvedInput, networkInit))
+        : () => send(resolvedInput, networkInit);
+    }
   }
 
   if (isCurrentVisit) {
     if (!isCurrentVisit()) throw new DOMException('The server changed before the request was sent.', 'AbortError');
     if (relay !== getActiveRelayTunnel() || resolver !== getRuntimeUrlResolver()) {
-      return runtimeFetch(rawInput, init);
+      return runtimeFetch(input, init);
     }
   }
 

@@ -4,9 +4,7 @@ import type { WorkflowRun } from "@/lib/workflows/model"
 import {
   compact,
   partIds,
-  type FilePart,
   type FormRequest,
-  type JsonValue,
   type Message,
   type Metadata,
   type ModelRef,
@@ -18,10 +16,11 @@ import {
   type SessionOutcome,
   type StructuredError,
   type TokenUsageInfo,
+  type ToolTransition,
 } from "./model"
-import { projectInboxMessage, sessionParentID, structuredErrorText, toolAttachments, toolOutputText } from "./projection"
+import { projectInboxMessage, projectToolNative, sessionParentID, structuredErrorText, toolAttachments, toolOutputText } from "./projection"
 import { runningShellFromWire, type RunningShell, type ShellEnd } from "./background-shell"
-import { imageJobUpdate, type ImageJobUpdate } from "./background-image"
+import { mediaJobUpdate, type MediaJobUpdate } from "./background-image"
 import type { CatalogKind } from "./catalog-kind"
 export type { CatalogKind } from "./catalog-kind"
 
@@ -52,12 +51,7 @@ export type MessagePatch = {
   shell?: { status: "running" | "exited" | "timeout" | "killed"; exit?: number; signal?: string; output?: Extract<Message, { role: "shell" }>["output"] }
 }
 
-export type ToolTransition =
-  | { kind: "input"; raw: string }
-  | { kind: "called"; input: Record<string, JsonValue>; executed: boolean; start: number }
-  | { kind: "progress"; metadata: Metadata }
-  | { kind: "success"; output: string; attachments?: FilePart[]; metadata?: Metadata; executed: boolean; end: number }
-  | { kind: "failed"; error: string; errorType?: string; output?: string; metadata?: Metadata; executed: boolean; end: number }
+export type { ToolTransition } from "./model"
 
 export type SessionTurnStart = { at: number; source: "host" | "live" }
 
@@ -100,7 +94,7 @@ export type SyncEvent =
   }
   | { type: "shell.started"; properties: { shell: RunningShell } }
   | { type: "shell.ended"; properties: { shellID: string; end: ShellEnd; endedAt: number } }
-  | { type: "image.job.updated"; properties: ImageJobUpdate }
+  | { type: "media.job.updated"; properties: MediaJobUpdate }
   | { type: "session.images.changed"; properties: { sessionID: string } }
   | { type: "vcs.branch.updated"; properties: { branch?: string } }
   | { type: "filesystem.changed"; properties: { file: string } }
@@ -527,12 +521,13 @@ export function translateWireEvent(event: OpenCodeEvent): SyncEvent[] {
       return [toolTransition(event.data.sessionID, event.data.assistantMessageID, event.data.id, { kind: "input", raw: event.data.text })]
     case "session.tool.called":
       return [
-        toolTransition(event.data.sessionID, event.data.assistantMessageID, event.data.id, {
+        toolTransition(event.data.sessionID, event.data.assistantMessageID, event.data.id, compact({
           kind: "called",
           input: event.data.input,
           executed: event.data.executed,
+          native: projectToolNative(event.data.native),
           start: event.created,
-        }),
+        })),
       ]
     case "session.tool.progress":
       return [toolTransition(event.data.sessionID, event.data.assistantMessageID, event.data.id, { kind: "progress", metadata: event.data.metadata })]
@@ -544,6 +539,7 @@ export function translateWireEvent(event: OpenCodeEvent): SyncEvent[] {
           event.data.id,
           compact({
             kind: "success",
+            native: projectToolNative(event.data.native),
             output: toolOutputText(event.data.content),
             attachments: toolAttachments(event.data.content, {
               sessionID: event.data.sessionID,
@@ -564,6 +560,7 @@ export function translateWireEvent(event: OpenCodeEvent): SyncEvent[] {
           event.data.id,
           compact({
             kind: "failed",
+            native: projectToolNative(event.data.native),
             error: structuredErrorText(event.data.error),
             errorType: event.data.error.type,
             output: toolOutputText(event.data.content) || undefined,
@@ -748,13 +745,13 @@ export function translateWireEvent(event: OpenCodeEvent): SyncEvent[] {
       return []
     case "session.asset.added":
     case "session.asset.updated":
-      if (event.data.asset.type !== "image") return []
+      if (event.data.asset.type !== "image" && event.data.asset.type !== "video") return []
       return [{ type: "session.images.changed", properties: { sessionID: event.data.sessionID } }]
     case "session.asset.removed":
       return [{ type: "session.images.changed", properties: { sessionID: event.data.sessionID } }]
     case "experimental.job.updated": {
-      const update = imageJobUpdate(event.data?.info)
-      return update ? [{ type: "image.job.updated", properties: update }] : []
+      const update = mediaJobUpdate(event.data?.info)
+      return update ? [{ type: "media.job.updated", properties: update }] : []
     }
 
     case "tui.command.execute":

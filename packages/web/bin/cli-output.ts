@@ -122,7 +122,29 @@ function printJson(payload: JsonPayload) {
   process.stdout.write(`${JSON.stringify(output, null, 2)}\n`);
 }
 
+function printDryRun(options: OutputModeOptions, title: string, payload: JsonObject, message: string) {
+  if (isJsonMode(options)) {
+    printJson({ ok: true, dryRun: true, ...payload });
+  } else if (!isQuietMode(options)) {
+    intro(`${title} (dry-run)`);
+    logStatus('info', message);
+    outro('dry-run complete (no changes applied)');
+  }
+}
+
+async function displayTunnelQrCode(url: string) {
+  try {
+    const qrcode = await import('qrcode-terminal');
+    console.log('\n📱 Scan this QR code to access the tunnel:\n');
+    qrcode.default.generate(url, { small: true });
+    console.log('');
+  } catch (error) {
+    console.warn(`Warning: Could not generate QR code: ${error instanceof Error ? error.message : error}`);
+  }
+}
+
 export {
+  displayTunnelQrCode,
   intro,
   outro,
   log,
@@ -141,6 +163,7 @@ export {
   createSpinner,
   createProgress,
   printJson,
+  printDryRun,
   formatProviderWithIcon,
   logStatus,
 };

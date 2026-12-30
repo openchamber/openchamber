@@ -1,5 +1,6 @@
 import { createMessageId } from '../dispatch-results/runtime.js';
 import { OpenChamberControlError, controlErrorFields } from '../openchamber-control/error.js';
+import { formatSyntheticConflictWarning, sendSyntheticWithConflictRecovery } from '../opencode/synthetic-conflict.js';
 import type { Request } from '../shared/http-contracts.js';
 import type { SyntheticMessage } from '../workflows/contracts.js';
 import type { JsonValue } from './contracts.js';
@@ -8,7 +9,7 @@ import type { createShareRelayClient, ShareState } from './relay-client.js';
 import type { AccountShareState } from './account-client.js';
 import { accountDeliveryRefusal } from './account-client.js';
 import { accountShareIdOf, accountViewOf, emptyAccountFields, isAccountRecipient, isMaybePosted, type AccountSender } from './account-send.js';
-import { buildShareAnswerText, readAnswer } from './answer-message.js';
+import { buildShareAnswerMessage, readAnswer } from './answer-message.js';
 import { parseShareRequest, SHARE_MAX_MESSAGE_LENGTH, type ShareRequest } from './share-input.js';
 import { authoredSource, documentOf, readDocumentSource, type ShareDocumentInput } from './group-document.js';
 import { shareToolSnapshot } from './tool-result.js';
@@ -28,6 +29,8 @@ import {
 } from './crypto.js';
 import { shareDeadline } from './expiry.js';
 import { shareGroupId } from './store.js';
+import { deadlineOf, linkOf, sentAtOf, sentPageSummary, viewOf } from './sent-view.js';
+import { createKeyedSerializer } from '../shared/keyed-serializer.js';
 
 const SHARE_ANSWER_SOURCE = 'openchamber-share-answer';
 
@@ -59,9 +62,6 @@ const EXPIRED_LISTED_MS = 7 * 24 * 60 * 60_000;
 
 type ShareRecipient = ShareGroup['recipients'][number];
 
-const deadlineOf = (group: ShareGroup, recipient: ShareRecipient) => recipient.expiresAt ?? group.expiresAt;
-const sentAtOf = (group: ShareGroup, recipient: ShareRecipient) => recipient.sentAt ?? group.createdAt;
-
 export interface ContactChoiceInput {
   action?: unknown;
 }
@@ -73,7 +73,7 @@ export interface MessageDraftInput {
 export interface SharePagesOptions {
   crypto: typeof import('node:crypto');
   store: ReturnType<typeof createSharePageStore>;
-  relay: ReturnType<typeof createShareRelayClient>;
+  relay: Pick<ReturnType<typeof createShareRelayClient>, 'create' | 'states' | 'close'>;
   postSynthetic: (sessionId: string, message: SyntheticMessage) => Promise<void>;
   onAnswerDelivered?: (answer: { sessionId: string; label: string; title: string; summary: string }) => void;
   broadcast?: (event: { type: 'openchamber:share-page'; properties: { sessionId: string; callId: string } }) => void;
@@ -133,17 +133,7 @@ export const createSharePagesRuntime = ({
   clearIntervalImpl = clearInterval,
   logger = console,
 }: SharePagesOptions) => {
-  const locks = new Map<string, Promise<unknown>>();
-  const withLock = <Result>(groupId: string, task: () => Promise<Result>) => {
-    const previous = locks.get(groupId) ?? Promise.resolve();
-    const run = previous.then(task);
-    const settled = run.catch(() => undefined);
-    locks.set(groupId, settled);
-    void settled.then(() => {
-      if (locks.get(groupId) === settled) locks.delete(groupId);
-    });
-    return run;
-  };
+  const withLock = createKeyedSerializer();
 
   const announce = (group: ShareGroup) => {
     try {
@@ -160,33 +150,14 @@ export const createSharePagesRuntime = ({
     announce(group);
   };
 
-  const linkOf = (recipient: ShareRecipient) => ({
-    link: recipient.url ? `${recipient.url}#${recipient.linkKey}` : null,
-    pin: recipient.shareId ? recipient.pin : null,
-  });
-
-  const viewOf = (group: ShareGroup) => ({
-    title: group.title,
-    kind: group.kind,
-    expectAnswer: group.expectAnswer,
-    summary: group.summary,
-    expiresAt: group.expiresAt,
-    documentState: group.documentState,
-    message: group.message ?? null,
-    plan: group.plan ?? null,
-    recipients: group.recipients.map((recipient) => ({
-      recipientId: recipient.recipientId,
-      label: recipient.label,
-      ...accountViewOf(recipient),
-      status: recipient.status,
-      ...linkOf(recipient),
-      expiresAt: deadlineOf(group, recipient),
-      opens: recipient.opens,
-      answeredAt: recipient.answeredAt,
-      answerSummary: recipient.answer ? recipient.answer.summary : null,
-      error: recipient.error,
-    })),
-  });
+  const listSent = async () => {
+    if (!isAvailable()) throw enterpriseRefusal();
+    const pages = (await store.list())
+      .filter((group) => isRelayBaseAllowed(group.relayBase))
+      .sort((left, right) => right.createdAt - left.createdAt)
+      .map(sentPageSummary);
+    return { pages };
+  };
 
   const isWaiting = (group: ShareGroup, recipient: ShareRecipient) => {
     if (recipient.dismissed) return false;
@@ -311,6 +282,18 @@ export const createSharePagesRuntime = ({
 
   const getGroup = async (sessionId: string | undefined, callId: string | undefined) => viewOf(await findGroup(sessionId, callId));
 
+  const setArchived = async (sessionId: string | undefined, callId: string | undefined, archived: boolean) => {
+    const { id } = await findGroup(sessionId, callId);
+    return withLock(id, async () => {
+      const group = await findGroup(sessionId, callId);
+      if ((group.archivedAt != null) !== archived) {
+        await store.save(group, { archivedAt: archived ? now() : null });
+        announce(group);
+      }
+      return { archived };
+    });
+  };
+
   const preview = async (sessionId: string | undefined, callId: string | undefined) => {
     const group = await findGroup(sessionId, callId);
     const html = await store.readDocument(group.id);
@@ -334,7 +317,7 @@ export const createSharePagesRuntime = ({
         authHash: keys.authHash,
       });
       if (!isCreatedShare(created)) throw new Error('The relay answered without a share id');
-      Object.assign(recipient, { shareId: created.id, url: created.url, status: 'open', error: null, reached: true });
+      Object.assign(recipient, { shareId: created.id, url: created.url, status: 'open', error: null, reached: true, sentAt: now() });
     } catch (error) {
       logger.warn(`[share-pages] upload for ${group.id}/${recipient.recipientId} failed:`, controlErrorFields(error)?.message ?? error);
       Object.assign(recipient, { status: 'failed', error: `Could not upload: ${controlErrorFields(error)?.message ?? 'unknown error'}` });
@@ -451,25 +434,37 @@ export const createSharePagesRuntime = ({
     }
   };
 
+  const rotatedDeliveries = new Set<string>();
+
   const deliver = async (group: ShareGroup, recipient: ShareRecipient, delivery: NonNullable<ShareRecipient['delivery']>) => {
-    const message = {
-      id: delivery.messageId,
-      text: buildShareAnswerText(group, recipient),
-      description: `Answer from ${recipient.label}`,
-      metadata: { source: SHARE_ANSWER_SOURCE, callId: group.callId, recipientId: recipient.recipientId, label: recipient.label, title: group.title },
-      delivery: 'steer',
-      resume: true,
-    };
+    const key = `${group.id}:${recipient.recipientId}`;
+    const payload = buildShareAnswerMessage(group, recipient, SHARE_ANSWER_SOURCE);
     for (let attempt = 1; attempt <= DELIVERY_ATTEMPTS; attempt += 1) {
       try {
-        await postSynthetic(group.sessionId, message);
+        const outcome = await sendSyntheticWithConflictRecovery(delivery.messageId, {
+          now,
+          isCurrent: () => !delivery.delivered,
+          send: (id) => postSynthetic(group.sessionId, { id, ...payload }),
+          rotateId: rotatedDeliveries.has(key) ? undefined : async (conflictingId) => withLock(group.id, async () => {
+            if (delivery.delivered || delivery.messageId !== conflictingId) return null;
+            const next = createMessageId(now());
+            delivery.messageId = next;
+            try { await persist(group); } catch (error) { delivery.messageId = conflictingId; throw error; }
+            rotatedDeliveries.add(key);
+            return next;
+          }),
+          onConflict: (event) => logger.warn(formatSyntheticConflictWarning('share-pages', { sessionID: group.sessionId, entityId: group.id }, event)),
+        });
+        if (outcome === 'aborted') return;
       } catch (error) {
         const fields = controlErrorFields(error);
-        if (fields?.status === 409 || fields?.status === 404) return;
+        if (fields?.status === 404) return;
         logger.warn(`[share-pages] delivering an answer of ${group.id} failed:`, fields?.message ?? error);
+        if (fields?.status === 409) return;
         if (attempt < DELIVERY_ATTEMPTS) await sleep(DELIVERY_BASE_DELAY_MS * 2 ** (attempt - 1));
         continue;
       }
+      rotatedDeliveries.delete(key);
       await withLock(group.id, async () => {
         delivery.delivered = true;
         await persist(group);
@@ -680,8 +675,16 @@ export const createSharePagesRuntime = ({
     const { group, recipient } = await findRecipient(sessionId, callId, recipientId);
     return withLock(group.id, async () => {
       if (recipient.status !== 'expired') throw new OpenChamberControlError('Only an expired link can leave the waiting list', 409);
-      recipient.dismissed = true;
-      await persist(group);
+      if (!recipient.dismissed) {
+        recipient.dismissed = true;
+        try {
+          await store.save(group);
+        } catch (error) {
+          delete recipient.dismissed;
+          throw error;
+        }
+        announce(group);
+      }
       return viewOf(group);
     });
   };
@@ -782,5 +785,5 @@ export const createSharePagesRuntime = ({
     }
   };
 
-  return { isAvailable, parseRequest: parseShareRequest, createGroup, getGroup, hasPendingAnswer, listWaiting, uploadDocument, cancelRecipient, dismissRecipient, resendRecipient, chooseContact, sendMessage, preview, poll, handleShareState, start };
+  return { isAvailable, parseRequest: parseShareRequest, createGroup, getGroup, hasPendingAnswer, listWaiting, listSent, setArchived, uploadDocument, cancelRecipient, dismissRecipient, resendRecipient, chooseContact, sendMessage, preview, poll, handleShareState, start };
 };

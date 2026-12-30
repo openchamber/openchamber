@@ -175,8 +175,6 @@ export interface ThemeRowLook {
 }
 
 export interface ThemeParts {
-  header?: { background?: string };
-  sidebar?: { background?: string };
   chat?: { background?: string };
   contextPanel?: { background?: string };
   workStatus?: { background?: string };

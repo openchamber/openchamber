@@ -1,27 +1,15 @@
 import { z } from 'zod';
+import { sidebarSectionIdSchema, sidebarStringList } from './sidebar-schemas.js';
 
-const sidebarSectionIdSchema = z.string().trim().min(1).max(64);
-const sidebarChips = <const T extends readonly [string, ...string[]]>(values: T) => z.array(z.unknown()).transform((entries) => (
-  [...new Set(entries.flatMap((entry) => {
-    const parsed = z.enum(values).safeParse(entry);
-    return parsed.success ? [parsed.data] : [];
-  }))]
-));
-const sidebarIdList = (schema: z.ZodType<string>) => z.array(z.unknown()).transform((entries) => (
-  [...new Set(entries.flatMap((entry) => {
-    const parsed = schema.safeParse(entry);
-    return parsed.success ? [parsed.data] : [];
-  }))]
-));
-const sidebarIds = sidebarIdList(sidebarSectionIdSchema);
-const sidebarProjectIds = sidebarIdList(z.string().trim().min(1).max(4096));
+const sidebarIds = sidebarStringList(sidebarSectionIdSchema);
+const sidebarProjectIds = sidebarStringList(z.string().trim().min(1).max(4096));
 
 const sidebarFilterValuesSchema = z.object({
-  states: sidebarChips(['running', 'needs-answer', 'unread', 'failed', 'looks-done']).catch([]),
-  work: sidebarChips(['in-work', 'done']).catch([]),
+  states: sidebarStringList(z.enum(['running', 'needs-answer', 'waiting-on-you', 'unread', 'failed', 'looks-done'])).catch([]),
+  work: sidebarStringList(z.enum(['in-work', 'done'])).catch([]),
   pins: sidebarIds.catch([]),
-  kinds: sidebarChips(['session', 'lead', 'worktree', 'space', 'run', 'scheduled']).catch([]),
-  links: sidebarChips(['pr', 'issue', 'tracker', 'plan', 'goal']).catch([]),
+  kinds: sidebarStringList(z.enum(['session', 'lead', 'worktree', 'space', 'run', 'scheduled'])).catch([]),
+  links: sidebarStringList(z.enum(['pr', 'issue', 'tracker', 'plan', 'goal'])).catch([]),
   projectIds: sidebarProjectIds.catch([]),
   folders: sidebarIds.catch([]),
   activity: z.enum(['any', 'today', 'two-days', 'week', 'stalled']).catch('any'),

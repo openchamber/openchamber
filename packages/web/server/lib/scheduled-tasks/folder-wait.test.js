@@ -266,6 +266,25 @@ describe('one-time tasks whose folder does not answer', () => {
     else expect(await stored()).toBeUndefined();
   });
 
+  it('keeps the new time when a second server moves a task between consumption and the outcome write', async () => {
+    const { store, task, state, start, stored } = await setUp({ offline: false });
+    const write = store.updateScheduledTaskState;
+    let moved = false;
+    store.updateScheduledTaskState = async (...args) => {
+      if (args[2].lastDurationMs !== undefined && !moved) {
+        const current = await stored();
+        moved = true;
+        await store.upsertScheduledTask('proj', { ...current, enabled: true, schedule: { ...PAST, date: '2099-01-02' } });
+        await write('proj', task.id, { nextRunAt: Date.UTC(2099, 0, 2, 3, 4) });
+      }
+      return write(...args);
+    };
+    await start();
+    await expect.poll(() => state.events).toContain('sent');
+    expect(moved).toBe(true);
+    expect(await stored()).toMatchObject({ enabled: true, state: { lastStatus: 'sent', nextRunAt: Date.UTC(2099, 0, 2, 3, 4) } });
+  });
+
   it('is used up by any other failure', async () => {
     const { state, start, stored } = await setUp({ offline: false, sessionFails: true });
     await start();
@@ -281,5 +300,76 @@ describe('one-time tasks whose folder does not answer', () => {
     expect(await stored()).toMatchObject({ enabled: true, state: { lastStatus: 'error' } });
     expect((await stored()).state.waitingForFolder).toBeUndefined();
     expect(state.prompts).toBe(0);
+  });
+});
+
+describe('the concurrency limit while folders are checked', () => {
+  const setUpQueue = async (count) => {
+    const root = await mkdtemp(path.join(os.tmpdir(), 'oc-task-slots-'));
+    cleanups.push(() => rm(root, { recursive: true, force: true, maxRetries: 5 }));
+    const store = createProjectConfigRuntime({ fsPromises, path, projectsDirPath: root });
+    for (let index = 0; index < count; index += 1) {
+      const { task } = await store.upsertScheduledTask('proj', {
+        name: `Task ${index}`, enabled: true, schedule: PAST, execution: { prompt: `Write ${index}`, providerID: 'openai', modelID: 'gpt-5' },
+      });
+      await store.updateScheduledTaskState('proj', task.id, { waitingForFolder: DUE, lastStatus: 'queued' });
+    }
+    const state = { active: 0, peak: 0, held: [], offlineChecks: 0 };
+    let sessions = 0;
+    vi.stubGlobal('fetch', vi.fn(async (input, init = {}) => {
+      const { pathname } = new URL(input instanceof Request ? input.url : String(input));
+      const method = input instanceof Request ? input.method : init.method;
+      if (method === 'POST' && pathname === '/api/session') {
+        state.active += 1;
+        state.peak = Math.max(state.peak, state.active);
+        await new Promise((resolve) => state.held.push(resolve));
+        state.active -= 1;
+        return Response.json({ location: { directory: '/repo' }, data: { id: `ses_${sessions += 1}` } });
+      }
+      return Response.json({ location: { directory: '/repo' }, data: pathname === '/api/command' ? [] : {} });
+    }));
+    const runtime = createScheduledTasksRuntime({
+      projectConfigRuntime: store,
+      listProjects: async () => [{ id: 'proj', path: root }],
+      buildOpenCodeUrl: () => 'http://127.0.0.1:1/',
+      getOpenCodeAuthHeaders: () => ({}),
+      waitForOpenCodeReady: async () => {},
+      readSessionMetadata: async () => ({}),
+      isFolderUnreachable: async () => {
+        await new Promise((resolve) => { setTimeout(resolve, 10); });
+        if (state.offlineChecks === 0) return false;
+        state.offlineChecks -= 1;
+        return true;
+      },
+      folderRecheckMs: 20,
+      maxProjectConcurrency: 1,
+      logger: { info: () => {}, warn: () => {} },
+    });
+    cleanups.push(() => runtime.stop());
+    return { runtime, state, sent: async () => (await store.listScheduledTasks('proj')).filter((task) => task.state.lastStatus === 'sent').length };
+  };
+
+  const releaseUntilSent = async (state, sent, count) => {
+    await expect.poll(async () => {
+      state.held.shift()?.();
+      return sent();
+    }, { timeout: 5_000 }).toBe(count);
+  };
+
+  it('starts one-time tasks that came due together one at a time', async () => {
+    const { runtime, state, sent } = await setUpQueue(3);
+    await runtime.start();
+    await expect.poll(() => state.held.length).toBeGreaterThan(0);
+    await new Promise((resolve) => { setTimeout(resolve, 100); });
+    await releaseUntilSent(state, sent, 3);
+    expect(state.peak).toBe(1);
+  });
+
+  it('gives the slot back when a queued task ends up waiting for its folder', async () => {
+    const { runtime, state, sent } = await setUpQueue(2);
+    state.offlineChecks = 3;
+    await runtime.start();
+    await releaseUntilSent(state, sent, 2);
+    expect(state.peak).toBe(1);
   });
 });

@@ -77,9 +77,19 @@ export const normalizeState = (value: ScheduledTaskInput['state'], fallback: Sch
   return state;
 };
 
-export const keepServerOwnedState = (state: ScheduledTaskState, stored: ScheduledTaskState | undefined) => {
-  if (stored && (stored.lastStatus === 'running' || state.lastStatus === 'running')) {
+const mergeServerState = (state: ScheduledTaskState, stored: ScheduledTaskState | undefined) => {
+  if (stored && (stored.lastStatus === 'running' || state.lastStatus === 'running'
+    || (stored.sendRetry && stored.lastScheduledFor === stored.sendRetry.due))) {
     return { ...stored, updatedAt: state.updatedAt };
   }
   return { ...state, waitingForFolder: stored?.waitingForFolder, sendRetry: stored?.sendRetry, lastCheckDigest: stored?.lastCheckDigest, runningOwner: undefined };
+};
+
+export const keepServerOwnedState = (state: ScheduledTaskState, stored: ScheduledTaskState | undefined, consumedOnce = false) => {
+  const merged = mergeServerState(state, stored);
+  if (consumedOnce) {
+    delete merged.sendRetry;
+    delete merged.nextRunAt;
+  }
+  return merged;
 };

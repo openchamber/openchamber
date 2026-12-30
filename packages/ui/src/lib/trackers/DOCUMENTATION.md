@@ -48,7 +48,7 @@ on the source-control side (`lib/source-control/`).
   live in `presentation.ts`; the legacy readers below still produce `linear`
   for data written before trackers.
 - Translated text never comes from the server. `presentation.ts` holds the
-  mark, the sentences that name a tracker, the branch prefix and the Settings
+  mark, the sentences that name a tracker and the Settings
   search words per id, with a generic fallback: the generic mark and the
   generic `{provider}` sentences (`GENERIC_COPY` in `presentation.ts` and in
   `components/sections/integrations/trackerSettingsCopy.ts`), which take the
@@ -223,11 +223,20 @@ keys because interpolating those nouns breaks case and gender in German,
 Polish, Ukrainian and French. Sentences that only name the tracker use the
 generic `{provider}` keys.
 
-### Why desktop session links use the local HTTP origin
+### Why desktop session links use the active runtime origin and server fallback
 
-The packaged desktop UI uses `openchamber-ui://`, which a browser opening a
-tracker comment cannot load. Session posts supply the local server's HTTP
-origin, and the server posts only when that origin is reachable publicly.
+The packaged desktop UI uses `openchamber-ui://` (and Capacitor mobile uses
+`capacitor://localhost`), which a browser opening a tracker comment cannot load.
+Session posts therefore send the active runtime API origin when connected
+directly, fall back to the local desktop HTTP origin on a local desktop server,
+and omit the origin over a relay so the remote server supplies its own public
+address. When a `started` post arrives with a non-public or absent origin, the
+server checks its own public address (`OPENCHAMBER_PUBLIC_ORIGIN`, the active
+tunnel URL, and persisted `settings.publicOrigin`) before enforcing
+`isPublicSessionOrigin`. An active Tailscale Serve address does not
+qualify for that post, because only the tailnet can open it. If the server still
+has no public address, the post is skipped with `origin-not-public` and logged
+as a warning.
 
 ### Why a container's parent is a bounded ref and not a recursive container
 

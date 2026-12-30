@@ -4,6 +4,7 @@ import { dropdownTriggerVariants } from '@/components/ui/dropdown-trigger';
 import { Icon } from '@/components/icon/Icon';
 import { HoverTooltip } from '@/components/ui/row-tooltip';
 import { useI18n } from '@/lib/i18n';
+import { getEffortToneClass } from '@/components/chat/mobileControlsUtils';
 import { listModelVariantIds } from '@/lib/modelVariants';
 import { cn } from '@/lib/utils';
 import { useConfigStore } from '@/stores/useConfigStore';
@@ -31,11 +32,11 @@ export function ModelEffortMenu({ providerID, modelID, variant, onChange, appear
         disabled={disabled}
         className={appearance === 'trigger'
           ? cn(dropdownTriggerVariants({ size: 'default' }), 'w-fit gap-1.5')
-          : 'inline-flex h-4 items-center gap-0.5 rounded px-0.5 text-muted-foreground hover:text-foreground disabled:opacity-50'}
+          : 'oc-control-focus inline-flex h-4 items-center gap-0.5 rounded-sm px-0.5 text-muted-foreground outline-none enabled:hover:text-foreground disabled:opacity-50'}
         aria-label={t('chat.parallel.models.effortAria', { effort: label })}
       >
-        <Icon name="brain-ai-3" className={cn(appearance === 'trigger' ? 'size-3.5' : 'size-3', variant && 'text-[var(--status-info)]')} />
-        <span className="max-w-[6rem] truncate">{label}</span>
+        <Icon name="brain-ai-3" className={appearance === 'trigger' ? 'size-3.5' : 'size-3'} />
+        <span className={cn('max-w-[6rem] truncate', variant && getEffortToneClass(variant))}>{label}</span>
         {appearance === 'trigger' ? <Icon name="arrow-down-s" /> : null}
       </button>
     </DropdownMenuTrigger>
@@ -45,13 +46,13 @@ export function ModelEffortMenu({ providerID, modelID, variant, onChange, appear
       {tooltip ? <HoverTooltip label={tooltip}>{trigger}</HoverTooltip> : trigger}
       <DropdownMenuContent align="start">
         <DropdownMenuItem onSelect={() => onChange(undefined)}>
-          {variant === undefined ? <Icon name="check" className="size-4" /> : <span className="size-4" />}
-          {t('multirun.modelMultiSelect.variant.default')}
+          <span className="min-w-0 flex-1 truncate">{t('multirun.modelMultiSelect.variant.default')}</span>
+          <span className="flex size-4 shrink-0">{variant === undefined ? <Icon name="check" className="size-4" /> : null}</span>
         </DropdownMenuItem>
         {variants.split('\n').map((entry) => (
           <DropdownMenuItem key={entry} onSelect={() => onChange(entry)}>
-            {variant === entry ? <Icon name="check" className="size-4" /> : <span className="size-4" />}
-            {entry}
+            <span className="min-w-0 flex-1 truncate">{entry}</span>
+            <span className="flex size-4 shrink-0">{variant === entry ? <Icon name="check" className="size-4" /> : null}</span>
           </DropdownMenuItem>
         ))}
       </DropdownMenuContent>

@@ -17,7 +17,7 @@
     "build": "tsc -p tsconfig.build.json",
     "type-check": "bun check",
     "lint": "oxlint -c ../../oxlint.config.ts --report-unused-disable-directives src test",
-    "test": "node ../../scripts/run-isolated-tests.mjs src test",
+    "test": "node ../../scripts/run-isolated-tests.mjs src test --",
     "vectors:generate": "bun test/generate-vectors.ts",
     "clean": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\""
   },
@@ -26,9 +26,9 @@
     "vectors"
   ],
   "dependencies": {
-    "zod": "^4.3.6"
+    "zod": "4.6.7"
   },
   "devDependencies": {
-    "fflate": "^0.8.3"
+    "fflate": "0.8.4"
   }
 }

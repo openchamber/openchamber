@@ -19,7 +19,7 @@ Own filesystem API behavior for the web server runtime, including workspace-boun
 
 ### Why folder change checks retain a safety interval
 
-The interval reopens the watcher before checking, so Linux/Windows folder deletion and recreation recovers even when the old watcher emits nothing. A failed, errored or closed watcher uses the caller's fast cadence until a safety tick restores it; healthy roots read files only on signals, settling checks and safety ticks.
+The interval reopens the watcher before checking, so Linux/Windows folder deletion and recreation recovers even when the old watcher emits nothing. A folder that does not exist yet is waited for on its closest existing parent, so a feature nobody uses costs no polling. The folder is tried once more right after the parent's watcher opens, because it can appear between the two. A failed, errored or closed watcher uses the caller's fast cadence until a safety tick restores it; healthy roots read files only on signals, settling checks and safety ticks.
 
 ### Why a timed-out command answers from the timer
 
@@ -48,11 +48,15 @@ On Windows the tree kill is best effort. When `taskkill.exe` cannot start, or ex
     - `GET /api/fs/stat`
     - `GET /api/fs/directory-stat`
     - `POST /api/fs/directory-stats` — the batched form of `directory-stat`:
-      one request answers `{ results: [{ path, isDirectory, reason?, realPath? }] }` for
+      one request answers `{ results: [{ path, isDirectory, reason?, realPath?, fileId? }] }` for
       many paths with the same reason codes, isolating per-path failures.
       A directory also carries `realPath`, the path with links followed, when
       `realpath` resolves it: settings store a project under that path, so the
       Add project dialog uses it to show a link to an added project as added.
+      `fileId` is the folder's device and file number, equal for every spelling
+      that opens one folder. The dialog compares it because `App` and `app` are
+      one folder on some volumes and two on others, and neither the path nor the
+      platform tells which. A volume that reports no file number sends none.
     - `POST /api/fs/preview`
     - `GET /api/fs/preview/:grant/:path(*)`
     - `POST /api/fs/write` saves `{ path, content, encoding? }` in place, in the encoding the file has on disk; `encoding` is the one the client read the file in (`X-File-Encoding`). A missing file is created in that encoding, UTF-8 when none is given. A UTF-8 file that starts with a byte order mark keeps it when the saved text has none (see the decision on file encodings below). A file that is plain ASCII on disk takes the client's encoding, so a Windows-1252 file whose accents were all deleted and typed again stays Windows-1252. Refusals leave the file as it was: a character the encoding cannot store answers `422` with `reason: 'unencodable'`, `encoding` and `character`; a file of `unknown` encoding answers `422` with `reason: 'unknown-encoding'`; a file whose encoding on disk differs from the client's answers `409` with `reason: 'encoding-changed'`.
@@ -156,6 +160,17 @@ the real `git` to finish that one read, about 250 ms in a 20,000-file checkout.
 `taskkill` would start one more process per stopped read, on a path that exists
 to start fewer. The Git service's untracked listing uses it because that listing
 can walk for a minute.
+
+### Why a file-link click checks the disk and not only the cached listing
+
+`/api/fs/find-by-name` answers file links from one cached `git ls-files` listing
+per folder (`workspace-file-names.ts`). Lookups during render use only that
+listing, so a reply full of paths starts at most one Git process per 30 s. Git
+still lists tracked files deleted from the working copy, and the cache misses
+files created since, so a click sends `live=true`: its matches are checked on
+disk, and when none exists the folder is listed again, unless that listing
+already started after the click. Only a file known to be gone is dropped. One
+that cannot be checked stays, and opening it reports the reason.
 
 ### Why workspace search reads ignored paths per repository
 
@@ -350,7 +365,7 @@ The expiry timer releases output when no client reads it. A host can sleep past 
 
 Automatic Git path queries reuse the directory's environment variables without rerunning its environment command. Other exec commands may refresh that state while retaining the terminal's augmented PATH.
 
-### Why raw responses serve single ranges and not multipart bodies
+### Why raw and preview responses serve single ranges
 
 The media viewer's consumers request single spans, so multi-range headers receive the whole file without multipart machinery. Streaming keeps large recordings and PDFs out of server memory; empty files bypass range streams, files open before span headers commit, and response closure destroys the stream because `pipe()` alone can leave a paused source holding its file handle.
 
@@ -384,7 +399,7 @@ Cross-built desktop apps require the target architecture's staged binary because
 
 ### Why bare-name lookups share a workspace listing and not one Git process per name
 
-Git startup and Windows untracked-file walks make repeated name lookups expensive, so concurrent requests share a short-lived workspace listing. A deadline and output-size cap bound the work and retained data; Git failure or a non-repository directory yields no match.
+Git startup and Windows untracked-file walks make repeated name lookups expensive, so concurrent requests share a short-lived workspace listing. A deadline and output-size cap bound the work and retained data. The route answers 500 when no listing succeeds: Git fails, the folder is not a repository, or the listing exceeds either limit. The click then shows "Couldn't open" and not "not found".
 
 ### Why Windows folder reveal uses the default handler and not Explorer selection
 
@@ -421,6 +436,7 @@ The Git service validates a selected commit identity before planning or spawning
 - `GET /api/fs/directory-stat?path=...` uses one `stat` without listing contents or resolving project topology. It follows the same authenticated directory-discovery path policy as `/api/fs/list`, including targets outside the active workspace. A directory returns `{ isDirectory: true }`; `ENOENT` returns `not-found`, and a file or `ENOTDIR` returns `not-directory`. Permission and other failures remain distinct from a missing path. VS Code explicitly returns 501, so the shared client treats its probe as unknown.
 - HTML previews are untrusted content. Authenticated `POST /api/fs/preview` takes `{ path }` and returns `{ grant, expiresAt }`. The read root is the project, or the page's own folder for a managed base or a page opened outside the workspace with `allowOutsideWorkspace=true`. The grant expires after ten idle minutes.
 - `GET /api/fs/preview/<grant>/<absolute path>` needs no session. Relative URLs carry the grant. Every request, including embeds and inline reads, must stay under the grant's base and resolve inside its canonical read root. Other managed roots confer no access. A boundary violation or invalid grant returns 403. CORS alone cannot protect bytes from a client holding the URL.
+- Preview assets use the raw route's single-range stream under the preview sandbox and 100 MiB file limit. HTML always returns the full document because injecting the annotation bridge changes its byte offsets.
 - Preview files use `sandbox allow-scripts allow-forms allow-popups allow-modals allow-downloads` without `allow-same-origin`, even in a separate tab. `Access-Control-Allow-Origin: null` lets the opaque page fetch permitted assets. The first script in HTML is `preview-bridge.js`. It runs the parent's annotation code in that sandbox and substitutes in-memory storage and an empty cookie for APIs that throw on opaque origins. Injection follows the head, html or doctype anchor to preserve standards mode and skips UTF-16 pages.
 - Raw HTML and XHTML download as attachments. Raw HTML, XML, SVG and JavaScript responses carry `sandbox` and `nosniff` even for byte ranges. SVG stays embeddable as an image. Both routes retain the server's frame restrictions.
 - `GET /api/fs/raw` answers one `Range: bytes=…` span with `206`, `Content-Range` and a stream from disk (`byte-range.js` reduces the header to a span). Media elements send a span on every seek, and Chromium and WebKit refuse to seek without a `206`, so the viewer's audio and video players depend on this. A whole-file request streams from disk the same way, so a large PDF or recording never sits in server memory. The MIME table (`FILE_MIME_MAP`) is shared with `/api/fs/preview` and covers images, PDF, audio, video, fonts, CSV/TSV and Mermaid.

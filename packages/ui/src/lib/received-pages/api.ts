@@ -25,6 +25,7 @@ export type ReceivedPageSender = NonNullable<z.infer<typeof senderSchema>>;
 
 const receivedPageSchema = z.object({
   receivedId: z.string().min(1),
+  archivedAt: z.number().finite().nullish(),
   shareId: optionalText,
   host: z.string(),
   status: z.enum(RECEIVED_PAGE_STATUSES).catch('missing'),
@@ -105,6 +106,7 @@ export async function fetchReceivedPages(): Promise<ReceivedPageItem[]> {
     hasServer() ? fetchServerReceivedPages() : Promise.resolve([]),
     phoneAccountsOn() ? phonePages().then((pages) => pages.list()) : Promise.resolve([]),
   ]);
+  if (phone.status === 'rejected' && server.status === 'fulfilled' && !server.value.length) throw phone.reason;
   return mergeReceivedPages(server, phone.status === 'fulfilled' ? phone.value : []);
 }
 
@@ -112,10 +114,19 @@ async function fetchServerReceivedPages(): Promise<ReceivedPageItem[]> {
   const response = await runtimeFetch(BASE);
   if (!response.ok) throw await shareRequestFailure(response, 'Could not read the shared pages');
   const { pages } = receivedPageListSchema.parse(await response.json());
-  return pages.flatMap((entry) => {
+  const valid = pages.flatMap((entry) => {
     const page = receivedPageItemSchema.safeParse(entry);
     return page.success ? [page.data] : [];
   });
+  if (pages.length && !valid.length) throw new Error('Could not read received pages');
+  return valid;
+}
+
+export async function setReceivedPageArchived(receivedId: string, archived: boolean): Promise<void> {
+  if (isPhonePageId(receivedId)) return (await phonePages()).setArchived(receivedId, archived);
+  const response = await runtimeFetch(pagePath(receivedId, '/archive'), json({ archived }));
+  if (!response.ok) throw await shareRequestFailure(response, 'Could not update the page archive');
+  z.object({ archived: z.literal(archived) }).parse(await response.json());
 }
 
 export async function registerReceivedPage(url: string): Promise<ReceivedPage> {

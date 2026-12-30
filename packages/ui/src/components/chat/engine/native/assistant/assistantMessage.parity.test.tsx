@@ -13,6 +13,7 @@ import { gitlabLikeDescriptor } from '@/lib/source-control/providers/descriptor.
 import { useSourceControlProviderRegistry } from '@/lib/source-control/providers/registry';
 import { delay } from '@/lib/timing/delay';
 import type { ChatSurfaceMode } from '../../../chatSurfaceContextValue';
+import { applyRetryOverlay } from '../../../lib/turns/applyRetryOverlay';
 import type { TurnGroupingContext } from '../../../lib/turns/types';
 import type { NativeView } from '../types';
 import type { AssistantMessageInput } from './assistantMessage';
@@ -58,7 +59,6 @@ const runtimeApis = (runtime: RuntimeAPIs['runtime'], editor?: RuntimeAPIs['edit
     get git() { return unavailable(); },
     files: { listDirectory: unavailable, search: unavailable, createDirectory: unavailable },
     get settings() { return unavailable(); },
-    get permissions() { return unavailable(); },
     get notifications() { return unavailable(); },
     get sourceControl() { return unavailable(); },
 });
@@ -67,7 +67,7 @@ const theme = getDefaultTheme(false);
 const themeContext: ThemeContextValue = {
     currentTheme: theme, availableThemes: [theme], customThemeIds: [], customThemesLoading: false,
     setTheme: unavailable, reloadCustomThemes: unavailable, importTheme: unavailable,
-    deleteImportedTheme: unavailable, isSystemPreference: false, setSystemPreference: unavailable,
+    deleteImportedTheme: unavailable,
     themeMode: 'light', setThemeMode: unavailable, lightThemeId: theme.metadata.id,
     darkThemeId: getDefaultTheme(true).metadata.id, setLightThemePreference: unavailable, setDarkThemePreference: unavailable,
 };
@@ -251,6 +251,15 @@ async function compare(value: AssistantMessageInput, surface?: ChatSurfaceMode, 
     const { react, native } = await draw(value, surface, undefined, directory);
     expect(markup(native)).toBe(markup(react));
 }
+
+test('retry before the first assistant message renders without agent or model details', async () => {
+    const [, message] = applyRetryOverlay([
+        { info: { id: 'prompt', sessionID: sessionId, role: 'user', time: { created } }, parts: [] },
+    ], { sessionId, lastIdleAt: null, notice: { message: 'Retrying in 2s', confirmedAt: completed } });
+    const { react, native } = await draw({ message, turnGroupingContext: turn, isInActiveTurn: true });
+    expect(native.textContent).toContain('Retrying in 2s');
+    expect(react.textContent).toContain('Retrying in 2s');
+});
 
 test('completed answer includes duration, action buttons and native file pills', async () => {
     const value = { ...assistant(), turnGroupingContext: {
@@ -835,6 +844,11 @@ test('copy, copy turn and copy link use the same clipboard payloads as the React
             await act(async () => { errorButton(side, 'button[aria-label="Copy message text"]').click(); });
         }
         expect(write.mock.calls.slice(0, 2)).toEqual(write.mock.calls.slice(2, 4));
+        for (const side of [react, native]) {
+            const link = errorButton(side, 'button[aria-label="Copy link"]');
+            expect(link.querySelector('use')?.getAttribute('href')).toBe('#oc-check');
+            expect(link.parentElement?.querySelector('[role="status"]')?.textContent).toBe('Link copied');
+        }
         expect(write.mock.calls[1]).toEqual(['A finished step.']);
         const final = { ...assistant([text('Final answer.')]), turnGroupingContext: { ...turn, earlierAssistantText: ['A finished step.'] } };
         await draw(final, 'default', hub);

@@ -15,6 +15,8 @@ To run `test-support/stands/staging.ts`, set `OPENCHAMBER_ACCOUNT_API_URL` and `
 ## Invariants
 
 - Absence never deletes. A local delete is only an item missing from a scope the adapter lists as `complete`; a failed `list()` stops the round. A remote object missing after a snapshot marks the local item `orphaned` and uploads it again.
+- For keys an adapter claims with `recordedDeletes.matches`, scope completeness plays no part: a missing item is a delete only when `list()` reports its key in `deletedKeys` (a delete the owning store recorded when it deleted the item). Any other missing item is held, whatever the engine state says. A pending delete of a claimed key is held while its key is missing from `deletedKeys`, also when this device never had a synced base for it. A record stays until the account has the delete or holds no live copy this device had and the item has no unsent change; once the round's state is saved, the engine passes those keys to `recordedDeletes.forget`. A namespace state written before `pausedDeletes` existed is converted once, before the first listing. Its unsent deletes (dirty or deferred items with `localHash` null and a live remote) become the paused set when they trip the guard and are not the confirmed set. Those of claimed keys were only inferred from absence, so they go back to held copies and are never turned into records. The converted state is saved before the listing, so a round that fails later cannot replay the conversion.
+- The apply journal keeps the content hash of every item it is about to create (`imports`), carried over until a round saves its state. When a later round imports newer content over such an item, its hash is replaced only after `apply()` returns, so a stop before that write cannot make a delete of the old copy win over an edit this device never had. When the process stopped between the write and that save, a recorded delete of the item wins over the replayed import only if the account still holds that same content. An edit made since is imported.
 - The cursor moves only together with the item state it produced: state, base and cursor are written after `apply()` returns, and after each successful commit. A process killed anywhere re-pulls from the old cursor; an item whose local copy already equals the remote one is only recorded (`record`), and a commit whose answer was lost comes back as the device's own object with the same digest.
 - Every pulled object passes `acceptObject` (oid derived from the header key, `q` and digest against what this device saw, generation and cutover manifest) before it can reach an adapter. Rejected objects are listed in status and never applied.
 - An object written with a newer `schemaVersion` is held (`needs-update`), kept in `pending/`, and the local copy is never uploaded over it.
@@ -23,7 +25,7 @@ To run `test-support/stands/staging.ts`, set `OPENCHAMBER_ACCOUNT_API_URL` and `
 - A conflict stays a conflict until it is resolved explicitly (`resolveConflict`, `POST /api/openchamber-account/sync/resolve`). Writing the chosen text through the owning store and then resolving uploads it above both sides; any other local change (a pin, a rename) leaves the conflict open. "Keep mine" is a resolve without a write. The resolve carries the `token` that `GET /sync/conflict` or `/sync/plan-conflict` returned; when another pull replaced the remote side meanwhile, the resolve answers 409 and the picker reloads.
 - An item counts as held when its scope is not complete and this device has a local copy or a synced base for it, so a deletion noticed earlier is not sent while the store cannot be read either.
 - Items an adapter keeps local on purpose are reported by `list()` as `skipped` with reason `machine-bound`, and the status lists them.
-- Outgoing deletes over the guard (more than 10 and 30 percent of live objects, or more than 100) pause the push until `confirmDeletes` is called with the token of that exact set.
+- Outgoing deletes over the guard (more than 10 and 30 percent of live objects, or more than 100) pause the push until `confirmDeletes` is called with the token of that exact set. The state keeps the paused keys (`pausedDeletes`): a later set that still contains one of them pauses again, whatever its size, until that set is confirmed. A paused key leaves the list only when its commit succeeded or it stops being a pending delete, so a failed or conflicting commit after a confirmation keeps the batch paused (its item came back, or the account deleted it), so part of a held batch coming back, or turning unreadable for a while, cannot release the rest.
 - `secrets` and `ssh-keys` sync only when policy allows `accountSyncSecrets`; nothing syncs when `accountSync` is off. The engine checks this, not the adapter.
 - A round never throws to its caller: failures become the namespace's `error` in status.
 - A commit refused with `generation_stale` or `423 rotation_required` asks the keys for a refresh, which runs or waits for the rotation, and retries the round.
@@ -282,6 +284,28 @@ machine has registered under. It sits outside the keyspace folder because a
 sign-out deletes that folder, and the next registration needs the old ids to
 recognise this machine's paused tasks.
 
+A task delete syncs only when OpenChamber deleted the task itself:
+`deleteScheduledTask` (the UI and API) and a loop taking over a plain task
+record `(identity, id)` in `<projects>/.account-sync/deleted-tasks.json` before
+they write the checkout file, and the adapter reports the records as
+`deletedKeys`. A task missing for any other reason, such as a removed
+checkout, a hand edit of the config file, or a machine-bound task making the
+scope incomplete, is held and its account copy stays. A record is dropped when
+a checkout of that identity holds a task with that id again (checked under that
+project's write lock, so a delete still writing keeps its record), when a task
+with that id is saved or imported, when the write that recorded it fails, or once the
+account has the delete. It cannot delete a newer copy later. A record is
+`pending` until its checkout write finishes and never leaves the device in that
+state (`../projects/DOCUMENTATION.md`). While a checkout
+of the identity cannot be read, that identity's records wait. The adapter also
+records the loop takeovers an older build left on disk, once per checkout of a
+Git identity and only in a listing where every checkout of that identity could
+be read: a loop task this device owns, with no plain task of that id beside it, whose id is not a
+`loop:` id (a loop's own task is generated with one). A record for an id this device
+never had as a synced task sends nothing. A task delete an older build
+inferred and had not sent yet is dropped on the first round: nothing tells it
+from a removed checkout, so the account copy stays.
+
 `loops/<file>` holds a regular markdown file in `~/.agents/loops`. The
 watcher picks up editor writes and the adapter keeps the file's bytes.
 Concurrent loop edits merge YAML fields and the prompt. A combined edit
@@ -390,7 +414,8 @@ authority outside the engine.
 An attachment above 5 MB is skipped by the engine and remains on its source.
 A path attachment's path and bytes never sync. Both cases add entries in
 `attachmentNotes` on `GET /api/session-drafts`. They contain the attachment
-id, reason and size, plus a display filename for oversized uploads. Imported
+id, reason and size, plus a display filename for oversized uploads. A client
+adds the same notes for files too large to upload with a draft. Imported
 drafts list portable attachments even when their bytes are pending. A
 remote discard defers if it would remove a draft holding local-only
 attachments; its downloaded files are kept too. Remote text edits can

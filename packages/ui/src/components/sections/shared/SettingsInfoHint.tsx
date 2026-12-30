@@ -18,6 +18,7 @@ export const SettingsInfoHint: React.FC<SettingsInfoHintProps> = ({
   const { t } = useI18n();
   const [open, setOpen] = React.useState(false);
   const triggerRef = React.useRef<HTMLButtonElement | null>(null);
+  const descriptionId = React.useId();
 
   React.useEffect(() => {
     if (!open) {
@@ -51,8 +52,9 @@ export const SettingsInfoHint: React.FC<SettingsInfoHintProps> = ({
           type="button"
           aria-label={t('settings.common.infoAria')}
           aria-expanded={open}
+          aria-describedby={descriptionId}
           className={cn(
-            'inline-flex h-5 w-5 shrink-0 cursor-help items-center justify-center rounded text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+            'oc-control-focus inline-flex h-5 w-5 shrink-0 cursor-help items-center justify-center rounded-[calc(5px*var(--oc-corners,1))] text-muted-foreground outline-none hover:text-foreground focus-visible:text-foreground aria-expanded:text-foreground',
             className,
           )}
         >
@@ -62,6 +64,7 @@ export const SettingsInfoHint: React.FC<SettingsInfoHintProps> = ({
       <TooltipContent sideOffset={8} className={cn('max-w-sm', contentClassName)}>
         {children}
       </TooltipContent>
+      <span id={descriptionId} hidden>{children}</span>
     </Tooltip>
   );
 };

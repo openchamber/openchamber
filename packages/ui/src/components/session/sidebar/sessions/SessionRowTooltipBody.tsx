@@ -7,17 +7,20 @@ import { cn } from '@/lib/utils';
 import { GuestRowMarkLines } from './GuestRowMarks';
 import { SidebarRefLinks } from './SidebarRefLinks';
 import type { SessionRefLine } from './useSessionRefLines';
-import { rowPlaceIcon } from './rowPlace';
+import { MachineIcon } from '@/components/icon/MachineIcon';
 import type { RowPlace } from '../types';
+import { TimelineProjectIcon, type TimelineRowProject } from './SessionTimelineRowBody';
 
 type SessionRowTooltipBodyProps = {
   sessionTitle: string;
   updatedLabel: string;
   compactUpdatedLabel: string;
   projectLabel: string | null;
+  project: TimelineRowProject | null;
   branchLabel: string | null;
   branchPlace: RowPlace | null;
   machineName: string | null;
+  machineId?: string | null;
   branchPrIconColor: string | undefined;
   refLines: readonly SessionRefLine[];
   trackerDirectory: string | null;
@@ -30,9 +33,11 @@ export function SessionRowTooltipBody({
   updatedLabel,
   compactUpdatedLabel,
   projectLabel,
+  project,
   branchLabel,
   branchPlace,
   machineName,
+  machineId,
   branchPrIconColor,
   refLines,
   trackerDirectory,
@@ -48,21 +53,23 @@ export function SessionRowTooltipBody({
       </div>
       {projectLabel ? (
         <div className="flex min-w-0 items-center gap-1.5 text-muted-foreground">
-          <Icon name="folder" className="h-3 w-3 flex-shrink-0" />
+          {project
+            ? <TimelineProjectIcon project={project} label={null} />
+            : <Icon name="folder" className="h-3 w-3 flex-shrink-0" />}
           <span className="min-w-0 truncate">{projectLabel}</span>
         </div>
       ) : null}
       {branchLabel ? (
         <div className="flex min-w-0 items-center gap-1.5 text-muted-foreground">
           {branchPlace === 'space'
-            ? <Icon name={rowPlaceIcon(branchPlace)} className="h-3 w-3 flex-shrink-0" aria-hidden={false} role="img" aria-label={t('sessions.sidebar.group.space')} />
+            ? <Icon name="instance" className="h-3 w-3 flex-shrink-0" aria-hidden={false} role="img" aria-label={t('sessions.sidebar.group.space')} />
             : <Icon name="git-branch" className={cn('h-3 w-3 flex-shrink-0', branchPrIconColor && 'oc-ref-tint')} style={branchPrIconColor ? refTintStyle(branchPrIconColor) : undefined} />}
           <span className="min-w-0 truncate">{branchLabel}</span>
         </div>
       ) : null}
       {branchPlace === 'machine' && machineName ? (
         <div className="flex min-w-0 items-center gap-1.5 text-muted-foreground">
-          <Icon name={rowPlaceIcon(branchPlace)} className="h-3 w-3 flex-shrink-0" aria-hidden={false} role="img" aria-label={t('sessions.sidebar.group.machine')} />
+          <MachineIcon nodeId={machineId ?? 'unknown'} className="h-3 w-3 flex-shrink-0" aria-hidden={false} role="img" aria-label={t('sessions.sidebar.group.machine')} />
           <span dir="auto" className="min-w-0 truncate">{machineName}</span>
         </div>
       ) : null}

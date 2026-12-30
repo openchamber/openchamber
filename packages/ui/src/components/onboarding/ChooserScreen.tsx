@@ -2,13 +2,14 @@ import { OpenChamberLogo } from '@/components/ui/OpenChamberLogo';
 import React from 'react';
 import { isDesktopShell, requestFileAccess, startDesktopWindowDrag } from '@/lib/desktop';
 import { Input } from '@/components/ui/input';
-import { Button } from '@/components/ui/button';
+import { Button, ButtonFeedback } from '@/components/ui/button';
+import { StableLabel } from '@/components/ui/StableLabel';
 import { Icon } from "@/components/icon/Icon";
 import { loadDesktopSettings, updateDesktopSettings } from '@/lib/persistence';
-import { copyTextToClipboard } from '@/lib/clipboard';
 import { restartDesktopApp } from '@/lib/desktop';
 import { cn } from '@/lib/utils';
 import { useWaitingBlink } from '@/hooks/useDurationTicker';
+import { InstallCommand } from './InstallCommand';
 import { RemoteConnectionForm } from './RemoteConnectionForm';
 import { desktopHostsGet, desktopHostsSet } from '@/lib/desktopHosts';
 import { useI18n } from '@/lib/i18n';
@@ -16,8 +17,6 @@ import { runtimeFetch } from '@/lib/runtime-fetch';
 import { useEnterprisePolicyStore } from '@/stores/useEnterprisePolicyStore';
 import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
 
-const INSTALL_COMMAND = 'curl -fsSL https://opencode.ai/v2/install | bash';
-const WINDOWS_INSTALL_COMMAND = 'npm install -g @opencode/cli';
 const DOCS_URL = 'https://opencode.ai/download';
 const POLL_INTERVAL_MS = 2500;
 
@@ -28,34 +27,6 @@ type ChooserScreenProps = {
   localAvailable?: boolean;
 };
 
-function InstallCommand({ windows, onCopy, copyTitle }: { windows: boolean; onCopy: () => void; copyTitle: string }) {
-  return (
-    <div className="flex items-center justify-between gap-3 w-full">
-      <ScrollableOverlay as="code" outerClassName="overlay-scrollbar-wrapper--no-gutter flex-1 min-w-0" fillContainer={false} className="text-start whitespace-nowrap">
-        {windows ? (
-          <span style={{ color: 'var(--syntax-keyword)' }}>{WINDOWS_INSTALL_COMMAND}</span>
-        ) : (
-          <>
-            <span style={{ color: 'var(--syntax-keyword)' }}>curl</span>
-            <span className="text-muted-foreground"> -fsSL </span>
-            <span style={{ color: 'var(--syntax-string)' }}>https://opencode.ai/v2/install</span>
-            <span className="text-muted-foreground"> | </span>
-            <span style={{ color: 'var(--syntax-keyword)' }}>bash</span>
-          </>
-        )}
-      </ScrollableOverlay>
-      <button
-        onClick={onCopy}
-        className="inline-flex items-center text-muted-foreground hover:text-foreground transition-colors shrink-0"
-        title={copyTitle}
-        aria-label={copyTitle}
-      >
-        <Icon name="file-copy" className="h-4 w-4" />
-      </button>
-    </div>
-  );
-}
-
 function WatchingDot() {
   const blink = useWaitingBlink(true);
   return <span className={cn('absolute inset-0 rounded-full', blink)} style={{ backgroundColor: 'var(--primary-base)' }} />;
@@ -63,7 +34,6 @@ function WatchingDot() {
 
 export function ChooserScreen({ onCliAvailable, localAvailable = true }: ChooserScreenProps) {
   const { t } = useI18n();
-  const [copied, setCopied] = React.useState(false);
   const [isDesktopApp, setIsDesktopApp] = React.useState(false);
   const [isApplyingPath, setIsApplyingPath] = React.useState(false);
   const [isManualChecking, setIsManualChecking] = React.useState(false);
@@ -79,11 +49,6 @@ export function ChooserScreen({ onCliAvailable, localAvailable = true }: Chooser
   }, []);
 
   React.useEffect(() => {
-    if (typeof navigator === 'undefined') {
-      setPlatform('unknown');
-      return;
-    }
-
     const ua = navigator.userAgent || '';
     if (/Windows/i.test(ua)) setPlatform('windows');
     else if (/Macintosh|Mac OS X/i.test(ua)) setPlatform('macos');
@@ -129,23 +94,21 @@ export function ChooserScreen({ onCliAvailable, localAvailable = true }: Chooser
     }
   }, []);
 
-  const persistFirstChoice = React.useCallback(async (choice: 'local' | 'remote') => {
+  const persistFirstChoice = React.useCallback(async () => {
     if (!isDesktopApp) return;
 
     const config = await desktopHostsGet();
     await desktopHostsSet({
       ...config,
-      ...(choice === 'local' ? { defaultHostId: 'local' } : {}),
+      defaultHostId: 'local',
       initialHostChoiceCompleted: true,
     });
   }, [isDesktopApp]);
 
   const announceAvailable = React.useCallback(async () => {
-    if (isDesktopApp) {
-      await persistFirstChoice('local');
-    }
+    await persistFirstChoice();
     onCliAvailable?.();
-  }, [isDesktopApp, onCliAvailable, persistFirstChoice]);
+  }, [onCliAvailable, persistFirstChoice]);
 
   React.useEffect(() => {
     if (!localAvailable || activeTab !== 'local') return;
@@ -189,7 +152,6 @@ export function ChooserScreen({ onCliAvailable, localAvailable = true }: Chooser
   }, [checkCliAvailability, announceAvailable]);
 
   const handleBrowse = React.useCallback(async () => {
-    if (typeof window === 'undefined') return;
     if (!isDesktopApp) return;
 
     try {
@@ -207,7 +169,7 @@ export function ChooserScreen({ onCliAvailable, localAvailable = true }: Chooser
     try {
       await updateDesktopSettings({ opencodeBinary: opencodeBinary.trim() });
       if (isDesktopApp) {
-        await persistFirstChoice('local');
+        await persistFirstChoice();
         await restartDesktopApp();
         return;
       }
@@ -216,16 +178,6 @@ export function ChooserScreen({ onCliAvailable, localAvailable = true }: Chooser
       setTimeout(() => setIsApplyingPath(false), 1000);
     }
   }, [isDesktopApp, opencodeBinary, persistFirstChoice]);
-
-  const handleCopy = React.useCallback(async () => {
-    const result = await copyTextToClipboard(platform === 'windows' ? WINDOWS_INSTALL_COMMAND : INSTALL_COMMAND);
-    if (result.ok) {
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
-    } else {
-      console.error('Failed to copy:', result.error);
-    }
-  }, [platform]);
 
   const docsUrl = DOCS_URL;
   const binaryPlaceholder =
@@ -256,15 +208,15 @@ export function ChooserScreen({ onCliAvailable, localAvailable = true }: Chooser
         </header>
 
         {isDesktopApp && localAvailable && (
-          <div role="tablist" className="app-region-no-drag mt-7 flex gap-1 rounded-lg border border-border p-1">
+          <div role="tablist" className="app-region-no-drag mx-auto mt-7 flex w-fit max-w-full gap-0.5 rounded-[var(--oc-radius-tile)] bg-[color-mix(in_srgb,var(--foreground)_4%,transparent)] p-0.5">
             <button
               type="button"
               role="tab"
               aria-selected={activeTab === 'local'}
               className={cn(
-                'flex-1 rounded-md px-3 py-1.5 text-sm transition-colors',
+                'min-h-7 rounded-md px-3 py-1 text-sm transition-colors',
                 activeTab === 'local'
-                  ? 'bg-[var(--interactive-selection)] text-[var(--interactive-selection-foreground)]'
+                  ? 'oc-raised bg-[var(--surface-background)] text-foreground dark:bg-[var(--surface-elevated)] forced-colors:outline'
                   : 'text-muted-foreground hover:text-foreground'
               )}
               onClick={() => setActiveTab('local')}
@@ -276,9 +228,9 @@ export function ChooserScreen({ onCliAvailable, localAvailable = true }: Chooser
               role="tab"
               aria-selected={activeTab === 'remote'}
               className={cn(
-                'flex-1 rounded-md px-3 py-1.5 text-sm transition-colors',
+                'min-h-7 rounded-md px-3 py-1 text-sm transition-colors',
                 activeTab === 'remote'
-                  ? 'bg-[var(--interactive-selection)] text-[var(--interactive-selection-foreground)]'
+                  ? 'oc-raised bg-[var(--surface-background)] text-foreground dark:bg-[var(--surface-elevated)] forced-colors:outline'
                   : 'text-muted-foreground hover:text-foreground'
               )}
               onClick={() => setActiveTab('remote')}
@@ -302,7 +254,7 @@ export function ChooserScreen({ onCliAvailable, localAvailable = true }: Chooser
         {showLocal && (
           <div className="mt-6">
             {platform === 'windows' && (
-              <div className="mb-4 rounded-lg border border-border p-4">
+              <div className="oc-tile mb-4 rounded-[var(--oc-radius-tile)] p-4">
                 <div className="text-sm text-foreground">{t('onboarding.localSetup.windows.title')}</div>
                 <ol className="mt-2 list-decimal space-y-1 ps-5 text-sm text-muted-foreground">
                   <li>{t('onboarding.localSetup.windows.stepRunInstallInWsl')}</li>
@@ -315,16 +267,7 @@ export function ChooserScreen({ onCliAvailable, localAvailable = true }: Chooser
               {t('onboarding.localSetup.intro')}
             </p>
 
-            <div className="app-region-no-drag mt-3 rounded-lg border border-border bg-background/60 px-4 py-3 font-mono text-sm">
-              {copied ? (
-                <div className="flex items-center gap-2" style={{ color: 'var(--status-success)' }}>
-                  <Icon name="check" className="h-4 w-4" />
-                  {t('onboarding.common.status.copiedToClipboard')}
-                </div>
-              ) : (
-                <InstallCommand windows={platform === 'windows'} onCopy={handleCopy} copyTitle={t('onboarding.common.copyToClipboard')} />
-              )}
-            </div>
+            <InstallCommand windows={platform === 'windows'} className="app-region-no-drag mt-3" />
 
             <div className="app-region-no-drag mt-3 flex items-center gap-2.5 px-1" role="status" aria-live="polite">
               <span className="relative inline-flex h-2 w-2 shrink-0" aria-hidden>
@@ -341,7 +284,10 @@ export function ChooserScreen({ onCliAvailable, localAvailable = true }: Chooser
                 disabled={isManualChecking}
                 className="shrink-0 text-xs text-muted-foreground transition-colors hover:text-foreground disabled:opacity-50"
               >
-                {isManualChecking ? t('onboarding.localSetup.actions.checking') : t('onboarding.localSetup.actions.checkNow')}
+                <StableLabel
+                  value={t(isManualChecking ? 'onboarding.localSetup.actions.checking' : 'onboarding.localSetup.actions.checkNow')}
+                  variants={[t('onboarding.localSetup.actions.checking'), t('onboarding.localSetup.actions.checkNow')]}
+                />
               </button>
             </div>
 
@@ -366,11 +312,11 @@ export function ChooserScreen({ onCliAvailable, localAvailable = true }: Chooser
                     />
                     {pinnedBinary === null && (
                       <>
-                        <Button type="button" variant="secondary" size="sm" onClick={handleBrowse} disabled={isApplyingPath || !isDesktopApp}>
+                        <Button type="button" variant="outline" onClick={handleBrowse} disabled={isApplyingPath || !isDesktopApp}>
                           {t('onboarding.localSetup.actions.browse')}
                         </Button>
-                        <Button type="button" size="sm" onClick={handleApplyPath} disabled={isApplyingPath || !opencodeBinary.trim()}>
-                          {t('onboarding.localSetup.actions.apply')}
+                        <Button type="button" onClick={handleApplyPath} disabled={isApplyingPath || !opencodeBinary.trim()} aria-busy={isApplyingPath}>
+                          <ButtonFeedback state={isApplyingPath ? 'pending' : null}>{t('onboarding.localSetup.actions.apply')}</ButtonFeedback>
                         </Button>
                       </>
                     )}

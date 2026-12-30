@@ -39,6 +39,7 @@ export type SessionGroup = {
   emptyMessage?: string;
   sessions: SessionNode[];
   listedSessions?: SessionNode[];
+  navigationSessions?: SessionNode[];
 };
 
 export type WorktreePin = { directory: string; list: string };

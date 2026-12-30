@@ -16,6 +16,16 @@ const index = [
 ];
 
 describe('renderUpdateNotes', () => {
+  it('carries presentation through either source without trusting embedded markup', async () => {
+    const presentation = '{"icons":["mic"],"paths":[{"d":"M10 10v20"}]}';
+    const entry = { ...index[0], presentation };
+    for (const feed of [[entry], { entries: [{ ...entry, groups: entry.app }] }]) {
+      const options = { fetch: async () => ({ ok: true, json: async () => feed }) };
+      expect(await fetchUpdateNotes('1.2.2', '1.2.3', compare, options)).toContain(`<!--oc-art:${presentation}-->`);
+      expect((await fetchReleaseNotes('1.2.3', undefined, compare, options))[0].presentation).toBe(presentation);
+    }
+    expect(renderUpdateNotes([{ ...entry, presentation: '--><script>' }], '1.2.2', '1.2.3', compare)).not.toContain('script');
+  });
   it('renders the releases after the installed version up to the offered one, newest first', () => {
     expect(renderUpdateNotes(index, '1.2.1', '1.2.3', compare)).toBe(`## [1.2.3] - 2026-03-03
 

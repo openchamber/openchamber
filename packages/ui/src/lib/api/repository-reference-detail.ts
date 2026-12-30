@@ -4,6 +4,7 @@ import type {
   ChangeRequestSubmitRequirement,
   ChangeRequestVoteLabel,
   CISummary,
+  MergeBypass,
   PullRequestStack,
 } from '../source-control/types';
 import type { RepositoryReferenceCommit, RepositoryReferenceReviewer, RepositoryReferenceReviewerState } from './repositoryReferenceTypes';
@@ -33,6 +34,7 @@ export type RepositoryReferenceDetail = {
     commits: RepositoryReferenceCommit[];
     commitTotal: number | null;
     stack?: PullRequestStack | null;
+    mergeBypass?: MergeBypass;
     voteLabels?: ChangeRequestVoteLabel[];
     submitRequirements?: ChangeRequestSubmitRequirement[];
     revisions?: ChangeRequestRevision[];

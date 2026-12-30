@@ -58,7 +58,7 @@ export const waitForManagedPortRelease = (port: number | null, timeoutMs: number
 };
 
 export interface OpenCodeNetworkDependencies {
-  state: Pick<OpenCodeLifecycleState, 'openCodePort' | 'openCodeBaseUrl' | 'openCodeApiPrefix' | 'openCodeApiPrefixDetected' | 'openCodeApiDetectionTimer'>;
+  state: Pick<OpenCodeLifecycleState, 'openCodePort' | 'openCodeBaseUrl'>;
   getOpenCodeAuthHeaders: () => Record<string, string>;
   configuredOpenCodeHostname?: string | undefined;
 }
@@ -136,15 +136,6 @@ export const createOpenCodeNetworkRuntime = (deps: OpenCodeNetworkDependencies) 
     return false;
   };
 
-  const setDetectedOpenCodeApiPrefix = () => {
-    state.openCodeApiPrefix = '';
-    state.openCodeApiPrefixDetected = true;
-    if (state.openCodeApiDetectionTimer) {
-      clearTimeout(state.openCodeApiDetectionTimer);
-      state.openCodeApiDetectionTimer = null;
-    }
-  };
-
   const buildOpenCodeUrl = (path: string, prefixOverride?: string | null) => {
     if (!state.openCodePort) {
       throw new Error('OpenCode port is not available');
@@ -156,24 +147,9 @@ export const createOpenCodeNetworkRuntime = (deps: OpenCodeNetworkDependencies) 
     return `${base}${fullPath}`;
   };
 
-  const detectOpenCodeApiPrefix = () => {
-    state.openCodeApiPrefixDetected = true;
-    state.openCodeApiPrefix = '';
-    return true;
-  };
-
-  const ensureOpenCodeApiPrefix = () => detectOpenCodeApiPrefix();
-
-  const scheduleOpenCodeApiDetection = () => {
-    return;
-  };
-
   return {
     waitForReady,
     normalizeApiPrefix,
-    setDetectedOpenCodeApiPrefix,
     buildOpenCodeUrl,
-    ensureOpenCodeApiPrefix,
-    scheduleOpenCodeApiDetection,
   };
 };

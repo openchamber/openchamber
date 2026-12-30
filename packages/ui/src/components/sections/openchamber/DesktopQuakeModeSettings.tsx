@@ -77,11 +77,9 @@ export const DesktopQuakeModeSettings: React.FC<DesktopQuakeModeSettingsProps> =
       <SettingsCheckboxRow
         settingsItem="sessions.desktop-quake-mode"
         checked={quake.enabled}
-        onChange={(checked) => {
-          if (checked === quake.enabled) return;
-          quake.setEnabled(checked);
-        }}
+        onChange={quake.setEnabled}
         disabled={quake.isSaving}
+        loading={quake.isSaving}
         label={t('settings.openchamber.desktopNetwork.field.quakeMode')}
         info={t('settings.openchamber.desktopNetwork.field.quakeModeDescription')}
         ariaLabel={t('settings.openchamber.desktopNetwork.field.quakeModeAria')}
@@ -104,9 +102,8 @@ export const DesktopQuakeModeSettings: React.FC<DesktopQuakeModeSettingsProps> =
           </kbd>
           <Button
             type="button"
-            variant="secondary"
-            size="xs"
-            className="!font-normal"
+            variant="outline"
+            size="sm"
             disabled={quake.isSaving}
             onClick={() => setEditingShortcut(true)}
           >
@@ -116,8 +113,7 @@ export const DesktopQuakeModeSettings: React.FC<DesktopQuakeModeSettingsProps> =
             <Button
               type="button"
               variant="ghost"
-              size="xs"
-              className="!font-normal"
+              size="sm"
               disabled={quake.isSaving}
               onClick={() => void quake.saveShortcut(null)}
             >
@@ -134,10 +130,7 @@ export const DesktopQuakeModeSettings: React.FC<DesktopQuakeModeSettingsProps> =
         >
           <Select
             value={heightValue}
-            onValueChange={(value) => {
-              const parsed = Number(value);
-              if (Number.isFinite(parsed)) quake.setHeight(parsed);
-            }}
+            onValueChange={(value) => quake.setHeight(Number(value))}
             disabled={quake.isSaving}
           >
             <SelectTrigger

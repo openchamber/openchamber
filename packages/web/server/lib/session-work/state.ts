@@ -23,6 +23,7 @@ export type WorkMetadataPatch = {
   openchamber: {
     work?: WorkPatch;
     reviewOffer?: { at: number } | null;
+    turnSigns?: { forMessageID: string; at: number; waits_reader: true } | null;
   };
 };
 
@@ -40,7 +41,31 @@ const pinnedSchema = z.object({ openchamber: z.object({ pinned: z.object({ at: z
 export const isPinnedMetadata = (metadata: SessionMetadata | null | undefined) => pinnedSchema.safeParse(metadata).success;
 const reviewOfferSchema = z.object({ openchamber: z.object({ reviewOffer: z.object({ at: z.number() }) }) });
 
+const waitingSignSchema = z.object({ openchamber: z.object({ turnSigns: z.object({ forMessageID: z.string(), at: z.number(), waits_reader: z.literal(true) }) }) });
+
+export const readWaitingSign = (metadata: SessionMetadata | null | undefined) => waitingSignSchema.safeParse(metadata).data?.openchamber.turnSigns ?? null;
+
+export const renewWaitingSignPatch = (metadata: SessionMetadata | null | undefined, sign: { forMessageID: string; at: number }, { now }: PatchTime): WorkMetadataPatch | null => {
+  const current = readWaitingSign(metadata);
+  if (current?.forMessageID !== sign.forMessageID || current.at !== sign.at) return null;
+  const work = readWork(metadata);
+  if (work?.state === 'done' && (work.doneAt ?? 0) >= sign.at) return null;
+  return { openchamber: { turnSigns: { ...current, at: now } } };
+};
+
+export const dropWaitingSignPatch = (metadata: SessionMetadata | null | undefined, { forMessageID }: { forMessageID: string }): WorkMetadataPatch | null =>
+  (readWaitingSign(metadata)?.forMessageID === forMessageID ? { openchamber: { turnSigns: null } } : null);
+
 export const readWork = (metadata: SessionMetadata | null | undefined) => metadataSchema.safeParse(metadata).data?.openchamber.work ?? null;
+
+const closesWorkSchema = z.looseObject({ openchamber: z.looseObject({ work: z.looseObject({ state: z.literal('done') }) }) });
+
+export const settleWorkClose = (patch: SessionMetadata, { now }: PatchTime): SessionMetadata => {
+  const closing = closesWorkSchema.safeParse(patch).data;
+  if (!closing) return patch;
+  const { openchamber } = closing;
+  return { ...closing, openchamber: { ...openchamber, work: { ...openchamber.work, doneAt: now }, turnSigns: null } };
+};
 
 const patchOf = (work: WorkPatch): WorkMetadataPatch => ({ openchamber: { work } });
 
@@ -55,9 +80,10 @@ export const openPatch = (metadata: SessionMetadata | null | undefined, { reques
 export const userStatePatch = (metadata: SessionMetadata | null | undefined, { state, now, pinnedInWork }: PatchTime & OpenRule & { state: Work['state'] }) => {
   if (readWork(metadata)?.state === state) return null;
   if (state === 'open' && !pinnedInWork && isPinnedMetadata(metadata)) return null;
-  return patchOf(state === 'open'
-    ? { state: 'open', openedAt: now, openedBy: 'user', doneAt: null, suggestDoneAt: null }
-    : { state: 'done', doneAt: now, suggestDoneAt: null });
+  if (state === 'open') return patchOf({ state: 'open', openedAt: now, openedBy: 'user', doneAt: null, suggestDoneAt: null });
+  const patch = patchOf({ state: 'done', doneAt: now, suggestDoneAt: null });
+  if (readWaitingSign(metadata)) patch.openchamber.turnSigns = null;
+  return patch;
 };
 
 export const suggestDonePatch = (metadata: SessionMetadata | null | undefined, { now }: PatchTime) => {
@@ -68,6 +94,13 @@ export const suggestDonePatch = (metadata: SessionMetadata | null | undefined, {
 };
 
 export const offerReviewPatch = (_metadata: SessionMetadata | null | undefined, { now }: PatchTime): WorkMetadataPatch => ({ openchamber: { reviewOffer: { at: now } } });
+
+export const waitingOnYouPatch = (metadata: SessionMetadata | null | undefined, { forMessageID, answeredAt, workBefore, now }: PatchTime & { forMessageID: string; answeredAt: number; workBefore: Work | null }): WorkMetadataPatch | null => {
+  const work = readWork(metadata);
+  if (work?.state === 'done' && (work.doneAt !== workBefore?.doneAt || (work.doneAt ?? 0) >= answeredAt)) return null;
+  if (work?.state === 'open' && workBefore?.state === 'open' && work.openedAt !== workBefore.openedAt) return null;
+  return { openchamber: { turnSigns: { forMessageID, at: now, waits_reader: true } } };
+};
 
 export const clearSuggestionPatch = (metadata: SessionMetadata | null | undefined): WorkMetadataPatch | null => {
   const patch: WorkMetadataPatch['openchamber'] = {};

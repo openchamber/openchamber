@@ -23,6 +23,7 @@ beforeEach(() => {
     contextSurfaceZones: {},
     isSidebarOpen: true,
     sidebarFoldedForExpandedZone: false,
+    sidebarFoldedForSide: null,
     sidebarWidth: 280,
   });
   store().openContextPanelTab(directory, { mode: 'git' });
@@ -120,6 +121,53 @@ describe('watchZoneFit with an expanded zone', () => {
   });
 });
 
+describe('watchZoneFit after a reload', () => {
+  const reload = async () => {
+    for (const stop of stops) stop();
+    stops = [];
+    const options = useUIStore.persist.getOptions();
+    const saved = JSON.parse(JSON.stringify(options.partialize?.(store())));
+    useUIStore.persist.setOptions({ storage: {
+      getItem: () => ({ version: options.version, state: saved }),
+      setItem: () => undefined,
+      removeItem: () => undefined,
+    } });
+    try {
+      useUIStore.setState(useUIStore.getInitialState(), true);
+      await useUIStore.persist.rehydrate();
+    } finally {
+      useUIStore.persist.setOptions(options);
+    }
+  };
+  const foldForRightPanel = () => {
+    rowWidth = 800;
+    store().closeContextZone(directory, 'right');
+    watch();
+    store().openContextPanelTab(directory, { mode: 'git' });
+    expect(sidebar().open).toBe(false);
+  };
+
+  test('closing the panel the sidebar folded for brings the sidebar back', async () => {
+    foldForRightPanel();
+    await reload();
+    expect(sidebar().open).toBe(false);
+    watch();
+    expect(sidebar().open).toBe(false);
+    store().closeContextZone(directory, 'right');
+    expect(sidebar().open).toBe(true);
+  });
+
+  test('a sidebar the user closed stays closed', async () => {
+    foldForRightPanel();
+    store().setSidebarOpen(true);
+    store().setSidebarOpen(false);
+    await reload();
+    watch();
+    store().closeContextZone(directory, 'right');
+    expect(sidebar().open).toBe(false);
+  });
+});
+
 describe('watchZoneFit displacing the other side', () => {
   test('a side closed to make room counts as displaced until it comes back', () => {
     rowWidth = 600;
@@ -137,5 +185,21 @@ describe('watchZoneFit displacing the other side', () => {
     watch();
     store().closeContextZone(directory, 'right');
     expect(isZoneDisplaced(directory, 'right')).toBe(false);
+  });
+
+  test('shared panels arriving on both sides of a narrow window leave one open, here only', () => {
+    rowWidth = 600;
+    store().moveContextSurfaceToZone('terminal', 'left');
+    store().openContextPanelTab('/wide', { mode: 'git' });
+    store().openContextPanelTab('/wide', { mode: 'terminal' });
+    useUIStore.setState({ sharedContextPanels: null });
+    store().setPanelsRememberedPerFolder('/wide', false);
+    store().closeContextZone(directory, 'right', { onlyHere: true });
+    watch();
+    store().showSharedContextPanels(directory, ['git', 'terminal']);
+    const panel = store().contextPanelByDirectory[directory];
+    expect([getZoneView(panel, 'left').isOpen, getZoneView(panel, 'right').isOpen]).toEqual([false, true]);
+    expect([...store().sharedContextPanels?.open ?? []].sort()).toEqual(['git', 'terminal']);
+    store().setPanelsRememberedPerFolder('/wide', true);
   });
 });

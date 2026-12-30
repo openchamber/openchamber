@@ -1,5 +1,6 @@
 const REDEEM_RATE_LIMIT_WINDOW_MS = 5 * 60 * 1000;
 export const REDEEM_RATE_LIMIT_MAX_ATTEMPTS = 10;
+const MAX_TRACKED_REDEEM_KEYS = 4096;
 
 type RedeemRateLimitResult = {
   remaining: number;
@@ -18,6 +19,12 @@ export const createRedeemRateLimiter = () => {
     }
     const entry = attempts.get(key);
     if (!entry) {
+      if (attempts.size >= MAX_TRACKED_REDEEM_KEYS) {
+        const oldestKey = attempts.keys().next().value;
+        if (oldestKey !== undefined) {
+          attempts.delete(oldestKey);
+        }
+      }
       attempts.set(key, { count: 1, firstAttemptAt: now });
       return { allowed: true, remaining: REDEEM_RATE_LIMIT_MAX_ATTEMPTS - 1, reset: Math.ceil((now + REDEEM_RATE_LIMIT_WINDOW_MS) / 1000) };
     }

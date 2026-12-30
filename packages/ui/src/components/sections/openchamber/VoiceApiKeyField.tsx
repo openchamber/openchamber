@@ -1,5 +1,7 @@
 import React, { useCallback, useState } from 'react';
 
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
 import { Icon } from "@/components/icon/Icon";
 import { SETTINGS_CONTROL_CLUSTER_CLASS } from '@/components/sections/shared/SettingsSection';
 import { toast } from '@/components/ui';
@@ -7,7 +9,6 @@ import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 import { useConfigStore } from '@/stores/useConfigStore';
 import type { VoiceApiKeyKind } from '@/lib/voiceKeysApi';
-import { VOICE_TEXT_INPUT_CLASS } from './CompatibleVoiceField';
 
 export const VoiceApiKeyField: React.FC<{ kind: VoiceApiKeyKind; speechServer?: string | null; onSaved?: () => void }> = ({ kind, speechServer, onSaved }) => {
     const { t } = useI18n();
@@ -35,7 +36,7 @@ export const VoiceApiKeyField: React.FC<{ kind: VoiceApiKeyKind; speechServer?: 
 
     return (
         <div className={cn('relative', SETTINGS_CONTROL_CLUSTER_CLASS)}>
-            <input
+            <Input
                 type="password"
                 value={draft}
                 disabled={isSaving}
@@ -45,19 +46,20 @@ export const VoiceApiKeyField: React.FC<{ kind: VoiceApiKeyKind; speechServer?: 
                     if (e.key === 'Enter' && draft.trim()) e.currentTarget.blur();
                 }}
                 placeholder={saved ? t('settings.voice.page.field.apiKeySavedPlaceholder') : 'sk-...'}
-                className={VOICE_TEXT_INPUT_CLASS}
                 aria-label={t('settings.voice.page.field.apiKey')}
+                className="pe-9"
             />
             {saved && !draft && (
-                <button
-                    type="button"
+                <Button
+                    variant="ghost"
+                    size="icon"
                     onClick={() => void save(null)}
                     disabled={isSaving}
                     aria-label={t('settings.voice.page.field.apiKeyRemove')}
-                    className="absolute inset-e-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+                    className="absolute inset-y-0.5 inset-e-0.5 size-7"
                 >
-                    <Icon name="close" className="w-3.5 h-3.5" />
-                </button>
+                    <Icon name="close" className="size-3.5" />
+                </Button>
             )}
         </div>
     );

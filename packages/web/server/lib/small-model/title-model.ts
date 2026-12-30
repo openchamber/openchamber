@@ -1,15 +1,10 @@
 import fs from 'fs';
-import os from 'os';
 import path from 'path';
 import { readMergedSettingsSync } from '../settings/settings-files.js';
 import { parseModelSelection } from '../opencode/config-v2.js';
+import { openChamberDataDir } from '../shared/data-dir.js';
 
-const settingsFile = () => path.join(
-  process.env.OPENCHAMBER_DATA_DIR
-    ? path.resolve(process.env.OPENCHAMBER_DATA_DIR)
-    : path.join(os.homedir(), '.config', 'openchamber'),
-  'settings.json',
-);
+const settingsFile = () => path.join(openChamberDataDir(), 'settings.json');
 
 export interface TitleModelSettings {
   titleModelOverride?: unknown;

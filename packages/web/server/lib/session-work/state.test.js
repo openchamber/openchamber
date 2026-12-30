@@ -25,6 +25,14 @@ describe('session work state', () => {
       .toMatchObject({ openchamber: { work: { state: 'done', doneAt: 10 } } });
   });
 
+  it('drops the waiting sign when the work is closed, and keeps it when it is tracked again', () => {
+    const turnSigns = { forMessageID: 'msg_a', at: 3, waits_reader: true };
+    expect(userStatePatch({ openchamber: { work: { state: 'open' }, turnSigns } }, { state: 'done', now: 10, pinnedInWork: false }))
+      .toEqual({ openchamber: { work: { state: 'done', doneAt: 10, suggestDoneAt: null }, turnSigns: null } });
+    expect(userStatePatch({ openchamber: { work: { state: 'done' }, turnSigns } }, { state: 'open', now: 10, pinnedInWork: false }).openchamber)
+      .not.toHaveProperty('turnSigns');
+  });
+
   it('treats a pinned session as any other while pinned ones may be in work', () => {
     const pinned = { openchamber: { pinned: { at: 1 } } };
     expect(openPatch(pinned, { requestAt: 5, now: 10, pinnedInWork: true })).toMatchObject({ openchamber: { work: { state: 'open', openedBy: 'auto' } } });

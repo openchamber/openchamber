@@ -21,7 +21,7 @@ const npmPermissionResponse = errorResponse.extend({
 type UpdateTarget = { owner: 'electron'; version: string } | { owner: 'package-manager' };
 type InstallResult =
   | { success: true; autoRestart: boolean; target: UpdateTarget }
-  | { success: false; error?: string; unwritableDirectory?: string };
+  | { success: false; error?: string; unwritableDirectory?: string; refusedInContainer?: true };
 type AppliedResult =
   | { status: 'applied' }
   | { status: 'timeout' }
@@ -42,6 +42,9 @@ export async function installWebUpdate(fetchUpdate = runtimeFetch): Promise<Inst
         return { success: false, error: denied.data.error, unwritableDirectory: denied.data.directory };
       }
       const error = errorResponse.safeParse(payload);
+      if (error.success && error.data.code === 'CONTAINER_UPDATE_MANUAL') {
+        return { success: false, error: error.data.error, refusedInContainer: true };
+      }
       return { success: false, error: error.success ? error.data.error : undefined };
     }
     const parsed = installResponse.safeParse(payload);
@@ -92,7 +95,7 @@ export async function waitForUpdateApplied(
       } else {
         const parsed = errorResponse.safeParse(await response.json().catch(() => null));
         if (wentDownWhen({ code: parsed.success ? parsed.data.code : undefined })) wentDown = true;
-        if (parsed.success && parsed.data.code === 'DESKTOP_UPDATE_RESTART_FAILED') {
+        if (parsed.success && (parsed.data.code === 'DESKTOP_UPDATE_RESTART_FAILED' || parsed.data.code === 'UPDATE_RESTART_FAILED')) {
           return { status: 'failed', error: parsed.data.error };
         }
         if (parsed.success && parsed.data.code === 'UPDATE_INSTALL_FAILED') {

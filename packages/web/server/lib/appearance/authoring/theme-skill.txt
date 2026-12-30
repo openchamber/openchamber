@@ -62,7 +62,7 @@ Every field in the example except `background` is required. OpenChamber derives 
 
 ## Background
 
-`background` is what lies behind the chat, the header and the panels beside it. It stays still while panels open and close.
+`background` is what lies behind the chat and the panels beside it. It stays still while panels open and close.
 
 - `image`: a PNG, JPEG or WebP file of at most 16 MB in the themes folder next to the theme file (a file name only, no folders). Ask the user for the picture; do not download one.
 - `fit`: `cover` (default), `contain` or `tile`. `position`: `center` (default), `top`, `bottom`, `left`, `right`, `top-left`, `top-right`, `bottom-left`, `bottom-right`.
@@ -75,17 +75,15 @@ Replacing the image file updates open windows. Remove `image` and the file to dr
 
 `corners` scales every corner: `0` square, `1` the app's own, `2` twice as round.
 
-`windowTint` sets the shared color behind the header, sidebar, icon rail and panel gaps. Use `"windowTint": "#18406080"` for blue at 50% opacity over native blur or the solid window background. The last byte is opacity (`00` clear, `ff` opaque). Omit it for automatic tinting. A state can override it. Leave individual part backgrounds unset where the tint should show.
+`windowTint` sets the shared color behind the header, sidebar, icon rail and panel gaps. Use `"windowTint": "#18406080"` for blue at 50% opacity over native blur or the solid window background. The last byte is opacity (`00` clear, `ff` opaque). Omit it for automatic tinting. A state can override it.
 
 ## Parts
 
 `parts` sets options on parts of the app; every option is optional. An edge is `{ "color": "...", "width": 1 }` (width 0 to 4 pixels). A shadow is `{ "color": "...", "x": 0, "y": 0, "blur": 0, "spread": 0 }` in pixels (`x`, `y` -32 to 32, `blur` 0 to 64, `spread` -16 to 16).
 
-- `header`: `background`, the bar above the chat. Without it the bar shows the background.
-- `sidebar`: `background`.
 - `chat`: `background`, the chat column behind the messages and the composer.
 - `contextPanel`: `background`, the open side or bottom card. The gaps around it use `windowTint`.
-- `workStatus`: `background`, the work status panel beside the chat.
+- `workStatus`: `background` of the floating panel and mobile pane. The docked column stays transparent between cards.
 - `userMessage`: `background`, `foreground`, `border`, `accentEdge` (a stronger edge where the text starts), `corners`: `round` or `square`.
 - `composer`: `background`, `border`, `shadow`; `focusBorderColor` and `focusShadow` while the user types.
 - `sessionRow`: `selectedBackground`, `selectedForeground`, `selectedEdge` for the open session's row; `busy`, `waiting`, `failed`, each `{ "background", "foreground" }`, for rows whose session is in that state.

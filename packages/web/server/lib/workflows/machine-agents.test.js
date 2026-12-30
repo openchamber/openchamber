@@ -198,6 +198,22 @@ describe('workflow agent router', () => {
     expect(starts.every((call) => call.input.requireSlot === true)).toBe(true);
   });
 
+  it('waits for a slot on the same machine when a squad resumes a named worker', async () => {
+    const requests = [];
+    const port = { drain() {}, call: async (node, request) => {
+      requests.push({ node, request });
+      if (requests.length === 1) throw new OpenChamberControlError('Busy', 409, { code: 'no_free_slot' });
+      return { afterIdleId: 'idle_one' };
+    } };
+    const router = createWorkflowAgentRouter({ local: fakeLocal(), machines: () => port, slotRetryMs: 1 });
+    await expect(router.followUp({
+      directory: KEY, runId: 'pool_a', agentKey: 'two', sessionId: 'ses_m1', requestId: 'next', signal: neverAborted(), text: 'Review',
+      readDelivered: (_, idle) => ({ state: 'completed', text: idle, errorMessage: '' }),
+    })).resolves.toMatchObject({ text: 'idle_one' });
+    expect(requests).toHaveLength(2);
+    expect(requests[1]).toEqual(requests[0]);
+  });
+
   it('stops waiting for a slot when the run stops', async () => {
     const machine = fakeMachine({ busyStarts: 1_000 });
     const router = createWorkflowAgentRouter({ local: fakeLocal(), machines: () => machine.port, slotRetryMs: 5 });
@@ -364,6 +380,9 @@ describe('workflow agent results from a machine', () => {
     const { dataDir, first, runId, agentKey } = await startRemoteRun(fakeMachine(), { fsPromises: { ...fs, rename } });
     const entry = outboxEntry(runId, agentKey);
     const received = workflowAgentResults(first.runtime.receiveAgentTurn);
+    // Only the machine the run's record names may answer for the agent.
+    await expect(received(entry, { id: 'ffffffffffff', name: 'other' })).resolves.toBe('skipped');
+    await expect(received(outboxEntry('wfr_unknown', agentKey), NODE)).resolves.toBe('skipped');
     fail = true;
     await expect(received(entry, NODE)).rejects.toThrow('disk unavailable');
     expect((await readRunFile(dataDir, runId)).agents[0].delivered).toBeUndefined();

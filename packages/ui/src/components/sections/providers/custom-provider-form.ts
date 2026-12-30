@@ -13,7 +13,6 @@ import { modelNumberConfig, modelNumberErrors, declaredPriceFields, NO_PRICES, r
 
 export { storedProviderEntrySchema, type StoredProviderSource } from './stored-provider-entry';
 export { modelDiscoveryErrorSchema, modelDiscoveryResponseSchema, type DiscoveredModel } from './discovered-model';
-export { CUSTOM_PROVIDER_PROTOCOLS } from './custom-provider-package';
 
 export const CUSTOM_PROVIDER_ID = '__custom_provider__';
 const PROVIDER_ID_PATTERN = /^[a-z0-9][a-z0-9-_]*$/;
@@ -83,6 +82,7 @@ export type CustomProviderFormState = {
   package?: string;
   baseURL: string;
   apiKey: string;
+  storedEnv?: string[];
   models: ModelRow[];
   headers: HeaderRow[];
   tls: ClientCertificateFields | null;
@@ -335,6 +335,12 @@ export const storedClientCertificateOf = (
   return stored;
 };
 
+const firstEnvName = (env: string[] | undefined): string | undefined => (
+  Array.isArray(env)
+    ? env.find((entry) => typeof entry === 'string' && entry.trim().length > 0)?.trim()
+    : undefined
+);
+
 function parseEnvApiKey(apiKey: string): { env?: string; key?: string } {
   const trimmed = apiKey.trim();
   if (!trimmed) {
@@ -468,9 +474,7 @@ export function providerToCustomFormState(provider: ProviderLikeForCustomForm): 
       })
     : [createModelRow()];
 
-  const envName = Array.isArray(provider.env)
-    ? provider.env.find((entry) => typeof entry === 'string' && entry.trim().length > 0)?.trim()
-    : undefined;
+  const envName = firstEnvName(provider.env);
 
   const modelPackage = modelEntries
     .map((model) => readPackage(model))
@@ -537,6 +541,7 @@ export function providerToEditFormState(
     package: keptStoredPackage(stored.package),
     baseURL: storedState.baseURL || liveState.baseURL,
     apiKey: storedState.apiKey,
+    storedEnv: stored.env,
     discovery: stored.discovery,
     models: stored.models && Object.keys(stored.models).length > 0
       ? storedState.models.map((model) => withInheritedCapabilities(model, liveRows.find((entry) => entry.id === model.id)))
@@ -553,6 +558,8 @@ export function validateCustomProvider(input: ValidateCustomProviderInput): Vali
   const name = input.form.name.trim();
   const baseURL = input.form.baseURL.trim();
   const { env, key } = parseEnvApiKey(input.form.apiKey);
+  const typedEnv = env ? [env] : undefined;
+  const envNames = env && env === firstEnvName(input.form.storedEnv) ? input.form.storedEnv : typedEnv;
   const disabledProviders = input.disabledProviders ?? [];
   const editingProviderID = input.editingProviderID?.trim();
 
@@ -699,7 +706,7 @@ export function validateCustomProvider(input: ValidateCustomProviderInput): Vali
         discovery: input.form.discovery,
         package: packageToSave,
         name,
-        env,
+        env: envNames,
         baseURL,
         tls,
         canonical: input.form.canonical === null ? undefined : input.form.canonical || null,
@@ -729,7 +736,7 @@ function buildCustomProviderConfig(input: {
   discovery?: CustomProviderConfig['discovery'];
   package: string;
   name: string;
-  env?: string;
+  env?: string[];
   baseURL: string;
   tls?: StoredClientCertificate | null;
   canonical?: string | null;
@@ -745,7 +752,7 @@ function buildCustomProviderConfig(input: {
   if (input.tls !== undefined) config.settings.tls = input.tls;
   if (input.discovery !== undefined) config.discovery = input.discovery;
   if (input.canonical !== undefined) config.canonical = input.canonical;
-  if (input.env) config.env = [input.env];
+  if (input.env) config.env = input.env;
   if (Object.keys(input.headers).length > 0) config.headers = input.headers;
   return config;
 }

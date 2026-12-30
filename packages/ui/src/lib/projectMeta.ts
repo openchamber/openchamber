@@ -3,6 +3,7 @@ import type { ProjectEntry } from '@/lib/api/types';
 import { useRuntimeObjectUrl } from '@/lib/runtimeObjectUrl';
 import type { IconName } from "@/components/icon/icons";
 import { isHexColor } from '@/lib/colorPresets';
+import { machineGlyphs } from '@/lib/locations/machine-icons';
 
 type ThemeVariant = 'light' | 'dark';
 type ProjectIconImageOptions = { themeVariant?: ThemeVariant; iconColor?: string };
@@ -57,9 +58,10 @@ export const PROJECT_ICONS: Array<{ key: string; Icon: IconName; label: string }
   { key: 'planet',     Icon: 'planet',         label: 'Space' },
 ];
 
-export const PROJECT_ICON_MAP: Record<string, IconName> = Object.fromEntries(
-  PROJECT_ICONS.map((i) => [i.key, i.Icon])
-);
+export const PROJECT_ICON_MAP: Record<string, IconName> = Object.fromEntries<IconName>([
+  ...PROJECT_ICONS.map((i) => [i.key, i.Icon] as const),
+  ...Object.values(machineGlyphs).map(icon => [icon, icon] as const),
+]);
 
 const LEGACY_PROJECT_COLORS = new Map<string, string>([
   ['keyword', 'var(--syntax-keyword)'],
@@ -111,8 +113,6 @@ type ProjectIconImageProps = {
   project: Pick<ProjectEntry, 'id' | 'iconImage'>;
   options?: ProjectIconImageOptions;
   className?: string;
-  alt?: string;
-  draggable?: boolean;
   fallback?: React.ReactNode;
   onError?: React.ReactEventHandler<HTMLImageElement>;
 };
@@ -121,8 +121,6 @@ export const ProjectIconImage: React.FC<ProjectIconImageProps> = ({
   project,
   options,
   className,
-  alt = '',
-  draggable = false,
   fallback = null,
   onError,
 }) => {
@@ -137,9 +135,9 @@ export const ProjectIconImage: React.FC<ProjectIconImageProps> = ({
 
   return React.createElement('img', {
     src,
-    alt,
+    alt: '',
     className,
-    draggable,
+    draggable: false,
     onError: (event: React.SyntheticEvent<HTMLImageElement>) => {
       setFailed(true);
       onError?.(event);

@@ -15,6 +15,6 @@ export const forgetLayoutForSafeStart = (): void => {
 
   const ui = useUIStore.getState();
   for (const directory of Object.keys(ui.contextPanelByDirectory)) {
-    for (const zone of CONTEXT_ZONES) ui.closeContextZone(directory, zone);
+    for (const zone of CONTEXT_ZONES) ui.closeContextZone(directory, zone, { onlyHere: true });
   }
 };

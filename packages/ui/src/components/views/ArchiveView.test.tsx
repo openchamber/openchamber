@@ -11,7 +11,7 @@ const descriptors = new Map<string, PropertyDescriptor | undefined>();
 // React DOM detects input-event support when imported, so install the DOM first.
 for (const [key, value] of Object.entries({ window: browser, document: browser.document, Event: browser.Event, CustomEvent: browser.CustomEvent, navigator: browser.navigator, localStorage: browser.localStorage, Element: browser.Element, HTMLElement: browser.HTMLElement, IS_REACT_ACT_ENVIRONMENT: true,
   // The row's context menu orders its items and animates its popup.
-  Node: browser.Node, MouseEvent: browser.MouseEvent, DOMRect: browser.DOMRect, getComputedStyle: browser.getComputedStyle.bind(browser), requestAnimationFrame: (callback: FrameRequestCallback) => { callback(0); return 1; }, cancelAnimationFrame: () => undefined })) {
+  Node: browser.Node, MouseEvent: browser.MouseEvent, DOMRect: browser.DOMRect, MutationObserver: browser.MutationObserver, getComputedStyle: browser.getComputedStyle.bind(browser), requestAnimationFrame: (callback: FrameRequestCallback) => { callback(0); return 1; }, cancelAnimationFrame: () => undefined })) {
   descriptors.set(key, Object.getOwnPropertyDescriptor(globalThis, key));
   Object.defineProperty(globalThis, key, { value, configurable: true });
 }
@@ -532,6 +532,20 @@ test('live archive content search debounces without Enter and renders the next c
   expect([...document.querySelectorAll('[data-conversation-title]')].map((title) => title.textContent)).toEqual(['Conversation ses_content', 'Conversation ses_second']);
 });
 
+test('a matching title shows 100 ms after typing, before the message request at 250 ms', async () => {
+  const advance = searchClock();
+  await renderSearch();
+  await typeSearch('ordinary');
+  await advance(99);
+  expect(resultIds()).toEqual([]);
+  await advance(1);
+  expect(resultIds()).toEqual(['ses_content']);
+  await advance(149);
+  expect(messageSearchRequests).toHaveLength(0);
+  await advance(1);
+  expect(messageSearchRequests).toHaveLength(1);
+});
+
 test('excerpt and expanded message activation focus their message and leave without restoring', async () => {
   const advance = searchClock();
   const open = spyOn(navigation, 'openSessionLink').mockResolvedValue(undefined);
@@ -622,7 +636,9 @@ test('phone search keeps its controls in the field and says a failed message sea
 
 test('phone search restores through its localized named action, and active sessions are never found', async () => {
   const advance = searchClock();
-  const restore = spyOn(useSessionUIStore.getState(), 'unarchiveSession').mockResolvedValue(true);
+  let finish!: (success: boolean) => void;
+  const restored = new Promise<boolean>((resolve) => { finish = resolve; });
+  const restore = spyOn(useSessionUIStore.getState(), 'unarchiveSession').mockImplementation(() => restored);
   testRestorers.push(() => restore.mockRestore());
   await renderSearch('mobile');
   await act(async () => useGlobalSessionsStore.setState({ activeSessions: [session('ses_active_result', 'Ordinary active', 0)] }));
@@ -631,6 +647,12 @@ test('phone search restores through its localized named action, and active sessi
   expect(resultIds()).toEqual(['ses_content']);
   await clickSearch('[data-conversation-result="ses_content"] button[aria-label="Restore Ordinary title"]');
   expect(restore.mock.calls).toEqual([['ses_content']]);
+  const action = () => document.querySelector<HTMLButtonElement>('button[aria-label="Restore Ordinary title"]');
+  expect(action()?.disabled).toBe(true);
+  expect(action()?.getAttribute('aria-busy')).toBe('true');
+  await act(async () => finish(true));
+  expect(action()?.disabled).toBe(false);
+  expect(action()?.getAttribute('aria-busy')).toBe('false');
 });
 
 test('search metadata retains a standalone child parent title and an unmatched query has an explicit empty state', async () => {

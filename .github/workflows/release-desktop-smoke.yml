@@ -308,7 +308,7 @@ jobs:
 
   smoke-windows-speech:
     needs: build-windows-electron
-    name: Smoke local speech on Windows (${{ matrix.arch }})
+    name: Smoke terminal and local speech on Windows (${{ matrix.arch }})
     # The arm64 build is cross-built on x64; only a Windows on ARM machine
     # proves its speech addons load and run.
     runs-on: ${{ matrix.runner }}
@@ -329,12 +329,12 @@ jobs:
           sparse-checkout: packages/electron/scripts
 
       - name: Download installer
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: desktop-release-smoke-windows-${{ matrix.arch }}
           path: installer
 
-      - name: Install, then speak and transcribe through the installed app
+      - name: Test the terminal and local speech through the installed app
         shell: pwsh
         run: |
           $installer = Get-ChildItem installer -Filter '*.exe' | Select-Object -First 1
@@ -351,6 +351,8 @@ jobs:
           $env:ELECTRON_RUN_AS_NODE = '1'
           # The app is a GUI executable: PowerShell waits for it and shows its
           # output only when the output is piped.
+          & $app.FullName packages/electron/scripts/smoke-packaged-pty.mjs (Join-Path $app.DirectoryName 'resources') '${{ matrix.arch }}' 2>&1 | Out-Host
+          if ($LASTEXITCODE -ne 0) { throw "Terminal smoke failed with exit code $LASTEXITCODE" }
           & $app.FullName packages/electron/scripts/smoke-packaged-speech.mjs (Join-Path $app.DirectoryName 'resources') "$env:RUNNER_TEMP\speech-models" '${{ matrix.arch }}' 2>&1 | Out-Host
           if ($LASTEXITCODE -ne 0) { throw "Speech smoke failed with exit code $LASTEXITCODE" }
 
@@ -375,7 +377,7 @@ jobs:
           sparse-checkout: packages/electron/scripts
 
       - name: Download the new installer
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: desktop-release-smoke-windows-${{ matrix.arch }}
           path: new
@@ -521,6 +523,7 @@ jobs:
           bun run rebuild:native
           node ./scripts/package.mjs --linux --${{ matrix.arch }} --publish=never
           test -x dist/linux*-unpacked/resources/notifier/openchamber-notifier
+          test -x dist/linux*-unpacked/resources/window-blur/openchamber-window-blur
           bun run verify:opencode-server:packaged
           bun run verify:linux-appimage
 

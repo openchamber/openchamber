@@ -1,5 +1,6 @@
 import React from 'react';
 import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
+import { Spinner } from '@/components/ui/spinner';
 import { Icon } from '@/components/icon/Icon';
 import { useDeviceInfo } from '@/lib/device';
 import { useI18n } from '@/lib/i18n';
@@ -159,7 +160,7 @@ const SettingsSaveStatus: React.FC = () => {
       aria-live="polite"
       className="flex shrink-0 items-center gap-1.5 typography-meta text-muted-foreground"
     >
-      <Icon name="loader-4" className="size-3.5 animate-spin" />
+      <Spinner className="size-3.5" />
       <span>{t('settings.common.actions.saving')}</span>
     </div>
   );

@@ -324,7 +324,7 @@ export function SessionActionsMenuItems({
                   <span className="truncate">{itemLabel}</span>
                   {target.isCurrent ? <span className="sr-only">{t('sessions.sidebar.session.moveToWorktree.current')}</span> : null}
                 </span>
-                {target.isCurrent ? <Icon name="check" className="ms-2 h-3.5 w-3.5 flex-shrink-0 text-primary" aria-hidden="true" /> : null}
+                {target.isCurrent ? <Icon name="check" className="ms-2 h-3.5 w-3.5 flex-shrink-0 text-foreground" aria-hidden="true" /> : null}
               </Item>
             );
           })}
@@ -423,7 +423,7 @@ export function SessionActionsMenuItems({
                     addSessionToFolder(scope, folder.id, session.id);
                   }}>
                     <span dir="auto" className="oc-ui-start-align flex-1 truncate">{folder.name}</span>
-                    {isCurrent ? <Icon name="check" className="ms-2 h-3.5 w-3.5 text-primary flex-shrink-0" /> : null}
+                    {isCurrent ? <Icon name="check" className="ms-2 h-3.5 w-3.5 text-foreground flex-shrink-0" /> : null}
                   </Item>
                 );
               })

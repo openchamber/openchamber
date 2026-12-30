@@ -51,10 +51,6 @@ function resolveServeHost(hostOverride?: string) {
 function resolveApiHost(hostOverride?: JsonValue) {
   const configured = resolveConfiguredBindHost(hostOverride);
 
-  if (!configured) {
-    return '127.0.0.1';
-  }
-
   if (configured === '0.0.0.0') {
     return '127.0.0.1';
   }

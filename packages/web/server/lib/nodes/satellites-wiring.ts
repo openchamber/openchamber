@@ -11,20 +11,20 @@ import type { NodeProject } from '../node-self/projects.js';
 import { SEALED_PROJECT_FILES_ROUTE } from '../node-self/file-seal.js';
 import { readIgnoredProjectFile } from '../node-self/project-files.js';
 import type { HubCaller } from '../node-self/routes.js';
+import { samePath } from '../node-self/same-path.js';
 import { registerSatelliteRoutes } from '../node-self/satellite-routes.js';
 import { createSatellites, satelliteSessionDirectory, setActiveSatellites } from '../node-self/satellite.js';
 import { createStartDirectoryResolver } from '../openchamber-sessions/worktree-start-directory.js';
 import { createProjectIdFromPath } from '../projects/project-id.js';
 import type { Application, ExpressFactory, Request } from '../shared/http-contracts.js';
 import type { RelayIdentity } from '../relay/identity.js';
-import type { JsonValue } from '../event-stream/contracts.js';
 import type { UpdateSettingsFromDisk } from '../settings/settings-write-queue.js';
 import { readCappedText } from '../upstreams/event-sources.js';
 import { failureCode } from './errors.js';
 import { machineFilesNeedUpdate, type PrepareMachineFileSeal } from './file-sealing.js';
 import type { NodesHost, NodeLiveStatus } from './host.js';
 import type { NodeRecord } from './registry.js';
-import type { StreamAnswer } from './transport.js';
+import { parseJsonOrNull, type StreamAnswer } from './transport.js';
 import { registerSatelliteBindingRoutes } from './satellites-routes.js';
 import { satelliteGit } from './satellites-git.js';
 import { SatelliteError, createSatelliteBindings } from './satellites.js';
@@ -41,8 +41,6 @@ const projectPathSchema = z.object({ path: z.string().min(1) }).passthrough();
 
 const expandHome = (value: string) => (value === '~' ? os.homedir() : value.startsWith('~/') ? path.join(os.homedir(), value.slice(2)) : value);
 
-const samePath = (left: string, right: string) => path.resolve(left).replace(/[\\/]+$/, '') === path.resolve(right).replace(/[\\/]+$/, '');
-
 export const upsertSatelliteProject = (updateSettings: UpdateSettingsFromDisk, directory: string, label: string) => updateSettings((current) => {
   const projects = settingsSchema.safeParse(current).data?.projects ?? [];
   if (projects.some((entry) => {
@@ -54,14 +52,6 @@ export const upsertSatelliteProject = (updateSettings: UpdateSettingsFromDisk, d
 
 const isIgnored = (root: string, relative: string) => isGitIgnored(runGitCommand, root, relative, 2_000);
 
-const parseAnswer = (text: string): JsonValue | null => {
-  try {
-    return text ? JSON.parse(text) : null;
-  } catch {
-    return null;
-  }
-};
-
 const callerOf = (request: NodesHost['request'], want: (nodeId: string) => void, known: () => Promise<NodeRecord[]>) => async (nodeId: string, call: { method: string; path: string; body?: object; timeoutMs: number }) => {
   want(nodeId);
   let answer: StreamAnswer;
@@ -72,7 +62,7 @@ const callerOf = (request: NodesHost['request'], want: (nodeId: string) => void,
     throw new SatelliteError(code, error instanceof Error ? error.message : 'The machine cannot be reached right now', 503);
   }
   const text = await readCappedText(answer.body, MAX_ANSWER_BYTES);
-  const payload = parseAnswer(text);
+  const payload = parseJsonOrNull(text);
   if (answer.status >= 200 && answer.status < 300) return payload;
   const failure = answerSchema.safeParse(payload);
   if (call.path === SEALED_PROJECT_FILES_ROUTE && (answer.status === 404 && failure.data?.code !== 'project_not_found' || answer.status === 405)) {

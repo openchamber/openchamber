@@ -14,6 +14,8 @@ import { MobileDraftTargetSheets } from './DraftTargetSelectors';
 import { MobileDraftTargetTriggers } from './MobileDraftTargetTriggers';
 import { DraftFolderTarget } from './DraftFolderTarget';
 import { ComposerDraftTargets } from './ComposerDraftTargets';
+import { DraftTitleMount } from '../input/ComposerDraftTitle';
+import { DraftTitleProvider } from '../../column/DraftTitleProvider';
 import { useSessionFoldersStore } from '@/stores/useSessionFoldersStore';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import { useConfigStore } from '@/stores/useConfigStore';
@@ -33,7 +35,7 @@ const renderSheet = async (openPicker: 'project' | 'branch' | 'machine', onCreat
         cancelAnimationFrame: win.cancelAnimationFrame.bind(win),
         IS_REACT_ACT_ENVIRONMENT: true,
     };
-    for (const [key, value] of Object.entries(values)) Object.defineProperty(globalThis, key, { configurable: true, value });
+    for (const [key, value] of Object.entries(values)) Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
     const container = document.createElement('div');
     document.body.appendChild(container);
     const root = createRoot(container);
@@ -128,7 +130,7 @@ describe('draft machine targets', () => {
     test("list a machine's worktrees under it and create one there, quick or through the dialog", async () => {
         const win = new Window({ url: 'http://localhost' });
         const values = { window: win, document: win.document, Event: win.Event, CustomEvent: win.CustomEvent, navigator: win.navigator, localStorage: win.localStorage, IS_REACT_ACT_ENVIRONMENT: true };
-        for (const [key, value] of Object.entries(values)) Object.defineProperty(globalThis, key, { configurable: true, value });
+        for (const [key, value] of Object.entries(values)) Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
         const container = document.createElement('div');
         document.body.appendChild(container);
         const root = createRoot(container);
@@ -204,7 +206,7 @@ describe('draft folder destination', () => {
     test('names the folder the send files the session in, and hides it once the draft leaves that scope', async () => {
         const win = new Window({ url: 'http://localhost' });
         for (const [key, value] of Object.entries({ window: win, document: win.document, navigator: win.navigator, IS_REACT_ACT_ENVIRONMENT: true })) {
-            Object.defineProperty(globalThis, key, { configurable: true, value });
+            Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
         }
         const previousFolders = useSessionFoldersStore.getState().foldersMap;
         const previousDraft = useSessionUIStore.getState().newSessionDraft;
@@ -244,8 +246,8 @@ describe('draft folder destination', () => {
 describe('mobile draft target triggers', () => {
     test('show machine, project and branch labels for fitting instead of icon-only triggers', async () => {
         const win = new Window({ url: 'http://localhost' });
-        for (const [key, value] of Object.entries({ window: win, document: win.document, navigator: win.navigator, IS_REACT_ACT_ENVIRONMENT: true })) {
-            Object.defineProperty(globalThis, key, { configurable: true, value });
+        for (const [key, value] of Object.entries({ window: win, document: win.document, navigator: win.navigator, Element: win.Element, HTMLElement: win.HTMLElement, Node: win.Node, IS_REACT_ACT_ENVIRONMENT: true })) {
+            Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
         }
         const container = document.createElement('div');
         document.body.appendChild(container);
@@ -271,6 +273,62 @@ describe('mobile draft target triggers', () => {
             expect(container.querySelector('[data-fit-label="machine"]')?.textContent).toBe('This computer');
             expect(container.querySelector('[data-fit-label="project"]')?.textContent).toBe('repo');
             expect(container.querySelector('[data-fit-label="branch"]')?.textContent).toBe('main');
+
+            const opened: string[] = [];
+            await act(async () => root.render(
+                <I18nProvider>
+                    <DraftTitleProvider>
+                        <DraftTitleMount.Consumer>{mount => <div data-welcome="" ref={mount} />}</DraftTitleMount.Consumer>
+                        <MobileDraftTargetTriggers
+                            heading="What's next for {project}?"
+                            selectedProject={project}
+                            selectedDirectory="/repo"
+                            selectedBranchLabel="main"
+                            machineOptions={[{ id: 'local', label: 'This computer', isLocal: true }]}
+                            worktreeBranchOptions={[]}
+                            hasUncommittedChanges={false}
+                            showBranchSelector
+                            theme={themes[0]}
+                            onOpenPicker={picker => opened.push(picker)}
+                        />
+                    </DraftTitleProvider>
+                </I18nProvider>,
+            ));
+            const welcome = container.querySelector('[data-welcome]')!;
+            expect(welcome.querySelector('h1')?.textContent).toBe("What's next for repo?");
+            expect(welcome.querySelector('h1 br')).not.toBeNull();
+            expect(container.querySelectorAll('button[aria-label="repo"]')).toHaveLength(1);
+            expect(container.querySelectorAll('button[aria-label="main"]')).toHaveLength(1);
+            expect(welcome.querySelector('[data-fit-label="machine"]')).toBeNull();
+            welcome.querySelector<HTMLButtonElement>('h1 button')?.click();
+            welcome.querySelector<HTMLButtonElement>('button[aria-label="main"]')?.click();
+            expect(opened).toEqual(['project', 'branch']);
+
+            await act(async () => root.render(
+                <I18nProvider>
+                    <DraftTitleProvider>
+                        <DraftTitleMount.Consumer>{mount => <div data-welcome="" ref={mount} />}</DraftTitleMount.Consumer>
+                        <MobileDraftTargetTriggers
+                            heading="What are we working on?"
+                            selectedProject={{ id: 'chat', path: '', label: 'Chat', kind: 'chat' }}
+                            selectedDirectory={null}
+                            selectedBranchLabel={null}
+                            worktreeBranchOptions={[]}
+                            hasUncommittedChanges={false}
+                            showBranchSelector={false}
+                            theme={themes[0]}
+                            onOpenPicker={picker => opened.push(picker)}
+                        />
+                    </DraftTitleProvider>
+                </I18nProvider>,
+            ));
+            const noProject = container.querySelector<HTMLButtonElement>('[data-welcome] h1 + div button');
+            expect(noProject?.textContent).toBe('No project');
+            expect(noProject?.querySelector('svg')).toBeNull();
+            expect(container.querySelector('[data-fit-label="project"]')).toBeNull();
+            expect(container.querySelector('[data-fit-label="branch"]')).toBeNull();
+            noProject?.click();
+            expect(opened).toEqual(['project', 'branch', 'project']);
 
             await act(async () => root.render(
                 <I18nProvider>

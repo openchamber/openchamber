@@ -96,7 +96,6 @@ export const probeElectronHostWithDeadline = async ({
     const expectedIdentity = optionalIdentity.parse(expectedServerId);
     if (expectedIdentity) {
       const healthUrl = buildProbeUrl(url, '/health');
-      if (!healthUrl) return result('wrong-service');
       try {
         const response = await fetchProbe(healthUrl, { Accept: 'application/json' });
         if (response.status >= 300 && response.status < 400 || response.redirected) return result('wrong-service');
@@ -112,7 +111,6 @@ export const probeElectronHostWithDeadline = async ({
       }
     }
 
-    if (controller.signal.aborted) throw new Error('Host probe deadline exceeded');
     const headers = { ...sanitizeRuntimeRequestHeaders(requestHeaders), Accept: 'application/json' };
     const token = optionalIdentity.parse(clientToken);
     if (token) headers.Authorization = `Bearer ${token}`;

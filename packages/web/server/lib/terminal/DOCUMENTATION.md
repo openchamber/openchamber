@@ -34,7 +34,7 @@ The runtime also exposes `listTerminals({ directory })` and `readTerminal(sessio
 - A client may create before its renderer has mounted. It derives an initial size from the container and font metrics (falling back to 80x24 when unavailable), then sends a resize once Ghostty reports its final dimensions. This allows shell startup and renderer initialization to overlap.
 - PTY children never inherit `NODE_CHANNEL_FD`; daemon IPC descriptors are host-private and invalid after PTY descriptor cleanup, and an inherited value (even empty) makes Node CLIs such as opencode print `Failed to parse IPC channel number` on exit.
 - PTY children get the user's and the project's environment variables from Settings for their working directory (`environmentRuntime.applyToDirectory`, see `../environment`) under the terminal's own `TERM`/`COLORTERM`/`COLORFGBG` and before the host-private removals below, so a project variable cannot bring those back. Project actions run through the terminal and get the same. Create and restart refresh the project's environment command because opening a terminal or running a project action is the user's own act.
-- PTY children also strip AppImage `ARGV0` (and other host-private shell vars such as `ELECTRON_RUN_AS_NODE`, `BASH_ENV`, `ENV`, `BASH_XTRACEFD`). An exported `ARGV0` makes zsh rewrite argv[0] for every external command, which breaks Python venv detection and other argv[0]/$0 consumers while leaving `/proc/self/exe` correct. On POSIX, PTY spawn is wrapped with `env -u ARGV0 -u NODE_CHANNEL_FD` (`resolvePosixPtyLaunch`) because a PTY backend that merges the native OS environ (`bun-pty` did before 0.5) would otherwise reintroduce both after a JS-only delete; with bun-pty 0.5 the child gets exactly the `env` passed, and the wrapper stays as the guard.
+- PTY children also strip AppImage `ARGV0` and host-private shell variables such as `ELECTRON_RUN_AS_NODE`, `BASH_ENV`, `ENV`, `BASH_XTRACEFD` and the UI password and password file path. An exported `ARGV0` makes zsh rewrite argv[0] for every external command, which breaks Python venv detection and other argv[0]/$0 consumers while leaving `/proc/self/exe` correct. On POSIX, `resolvePosixPtyLaunch` also uses `env -u` for `ARGV0`, `NODE_CHANNEL_FD`, `OPENCHAMBER_UI_PASSWORD` and `OPENCHAMBER_UI_PASSWORD_FILE` because a PTY backend that merges the native OS environment could reintroduce them after a JS-only delete. Since bun-pty 0.5 the child gets exactly the `env` passed, and the wrapper stays as a guard.
 - Inside a Linux AppImage (`APPDIR` set), PTY children, the managed OpenCode server and the server's git environment (`buildGitEnv`) also lose what the AppImage launcher added to `PATH`, `LD_LIBRARY_PATH`, `GSETTINGS_SCHEMA_DIR` and `XDG_DATA_DIRS` (`stripAppImageLauncherEnv`): the mount's `usr/lib`, `usr/share` and `usr/sbin`, the mount root, the relative `./share/`, and the empty entries the launcher leaves when a variable was unset. Otherwise user tools load the app's bundled libraries, and an empty `LD_LIBRARY_PATH` entry makes the dynamic linker search the current directory (#4177). The user's own entries and the bundled OpenCode CLI directory stay. No `env -u` is needed: only Electron runs from an AppImage, and its `node-pty` uses the given env as is.
 - `GET /api/terminal/shells` reports shell IDs available on the active server using the same augmented PATH provided to spawned PTYs, plus whether each executable has a supported login-mode argument. `auto` preserves environment/platform fallback order; an explicit unavailable shell fails creation instead of silently running a different shell. Login mode is opt-in and uses only built-in arguments for known shells. In `auto` with login requested, the runtime tries the login-capable fallback shells first, in their usual order, and starts a shell without login mode (in its usual order) only when no login launch succeeds; the session records the mode it actually used. An explicitly picked shell without login mode still fails creation. Interactive shells still launch as before. Command-mode launches reuse the same environment and login support, but switch argv by shell family: POSIX and Fish use interactive `-c`, Nushell uses `-c`, PowerShell uses `-Command`, and cmd uses `/d /s /c`. Preference changes affect new sessions and explicit restarts, not running PTYs.
 - PTY data and exit callbacks enter one FIFO queue. The runtime wires those listeners in the same synchronous turn that receives the PTY object. `node-pty` and `bun-pty` both expose the PTY before dispatching registered callbacks. If a backend emitted exit before listener registration, this layer could not recover it, so the wiring stays adjacent to PTY creation.
@@ -46,9 +46,9 @@ The runtime also exposes `listTerminals({ directory })` and `readTerminal(sessio
 - Restarts are serialized per terminal. Each restart spawns and wires the replacement before terminating the old process, retaining the terminal ID. Command-mode sessions reject restart with HTTP 400 instead of silently turning into interactive shells with stale action metadata.
 - A restart rechecks session ownership before and after PTY creation. Close, force-kill, idle removal, or shutdown can invalidate it while spawn is pending. A late replacement is terminated instead of being attached to a retired session.
 - A delete that arrives while create is still pending leaves a cancellation tombstone. When the PTY arrives, the runtime terminates it immediately, never inserts the session into the live map, and returns a create error while the delete still succeeds.
-- Close uses SIGTERM with bounded SIGKILL escalation. Force-kill and idle cleanup terminate process groups immediately where supported. Idle cleanup skips a running agent action run: it ends when the agent stops it, its session is archived or deleted, or the server stops. Removal explicitly sends a fatal scoped closure and evicts client projections even when a PTY backend fails to emit `onExit`; attached terminals are not considered idle.
+- POSIX close uses SIGTERM with bounded SIGKILL escalation. Windows node-pty uses ConPTY teardown for both close and force-kill. Force-kill and idle cleanup terminate process groups immediately where supported. Idle cleanup skips a running agent action run: it ends when the agent stops it, its session is archived or deleted, or the server stops. Removal explicitly sends a fatal scoped closure and evicts client projections even when a PTY backend fails to emit `onExit`; attached terminals are not considered idle.
 - Shutdown is single-flight, rejects new creates, cancels pending creates, and waits for pending creates and restarts before clearing live sessions. A PTY that arrives during shutdown follows the same cancellation cleanup as a pending create that was explicitly closed.
-- On POSIX, shutdown disconnects input and gives terminal workloads a shared 20-second SIGTERM grace. Process-table snapshots retain descendant ownership across shell exit and separate job-control groups; PID start times guard against reused PIDs. Linux reads `/proc` directly so minimal containers do not need `ps`. Shells remain open until the workloads exit, then receive SIGHUP. An exec'ed server receives SIGTERM and the full grace even though it occupies the shell PID. Remaining processes receive SIGKILL at the deadline. A process-table failure warns and forces known owned processes closed. Windows retains ConPTY-owned teardown because it has no POSIX signal protocol.
+- On POSIX, shutdown disconnects input and gives terminal workloads a shared 20-second SIGTERM grace. Process-table snapshots retain descendant ownership across shell exit and separate job-control groups; PID start times guard against reused PIDs. Linux reads `/proc` directly so minimal containers do not need `ps`. Shells remain open until the workloads exit, then receive SIGHUP. An exec'ed server receives SIGTERM and the full grace even though it occupies the shell PID. Remaining processes receive SIGKILL at the deadline. In the Docker image the grace is 4 seconds: Docker kills the container 10 seconds after the stop signal, and OpenCode stops after the terminals and can need 5 seconds itself. A process-table failure warns and forces known owned processes closed. Windows retains ConPTY-owned teardown because it has no POSIX signal protocol.
 
 ## TypeScript boundaries
 
@@ -73,8 +73,8 @@ colour only when its input is a string.
 
 The frame reader accepts every non-null JSON object, including arrays. It does
 not establish a v3 message shape; `runtime.ts` checks the version, kind, session
-id and input after decoding. URL and text-message string guards remain at their
-HTTP and WebSocket boundaries. ArrayBuffer and Uint8Array inputs call separate
+id and input after decoding. The URL string guard remains at its
+HTTP boundary. ArrayBuffer and Uint8Array inputs call separate
 `Buffer.from` overloads with the same runtime semantics: ArrayBuffer storage is
 shared, Uint8Array storage is copied, and an existing Buffer passes through.
 
@@ -84,6 +84,33 @@ and enters the existing warning and forced-cleanup path. Pending replay state
 keeps the original empty-string sentinel and bounded mutable fragments.
 
 ## Decisions
+
+### Why Windows cleanup uses the node-pty agent
+
+Windows Node and Electron load the verified `conpty.node` beside the terminal
+runtime before the first node-pty spawn. The pinned JS agent reads its native
+module from `lib/utils.js` once and caches it. A preloaded agent, a different
+node-pty version, or a missing or mismatched binding fails terminal creation.
+The stock addon leaks three handles per natural exit. The server uses the
+Windows system console, so it needs no sidecar `conpty.dll`.
+
+The native patch transfers console ownership under the same lock as kill.
+The thread-safe function finalizer runs after JS gets the exit code. It
+also runs when Worker shutdown skips JS delivery. It closes on a separate thread so
+paused output cannot block the event loop or exhaust the libuv pool.
+The addon stays pinned while that thread executes. The thread releases the
+library reference from `PtyConnect` after closing the console.
+
+Rebuild both checked-in Node-API binaries from the repository root with
+`node scripts/windows-pty/build.mjs` on Windows x64 after a frozen Bun install.
+Use Visual Studio 2022 Build Tools with MSVC 14.44.35207 for x64 and ARM64,
+Windows SDK 10.0.26100.0, Git, tar and Node 24. The build verifies Node's
+headers and import libraries, uses node-gyp's delay-load hook for Electron
+and writes per-architecture SHA-256 digests. The patch adapts
+[node-pty #991](https://github.com/microsoft/node-pty/pull/991) to beta.19.
+Remove it and the loader when an upstream release passes the same exit tests.
+
+In node-pty 1.2.0-beta.19, `WindowsTerminal.kill` waits for the first output and rejects POSIX signals. The agent can cancel a pending launch immediately. After natural exit the library drains output but leaves its input socket and output worker open. Release both on `onExit` so the last line and exit code reach the session. Recheck this private interface when updating node-pty. The native addon removes its pseudoconsole from the handle table before calling JavaScript, leaving 3 native handles per natural exit on Windows even after both pipes close.
 
 ### Why PowerShell aliases need a launch probe
 
@@ -115,6 +142,16 @@ A 512 KiB history is a 450 to 620 KiB JSON frame and gzips to 45 to 155 KiB in a
 
 `handleUpgrade` throws only after it has taken the socket: the handshake may already have written its `101`, either because the same socket was upgraded twice or because the connection callback threw. The connection is no longer HTTP then, so a status line would append an HTTP response to a switched-protocol socket. The handler logs the failure and destroys the socket.
 
+### Why musl needs a local node-pty build
+
+The Linux prebuild in node-pty 1.2.0-beta.19 targets glibc. On Alpine with
+gcompat, importing it can succeed and spawning a shell can crash the server.
+Before importing node-pty on musl, load a local Release or Debug binding in
+the same order as node-pty. Resolve the package first: a bare subpath can
+find a working binding in an ancestor's copy while the nearer package still
+uses its prebuild. A file check alone would let a broken build fall through
+to the prebuild. A failed check returns a terminal creation error.
+
 ### Why older Bun uses node-pty
 
 bun-pty 0.6 imports successfully on Bun below stable 1.4.0 but throws when spawning. Provider selection checks the Bun version before caching the provider, so older Bun, 1.4.0 prereleases, and Node use node-pty. Early 1.4.0 canaries lack the required FFI buffer_length type. node-pty under Bun spawns a shell that never delivers output, so a server on older Bun has no working terminal. `openchamber serve` therefore starts the server on Bun only when `bun --version` passes the same rule, `bunVersionRunsBunPty` in `bun-pty-support.js`, and on Node otherwise (#6322). The update restart reruns the CLI with the server's own runtime, so a CLI running on such a Bun starts the server with `node` from `PATH`. bun-pty 0.6.2 and later keep up to 512 KiB of UTF-8-safe output until the first data listener attaches and deliver it in a microtask after `onData` returns; OpenChamber carried this as a patch on 0.6.0 until it landed upstream.
@@ -143,7 +180,7 @@ Terminal tests use Vitest through the web package script. Auth and relay tests
 use Bun's test runner:
 
 ```sh
-bun run --cwd packages/web test server/lib/terminal
+(cd packages/web && bun x vitest run server/lib/terminal)
 bun test packages/web/server/lib/ui-auth/ui-auth.test.js
 bun test packages/web/server/lib/relay/cross-compat.test.js
 ```

@@ -44,6 +44,8 @@ jobs:
       version: ${{ steps.get_version.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Get version
         id: get_version
@@ -76,6 +78,15 @@ jobs:
           }
           NODE
 
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '26'
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+
+      - name: Install release note dependencies
+        run: bun install --frozen-lockfile --ignore-scripts --filter @openchamber/ui
+
       - name: Extract changelog for release
         if: ${{ github.event.inputs.dry_run != 'true' }}
         id: release_notes
@@ -88,7 +99,7 @@ jobs:
       - name: Create GitHub Release
         if: ${{ github.event.inputs.dry_run != 'true' }}
         id: create_release
-        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
+        uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
         with:
           tag_name: v${{ steps.get_version.outputs.version }}
           # Every upload step sets draft: true. Without it the action
@@ -109,6 +120,8 @@ jobs:
     runs-on: blacksmith-4vcpu-ubuntu-2404
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Setup bun
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
@@ -125,10 +138,9 @@ jobs:
       - name: Build packages
         run: bun run build
 
-      # bun-patches/ reach users only through bundleDependencies.
-      - name: Check patched dependencies in an install of the tarball
+      - name: Build and verify the npm release archive
         working-directory: packages/web
-        run: bun run check:packed-install
+        run: bun run check:packed-install --keep-tarball
 
       # Both packages are packed and published with bun so the
       # `workspace:*` link from @openchamber/web to @openchamber/sdk is
@@ -141,26 +153,22 @@ jobs:
         env:
           NPM_CONFIG_TOKEN: ${{ secrets.NPM_TOKEN }}
 
-      - name: Build server and create npm tarball
-        working-directory: packages/web
-        # prepack emits build/server and build/bin before the tarball is read.
-        run: bun pm pack
-
       - name: Upload npm tarball to release
         if: ${{ github.event.inputs.dry_run != 'true' }}
-        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
+        uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
         with:
           tag_name: v${{ needs.create-release.outputs.version }}
           draft: true
-          files: packages/web/*.tgz
+          files: packages/web/openchamber-web-${{ needs.create-release.outputs.version }}.tgz
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Publish to npm
         if: ${{ github.event.inputs.dry_run != 'true' }}
         working-directory: packages/web
-        run: bun publish --access public
+        run: bun publish "./openchamber-web-${VERSION}.tgz" --access public
         env:
+          VERSION: ${{ needs.create-release.outputs.version }}
           NPM_CONFIG_TOKEN: ${{ secrets.NPM_TOKEN }}
 
   shared-web:
@@ -186,9 +194,11 @@ jobs:
           - target: x86_64-apple-darwin
             arch: x64
             platform: darwin-x86_64
-            runner: macos-15-intel
+            runner: blacksmith-6vcpu-macos-26
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Setup bun
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
@@ -269,6 +279,24 @@ jobs:
           fi
           bun run verify:opencode-server:packaged
 
+      # The Intel app is cross-built on Apple Silicon. An Intel Node under
+      # Rosetta makes the check start the packaged executable itself.
+      - name: Setup Intel Node.js
+        if: ${{ matrix.arch == 'x64' }}
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '26'
+          architecture: x64
+
+      - name: Run the packaged Intel app's bundled server
+        if: ${{ matrix.arch == 'x64' }}
+        working-directory: packages/electron
+        env:
+          ELECTRON_BUILDER_ARCH: x64
+        run: |
+          test "$(node -p process.arch)" = x64
+          node ./scripts/verify-opencode-server.mjs --packaged
+
       - name: Check the built macOS version
         if: ${{ github.event.inputs.dry_run == 'true' }}
         working-directory: packages/electron
@@ -340,7 +368,7 @@ jobs:
 
       - name: Upload DMG / ZIP / blockmaps to release
         if: ${{ github.event.inputs.dry_run != 'true' }}
-        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
+        uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
         with:
           tag_name: v${{ needs.create-release.outputs.version }}
           draft: true
@@ -360,7 +388,12 @@ jobs:
           retention-days: 1
 
   build-desktop-electron-windows:
-    needs: [create-release, shared-web]
+    # Starts with the shared web build, not after it: most of this job needs
+    # no web output, and the restore step waits for the rest.
+    needs: create-release
+    permissions:
+      contents: write
+      actions: read
     if: ${{ github.event.inputs.finish_published_release != 'true' }}
     # windows-latest currently resolves to a runner with Visual Studio 18,
     # which this electron/node-gyp stack does not detect correctly.
@@ -377,6 +410,8 @@ jobs:
             platform: win32-arm64
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Setup bun
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
@@ -405,18 +440,6 @@ jobs:
           restore-keys: |
             opencode-server-${{ runner.os }}-${{ matrix.arch }}-
 
-      - name: Restore shared web assets
-        uses: ./.github/actions/restore-shared-web
-        with:
-          artifact_id: ${{ needs.shared-web.outputs.artifact_id }}
-          web_digest: ${{ needs.shared-web.outputs.web_digest }}
-
-      - name: Build web assets
-        env:
-          OPENCHAMBER_REUSE_WEB_ASSETS: '1'
-        working-directory: packages/electron
-        run: bun run build:web-assets
-
       - name: Prepare bundled OpenCode server
         working-directory: packages/electron
         shell: bash
@@ -429,10 +452,6 @@ jobs:
           bun run prepare:ripgrep
           bun run build:notifier
 
-      - name: Bundle main process
-        working-directory: packages/electron
-        run: bun run bundle:main
-
       - name: Rebuild native modules
         working-directory: packages/electron
         shell: bash
@@ -443,6 +462,19 @@ jobs:
         # recompile native deps on its own — we must rebuild against the
         # target Electron ABI before packaging.
         run: node ./scripts/rebuild-native.mjs
+
+      - name: Restore shared web assets
+        uses: ./.github/actions/await-shared-web
+
+      - name: Build web assets
+        env:
+          OPENCHAMBER_REUSE_WEB_ASSETS: '1'
+        working-directory: packages/electron
+        run: bun run build:web-assets
+
+      - name: Bundle main process
+        working-directory: packages/electron
+        run: bun run bundle:main
 
       - name: Build Windows app
         working-directory: packages/electron
@@ -456,7 +488,7 @@ jobs:
 
       - name: Upload installer to release
         if: ${{ github.event.inputs.dry_run != 'true' }}
-        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
+        uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
         with:
           tag_name: v${{ needs.create-release.outputs.version }}
           draft: true
@@ -474,7 +506,8 @@ jobs:
           VERSION: ${{ needs.create-release.outputs.version }}
         run: |
           shopt -s nullglob
-          manifests=(dist/*.yml)
+          # electron-builder also leaves builder-debug.yml here.
+          manifests=(dist/latest*.yml)
           installers=(dist/*.exe)
           [[ ${#manifests[@]} -eq 1 && ${#installers[@]} -eq 1 ]]
           node ./scripts/verify-update-manifest.mjs "${manifests[0]}" "$VERSION" "${installers[0]}"
@@ -488,7 +521,12 @@ jobs:
           retention-days: 1
 
   build-desktop-electron-linux:
-    needs: [create-release, shared-web]
+    # Starts with the shared web build, not after it: most of this job needs
+    # no web output, and the restore step waits for the rest.
+    needs: create-release
+    permissions:
+      contents: read
+      actions: read
     if: ${{ github.event.inputs.finish_published_release != 'true' }}
     strategy:
       fail-fast: false
@@ -501,7 +539,9 @@ jobs:
             deb_arch: amd64
             rpm_arch: x86_64
             manifest: latest-linux.yml
-          - runner: blacksmith-4vcpu-ubuntu-2404-arm
+          # An arm64 core packages two to three times slower than an x64 one.
+          # The .deb and the native parts use all 8; the .rpm stops at four.
+          - runner: blacksmith-8vcpu-ubuntu-2404-arm
             arch: arm64
             host_arch: aarch64
             artifact_arch: arm64
@@ -511,6 +551,8 @@ jobs:
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Install Rust for the notifier
         shell: bash
@@ -567,11 +609,20 @@ jobs:
           bun run test:architecture
           bun run test:updater
 
+      - name: Prepare the OpenCode server and native parts
+        working-directory: packages/electron
+        env:
+          OPENCHAMBER_TARGET_ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          bun run prepare:opencode-server
+          bun run verify:opencode-server
+          bun run prepare:ripgrep
+          bun run build:notifier
+          bun run rebuild:native
+
       - name: Restore shared web assets
-        uses: ./.github/actions/restore-shared-web
-        with:
-          artifact_id: ${{ needs.shared-web.outputs.artifact_id }}
-          web_digest: ${{ needs.shared-web.outputs.web_digest }}
+        uses: ./.github/actions/await-shared-web
 
       - name: Build and package Linux AppImage, .deb and .rpm
         working-directory: packages/electron
@@ -582,12 +633,7 @@ jobs:
         run: |
           set -euo pipefail
           bun run build:web-assets
-          bun run prepare:opencode-server
-          bun run verify:opencode-server
-          bun run prepare:ripgrep
-          bun run build:notifier
           bun run bundle:main
-          bun run rebuild:native
           node ./scripts/package.mjs --linux --${{ matrix.arch }} --publish=never
           bun run verify:opencode-server:packaged
           if [[ "$DRY_RUN" != true ]]; then
@@ -608,7 +654,8 @@ jobs:
           set -euo pipefail
           if [[ "$DRY_RUN" == true ]]; then
             shopt -s nullglob
-            manifests=(dist/*.yml)
+            # electron-builder also leaves builder-debug.yml here.
+            manifests=(dist/latest*.yml)
             appimages=(dist/*.AppImage)
             debs=(dist/*.deb)
             rpms=(dist/*.rpm)
@@ -633,6 +680,8 @@ jobs:
             packages/electron/dist/OpenChamber-${{ needs.create-release.outputs.version }}-linux-${{ matrix.rpm_arch }}.rpm
             packages/electron/dist/${{ matrix.manifest }}
           if-no-files-found: error
+          # Installers are compressed already; zipping them again only costs time.
+          compression-level: 0
           retention-days: 1
 
       - name: Upload dry-run Linux build artifacts
@@ -646,6 +695,8 @@ jobs:
             packages/electron/dist/*.rpm
             packages/electron/dist/*.yml
           if-no-files-found: error
+          # Installers are compressed already; zipping them again only costs time.
+          compression-level: 0
           retention-days: 1
 
   publish-electron-linux:
@@ -654,15 +705,17 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Download x64 Linux release files
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: linux-release-x64
           path: artifacts/x64
 
       - name: Download arm64 Linux release files
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: linux-release-arm64
           path: artifacts/arm64
@@ -685,7 +738,7 @@ jobs:
 
       - name: Upload Linux packages and manifests to release
         if: ${{ github.event.inputs.dry_run != 'true' }}
-        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
+        uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
         with:
           tag_name: v${{ needs.create-release.outputs.version }}
           draft: true
@@ -707,6 +760,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Setup Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -714,7 +769,7 @@ jobs:
           node-version: '26'
 
       - name: Download per-arch update manifests
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: latest-yml-*
           path: artifacts
@@ -730,7 +785,7 @@ jobs:
         run: node packages/electron/scripts/finalize-latest-yml.mjs
 
       - name: Upload combined manifests to release
-        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
+        uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
         with:
           tag_name: v${{ needs.create-release.outputs.version }}
           draft: true
@@ -802,6 +857,8 @@ jobs:
       # here with the release still a draft; re-running the job finishes it.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: ${{ github.event.inputs.dry_run != 'true' }}
+        with:
+          persist-credentials: false
 
       # The draft's files through the API by release id: a draft has no
       # public download address, and the API keeps working when
@@ -818,9 +875,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/release"
           gh api --paginate "repos/$REPOSITORY/releases/$RELEASE_ID/assets" \
             -q ".[] | select(.name | startswith(\"OpenChamber-$VERSION-\") or test(\"^latest.*\\\\.yml$\")) | \"\\(.id) \\(.name)\"" |
-            while read -r id name; do
-              gh api -H 'Accept: application/octet-stream' "repos/$REPOSITORY/releases/assets/$id" > "$RUNNER_TEMP/release/$name"
-            done
+            xargs -P 6 -L 1 bash -c 'gh api -H "Accept: application/octet-stream" "repos/$REPOSITORY/releases/assets/$1" > "$RUNNER_TEMP/release/$2"' _
           ls -la "$RUNNER_TEMP/release"
 
       - name: Mirror to R2
@@ -845,7 +900,7 @@ jobs:
 
       - name: Publish release
         id: publish_release
-        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
+        uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
         with:
           tag_name: v${{ needs.create-release.outputs.version }}
           draft: false
@@ -1030,7 +1085,7 @@ jobs:
       contents: read
       packages: write
     steps:
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: container-digest-*
           merge-multiple: true

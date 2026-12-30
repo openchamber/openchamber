@@ -2,16 +2,19 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
 
+import { directoryReachability } from '../directory-reachability/index.js';
+import { spawnGit } from '../git-process/index.js';
+import { GIT_LAUNCH_DIRECTORY, gitArgsIn } from './git-launch.js';
 import type { GitCommandOptions, GitCommandResult } from './service-contracts.js';
-import type { WorktreeState } from './worktree-snapshot.js';
+import type { createWorktreeSnapshots, WorktreeState } from './worktree-snapshot.js';
 
 type RunGit = (cwd: string, args: string[], options?: GitCommandOptions) => Promise<GitCommandResult>;
 
 interface Dependencies {
   runGit: RunGit;
-  readStateTree: (directory: string) => Promise<WorktreeState>;
-  commitState: (directory: string, state: WorktreeState, message: string) => Promise<string>;
-  stageAgain: (directory: string, archivedHead: string, stagedParent: string) => Promise<void>;
+  getGitBinary: () => string;
+  gitEnv: (directory: string) => Promise<NodeJS.ProcessEnv>;
+  snapshots: Pick<ReturnType<typeof createWorktreeSnapshots>, 'readState' | 'commit' | 'stageAgainWhatNeitherIndexNorFilesHold'>;
   commitEnv: (directory: string) => Promise<NodeJS.ProcessEnv>;
   canonicalPath: (input: string) => Promise<string>;
 }
@@ -38,6 +41,9 @@ const QUIET_CONFIG = [
 ];
 const SAVE_REF_PREFIX = 'refs/openchamber/archive-save/';
 const RESTORE_REF_PREFIX = 'refs/openchamber/archive-restore/';
+const GITLINK_MODE = Buffer.from('160000 ');
+const MAX_TREE_RECORD_BYTES = 1024 * 1024;
+const MAX_TREE_ERROR_BYTES = 4096;
 
 class SubmoduleWorkError extends Error {
   readonly code = 'WORKTREE_ARCHIVE_SUBMODULE';
@@ -50,7 +56,8 @@ class SubmoduleWorkError extends Error {
 
 const lines = (text: string) => String(text || '').split('\n').map((line) => line.trim()).filter(Boolean);
 
-export const createSubmoduleArchive = ({ runGit, readStateTree, commitState, stageAgain, commitEnv, canonicalPath }: Dependencies) => {
+export const createSubmoduleArchive = ({ runGit, getGitBinary, gitEnv, snapshots, commitEnv, canonicalPath }: Dependencies) => {
+  const { readState: readStateTree, commit: commitState, stageAgainWhatNeitherIndexNorFilesHold: stageAgain } = snapshots;
   const git = async (cwd: string, args: string[], options?: GitCommandOptions) => {
     const result = await runGit(cwd, [...QUIET_CONFIG, ...args], options);
     if (!result.success) throw new Error(result.message || `git ${args[0]} failed`);
@@ -62,16 +69,72 @@ export const createSubmoduleArchive = ({ runGit, readStateTree, commitState, sta
   };
 
   const ownsRepository = async (directory: string) => {
-    if (!await fsp.lstat(path.join(directory, '.git')).then(() => true, () => false)) return false;
-    const top = await probe(directory, ['rev-parse', '--show-toplevel']);
-    return Boolean(top) && await canonicalPath(top) === await canonicalPath(directory);
+    const entry = await fsp.lstat(path.join(directory, '.git')).catch((error) => {
+      if (error?.code === 'ENOENT') return null;
+      throw error;
+    });
+    if (!entry) return false;
+    const top = (await git(directory, ['rev-parse', '--show-toplevel'])).replace(process.platform === 'win32' ? /\r?\n$/ : /\n$/, '');
+    if (!top.trim()) throw new Error('git rev-parse did not report the submodule checkout root');
+    return await canonicalPath(top) === await canonicalPath(directory);
   };
 
   const gitlinkPaths = async (directory: string, tree: string) => {
-    const listing = await git(directory, ['ls-tree', '-r', '-z', tree]);
-    return listing.split('\0').flatMap((entry) => {
-      const tab = entry.indexOf('\t');
-      return entry.startsWith('160000 ') && tab !== -1 ? [entry.slice(tab + 1)] : [];
+    await directoryReachability.assertReachable(directory);
+    const child = spawnGit(getGitBinary(), gitArgsIn(directory, [...QUIET_CONFIG, 'ls-tree', '-r', '-z', tree]), {
+      cwd: GIT_LAUNCH_DIRECTORY,
+      env: await gitEnv(directory),
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    return new Promise<string[]>((resolve, reject) => {
+      const paths: string[] = [];
+      const stderr = Buffer.alloc(MAX_TREE_ERROR_BYTES);
+      const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
+      let stderrLength = 0;
+      let remainder: Buffer = Buffer.alloc(0);
+      let readError: Error | undefined;
+      const stop = (error: Error) => {
+        if (readError) return;
+        readError = error;
+        child.kill('SIGKILL');
+      };
+      child.on('error', reject);
+      child.stdout?.on('error', stop);
+      child.stderr?.on('error', stop);
+      child.stderr?.on('data', (chunk: Buffer) => {
+        if (stderrLength < stderr.length) stderrLength += chunk.copy(stderr, stderrLength);
+      });
+      child.stdout?.on('data', (chunk: Buffer) => {
+        if (readError) return;
+        const input = remainder.length ? Buffer.concat([remainder, chunk]) : chunk;
+        let start = 0;
+        try {
+          for (let end; (end = input.indexOf(0, start)) !== -1; start = end + 1) {
+            if (end - start > MAX_TREE_RECORD_BYTES) throw new Error('git ls-tree produced an oversized record');
+            if (!input.subarray(start, Math.min(end, start + GITLINK_MODE.length)).equals(GITLINK_MODE)) continue;
+            const tab = input.indexOf('\t', start + GITLINK_MODE.length);
+            if (tab === -1 || tab >= end - 1) throw new Error('git ls-tree produced an invalid gitlink record');
+            try {
+              paths.push(decoder.decode(input.subarray(tab + 1, end)));
+            } catch {
+              throw new Error('git ls-tree listed a submodule path that is not valid UTF-8');
+            }
+          }
+          remainder = input.subarray(start);
+          if (remainder.length > MAX_TREE_RECORD_BYTES) throw new Error('git ls-tree produced an oversized record');
+        } catch (error) {
+          stop(error instanceof Error ? error : new Error(String(error)));
+        }
+      });
+      child.once('close', (code: number | null, signal: string | null) => {
+        if (readError) return reject(readError);
+        if (code !== 0 || signal) {
+          const diagnostic = stderr.toString('utf8', 0, stderrLength).trim();
+          return reject(new Error(diagnostic || `git ls-tree failed (${signal ?? code ?? 'unknown status'})`));
+        }
+        if (!child.stdout || remainder.length) return reject(new Error('git ls-tree produced an incomplete listing'));
+        resolve(paths);
+      });
     });
   };
 
@@ -138,12 +201,12 @@ export const createSubmoduleArchive = ({ runGit, readStateTree, commitState, sta
     for (const gitlink of await gitlinkPaths(directory, tree)) {
       const childDirectory = path.join(directory, gitlink);
       const recordPath = prefix ? `${prefix}/${gitlink}` : gitlink;
-      if (!await ownsRepository(childDirectory)) continue;
       try {
+        if (!await ownsRepository(childDirectory)) continue;
         const state = await readStateTree(childDirectory);
         const nested = await collect(childDirectory, state.tree, recordPath);
         const dirty = Boolean(state.staged) || (await git(childDirectory, ['rev-parse', `${state.head}^{tree}`])).trim() !== state.tree;
-        const local = Boolean(await probe(childDirectory, ['rev-list', '-n1', '--all', '--not', '--remotes']));
+        const local = Boolean((await git(childDirectory, ['rev-list', '-n1', '--all', '--not', '--remotes'])).trim());
         const recorded = await probe(directory, ['rev-parse', '--verify', '--quiet', `HEAD:${gitlink}`]);
         if (!dirty && !local && nested.length === 0 && recorded === state.head) continue;
         const record = await describe(childDirectory, recordPath, state);

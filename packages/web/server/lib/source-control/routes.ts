@@ -1,4 +1,3 @@
-import os from 'node:os';
 import path from 'node:path';
 import { createBindingService } from './binding-service.js';
 import { createBindingStore } from './binding-storage.js';
@@ -8,6 +7,7 @@ import { createProfile, getProfiles, updateProfile } from '../git/identity-stora
 import { resolveRepositoryIdentity } from './repository-identity.js';
 import { redactSensitiveText } from './url-redaction.js';
 import { isPlainObject, isString } from '../shared/guards.js';
+import { createLinkedReadContextValidator } from './linked-read-context.js';
 import { createOAuthFlowRegistry } from './oauth-flow-registry.js';
 import { createMutationStore } from './mutation-storage.js';
 import { createMutationExecutor } from './mutation-executor.js';
@@ -24,6 +24,7 @@ import type { AccountEventPayloads, BuiltInHostServices } from './provider-regis
 import type { BindingIntentRequest, BindingRead, BindingServiceOptions } from './binding-service-contracts.js';
 import type { InstanceAliasSnapshot } from './instance-aliases.js';
 import type { AuditRuntime, createSourceControlAuditStore } from './audit-storage.js';
+import { openChamberDataDir } from '../shared/data-dir.js';
 
 type BindingService = ReturnType<typeof createBindingService>;
 type ProviderRouteOptions = Parameters<typeof registerProviderRoutes>[1];
@@ -76,10 +77,6 @@ const bodyDirectory = (body: Request['body']) => {
   return hasDirectory(body) ? body.directory : undefined;
 };
 
-const defaultConfigRoot = () => process.env.OPENCHAMBER_DATA_DIR
-  ? path.resolve(process.env.OPENCHAMBER_DATA_DIR)
-  : path.join(os.homedir(), '.config', 'openchamber');
-
 const resolveDirectoryQuery = (value: QueryValue | undefined): QueryValue | undefined => {
   const directory = Array.isArray(value) ? value[0] : value;
   return Object.prototype.toString.call(directory) === '[object String]' ? directory : '';
@@ -115,7 +112,7 @@ const sendBindingError = (res: Response, cause: unknown) => {
 };
 
 export function registerSourceControlRoutes(app: Router, dependencies: SourceControlRouteOptions = {}) {
-  const configRoot = dependencies.configRoot ?? defaultConfigRoot();
+  const configRoot = dependencies.configRoot ?? openChamberDataDir();
   const callbacksFor = (provider: ProviderId) => {
     const entry = hasProviderEntry(dependencies, provider) ? dependencies[provider] : undefined;
     return hasCallbackFields(entry) ? entry : undefined;
@@ -207,7 +204,10 @@ export function registerSourceControlRoutes(app: Router, dependencies: SourceCon
   });
   const shell = registerProviderRoutes(app, {
     providers,
-    validateReadContext: bindingService.validateReadContext,
+    validateReadContext: createLinkedReadContextValidator({
+      validateBound: bindingService.validateReadContext,
+      resolveRepository: resolveRepositoryIdentity,
+    }),
     validateMutationContext: bindingService.validateMutationContext,
     mutationExecutor,
     oauthFlowRegistry,

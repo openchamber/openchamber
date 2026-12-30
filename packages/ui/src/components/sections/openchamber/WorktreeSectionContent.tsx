@@ -2,7 +2,6 @@ import React from 'react';
 import { SettingsInfoHint } from '@/components/sections/shared/SettingsInfoHint';
 import { Icon } from "@/components/icon/Icon";
 import type { Session } from '@/lib/opencode/model';
-import { useProjectsStore } from '@/stores/useProjectsStore';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import { useSessions } from '@/sync/sync-context';
 import { useDirectoryStore } from '@/stores/useDirectoryStore';
@@ -11,8 +10,7 @@ import { useDeviceInfo } from '@/lib/device';
 import { canArchiveWorktrees, checkIsGitRepository } from '@/lib/gitApi';
 import { archivedWorktreeLabel, useProjectWorktreeArchives } from '@/lib/worktrees/worktreeArchive';
 import { useWorktreeArchiveActions } from '@/components/views/archive/useWorktreeArchiveActions';
-import { Button } from '@/components/ui/button';
-import { Spinner } from '@/components/ui/spinner';
+import { Button, ButtonFeedback } from '@/components/ui/button';
 import { listProjectWorktrees } from '@/lib/worktrees/worktreeManager';
 import { checkoutHoldsDirectory } from '@/lib/worktrees/worktreePaths';
 import { sessionEvents } from '@/lib/sessionEvents';
@@ -23,16 +21,13 @@ import { useI18n } from '@/lib/i18n';
 import { useProjectWorktrees } from './useProjectWorktrees';
 
 interface WorktreeSectionContentProps {
-  projectRef?: { id: string; path: string } | null;
+  projectRef: { id: string; path: string };
 }
 
-export const WorktreeSectionContent: React.FC<WorktreeSectionContentProps> = ({ projectRef: projectRefProp = null }) => {
+export const WorktreeSectionContent: React.FC<WorktreeSectionContentProps> = ({ projectRef: { id: projectId, path: projectPath } }) => {
   const { t } = useI18n();
   const { isMobile, isTablet } = useDeviceInfo();
   const alwaysShowActions = isMobile || isTablet;
-  const activeProject = useProjectsStore((state) => state.getActiveProject());
-
-  const projectPath = projectRefProp?.path ?? activeProject?.path ?? null;
 
   const getWorktreeMetadata = useSessionUIStore((s) => s.getWorktreeMetadata);
   const sessions = useSessions();
@@ -40,19 +35,9 @@ export const WorktreeSectionContent: React.FC<WorktreeSectionContentProps> = ({ 
 
   const [isGitRepoLocal, setIsGitRepoLocal] = React.useState<boolean | null>(null);
 
-  const projectRef = React.useMemo(() => {
-    if (projectRefProp?.id && projectRefProp?.path) {
-      return { id: projectRefProp.id, path: projectRefProp.path };
-    }
-    if (!activeProject?.id || !projectPath) {
-      return null;
-    }
-    return { id: activeProject.id, path: projectPath };
-  }, [activeProject?.id, projectPath, projectRefProp?.id, projectRefProp?.path]);
+  const projectRef = React.useMemo(() => ({ id: projectId, path: projectPath }), [projectId, projectPath]);
 
   React.useEffect(() => {
-    if (!projectPath) return;
-
     let cancelled = false;
     setIsGitRepoLocal(null);
 
@@ -136,24 +121,14 @@ export const WorktreeSectionContent: React.FC<WorktreeSectionContentProps> = ({ 
 
   const archives = useProjectWorktreeArchives(canArchiveWorktrees() && isGitRepoLocal ? projectPath : null).archives;
   const archiveActions = useWorktreeArchiveActions();
+  const [archiveAction, setArchiveAction] = React.useState<Readonly<Record<string, 'restore' | 'delete'>>>({});
+  const pressArchive = (id: string, action: 'restore' | 'delete') => setArchiveAction((current) => ({ ...current, [id]: action }));
 
   const listTooltip = (
     <SettingsInfoHint>
       {t('settings.openchamber.worktrees.list.tooltip')}
     </SettingsInfoHint>
   );
-
-  if (!projectPath) {
-    return (
-      <SettingsSection
-        title={t('settings.projects.page.section.worktree')}
-      >
-        <p className="typography-meta text-muted-foreground">
-          {t('settings.openchamber.worktrees.state.selectProject')}
-        </p>
-      </SettingsSection>
-    );
-  }
 
   if (isGitRepoLocal === false) {
     return (
@@ -195,27 +170,30 @@ export const WorktreeSectionContent: React.FC<WorktreeSectionContentProps> = ({ 
                     {formatPathForDisplay(worktree.path, homeDirectory)}
                   </p>
                 </div>
-                <button
-                  type="button"
+                <Button
+                  variant="destructive"
+                  size="icon"
                   onClick={() => handleDeleteWorktree(worktree)}
                   className={cn(
-                    'flex h-7 w-7 shrink-0 items-center justify-center rounded text-muted-foreground transition-opacity hover:bg-destructive/10 hover:text-destructive focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                    'size-7 focus-visible:opacity-100',
                     alwaysShowActions ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
                   )}
                   aria-label={t('settings.openchamber.worktrees.list.deleteWorktreeAria', { name: worktree.branch || worktree.label || worktree.path })}
                 >
-                  <Icon name="delete-bin" className="h-4 w-4" />
-                </button>
+                  <Icon name="delete-bin" className="size-4" />
+                </Button>
               </div>
             ))}
           </div>
         )}
-        {projectRef && archives.length > 0 ? (
+        {archives.length > 0 ? (
           <div className="mt-4 space-y-1">
             <p className="typography-ui-label font-medium text-foreground">{t('settings.openchamber.worktrees.archived.title')}</p>
             {archives.map((archive) => {
               const label = archivedWorktreeLabel(archive);
               const busy = archiveActions.busyIds.has(archive.id);
+              const restoring = busy && archiveAction[archive.id] === 'restore';
+              const deleting = busy && archiveAction[archive.id] === 'delete';
               return (
                 <div key={archive.id} className="group flex w-full items-center gap-2 py-1.5">
                   <div className="min-w-0 flex-1">
@@ -226,28 +204,35 @@ export const WorktreeSectionContent: React.FC<WorktreeSectionContentProps> = ({ 
                   </div>
                   <Button
                     type="button"
-                    size="xs"
+                    size="sm"
                     variant="outline"
                     className="shrink-0"
                     disabled={busy}
-                    onClick={() => { void archiveActions.restore(projectRef, archive); }}
+                    aria-busy={restoring}
+                    onClick={() => { pressArchive(archive.id, 'restore'); void archiveActions.restore(projectRef, archive); }}
                     aria-label={t('sessions.archive.worktree.restoreAria', { label })}
                   >
-                    {busy ? <Spinner className="size-3" /> : <Icon name="inbox-unarchive" className="size-3.5" />}
-                    {t('sessions.archive.worktree.restore')}
+                    <ButtonFeedback state={restoring ? 'pending' : null}>
+                      <Icon name="inbox-unarchive" className="size-3.5" />
+                      {t('sessions.archive.worktree.restore')}
+                    </ButtonFeedback>
                   </Button>
-                  <button
-                    type="button"
+                  <Button
+                    variant="destructive"
+                    size="icon"
                     disabled={busy}
-                    onClick={() => { void archiveActions.remove(projectRef, archive); }}
+                    aria-busy={deleting}
+                    onClick={() => { pressArchive(archive.id, 'delete'); void archiveActions.remove(projectRef, archive); }}
                     className={cn(
-                      'flex h-7 w-7 shrink-0 items-center justify-center rounded text-muted-foreground transition-opacity hover:bg-destructive/10 hover:text-destructive focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
-                      alwaysShowActions ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
+                      'size-7 focus-visible:opacity-100',
+                      alwaysShowActions || deleting ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
                     )}
                     aria-label={t('sessions.archive.worktree.deleteAria', { label })}
                   >
-                    <Icon name="delete-bin" className="h-4 w-4" />
-                  </button>
+                    <ButtonFeedback state={deleting ? 'pending' : null}>
+                      <Icon name="delete-bin" className="size-4" />
+                    </ButtonFeedback>
+                  </Button>
                 </div>
               );
             })}

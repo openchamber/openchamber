@@ -4,6 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { applyNodeMarks, parseNodeMarks, useNodesStore } from '@/lib/locations/nodes-store';
 import { useEnterprisePolicyStore } from '@/stores/useEnterprisePolicyStore';
 import { useSessionDisplayStore } from '@/stores/useSessionDisplayStore';
+import { PROJECT_ICON_MAP } from '@/lib/projectMeta';
 import { installHookTestDom } from '../test-utils/testDom';
 import { useMachineProjects, useMergedHubRoots, useMobileSidebarProjects } from './useMachineProjects';
 import { useSidebarRemoteWorks } from './useSidebarRemoteWorks';
@@ -22,7 +23,7 @@ let remoteWorks: ReturnType<typeof useSidebarRemoteWorks>;
 const Probe: React.FC<{ registered?: { path: string }[] }> = ({ registered = NONE }) => {
   const projects = useMachineProjects(registered);
   listed = projects.map((project) => project.path);
-  icons = projects.map((project) => project.icon);
+  icons = projects.map((project) => project.icon && PROJECT_ICON_MAP[project.icon]);
   mobile = useMobileSidebarProjects(registered);
   mergedRoots = useMergedHubRoots(registered);
   remoteWorks = useSidebarRemoteWorks(registered, false);
@@ -75,7 +76,7 @@ test('separating by machine lists the repositories both computers have on the ma
     { directory: `/nodes/${ID}/srv/notes`, path: '/srv/notes' },
   ] }]));
   await act(async () => root.render(<Probe registered={HUB} />));
-  expect([listed, icons]).toEqual([[`/nodes/${ID}/srv/notes`], ['server']]);
+  expect([listed, icons]).toEqual([[`/nodes/${ID}/srv/notes`], ['machine']]);
   expect(remoteWorks.machineWorks.worksByProject.get(HUB[0].path)?.map((work) => work.directory)).toEqual([`/nodes/${ID}/srv/app`]);
   expect(remoteWorks.machineSidebars).toEqual([]);
 
@@ -98,7 +99,7 @@ test('separating by machine lists the repositories both computers have on the ma
   expect(remoteWorks.machineSidebars.map((sidebar) => sidebar.nodeId)).toEqual([ID]);
 
   await act(async () => useSessionDisplayStore.getState().setSidebarGrouping('time'));
-  expect([listed, icons]).toEqual([[`/nodes/${ID}/srv/notes`], ['server']]);
+  expect([listed, icons]).toEqual([[`/nodes/${ID}/srv/notes`], ['machine']]);
   expect(remoteWorks.machineWorks.worksByProject.size).toBe(1);
 
   await act(async () => useSessionDisplayStore.getState().setShowOtherMachines(false));

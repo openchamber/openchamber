@@ -24,7 +24,7 @@
             {"do": "press", "key": "Enter"},
             {"do": "see", "on": "chat.answer", "text": "a contrast of 3.1:1"},
             {"do": "see", "on": "chat.footer", "text": "Fixture stream, seeding speed"},
-            {"do": "see", "on": "chat.footer", "text": "build"}
+            {"do": "see", "on": "chat.footer", "text": "Build"}
           ]
         },
         {
@@ -54,7 +54,7 @@
             {"do": "type", "text": "Removed lines in the diff viewer are almost unreadable in dark mode. What contrast do we have now?"},
             {"do": "press", "key": "Enter"},
             {"do": "see", "on": "chat.answer", "text": "a contrast of 3.1:1"},
-            {"do": "see", "on": "chat.footer", "text": "plan"}
+            {"do": "see", "on": "chat.footer", "text": "Plan"}
           ]
         },
         {
@@ -103,7 +103,7 @@
             {"do": "session.create", "as": "s", "title": "Chats default host"},
             {"do": "open", "session": "s"},
             {"do": "click", "on": "sidebar.newSession"},
-            {"do": "see", "on": "composer.projectPicker", "text": "Choose project"},
+            {"do": "see", "on": "composer.projectPicker", "text": "No project"},
             {"do": "see", "on": "composer.model", "text": "Fixture code, seeding speed"},
             {"do": "click", "on": "composer.editor"},
             {"do": "type", "text": "Removed lines in the diff viewer are almost unreadable in dark mode. What contrast do we have now?"},
@@ -121,12 +121,12 @@
             {"do": "session.create", "as": "s", "title": "Chats agent host"},
             {"do": "open", "session": "s"},
             {"do": "click", "on": "sidebar.newSession"},
-            {"do": "see", "on": "composer.projectPicker", "text": "Choose project"},
+            {"do": "see", "on": "composer.projectPicker", "text": "No project"},
             {"do": "see", "on": "composer.control", "text": "Plan", "exact": true},
             {"do": "click", "on": "composer.editor"},
             {"do": "type", "text": "Removed lines in the diff viewer are almost unreadable in dark mode. What contrast do we have now?"},
             {"do": "press", "key": "Enter"},
-            {"do": "see", "on": "chat.footer", "text": "plan"}
+            {"do": "see", "on": "chat.footer", "text": "Plan"}
           ]
         },
         {
@@ -160,7 +160,7 @@
             {"do": "gone", "on": "settings.search"},
             {"do": "see", "on": "composer.control", "text": "Build", "exact": true},
             {"do": "click", "on": "sidebar.newSession"},
-            {"do": "see", "on": "composer.projectPicker", "text": "Choose project"},
+            {"do": "see", "on": "composer.projectPicker", "text": "No project"},
             {"do": "see", "on": "composer.control", "text": "Plan", "exact": true}
           ]
         }
@@ -193,7 +193,7 @@
             {"do": "press", "key": "Enter"},
             {"do": "see", "on": "chat.answer", "text": "a contrast of 3.1:1"},
             {"do": "see", "on": "chat.footer", "text": "Fixture code, seeding speed"},
-            {"do": "see", "on": "chat.footer", "text": "plan"}
+            {"do": "see", "on": "chat.footer", "text": "Plan"}
           ]
         },
         {
@@ -230,7 +230,7 @@
             {"do": "see", "on": "composer.model", "text": "Fixture unicode, seeding speed"},
             {"do": "click", "on": "sidebar.newSession"},
             {"do": "see", "on": "composer.centered"},
-            {"do": "click", "on": "composer.projectPicker", "text": "Choose project"},
+            {"do": "click", "on": "composer.projectPicker", "text": "No project"},
             {"do": "click", "on": "composer.projectOption", "text": "relay-desk"},
             {"do": "see", "on": "composer.projectPicker", "text": "relay-desk"},
             {"do": "click", "on": "composer.model"},

@@ -18,11 +18,11 @@ waits for the palette the window will actually render.
 
 `definition.ts` parses authored JSON into the complete runtime `Theme`. Built-ins and custom-file responses use this same boundary. Embedded windows receive an already resolved theme. The server checks required authored roles and file limits; the UI validates all supported overrides before rendering. An invalid sibling is skipped, while an invalid response shape leaves the previous custom library intact. Theme values are written into a `<style>` element, so the boundary also guards CSS: a colour must be a hex value, a keyword or a colour function (`rgb()`, `hsl()`, `oklch()`, `color-mix()` and kin), and fonts and transitions may not contain `; { } < > \` or load anything (`url()`, `image-set()`, `@import`). A theme that fails is skipped like any other invalid sibling.
 
-A theme describes its whole look as values; it carries no CSS and names no selectors, so the same file can drive a renderer that has no CSS at all. Beyond colors and `config`, `definition.ts` reads `windowTint`, `corners` (a 0 to 2 scale for every radius), `background` (a picture file beside the theme, its `fit` and `position`, a `dim` layer in `dimColor`, a `grid` or `dots` pattern), `parts` (a fixed set of options per part: header, sidebar, chat, context panel, work status, user message, composer, session row), `states` (the same look fields plus partial `colors` without `syntax`, per `activity`, `agent` and `daypart`) and `fontFiles`. `colors.surface.edge` colors the hairline ring of raised surfaces. These look fields are parsed leniently: a value the schema refuses is dropped with a console warning and the rest applies, so a theme being edited live never falls back to the default over one typo, while invalid colors still skip the whole theme as before. A state's `colors` are resolved in `definition.ts` against the theme's authored colors, so derived roles (hover, foregrounds, diff tints) follow the state's base colors; the resolved theme keeps them in full, and the custom theme cache parses them again unchanged. The server adds `backgroundImageRevision` only while it can serve the picture.
+A theme describes its whole look as values; it carries no CSS and names no selectors, so the same file can drive a renderer that has no CSS at all. Beyond colors and `config`, `definition.ts` reads `windowTint`, `corners` (a 0 to 2 scale for every radius), `background` (a picture file beside the theme, its `fit` and `position`, a `dim` layer in `dimColor`, a `grid` or `dots` pattern), `parts` (a fixed set of options per part: chat, context panel, work status, user message, composer, session row), `states` (the same look fields plus partial `colors` without `syntax`, per `activity`, `agent` and `daypart`) and `fontFiles`. `colors.surface.edge` colors the hairline ring of raised surfaces. These look fields are parsed leniently: a value the schema refuses is dropped with a console warning and the rest applies, so a theme being edited live never falls back to the default over one typo, while invalid colors still skip the whole theme as before. A state's `colors` are resolved in `definition.ts` against the theme's authored colors, so derived roles (hover, foregrounds, diff tints) follow the state's base colors; the resolved theme keeps them in full, and the custom theme cache parses them again unchanged. The server adds `backgroundImageRevision` only while it can serve the picture.
 
 `themeLook.ts` turns those values into one adopted stylesheet after the app's own. Every value is typed (a colour that passed the colour check, a number in range, an enum), so the sheet needs no cleaning. The selectors it writes are internal: `data-theme-part` on the parts below, the root state attributes `data-oc-activity`, `data-oc-agent` and `data-oc-daypart` (`ThemeStateAttributes`, mounted by `SyncAppEffects` and the mini chat), and `.chat-scroll-fade`. Themes never see them, so markup may move. A state's rules hang off its root attribute, and states are written in a fixed order, daypart, agent, activity, so where two hold at once and set the same value the later wins. For a state's colors the sheet carries only the variables the state changes, compared line by line with the theme's own variable sheet; so a later state cannot set a role back to the theme's own value while an earlier state has changed it. States leave `syntax` out because chat code reads syntax variables computed from the base theme (`markdownSyntaxVars.ts`, written inline by the native transcript). The backdrop is one rule over per-layer variables (`--oc-backdrop-pattern`, `-dim`, `-dim-color`, `-image`), and each scope sets only the layers it names, so a night pattern and a busy dim hold together. `corners` sets `--oc-corners`, which every radius token and the app's fixed-radius panels multiply by. `themeBackground.ts` downloads the picture once per runtime, theme and revision into a blob URL held in `--theme-background-image`, which the backdrop layer reads; the previous picture is cleared as soon as the key changes, so it never shows under another theme.
 
-Chat and context panels share the canvas fill and corner scale. The sidebar, header and rail share a tinted workspace behind them. The chat frame keeps its canvas under the artwork, including while the picture loads. The docked Work Status column tints that same picture with 40% of its own fill. The floating popover keeps its own surface so text behind it cannot show through. The look sheet hides chat edge fades when it paints the backdrop or supplies a chat fill, since the canvas fades would otherwise look like strips across the picture.
+Chat and context panels share the canvas fill and corner scale. The sidebar, header and rail share a tinted workspace behind them. The chat frame keeps its canvas under the artwork, including while the picture loads. The docked Work Status column stays transparent so the canvas continues between and below the cards. The floating popover keeps its own surface so text behind it cannot show through. The look sheet hides chat edge fades when it paints the backdrop or supplies a chat fill, since the canvas fades would otherwise look like strips across the picture.
 
 ### Why a theme is values and not CSS
 
@@ -66,7 +66,7 @@ retain their exact authored background. Bodies and gutters use the same fill.
 
 `color.ts` owns alpha composition and readable text selection. A solid status foreground is not the text for a tinted alert. `readableColors.ts` computes the palette used by both `cssGenerator.ts` and the extension host snapshot, including the corrected selection foreground. The SDK receives the computed text colors as required fields and applies them directly, without a second color algorithm. Color calculations run when the theme changes, not on each button render or session update.
 
-For authoring and supported fields, see `docs/CUSTOM_THEMES.md`. Surface semantics belong to `.agents/skills/theme-system/references/tokens-and-examples.md`.
+For authoring and supported fields, see `docs/CUSTOM_THEMES.md`. Surface semantics belong to `.agents/skills/openchamber-ui-guidance/references/theme-system/tokens-and-examples.md`.
 
 ### Why native backdrops tint the workspace once
 
@@ -79,16 +79,15 @@ AppKit or Windows Acrylic blurs the desktop behind the window. The main and deta
 windows share `WorkspaceFrame`, which clears the document backgrounds and
 marks the root directly: a root `:has()` query
 made Chromium restyle the entire document several times per panel toggle.
-The icon rail always shows the workspace. Ignore legacy `parts.iconRail`
-even in states: a separate fill leaves a strip beside rounded panels.
+Ignore legacy `parts.header`, `parts.sidebar` and `parts.iconRail` even in
+states: a separate fill leaves a visible seam across the workspace.
 The sidebar, header and rail share a single flat tint. Light themes mix the
 chat background with 4% foreground. Dark themes use the original muted
-sidebar colour. The chat and context cards share the same canvas. Docked
-Work Status mixes in 1% foreground in dark themes and 1.5% in light themes.
-Dark glass uses 50% tint opacity on macOS and 68% on Windows:
+sidebar colour. The chat and context cards share the same canvas.
+Dark glass uses 46% tint opacity on macOS and 64% on Windows:
 Acrylic passes more desktop colour through. Let bright wallpapers lighten
 the sidebar so the blur remains visible on ordinary backgrounds.
-Light glass stays at 90%. `windowTint` on the theme or a state replaces both color and
+Light glass stays at 86%. `windowTint` on the theme or a state replaces both color and
 opacity. Without glass, composite it over the default solid fill so the
 sidebar and its sticky headers agree. Never use the tint's alpha to enable
 native transparency. Sticky headers stay transparent and clip the rows beneath them.
@@ -195,13 +194,14 @@ no `markdown.bold`. Catppuccin keeps its official Text.
 An earlier band capped dark body text at 13.6:1 and light near 9:1, with bold a
 step brighter, against after-images on near-black canvases; beside T3 Code it
 read dim and the light themes read grey, so the maintainer chose T3 Code's level.
-Built-in themes tint selected session rows in the left sidebar and active
-session tabs in the header with the surface foreground over the actual
-surface (7% in light themes, 13% in dark themes). Both use the session row's selected title colour. An opaque selection painted
-on the chat canvas can match the desktop showing through the glass. Other
-lists keep their selection pair, as do imported themes, even with the same ID.
+All themes tint the open session row and its header tab with the surface
+foreground over the window (7% in light themes, 13% in dark themes).
+`parts.sessionRow.selectedBackground` and `selectedForeground` override both,
+including in state variants. The edge and activity marks stay on the row.
+Built-in palettes also tint multi-selected rows. Custom themes keep their
+list selection colours for multi-selection.
 
-These authored choices apply to built-ins, not to existing custom theme files.
+The following palette checks apply to built-ins.
 Every built-in text role stays at 4.5:1 or more: body and secondary text on
 the canvas, sidebar and elevated surfaces, and markdown links, link hover and
 quote text on the canvas. `definition.test.ts` checks each palette. A colour
@@ -377,6 +377,28 @@ across composer menus, mobile controls and message footers. Weak keys release
 obsolete snapshots. A theme or roster replacement recomputes assignments; ordinary
 message renders and unrelated config changes reuse them. CSS classes and inline
 labels resolve the same existing theme variables, with no separate agent palette.
+
+`chatPalette.ts` computes the one color behind the chat text for code that must
+correct contrast against it, such as extension label accents. It repeats the
+layers and state order of `themeLook.ts`, so a new layer or state group goes into
+both. It returns null over pictures, patterns, see-through surfaces and colors
+`color.ts` cannot read; callers then keep their ordinary color. A chat in the
+context panel sits on the panel's fill and never on the backdrop. The active
+states come from the root attributes the stylesheet itself matches, through one
+shared observer.
+
+### Why popup glass and window fills are computed here
+
+`transparency.ts` resolves two opaque fills per theme. `--oc-glass-surface`
+tints menus, tooltips and toasts: the elevated surface in dark themes, the
+canvas in light ones. A light theme whose popup text would not reach 4.5:1 on
+its canvas keeps the elevated surface, since CSS alone cannot make that choice.
+`--oc-chrome-fill` is the composer and modal windows: 62% of the way from the
+canvas to the elevated surface in dark themes, the canvas in light ones.
+
+Keyboard focus is neutral: `--ring` follows `--oc-focus-ring`, mixed from the
+text colour, because an accent ring reads as a status. The authored
+`focusRing` stays available as `--interactive-focus-ring`.
 
 ## Invariants
 

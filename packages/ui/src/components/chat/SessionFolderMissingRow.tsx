@@ -1,7 +1,7 @@
 import React from 'react';
 
 import { Icon } from '@/components/icon/Icon';
-import { Button } from '@/components/ui/button';
+import { Button, ButtonFeedback } from '@/components/ui/button';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useI18n } from '@/lib/i18n';
 import { nodeIdOfLocation } from '@/lib/locations/location';
@@ -23,12 +23,12 @@ export const FolderGoneMoveButton: React.FC<{ sessionId: string | null; director
                             variant="ghost"
                             size="sm"
                             disabled={move.moving || busy}
+                            aria-busy={move.moving}
                             onClick={move.run}
                             onMouseDown={(event) => event.preventDefault()}
-                            className="-my-1.5 shrink-0 text-primary/80 hover:bg-transparent hover:text-primary"
+                            className="typography-meta -my-1.5 shrink-0 text-[var(--primary-text)]"
                         >
-                            {move.moving ? <Icon name="loader-4" className="size-3 animate-spin" aria-hidden="true" /> : null}
-                            {move.label}
+                            <ButtonFeedback state={move.moving ? 'pending' : null}>{move.label}</ButtonFeedback>
                         </Button>
                     </span>
                 </TooltipTrigger>
@@ -47,7 +47,7 @@ export const SessionFolderMissingRow: React.FC<{ sessionId: string; directory: s
     return (
         <div role="group" className="flex oc-composer-row min-w-0 items-center gap-2 border-b border-edge ps-3 pe-1.5">
             <Icon name="alert" className="size-3.5 shrink-0 text-status-warning" aria-hidden="true" />
-            <span className="min-w-0 flex-1 truncate text-sm text-muted-foreground" title={directory}>
+            <span className="min-w-0 flex-1 truncate typography-meta text-muted-foreground" title={directory}>
                 {nodeId ? t('chat.folderMissing.textOnMachine', { name, machine }) : t('chat.folderMissing.text', { name })}
             </span>
             <FolderGoneMoveButton sessionId={sessionId} directory={directory} busy={busy} />

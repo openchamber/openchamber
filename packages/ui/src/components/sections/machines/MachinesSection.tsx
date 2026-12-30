@@ -6,6 +6,7 @@ import { NumberInput } from '@/components/ui/number-input';
 import { toast } from '@/components/ui';
 import { Icon } from '@/components/icon/Icon';
 import { useAgentSlots } from '@/hooks/useAgentSlots';
+import { ThisMachineIconPicker } from './MachineIconPicker';
 import { useAutoIncludesLocal } from '@/hooks/useAutoIncludesLocal';
 import { useMachineAccess } from '@/hooks/useMachineAccess';
 import { useMachineList } from '@/hooks/useMachineList';
@@ -71,6 +72,7 @@ function AutoIncludesLocalField() {
     <SettingsCheckboxRow
       checked={included ?? true}
       disabled={included === undefined || saving}
+      loading={saving}
       onChange={(next) => void save(next)}
       label={label}
       ariaLabel={label}
@@ -91,6 +93,7 @@ export function MachineAccessField({ onChange }: { onChange: () => void }) {
     <SettingsCheckboxRow
       checked={allowed}
       disabled={saving}
+      loading={saving}
       onChange={(next) => void save(next).then(onChange)}
       label={t('settings.machines.accountHubs.label')}
       ariaLabel={t('settings.machines.accountHubs.label')}
@@ -105,7 +108,7 @@ export function ThisComputerSection() {
   const remoteMachines = useEnterprisePolicyStore((state) => state.status === 'known' && state.remoteMachines);
   if (!remoteMachines) return null;
   return (
-    <SettingsSection title={t('settings.machines.thisComputer')} contentClassName="space-y-4">
+    <SettingsSection title={t('settings.machines.thisComputer')} titleAccessory={<ThisMachineIconPicker />} contentClassName="space-y-4">
       <div className="grid grid-cols-1 gap-4 @3xl:grid-cols-[auto_minmax(0,24rem)] @3xl:gap-10">
         <AgentSlotsField />
         <ProjectsFolderField />

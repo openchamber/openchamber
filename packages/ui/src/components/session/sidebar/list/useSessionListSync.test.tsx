@@ -46,7 +46,11 @@ mock.module('@/sync/sync-context', () => ({
 }));
 mock.module('@/sync/sync-refs', () => ({ getAllSyncSessions: () => [] }));
 mock.module('@/stores/useGlobalSessionsStore', () => ({
-  useGlobalSessionsStore: <T,>(selector: (value: GlobalSessionsState) => T): T => selector(globalSessions),
+  useGlobalSessionsStore: Object.assign(
+    <T,>(selector: (value: GlobalSessionsState) => T): T => selector(globalSessions),
+    { getState: () => globalSessions },
+  ),
+  isCompleteLoadYoungerThan: () => false,
   refreshGlobalSessions: () => { state.globalRefreshes += 1; },
   refreshGlobalSessionsForDirectories: (directories: string[]) => { state.directoryRefreshes.push(directories); },
 }));

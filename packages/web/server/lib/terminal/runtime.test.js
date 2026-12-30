@@ -1,5 +1,6 @@
 import { EventEmitter, once } from 'node:events';
 import http from 'node:http';
+import { createRequire } from 'node:module';
 import net from 'node:net';
 import crypto from 'node:crypto';
 import { gunzipSync } from 'node:zlib';
@@ -12,6 +13,8 @@ import { createTerminalRuntime, loadTerminalPtyProvider } from './runtime.js';
 import { createTerminalWsControlFrame, readTerminalWsControlFrame } from './terminal-ws-protocol.js';
 import { createTunnelAuth } from '../tunnels/tunnel-auth.js';
 import { createRequestSecurityRuntime } from '../security/request-security.js';
+
+const unsetHostVariables = ['-u', 'ARGV0', '-u', 'NODE_CHANNEL_FD', '-u', 'OPENCHAMBER_UI_PASSWORD', '-u', 'OPENCHAMBER_UI_PASSWORD_FILE'];
 
 // Drives the raw upgrade handler by hand. A `ws` client hides the HTTP response
 // once the 101 lands, and a real client cannot be made to upgrade one socket
@@ -161,8 +164,6 @@ function createRuntime(server, overrides = {}) {
     rejectWebSocketUpgrade() {},
     shutdownProcesses: async terminals => { for (const terminal of terminals) terminal.process.kill('SIGKILL'); },
     TERMINAL_INPUT_WS_HEARTBEAT_INTERVAL_MS: 30_000,
-    TERMINAL_INPUT_WS_REBIND_WINDOW_MS: 1_000,
-    TERMINAL_INPUT_WS_MAX_REBINDS_PER_WINDOW: 3,
     ...overrides,
   });
 }
@@ -227,7 +228,9 @@ describe('terminal runtime', () => {
   ])('selects %s Bun terminals through %s before caching the provider', async (version, expectedBackend) => {
     const spawn = () => {};
     const importPty = vi.fn(async () => ({ spawn }));
-    const provider = await loadTerminalPtyProvider(version, importPty);
+    const loadBinding = vi.fn();
+    const provider = await loadTerminalPtyProvider(version, importPty, () => false, loadBinding);
+    expect(loadBinding).not.toHaveBeenCalled();
     expect(provider).toEqual({ backend: expectedBackend, spawn });
     expect(importPty).toHaveBeenCalledExactlyOnceWith(expectedBackend);
   });
@@ -238,8 +241,77 @@ describe('terminal runtime', () => {
       if (name === 'bun-pty') throw new Error('Native backend unavailable');
       return { spawn };
     });
-    expect(await loadTerminalPtyProvider('1.4.0', importPty)).toEqual({ backend: 'node-pty', spawn });
+    expect(await loadTerminalPtyProvider('1.4.0', importPty, () => false)).toEqual({ backend: 'node-pty', spawn });
     expect(importPty.mock.calls).toEqual([['bun-pty'], ['node-pty']]);
+  });
+
+  it.each([
+    ['Release', ['Release']],
+    ['Debug', ['Release', 'Debug']],
+    [null, ['Release', 'Debug']],
+  ])('only imports node-pty on musl with a working local binding (%s)', async (working, attempts) => {
+    const root = path.dirname(createRequire(import.meta.url).resolve('node-pty/package.json'));
+    const binding = (mode) => path.join(root, 'build', mode, 'pty.node');
+    const load = vi.fn((file) => {
+      if (!working || file !== binding(working)) throw new Error('dlopen failed');
+    });
+    const spawn = vi.fn();
+    const importPty = vi.fn(async () => ({ spawn }));
+    const provider = loadTerminalPtyProvider(null, importPty, () => true, load);
+    if (working) {
+      await expect(provider).resolves.toEqual({ backend: 'node-pty', spawn });
+      expect(load).toHaveBeenCalledBefore(importPty);
+    } else {
+      await expect(provider).rejects.toThrow('Rebuild node-pty from source');
+      expect(importPty).not.toHaveBeenCalled();
+    }
+    expect(load.mock.calls).toEqual(attempts.map((mode) => [binding(mode)]));
+  });
+
+  it('releases Windows PTY pipes on exit and cancels a shell before its first output', async () => {
+    const platform = Object.getOwnPropertyDescriptor(process, 'platform');
+    const children = [];
+    const harness = createHarness({
+      loadPtyProvider: () => ({
+        backend: 'node-pty',
+        spawn() {
+          const events = new EventEmitter();
+          const child = {
+            pid: 0,
+            _deferreds: [],
+            resize() { this._deferreds.push(() => { throw new Error('Resize after exit'); }); },
+            _agent: {
+              inSocket: { destroy() { child.inputClosed = true; } },
+              _conoutSocketWorker: { dispose() { child.workerClosed = true; } },
+              kill() { child.cancelled = true; },
+            },
+            onData(fn) { events.on('data', fn); },
+            onExit(fn) { events.on('exit', fn); },
+            kill() { throw new Error('Waiting for first output'); },
+            events,
+          };
+          children.push(child);
+          return child;
+        },
+      }),
+    });
+    try {
+      Object.defineProperty(process, 'platform', { value: 'win32' });
+      const id = await harness.runtime.createSession({ cwd: '/repo' });
+      children[0].events.emit('data', 'last line');
+      children[0].events.emit('exit', { exitCode: 37 });
+      expect(harness.runtime.readTerminal(id)).toMatchObject({ text: 'last line', exitCode: 37 });
+      expect(children[0]).toMatchObject({ inputClosed: true, workerClosed: true });
+      expect(children[0].cancelled).toBeUndefined();
+      const sessionId = await harness.runtime.createSession({ cwd: '/repo' });
+      children[1].resize(120, 42);
+      harness.routes.post.get('/api/terminal/force-kill')({ body: { sessionId } }, createResponse());
+      for (const resize of children[1]._deferreds) resize();
+      expect(children[1]).toMatchObject({ inputClosed: true, workerClosed: true, cancelled: true });
+    } finally {
+      Object.defineProperty(process, 'platform', platform);
+      await harness.runtime.shutdown();
+    }
   });
 
   it('replaces only exited action runs and keeps session capacity available across reruns', async () => {
@@ -347,7 +419,6 @@ describe('terminal runtime', () => {
       uiAuthController: { enabled: false, socketCredentialOf: async () => ({ clientId: null }) },
       buildAugmentedPath: () => '',
       TERMINAL_INPUT_WS_HEARTBEAT_INTERVAL_MS: 1000,
-      TERMINAL_INPUT_WS_REBIND_WINDOW_MS: 1000,
     });
 
     try {
@@ -414,6 +485,8 @@ describe('terminal runtime', () => {
       PROJECT_TOOL: 'from-project',
       TERM: 'dumb',
       NODE_CHANNEL_FD: '3',
+      OPENCHAMBER_UI_PASSWORD: 'test',
+      OPENCHAMBER_UI_PASSWORD_FILE: '/test/path',
     }));
     const harness = createHarness({ environmentRuntime: { applyToDirectory } });
     try {
@@ -423,6 +496,8 @@ describe('terminal runtime', () => {
       expect(env.PROJECT_TOOL).toBe('from-project');
       expect(env.TERM).toBe('xterm-256color');
       expect(env).not.toHaveProperty('NODE_CHANNEL_FD');
+      expect(env).not.toHaveProperty('OPENCHAMBER_UI_PASSWORD');
+      expect(env).not.toHaveProperty('OPENCHAMBER_UI_PASSWORD_FILE');
     } finally { await harness.runtime.shutdown(); }
   });
 
@@ -439,7 +514,7 @@ describe('terminal runtime', () => {
       expect(harness.processes[0].options.env).not.toHaveProperty('ELECTRON_RUN_AS_NODE');
       if (process.platform !== 'win32') {
         expect(harness.processes[0].shell).toMatch(/\/env$/);
-        expect(harness.processes[0].args.slice(0, 5)).toEqual(['-u', 'ARGV0', '-u', 'NODE_CHANNEL_FD', expect.any(String)]);
+        expect(harness.processes[0].args.slice(0, unsetHostVariables.length + 1)).toEqual([...unsetHostVariables, expect.any(String)]);
       }
       harness.processes[0].emitData('\u001b[?2031h\u001b]10;?\u0007\u001b]11;?\u0007\u001b[0c');
       expect(harness.processes[0].writes).toEqual(['\u001b]10;rgb:1b1b/1b1b/1b1b\u001b\\', '\u001b]11;rgb:fafa/f8f8/f0f0\u001b\\', '\u001b[?1;2c']);
@@ -529,7 +604,7 @@ describe('terminal runtime', () => {
       expect(created.statusCode).toBe(200);
       if (process.platform !== 'win32') {
         expect(harness.processes[0].shell).toMatch(/\/env$/);
-        expect(harness.processes[0].args).toEqual(['-u', 'ARGV0', '-u', 'NODE_CHANNEL_FD', '/bin/zsh', '-l']);
+        expect(harness.processes[0].args).toEqual([...unsetHostVariables, '/bin/zsh', '-l']);
       } else {
         expect(harness.processes[0].shell).toBe('/bin/zsh');
         expect(harness.processes[0].args).toEqual(['-l']);
@@ -540,7 +615,7 @@ describe('terminal runtime', () => {
       expect(restarted.statusCode).toBe(200);
       if (process.platform !== 'win32') {
         expect(harness.processes[1].shell).toMatch(/\/env$/);
-        expect(harness.processes[1].args).toEqual(['-u', 'ARGV0', '-u', 'NODE_CHANNEL_FD', '/bin/bash', '-l']);
+        expect(harness.processes[1].args).toEqual([...unsetHostVariables, '/bin/bash', '-l']);
       } else {
         expect(harness.processes[1].shell).toBe('/bin/bash');
         expect(harness.processes[1].args).toEqual(['-l']);
@@ -612,8 +687,8 @@ describe('terminal runtime', () => {
       searchPathFor: (name) => executables.has(`/bin/${name}`) ? `/bin/${name}` : null,
       isExecutable: (candidate) => executables.has(candidate),
     });
-    const shellOf = (spawned) => process.platform === 'win32' ? spawned.shell : spawned.args[4];
-    const argsOf = (spawned) => process.platform === 'win32' ? spawned.args : spawned.args.slice(5);
+    const shellOf = (spawned) => process.platform === 'win32' ? spawned.shell : spawned.args[unsetHostVariables.length];
+    const argsOf = (spawned) => process.platform === 'win32' ? spawned.args : spawned.args.slice(unsetHostVariables.length + 1);
     try {
       const created = createResponse();
       await harness.routes.post.get('/api/terminal/create')({ body: { sessionId: 'term-auto-login', cwd: '/repo', shell: 'auto', loginShell: true } }, created);
@@ -805,6 +880,30 @@ describe('terminal runtime', () => {
       await harness.routes.delete.get('/api/terminal/:sessionId')({ params: { sessionId: 'term-1' } }, closed);
       expect(closed.body).toEqual({ success: true });
       expect(broadcastUiEvent).toHaveBeenCalledTimes(3);
+    } finally { await harness.runtime.shutdown(); }
+  });
+
+  it('stays closed when an exited session is closed while it is being created again', async () => {
+    const gates = [Promise.resolve(), deferred()];
+    const harness = createHarness({ spawnDeferred: { get promise() { return gates.length > 1 ? gates.shift() : gates[0].promise; } } });
+    try {
+      const create = harness.routes.post.get('/api/terminal/create');
+      await create({ body: { sessionId: 'term-1', cwd: '/repo' } }, createResponse());
+      harness.processes[0].emitExit(0, 0);
+
+      const recreated = createResponse();
+      const closed = createResponse();
+      const creating = create({ body: { sessionId: 'term-1', cwd: '/repo' } }, recreated);
+      await Promise.resolve();
+      const closing = harness.routes.delete.get('/api/terminal/:sessionId')({ params: { sessionId: 'term-1' } }, closed);
+      gates[0].resolve();
+      await Promise.all([creating, closing]);
+
+      expect(closed.body).toEqual({ success: true });
+      expect(recreated.body).toEqual({ error: 'Terminal session was closed during creation' });
+      const again = createResponse();
+      await harness.routes.delete.get('/api/terminal/:sessionId')({ params: { sessionId: 'term-1' } }, again);
+      expect(again.statusCode).toBe(404);
     } finally { await harness.runtime.shutdown(); }
   });
 
@@ -1259,7 +1358,7 @@ describe('terminal runtime', () => {
       expect(response.body).toEqual({ sessionId: 'term-command', cols: 80, rows: 24, status: 'running', mode: 'command', purpose: { type: 'terminal' } });
       if (process.platform !== 'win32') {
         expect(harness.processes[0].shell).toMatch(/\/env$/);
-        expect(harness.processes[0].args).toEqual(['-u', 'ARGV0', '-u', 'NODE_CHANNEL_FD', '/bin/bash', '-l', '-i', '-c', 'printf ready']);
+        expect(harness.processes[0].args).toEqual([...unsetHostVariables, '/bin/bash', '-l', '-i', '-c', 'printf ready']);
       } else {
         expect(harness.processes[0].args).toEqual(['-l', '-i', '-c', 'printf ready']);
       }

@@ -4,6 +4,6 @@ description: Review a pull request and deliver a maintainer verdict with the rea
 
 Review this pull request: $ARGUMENTS
 
-Load `.agents/skills/pr-review/SKILL.md` from the base checkout and follow it exactly. Do not reproduce the automated review bot's comment template or metadata marker; this is an interactive maintainer review.
+Use `.agents/skills/pr-review/SKILL.md` from the base checkout for the interactive verdict. The metadata marker belongs to the automated bot.
 
-Review-only by default: no checkouts, edits, GitHub posts, or merges until the maintainer approves a specific action from your ready action.
+Use isolated local checks or a trial fix as needed. Keep untrusted code away from credentials and host access. GitHub writes and merges need authorization for the action.

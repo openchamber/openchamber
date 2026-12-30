@@ -3,6 +3,7 @@ import { createStore } from "zustand/vanilla"
 import { OpencodeApiError, opencodeClient } from "@/lib/opencode/client"
 import type { FormRequest, Session } from "@/lib/opencode/model"
 import { bootstrapDirectory } from "./bootstrap"
+import { resetGlobalBlockingRequests, settleBlockingRequest, useGlobalBlockingRequestsStore } from "./global-blocking-requests"
 import { flushPendingSessionWrites, persistSessions, readDirCache } from "./persist-cache"
 import { setSessionLineageLoaders } from "./session-lineage-loader"
 import { INITIAL_STATE, type State } from "./types"
@@ -73,6 +74,22 @@ const sessionRecord = (id: string): Session => ({
 })
 
 describe("bootstrapDirectory", () => {
+  test("the pending form list brings a settled id back to the cross-directory index, unless it settled during the read", async () => {
+    const indexed = () => useGlobalBlockingRequestsStore.getState().bySession.get("session")?.forms.map(({ id }) => id) ?? []
+    resetGlobalBlockingRequests()
+    settleBlockingRequest("forms", "session", "frm_again")
+    forms.mockImplementation(async () => {
+      settleBlockingRequest("forms", "session", "frm_again")
+      return [form("frm_again")]
+    })
+    await bootstrapDirectory(inputFor()).environment
+    expect(indexed()).toEqual([])
+    forms.mockResolvedValue([form("frm_again")])
+    await bootstrapDirectory(inputFor()).environment
+    expect(indexed()).toEqual(["frm_again"])
+    resetGlobalBlockingRequests()
+  })
+
   test("an older paired machine opens its sessions without importing the hub config", async () => {
     const input = { ...inputFor(), directory: "/nodes/f0f00f5875a1/repo" }
     input.global.config = { default_agent: "hub-only" }

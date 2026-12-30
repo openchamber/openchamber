@@ -105,6 +105,9 @@ describe('Linear session status comments', () => {
     expect(isPublicSessionOrigin('https://chamber.example.com')).toBe(true);
     expect(isPublicSessionOrigin('http://chamber.example.com:8080')).toBe(true);
     expect(isPublicSessionOrigin('https://203.0.113.10')).toBe(true);
+    for (const origin of ['https://localhost.', 'https://127.0.0.1.', 'https://mac.local.', 'https://[::ffff:192.168.1.5]']) {
+      expect(isPublicSessionOrigin(origin), origin).toBe(false);
+    }
 
     expect(isPublicSessionOrigin('http://localhost:3001')).toBe(false);
     expect(isPublicSessionOrigin('http://127.0.0.1:3001')).toBe(false);

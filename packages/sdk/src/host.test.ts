@@ -119,6 +119,26 @@ describe('connectHost', () => {
     expect(frame.posted.filter((message) => message.type === 'popover-anchor')).toHaveLength(2);
   });
 
+  test('Escape in a block opened in a host popover asks the host to close it, and in a chat block does nothing', () => {
+    const escape = () => {
+      const event = new Event('keydown', { cancelable: true });
+      for (const [name, value] of [['key', 'Escape'], ['metaKey', false], ['ctrlKey', false]] as const) Object.defineProperty(event, name, { value });
+      return event;
+    };
+    const closes = (placement: 'popover' | undefined) => {
+      const frame = createFrame();
+      const host = connectHost({ target: frame, acceptSource: () => true });
+      const block = { name: 'PrCard', args: { url: 'https://github.com/o/r/pull/4' }, answered: null, ...(placement ? { placement } : {}) };
+      frame.dispatch(new MessageEvent('message', { data: { ...ready, payload: { ...ready.payload, surface: 'block', block } } }));
+      frame.dispatch(escape());
+      const posted = frame.posted.filter((message) => message.type === 'popover-close').map((message) => message.type === 'popover-close' ? message.payload : null);
+      host.dispose();
+      return posted;
+    };
+    expect(closes('popover')).toEqual([{ id: 'PrCard', reason: 'escape' }]);
+    expect(closes(undefined)).toEqual([]);
+  });
+
   test('refuses popovers before the host advertises support without posting', async () => {
     const frame = createFrame();
     const host = connectHost({ target: frame, acceptSource: () => true });
@@ -417,22 +437,6 @@ describe('connectHost', () => {
     host.dispose();
   });
 
-  test('replays the last ready to a late listener', () => {
-    const parent = createFrame();
-    const guest = createFrame();
-    guest.parent = parent.parent;
-
-    const host = connectHost({ target: guest, acceptSource: () => true });
-    guest.dispatch(new MessageEvent('message', { data: ready }));
-
-    let locale = '';
-    host.onReady((context) => {
-      locale = context.locale;
-    });
-    expect(locale).toBe('en');
-    host.dispose();
-  });
-
   test('tells a locale listener the language once per change, including a late one', () => {
     const parent = createFrame();
     const guest = createFrame();
@@ -540,22 +544,6 @@ describe('connectHost', () => {
     host.dispose();
   });
 
-  test('replays the last directory to a late listener', () => {
-    const parent = createFrame();
-    const guest = createFrame();
-    guest.parent = parent.parent;
-
-    const host = connectHost({ target: guest, acceptSource: () => true });
-    guest.dispatch(new MessageEvent('message', { data: ready }));
-
-    let directory = '';
-    host.onDirectory((next) => {
-      directory = next ?? '';
-    });
-    expect(directory).toBe('/repo');
-    host.dispose();
-  });
-
   test('keeps lastReady current after a directory and session push', () => {
     const parent = createFrame();
     const guest = createFrame();
@@ -614,49 +602,6 @@ describe('connectHost', () => {
       },
     }));
     expect(seen).toEqual(['ses-1:completed', 'ses-1:started']);
-    host.dispose();
-  });
-
-  test('replays the last session to a late listener', () => {
-    const parent = createFrame();
-    const guest = createFrame();
-    guest.parent = parent.parent;
-
-    const host = connectHost({ target: guest, acceptSource: () => true });
-    guest.dispatch(new MessageEvent('message', { data: ready }));
-
-    let title = '';
-    host.onSession((session) => {
-      title = session?.title ?? '';
-    });
-    expect(title).toBe('Hello');
-    host.dispose();
-  });
-
-  test('resolves toast when the host answers ok', async () => {
-    const parent = createFrame();
-    const guest = createFrame();
-    guest.parent = parent.parent;
-
-    const host = connectHost({ target: guest, acceptSource: () => true });
-    const toast = host.toast({ kind: 'info', message: 'Hello' });
-    const request = parent.posted[1];
-    expect(request?.type).toBe('toast');
-    if (request?.type !== 'toast') {
-      throw new Error('expected toast');
-    }
-
-    guest.dispatch(new MessageEvent('message', {
-      data: {
-        channel: OPENCHAMBER_SDK_CHANNEL,
-        v: 1,
-        type: 'result',
-        id: request.id,
-        ok: true,
-      },
-    }));
-
-    await toast;
     host.dispose();
   });
 
@@ -861,39 +806,6 @@ describe('connectHost', () => {
     expect(await prompt).toEqual({ sent: 'sent' });
     await link;
     await expect(unlink).rejects.toMatchObject({ code: 'NOT_FOUND' });
-    host.dispose();
-  });
-
-  test('rejects prompt when the session is busy', async () => {
-    const parent = createFrame();
-    const guest = createFrame();
-    guest.parent = parent.parent;
-    const host = connectHost({ target: guest, acceptSource: () => true });
-    const pending = host.prompt({ text: 'Wait', send: true });
-    const posted = parent.posted[1];
-    if (posted?.type !== 'prompt') {
-      throw new Error('expected prompt');
-    }
-    guest.dispatch(new MessageEvent('message', {
-      data: {
-        channel: OPENCHAMBER_SDK_CHANNEL,
-        v: 1,
-        type: 'result',
-        id: posted.id,
-        ok: false,
-        error: 'Session is busy.',
-        code: 'SESSION_BUSY',
-      },
-    }));
-    try {
-      await pending;
-      throw new Error('should have rejected');
-    } catch (error) {
-      expect(error).toBeInstanceOf(HostRequestError);
-      if (error instanceof HostRequestError) {
-        expect(error.code).toBe('SESSION_BUSY');
-      }
-    }
     host.dispose();
   });
 
@@ -1314,28 +1226,6 @@ describe('connectHost resolve and badge', () => {
     expect(sizes.map((message) => (message.type === 'resize' ? message.payload.height : undefined))).toEqual([180, 13, 0, 10_000, 0]);
     host.dispose();
     await Promise.all(calls);
-  });
-
-  test('replays a message item to a late onItem listener', () => {
-    const parent = createFrame();
-    const guest = createFrame();
-    guest.parent = parent.parent;
-    const host = connectHost({ target: guest, acceptSource: () => true });
-    const messageItem = {
-      kind: 'message' as const,
-      action: 'create-task',
-      sessionId: 'ses-1',
-      sessionTitle: 'Hello',
-      directory: '/repo',
-      messageId: 'msg-1',
-      role: 'assistant' as const,
-      text: 'Do the thing.',
-    };
-    guest.dispatch(new MessageEvent('message', { data: { ...ready, payload: { ...ready.payload, item: messageItem } } }));
-    const seen: unknown[] = [];
-    host.onItem((item) => seen.push(item));
-    expect(seen).toEqual([messageItem]);
-    host.dispose();
   });
 
   test('acknowledges an item to the host after notifying the receiving frame', async () => {

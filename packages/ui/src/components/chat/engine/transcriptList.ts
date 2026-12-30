@@ -4,10 +4,10 @@ import { readColumnWidth, readToolLineHeight } from '../timeline/timelineMetrics
 import { readRememberedRowHeight, rememberRowHeight } from './rowHeightMemory';
 import { RowWindow } from './transcriptWindow';
 import { IdleBuilds } from './transcriptIdleBuild';
-import { anchorAtEdge, nearestKeptAnchor, type RowAnchor } from './transcriptAnchor';
+import { anchorAtEdge, nearestKeptAnchor, slotOfNode, type RowAnchor } from './transcriptAnchor';
 import { afterDelay } from '@/lib/timing/afterDelay';
 import { onEachFrame } from '@/lib/timing/onEachFrame';
-import { placeChildren } from './placeChildren';
+import { placeChildren, setStyleHeight } from './placeChildren';
 import { promptPartsChanged, RowMotions, type RowsMotionIntent } from './rowMotion';
 
 const DEFAULT_ROW_ESTIMATE_PX = 320;
@@ -80,10 +80,6 @@ export type TranscriptListState = {
 type Anchor = RowAnchor<Slot>;
 
 const turnIdOf = (row: TimelineRow): string | null => (row.kind === 'ungrouped' ? null : row.entry.turn.turnId);
-
-const setStyleHeight = (carrier: HTMLElement, height: number | null): void => {
-    carrier.style.height = height === null ? '' : `${height}px`;
-};
 
 export class TranscriptList {
     private readonly options: TranscriptListOptions;
@@ -277,13 +273,7 @@ export class TranscriptList {
     }
 
     rowKeyOfNode(node: Node | null): string | null {
-        let element: Element | null = node instanceof Element ? node : node?.parentElement ?? null;
-        while (element && element !== this.options.list) {
-            const slot = this.slotByCarrier.get(element);
-            if (slot) return slot.key;
-            element = element.parentElement;
-        }
-        return null;
+        return slotOfNode(node, this.options.list, this.slotByCarrier)?.key ?? null;
     }
 
     indexOfKey(key: string): number {
@@ -334,6 +324,15 @@ export class TranscriptList {
 
     takeAnchor(): void {
         if (this.connected) this.captureAnchor();
+    }
+
+    anchorNode(node: Node): void {
+        const slot = slotOfNode(node, this.options.list, this.slotByCarrier);
+        if (!slot || !this.connected || !this.options.sizeAnchoring()) return;
+        const { scrollTop } = this.options.scroller;
+        if (this.ownScrollTop !== null) this.ownScrollTop = scrollTop;
+        this.lastScrollTop = scrollTop;
+        this.anchor = { slot, offset: this.carrierTop(slot) - scrollTop - this.deferredShift };
     }
 
     readMetrics(): ListMetrics {

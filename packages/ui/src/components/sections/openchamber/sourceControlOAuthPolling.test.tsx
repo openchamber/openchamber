@@ -580,6 +580,7 @@ describe('source-control OAuth polling', () => {
     const completion = deferred<CompletionResult>();
     completeAuth = () => completion.promise;
     let tree = await renderSettled(GitHubSettingsHarness);
+    refreshStatusCalls = 0;
 
     await click(tree, 'settings.github.page.actions.connect');
     tree = await renderSettled(GitHubSettingsHarness);
@@ -606,6 +607,7 @@ describe('source-control OAuth polling', () => {
     const statusRead = deferred<SourceControlAuthStatus | null>();
     refreshAuthStatus = () => statusRead.promise;
     let tree = await renderSettled(GitHubSettingsHarness);
+    refreshStatusCalls = 0;
 
     await click(tree, 'settings.github.page.actions.connect');
     await renderSettled(GitHubSettingsHarness);
@@ -774,7 +776,7 @@ describe('GitLab auth lifecycle', () => {
       expect(refreshStatusCalls).toBe(0);
       expect(refreshInstancesCalls).toBe(0);
       expect(findInput(tree, 'settings.sourceControl.token.label')?.props.value).toBe('test-token');
-      expect(findButton(tree, 'settings.common.actions.saveChanges')?.props.disabled).toBe(true);
+      expect(findButton(tree, 'settings.common.actions.saveChanges')?.props.disabled).toBe(false);
       expect(collectText(tree)).not.toContain('settings.sourceControl.instance.status.operationFailed');
     });
   }

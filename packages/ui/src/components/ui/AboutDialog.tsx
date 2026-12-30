@@ -5,8 +5,10 @@ import {
 } from '@/components/ui/dialog';
 import { AboutLogo } from '@/components/ui/AboutLogo';
 import { debugUtils } from '@/lib/debug';
-import { cn } from '@/lib/utils';
 import { toast } from '@/components/ui';
+import { Button } from '@/components/ui/button';
+import { StableLabel } from './StableLabel';
+import { useTransientFlag } from '@/hooks/useTransientFlag';
 import { Icon } from "@/components/icon/Icon";
 import { Spinner } from '@/components/ui/spinner';
 import { useI18n } from '@/lib/i18n';
@@ -29,27 +31,17 @@ export const AboutDialog: React.FC<AboutDialogProps> = ({
   const [version, setVersion] = React.useState<string | null | undefined>(undefined);
   const [openCodeVersion, setOpenCodeVersion] = React.useState<string | null | undefined>(undefined);
   const [isCopyingDiagnostics, setIsCopyingDiagnostics] = React.useState(false);
-  const [copiedDiagnostics, setCopiedDiagnostics] = React.useState(false);
+  const [copiedDiagnostics, confirmDiagnosticsCopied] = useTransientFlag();
   const [diagnosticsReport, setDiagnosticsReport] = React.useState<string | null>(null);
   const [isPreparingDiagnostics, setIsPreparingDiagnostics] = React.useState(false);
 
   const handleCopyDiagnostics = React.useCallback(async () => {
-    if (!showDiagnostics) return;
-    if (isCopyingDiagnostics) return;
+    if (!diagnosticsReport) return;
     setIsCopyingDiagnostics(true);
-    setCopiedDiagnostics(false);
     try {
-      if (!diagnosticsReport) {
-        toast.error(t('aboutDialog.toast.copyFailed'), {
-          description: t('aboutDialog.toast.diagnosticsNotReady'),
-        });
-        return;
-      }
-
       const result = await debugUtils.copyTextToClipboard(diagnosticsReport);
       if (result.ok) {
-        setCopiedDiagnostics(true);
-        toast.success(t('aboutDialog.toast.diagnosticsCopied'));
+        confirmDiagnosticsCopied();
       } else {
         toast.error(t('aboutDialog.toast.copyFailed'), {
           description: result.error,
@@ -61,7 +53,7 @@ export const AboutDialog: React.FC<AboutDialogProps> = ({
     } finally {
       setIsCopyingDiagnostics(false);
     }
-  }, [diagnosticsReport, isCopyingDiagnostics, showDiagnostics, t]);
+  }, [confirmDiagnosticsCopied, diagnosticsReport, t]);
 
   React.useEffect(() => {
     if (!open) return;
@@ -176,21 +168,22 @@ export const AboutDialog: React.FC<AboutDialogProps> = ({
 
           {showDiagnostics && (
             <div className="flex flex-col items-center gap-2 pt-2">
-              <button
+              <Button
+                variant="ghost"
+                size="sm"
                 onClick={handleCopyDiagnostics}
                 disabled={isCopyingDiagnostics || isPreparingDiagnostics || !diagnosticsReport}
-                className={cn(
-                  'typography-meta text-muted-foreground hover:text-foreground',
-                  'underline-offset-2 hover:underline',
-                  'disabled:opacity-50 disabled:cursor-not-allowed'
-                )}
               >
-                {copiedDiagnostics
-                  ? t('aboutDialog.actions.diagnosticsCopied')
-                  : isPreparingDiagnostics
-                    ? t('aboutDialog.actions.preparingDiagnostics')
-                    : t('aboutDialog.actions.copyDiagnostics')}
-              </button>
+                <StableLabel
+                  value={t(copiedDiagnostics
+                    ? 'aboutDialog.actions.diagnosticsCopied'
+                    : isPreparingDiagnostics
+                      ? 'aboutDialog.actions.preparingDiagnostics'
+                      : 'aboutDialog.actions.copyDiagnostics')}
+                  variants={[t('aboutDialog.actions.diagnosticsCopied'), t('aboutDialog.actions.preparingDiagnostics'), t('aboutDialog.actions.copyDiagnostics')]}
+                />
+              </Button>
+              <span role="status" className="sr-only">{copiedDiagnostics ? t('aboutDialog.toast.diagnosticsCopied') : null}</span>
               <p className="typography-micro text-muted-foreground">
                 {t('aboutDialog.diagnosticsDescription')}
               </p>

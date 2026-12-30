@@ -85,14 +85,14 @@ if (Number.isFinite(macosMajor) && macosMajor > 0) {
   contextBridge.exposeInMainWorld('__OPENCHAMBER_MACOS_MAJOR__', macosMajor);
 }
 
-const acrylicWorkspace = process.platform === 'win32' && readArgValue('--openchamber-acrylic') === '1';
+const acrylicWorkspace = readArgValue('--openchamber-acrylic') === '1';
 const initialTransparency = readArgValue('--openchamber-window-transparency');
 const transparencyChannel = 'openchamber:window-transparency';
 let transparentWorkspace = initialTransparency !== '0';
 const hasBackdrop = process.isMainFrame && !!initialTransparency && location.protocol !== 'data:' && location.pathname !== '/__splash';
 if (hasBackdrop) {
   const apply = (enabled) => {
-    if (typeof enabled !== 'boolean' || transparentWorkspace === enabled) return;
+    if ((typeof enabled !== 'boolean' && enabled !== 'after-restart') || transparentWorkspace === enabled) return;
     transparentWorkspace = enabled;
     window.dispatchEvent(new Event(transparencyChannel));
   };
@@ -107,8 +107,12 @@ contextBridge.exposeInMainWorld('__OPENCHAMBER_ELECTRON__', {
   nativeFrame,
   transparentWindow,
   acrylic: acrylicWorkspace,
-  ...(hasBackdrop && { windowTransparency: () => transparentWorkspace }),
+  ...(hasBackdrop && {
+    windowTransparency: () => transparentWorkspace === true,
+    windowTransparencyAfterRestart: () => transparentWorkspace === 'after-restart',
+  }),
   ...(hasBackdrop && isLocalPage && { setWindowTransparency: enabled => ipcRenderer.invoke(transparencyChannel, enabled) }),
+  ...(process.platform === 'linux' && process.isMainFrame && isLocalPage && { takeWindowTransparencyFailure: () => ipcRenderer.invoke('openchamber:take-window-transparency-failure') }),
 });
 
 contextBridge.exposeInMainWorld('__OPENCHAMBER_PLATFORM__', process.platform);
@@ -118,17 +122,20 @@ if (process.platform === 'darwin' && process.isMainFrame && isLocalPage) {
     const root = document.documentElement;
     const reduced = matchMedia('(prefers-reduced-transparency: reduce)');
     const selector = '.oc-chat-frame, [data-context-zone] > [data-zone-card]';
-    let active = false;
+    let sent = null;
     let timer;
     let cards = [];
-    const send = layout => ipcRenderer.send('openchamber:backdrop-layout', layout);
-    const measure = () => {
-      if (reduced.matches || !root.classList.contains('oc-glass-workspace')) return;
+    const send = layout => {
+      sent = layout;
+      ipcRenderer.send('openchamber:backdrop-layout', layout);
+    };
+    const read = () => {
+      if (reduced.matches || !root.classList.contains('oc-glass-workspace')) return null;
       const layout = [innerWidth, innerHeight];
       for (const card of cards) {
         if (!card.isConnected || card.parentElement.dataset.contextPanelOpen === 'false') continue;
         const style = getComputedStyle(card);
-        if (style.opacity !== '1' || style.visibility !== 'visible' ||
+        if (style.opacity !== '1' || getComputedStyle(card.parentElement).opacity !== '1' || style.visibility !== 'visible' ||
             !/^rgb\([^)]+\)$/.test(style.backgroundColor)) continue;
         const rect = card.getBoundingClientRect();
         if (!rect.width || !rect.height) continue;
@@ -136,18 +143,26 @@ if (process.platform === 'darwin' && process.isMainFrame && isLocalPage) {
           style.borderBottomLeftRadius, style.borderBottomRightRadius].map(value => parseFloat(value)));
         layout.push(rect.left, rect.top, rect.right, rect.bottom, radius);
       }
-      if (layout.length > 2) {
-        active = true;
-        send(layout);
-      }
+      return layout.length > 2 ? layout : null;
     };
-    const changed = () => {
-      if (active) send(null);
-      active = false;
+    const isSent = layout => (layout === null || sent === null
+      ? layout === sent
+      : layout.length === sent.length && layout.every((value, index) => value === sent[index]));
+    const measure = () => {
+      const layout = read();
+      if (!isSent(layout)) send(layout);
+    };
+    const measureSoon = () => {
       clearTimeout(timer);
       timer = setTimeout(measure, 100);
     };
-    const sizes = new ResizeObserver(changed);
+    const changed = () => {
+      if (sent) send(null);
+      measureSoon();
+    };
+    const sizes = new ResizeObserver(() => {
+      if (!sent || !isSent(read())) changed();
+    });
     const slots = new MutationObserver(changed);
     const bind = () => {
       sizes.disconnect();
@@ -169,7 +184,8 @@ if (process.platform === 'darwin' && process.isMainFrame && isLocalPage) {
           structure.observe(workspace, { childList: true });
         }
       }
-      changed();
+      if (cards.length) measureSoon();
+      else changed();
     };
     const structure = new MutationObserver(bind);
     new MutationObserver(bind).observe(root, { attributes: true, attributeFilter: ['class', 'dir', 'data-theme'] });

@@ -1,9 +1,12 @@
 import { describe, expect, spyOn, test } from "bun:test"
 import { Window } from "happy-dom"
 import { createStore } from "zustand/vanilla"
+import { registerRuntimeAPIs } from "@/contexts/runtimeAPIRegistry"
+import type { RuntimeAPIs } from "@/lib/api/types"
 import type { PermissionRequest, FormRequest, Session } from "@/lib/opencode/model"
 import { opencodeClient } from "@/lib/opencode/client"
 import { configureRuntimeUrlResolver, getRuntimeUrlResolver, setRuntimeUrlResolver } from "@/lib/runtime-url"
+import { useConfigStore } from "@/stores/useConfigStore"
 import { INITIAL_STATE, type State } from "./types"
 import {
   readDirectoryPermissionSnapshot,
@@ -17,6 +20,8 @@ import { getRuntimeKey } from "../lib/runtime-switch"
 import { replaceGlobalSessionStatusById } from "./global-session-status"
 import { trackPromptInFlight, withPromptsInFlight } from "./prompts-in-flight"
 import { resyncBlockingRequestsForDirectory } from "./blocking-request-recovery"
+import { cancelForm, replyToForm, setActionRefs } from "./session-actions"
+import * as vscodeAutoAccept from "./vscode-permission-auto-accept"
 
 const deferred = <T>() => {
   let resolve!: (value: T) => void
@@ -113,6 +118,10 @@ describe("directory recovery snapshots", () => {
     const previous = getRuntimeUrlResolver()
     const dom = new Window()
     const animationFrame = Object.getOwnPropertyDescriptor(globalThis, "requestAnimationFrame")
+    const cancelFrame = Object.getOwnPropertyDescriptor(globalThis, "cancelAnimationFrame")
+    Object.defineProperty(globalThis, "cancelAnimationFrame", {
+      configurable: true, value: dom.cancelAnimationFrame.bind(dom),
+    })
     Object.defineProperty(globalThis, "requestAnimationFrame", {
       configurable: true, value: dom.requestAnimationFrame.bind(dom),
     })
@@ -154,7 +163,141 @@ describe("directory recovery snapshots", () => {
       manager.disposeAll()
       if (animationFrame) Object.defineProperty(globalThis, "requestAnimationFrame", animationFrame)
       else Reflect.deleteProperty(globalThis, "requestAnimationFrame")
+      if (cancelFrame) Object.defineProperty(globalThis, "cancelAnimationFrame", cancelFrame)
+      else Reflect.deleteProperty(globalThis, "cancelAnimationFrame")
       await dom.happyDOM.close()
+    }
+  })
+
+  test("a pending-list refresh keeps a request that was asked while the list was in flight", async () => {
+    const manager = new ChildStoreManager()
+    const store = manager.ensureChild("/repo", { bootstrap: false })
+    store.setState({ session: [session], permission: { session: [permission] }, form: { session: [form] } })
+    const lateForm = { ...form, id: "form-2" }
+    const latePermission = { ...permission, id: "permission-2" }
+    const forms = deferred<FormRequest[]>()
+    const permissions = deferred<PermissionRequest[]>()
+    const formsRequested = deferred<void>()
+    const permissionsRequested = deferred<void>()
+    const listForms = spyOn(opencodeClient, "listPendingForms").mockImplementation(() => {
+      formsRequested.resolve()
+      return forms.promise
+    })
+    const listPermissions = spyOn(opencodeClient, "listPendingPermissions").mockImplementation(() => {
+      permissionsRequested.resolve()
+      return permissions.promise
+    })
+    try {
+      const recovery = resyncBlockingRequestsForDirectory("/repo", store)
+      const routing = createEventRoutingIndex()
+      await formsRequested.promise
+      handleEvent("/repo", { type: "form.created", properties: { form: lateForm } }, manager, routing, getRuntimeKey(), true)
+      forms.resolve([form])
+      await permissionsRequested.promise
+      handleEvent("/repo", { type: "permission.asked", properties: latePermission }, manager, routing, getRuntimeKey(), true)
+      permissions.resolve([permission])
+      expect((await recovery).succeeded).toBe(true)
+      expect({ form: store.getState().form[session.id], permission: store.getState().permission[session.id] })
+        .toEqual({ form: [form, lateForm], permission: [permission, latePermission] })
+    } finally {
+      forms.resolve([])
+      permissions.resolve([])
+      listForms.mockRestore()
+      listPermissions.mockRestore()
+      manager.disposeAll()
+    }
+  })
+
+  for (const [action, settle] of [
+    ["answered", () => replyToForm(session.id, "form-2", { answer: true })],
+    ["cancelled", () => cancelForm(session.id, "form-2")],
+  ] as const) {
+    for (const stale of [true, false]) {
+      test(`a form asked and ${action} here during a refresh stays gone when the late list ${stale ? "names" : "omits"} it`, async () => {
+        const manager = new ChildStoreManager()
+        const store = manager.ensureChild("/repo", { bootstrap: false })
+        store.setState({ session: [session], form: { session: [form] } })
+        setActionRefs(manager, () => "/repo")
+        const { isConnected } = useConfigStore.getState()
+        useConfigStore.setState({ isConnected: true })
+        const lateForm = { ...form, id: "form-2" }
+        const forms = deferred<FormRequest[]>()
+        const requested = deferred<void>()
+        const spies = [
+          spyOn(opencodeClient, "listPendingForms").mockImplementation(() => {
+            requested.resolve()
+            return forms.promise
+          }),
+          spyOn(opencodeClient, "listPendingPermissions").mockResolvedValue([]),
+          spyOn(opencodeClient, "getSession").mockResolvedValue(session),
+          spyOn(opencodeClient, "replyToForm").mockResolvedValue(true),
+          spyOn(opencodeClient, "cancelForm").mockResolvedValue(true),
+        ]
+        try {
+          const recovery = resyncBlockingRequestsForDirectory("/repo", store)
+          await requested.promise
+          handleEvent("/repo", { type: "form.created", properties: { form: lateForm } },
+            manager, createEventRoutingIndex(), getRuntimeKey(), true)
+          expect(store.getState().form[session.id]).toEqual([form, lateForm])
+          await settle()
+          expect(store.getState().form[session.id]).toEqual([form])
+          forms.resolve(stale ? [form, lateForm] : [form])
+          expect((await recovery).succeeded).toBe(true)
+          expect(store.getState().form[session.id]).toEqual([form])
+        } finally {
+          forms.resolve([])
+          for (const spy of spies) spy.mockRestore()
+          useConfigStore.setState({ isConnected })
+          manager.disposeAll()
+        }
+      })
+    }
+  }
+
+  test("a VS Code pending-list refresh offers auto-accept only requests still pending and opens a card only for what stays unanswered", async () => {
+    const manager = new ChildStoreManager()
+    const store = manager.ensureChild("/repo", { bootstrap: false })
+    store.setState({ session: [session] })
+    const [accepted, answered, answeredDuringPass, kept] = ["accepted", "answered", "answered-late", "kept"]
+      .map((id) => ({ ...permission, id }))
+    const list = deferred<PermissionRequest[]>()
+    const listRequested = deferred<void>()
+    const lateOffered = deferred<void>()
+    const latePass = deferred<boolean>()
+    const offered: string[] = []
+    const listForms = spyOn(opencodeClient, "listPendingForms").mockResolvedValue([])
+    const listPermissions = spyOn(opencodeClient, "listPendingPermissions").mockImplementation(() => {
+      listRequested.resolve()
+      return list.promise
+    })
+    const autoAccept = spyOn(vscodeAutoAccept, "processVSCodeReconciledPermissionAutoAccept").mockImplementation(async (request) => {
+      offered.push(request.id)
+      if (request.id !== answeredDuringPass.id) return request.id === accepted.id
+      lateOffered.resolve()
+      return latePass.promise
+    })
+    // SAFETY: recovery reads only `runtime.isVSCode` from the registered runtime.
+    registerRuntimeAPIs({ runtime: { isVSCode: true } } as RuntimeAPIs)
+    try {
+      const recovery = resyncBlockingRequestsForDirectory("/repo", store)
+      await listRequested.promise
+      recordDirectoryRecoveryEvent(store, { type: "permission.asked", properties: accepted })
+      recordDirectoryRecoveryEvent(store, { type: "permission.replied", properties: { sessionID: session.id, requestID: answered.id } })
+      list.resolve([accepted, answered, answeredDuringPass, kept])
+      await lateOffered.promise
+      recordDirectoryRecoveryEvent(store, { type: "permission.replied", properties: { sessionID: session.id, requestID: answeredDuringPass.id } })
+      latePass.resolve(false)
+      expect((await recovery).succeeded).toBe(true)
+      expect(offered).toEqual([accepted.id, answeredDuringPass.id, kept.id])
+      expect(store.getState().permission[session.id]).toEqual([kept])
+    } finally {
+      list.resolve([])
+      latePass.resolve(false)
+      registerRuntimeAPIs(null)
+      autoAccept.mockRestore()
+      listPermissions.mockRestore()
+      listForms.mockRestore()
+      manager.disposeAll()
     }
   })
 

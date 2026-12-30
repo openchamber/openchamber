@@ -34,6 +34,7 @@ describe('useGlobalSessionsStore', () => {
         activeSessionIds: [],
         activeRootIds: [],
         activeChildrenByParentId: new Map(),
+        allChildrenByParentId: new Map(),
         activeIdsByDirectory: new Map(),
       },
       hasLoaded: false,
@@ -117,6 +118,17 @@ describe('useGlobalSessionsStore', () => {
     expect(useGlobalSessionsStore.getState().structure).toBe(structure);
   });
 
+  test('keeps and publishes at once a record whose only change is the start of an execution', () => {
+    const ended = buildSession('Session', { time: { created: 1, updated: 2, idle: 2 } });
+    const started = buildSession('Session', { time: { created: 1, updated: 2, idle: 2, busy: 5 } });
+    useGlobalSessionsStore.getState().applySnapshot([ended], []);
+    useGlobalSessionsStore.getState().applySnapshot([started], []);
+
+    expect(useGlobalSessionsStore.getState().entityById.get('ses_1')?.time.busy).toBe(5);
+    // With a newer `updated` it must not wait with the recency-only updates either.
+    expect(isGlobalSessionDeferrableUpdate(ended, { ...started, time: { ...started.time, updated: 3 } })).toBe(false);
+  });
+
   test('applies a batch of session upserts in one store publication', () => {
     let publications = 0;
     const unsubscribe = useGlobalSessionsStore.subscribe(() => {
@@ -174,6 +186,42 @@ describe('useGlobalSessionsStore', () => {
     expect(next.structure).toBe(previous.structure);
     expect(next.structure.activeChildrenByParentId.get(parent.id)).toBe(previousChildren);
     expect(next.entityById.get(child.id)?.title).toBe('Renamed child');
+  });
+
+  test('newer records of listed sessions leave the same state as listing them from scratch', () => {
+    const review = { openchamber: { kind: 'review', originalSessionID: 'ses_original' } };
+    const listed = [
+      buildSession('Original', { id: 'ses_original', directory: '/repo' }),
+      buildSession('Review', { id: 'ses_review', directory: '/repo', metadata: review }),
+      buildSession('Plain', { id: 'ses_plain', directory: '/other' }),
+      buildSession('Old', { id: 'ses_old', directory: '/repo', time: { created: 1, updated: 2, archived: 2 } }),
+    ];
+    const store = useGlobalSessionsStore.getState();
+    store.upsertSessions(listed);
+    const before = useGlobalSessionsStore.getState();
+    expect([...before.reviewTransferBySessionId]).toEqual([['ses_review', 'review-to-original']]);
+
+    const check = (changed: Session[]) => {
+      const ids = useGlobalSessionsStore.getState().activeSessions.map((session) => session.id);
+      store.upsertSessions(changed);
+      const after = useGlobalSessionsStore.getState();
+      expect(after.activeSessions.map((session) => session.id)).toEqual(ids);
+      for (const session of changed) {
+        expect(after.entityById.get(session.id)).toBe(session);
+        expect((session.time.archived ? after.archivedSessions : after.activeSessions).filter((entry) => entry === session)).toHaveLength(1);
+      }
+      return after;
+    };
+
+    const plain = check([
+      { ...listed[2], title: 'Plain again', time: { created: 1, updated: 9 } },
+      { ...listed[3], title: 'Old again' },
+    ]);
+    expect(plain.reviewTransferBySessionId).toBe(before.reviewTransferBySessionId);
+    expect(plain.sessionsByDirectory.get('/other')?.[0]?.title).toBe('Plain again');
+
+    expect(check([{ ...listed[1], metadata: {} }]).reviewTransferBySessionId.size).toBe(0);
+    expect([...check([{ ...listed[1], metadata: review }]).reviewTransferBySessionId]).toEqual([['ses_review', 'review-to-original']]);
   });
 
   test('updates only affected hierarchy buckets when a session is reparented', () => {

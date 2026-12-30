@@ -55,11 +55,13 @@ const createOpenCode = () => {
     replies: { [ORIGINAL]: [], [REVIEW]: [] },
     prompts: [],
     synthetic: [],
-    seenIds: new Set(),
+    seenIds: new Map(),
     failPrompts: 0,
     // Revert boundaries staged per session; a commit deletes from there on.
     reverts: {},
     failSessionReads: 0,
+    olderReads: 0,
+    failOlderReads: 0,
     failRevertCommits: 0,
     counter: 0,
   };
@@ -114,14 +116,30 @@ const createOpenCode = () => {
     if (!match) return json({ error: 'not found' }, 404);
     const sessionID = decodeURIComponent(match[1]);
     if (!state.records[sessionID]) return json({ error: 'not found' }, 404);
-    if (match[2] === 'message') return json({ data: [...state.records[sessionID]].reverse(), cursor: {} });
+    if (match[2] === 'message') {
+      const query = new URL(url).searchParams;
+      const from = Number(query.get('cursor') ?? 0);
+      if (from > 0) {
+        state.olderReads += 1;
+        if (state.olderReads <= state.failOlderReads) return json({ error: 'boom' }, 500);
+      }
+      const data = [...state.records[sessionID]].reverse().slice(from, from + Number(query.get('limit') ?? 50));
+      return json({ data, cursor: data.length ? { next: String(from + data.length) } : {} });
+    }
     const body = JSON.parse(init.body);
     if (match[2] === 'prompt' && state.failPrompts > 0) {
       state.failPrompts -= 1;
       return json({ error: 'boom' }, 500);
     }
-    if (state.seenIds.has(body.id)) return json({ error: 'conflict' }, 409);
-    state.seenIds.add(body.id);
+    const expectedType = match[2] === 'synthetic' ? 'synthetic' : 'user';
+    const existing = state.seenIds.get(body.id);
+    if (existing) {
+      if (existing.sessionID !== sessionID || existing.type !== expectedType) {
+        return json({ _tag: 'ConflictError', message: `Synthetic input ID conflicts with an existing durable record: ${body.id}`, resource: body.id }, 409);
+      }
+      return json({ data: { id: body.id, sessionID, type: expectedType } });
+    }
+    state.seenIds.set(body.id, { sessionID, type: expectedType });
     if (match[2] === 'synthetic') {
       state.synthetic.push({ sessionID, ...body });
       state.records[sessionID].push({ type: 'synthetic', id: body.id, text: body.text });
@@ -318,6 +336,67 @@ describe('createAutoReviewRuntime', () => {
     expect(openCode.state.prompts).toHaveLength(1);
     await runtime.flush();
     expect(ended).toEqual([]);
+  });
+
+  it('does not end a step on a compaction OpenCode ran, before or after its answer', async () => {
+    const { runtime, openCode, emit } = await createRuntime();
+    const { records, replies } = openCode.state;
+    const compact = (created) => records[ORIGINAL].push(
+      { type: 'compaction', id: `msg_compaction${created}`, status: 'completed', time: { created } },
+      { type: 'idle', id: `msg_compacted${created}`, outcome: 'succeeded', time: { created } },
+    );
+    records[ORIGINAL].push({ type: 'idle', id: 'msg_older', outcome: 'succeeded', time: { created: 1 } });
+    // The prompt is admitted, but its record waits behind a compaction.
+    let readsAfterPrompt = 0;
+    const original = openCode.fetchImpl.getMockImplementation();
+    openCode.fetchImpl.mockImplementation(async (url, init) => {
+      const response = await original(url, init);
+      if (openCode.state.prompts.length > 0 && new URL(url).pathname.endsWith(`${ORIGINAL}/message`)) readsAfterPrompt += 1;
+      if (String(url).endsWith(`${ORIGINAL}/prompt`)) {
+        records[ORIGINAL].splice(records[ORIGINAL].findIndex(({ id }) => id === 'msg_older') + 1);
+        compact(2);
+      }
+      return response;
+    });
+    runtime.start();
+    await runtime.startRun(startInput());
+    // A second read means the first one did not take the compaction for the end of the step.
+    await vi.waitFor(() => expect(readsAfterPrompt).toBeGreaterThan(1));
+    expect(openCode.state.prompts).toHaveLength(1);
+    expect(runOf(runtime)).toMatchObject({ status: 'running', step: 'handoff' });
+
+    replies[REVIEW].push(FINAL_MARKER_CLEAN);
+    records[ORIGINAL].push(
+      { type: 'user', id: 'msg_prompt', text: 'Write a handoff.' },
+      { type: 'assistant', id: 'msg_answer', content: [{ type: 'text', text: 'The handoff.' }], time: { created: 3 } },
+      { type: 'idle', id: 'msg_answered', outcome: 'succeeded', time: { created: 3 } },
+    );
+    compact(4);
+    emit({ type: 'session.status', properties: { sessionID: ORIGINAL, status: { type: 'idle' } } });
+    await vi.waitFor(() => expect(openCode.state.prompts.length).toBeGreaterThan(1));
+    expect(openCode.state.prompts[1]).toMatchObject({ sessionID: REVIEW, text: 'Review this.\n\nThe handoff.' });
+  });
+
+  it('finds the answer on the older page, behind a compaction that fills the newest one', async () => {
+    const { runtime, openCode } = await createRuntime();
+    const { records, replies } = openCode.state;
+    openCode.state.failOlderReads = 1;
+    replies[ORIGINAL].push('The handoff.');
+    const original = openCode.fetchImpl.getMockImplementation();
+    openCode.fetchImpl.mockImplementation(async (url, init) => {
+      const response = await original(url, init);
+      if (String(url).endsWith(`${ORIGINAL}/prompt`)) records[ORIGINAL].push(
+        { type: 'compaction', id: 'msg_compaction', status: 'completed', time: { created: 2 } },
+        ...Array.from({ length: 48 }, (_, index) => ({ type: 'agent-switched', id: `msg_switch${index}`, time: { created: 2 } })),
+        { type: 'idle', id: 'msg_compacted', outcome: 'succeeded', time: { created: 2 } },
+      );
+      return response;
+    });
+    runtime.start();
+    await runtime.startRun(startInput());
+    expect(await until(() => openCode.state.prompts.length > 1 || runOf(runtime)?.status === 'failed')).toBe(true);
+    expect(openCode.state.prompts[1]).toMatchObject({ sessionID: REVIEW, text: 'Review this.\n\nThe handoff.' });
+    expect(openCode.state.olderReads).toBe(2);
   });
 
   it('reports a failed turn with its error', async () => {
@@ -633,5 +712,53 @@ describe('createAutoReviewRuntime', () => {
     // Second connect clears retry backoff timer and delivers immediately.
     statusHandler({ type: 'connect' });
     await vi.waitFor(() => expect(openCode.state.prompts).toHaveLength(1));
+  });
+
+  it('recovers from a genuine 409 ID conflict on synthetic context by rotating and persisting a fresh context ID', async () => {
+    const dataDir = await makeDataDir();
+    const conflictingId = 'msg_000000000001autorevconf001';
+    const promptId = 'msg_000000000002autorevprompt1';
+    await fs.writeFile(path.join(dataDir, 'auto-review.json'), JSON.stringify({
+      version: 1,
+      revision: 1,
+      runs: [{
+        originalSessionID: ORIGINAL,
+        reviewSessionID: REVIEW,
+        directory: DIRECTORY,
+        status: 'running',
+        step: 'review',
+        round: 1,
+        prompts,
+        send: {
+          sessionID: REVIEW,
+          text: 'Review this.',
+          context: ['Review rules.'],
+          contextIDs: [conflictingId],
+          messageID: promptId,
+          afterIdleID: null,
+        },
+        awaiting: null,
+        startedAt: 1,
+        updatedAt: 1,
+      }],
+    }));
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const openCode = createOpenCode();
+    openCode.state.seenIds.set(conflictingId, { sessionID: 'ses_other', type: 'user' });
+    const { runtime } = await createRuntime({ dataDir, openCode });
+    runtime.start();
+    await vi.waitFor(() => expect(openCode.state.prompts).toHaveLength(1));
+
+    const syntheticIds = openCode.fetchImpl.mock.calls
+      .filter(([url]) => String(url).endsWith('/synthetic'))
+      .map(([, init]) => JSON.parse(init.body).id);
+    expect(syntheticIds).toHaveLength(3);
+    expect(syntheticIds.slice(0, 2)).toEqual([conflictingId, conflictingId]);
+    expect(syntheticIds[2]).not.toBe(conflictingId);
+    expect(openCode.state.synthetic).toHaveLength(1);
+    expect(openCode.state.synthetic[0].id).toBe(syntheticIds[2]);
+    expect(openCode.state.prompts[0].id).toBe(promptId);
+    expect(warn).toHaveBeenCalled();
+    warn.mockRestore();
   });
 });

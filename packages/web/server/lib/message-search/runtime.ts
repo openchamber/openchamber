@@ -57,10 +57,14 @@ export const createMessageSearchRuntime = ({
     return run;
   };
 
-  const createClient = (directory: string): IndexerClient => {
+  const createClient = (directory: string, stopped: AbortSignal): IndexerClient => {
     const headers = { ...getOpenCodeAuthHeaders() };
     if (directory) headers['x-opencode-directory'] = encodeURIComponent(directory);
-    return OpenCode.make({ baseUrl: buildOpenCodeUrl('/', '').replace(/\/$/, ''), headers });
+    return OpenCode.make({
+      baseUrl: buildOpenCodeUrl('/', '').replace(/\/$/, ''),
+      headers,
+      fetch: (input, init) => fetch(input, { ...init, signal: init?.signal ? AbortSignal.any([init.signal, stopped]) : stopped }),
+    });
   };
 
   const startEngine = async (opener: SqliteOpener) => {
@@ -80,7 +84,8 @@ export const createMessageSearchRuntime = ({
         });
       },
     }), { idleMs: STORE_IDLE_CLOSE_MS });
-    const indexer = createMessageSearchIndexer({ store, createClient, getArchivedSessions, listRootSessions, applyOwnedArchiveState, logger });
+    const requests = new AbortController();
+    const indexer = createMessageSearchIndexer({ store, createClient: (directory) => createClient(directory, requests.signal), getArchivedSessions, listRootSessions, applyOwnedArchiveState, logger });
     const unsubscribeEvents = globalEventHub.subscribeEvent((event) => {
       const envelope = envelopeSchema.safeParse(event);
       const directory = envelope.success && envelope.data.directory !== 'global' ? envelope.data.directory ?? '' : '';
@@ -101,6 +106,7 @@ export const createMessageSearchRuntime = ({
         unsubscribeEvents?.();
         unsubscribeStatus?.();
         indexer.stop();
+        requests.abort();
         await indexer.idle();
         await store.close(options);
       },

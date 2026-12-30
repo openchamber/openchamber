@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { spawn } from "node:child_process"
-import { existsSync, mkdirSync, readFileSync, watch } from "node:fs"
+import { existsSync, mkdirSync, watch } from "node:fs"
 import { basename, join } from "node:path"
 import test from "node:test"
 import { fileURLToPath } from "node:url"
@@ -70,12 +70,7 @@ test("real runner cleanup on success, scenario failure, thrown error and both si
         const remaining = remainingProcesses()
         assert.deepEqual(remaining.map((record) => ({ pid: record.pid, command: record.command })), [], output)
         assert.equal(existsSync(root), false, output)
-        const infoFile = join(out, "stand.json")
-        if (existsSync(infoFile)) {
-          const info = JSON.parse(readFileSync(infoFile, "utf8"))
-          assert.equal(existsSync(join(checkout, `packages/web/node_modules/.vite-dev-${info.uiPort}`)), false, output)
-        }
-        console.log(`[lifecycle] ${mode}: no stand processes, root or Vite cache`)
+        console.log(`[lifecycle] ${mode}: no stand processes or root`)
       } finally {
         watcher?.close()
         if (child.exitCode === null && child.signalCode === null) {

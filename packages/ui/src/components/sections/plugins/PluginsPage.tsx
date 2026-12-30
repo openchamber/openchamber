@@ -6,7 +6,7 @@ import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 import { SettingsPageLayout } from '@/components/sections/shared/SettingsPageLayout';
 import { SettingsBackButton } from '@/components/sections/shared/SettingsCards';
-import { Button } from '@/components/ui/button';
+import { Button, ButtonFeedback } from '@/components/ui/button';
 import { toast } from '@/components/ui';
 import {
   Dialog,
@@ -245,7 +245,10 @@ const PluginEditor: React.FC = () => {
       const options = parseOptionsJson(draft.optionsJson);
       if (!options.ok) return autosaveFailed(t('settings.plugins.page.field.options.invalidJson'));
 
-      const result = await updateEntry(selectedEntry.id, { spec, options: options.value });
+      const result = await updateEntry(selectedEntry.id, {
+        spec,
+        options: options.value ?? (selectedEntry.options ? {} : undefined),
+      });
       if (result.invalidSpec) return autosaveFailed(t('settings.plugins.validation.specUnloadable'));
       if (!result.ok) {
         return autosaveFailed(result.message || t('settings.plugins.toast.reloadFailed'));
@@ -303,11 +306,11 @@ const PluginEditor: React.FC = () => {
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
-            <Button size="sm" variant="ghost" onClick={() => setDeleteTarget(null)} disabled={isDeleting}>
+            <Button variant="ghost" onClick={() => setDeleteTarget(null)} disabled={isDeleting}>
               {t('settings.common.actions.cancel')}
             </Button>
-            <Button size="sm" variant="destructive" onClick={() => void handleDelete()} disabled={isDeleting}>
-              {isDeleting ? t('settings.plugins.sidebar.actions.deleting') : t('settings.common.actions.delete')}
+            <Button variant="destructive-confirm" onClick={() => void handleDelete()} disabled={isDeleting} aria-busy={isDeleting}>
+              <ButtonFeedback state={isDeleting ? 'pending' : null}>{t('settings.common.actions.delete')}</ButtonFeedback>
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -326,7 +329,7 @@ const PluginEditor: React.FC = () => {
 
   const backButton = <SettingsBackButton label={t('settings.plugins.page.back')} onClick={() => setSelected(null)} />;
   const deleteButton = (
-    <Button variant="ghost" size="xs" className="!font-normal text-[var(--status-error)] hover:text-[var(--status-error)]" onClick={() => {
+    <Button variant="destructive" size="sm" onClick={() => {
       if (selectedEntry) setDeleteTarget({ kind: 'entry', id: selectedEntry.id, label: selectedEntry.spec });
       else if (selectedFile) setDeleteTarget({ kind: 'file', id: selectedFile.id, label: selectedFile.fileName });
     }}>

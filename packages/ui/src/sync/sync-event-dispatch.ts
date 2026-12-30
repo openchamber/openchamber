@@ -9,7 +9,7 @@ import { touchStreamingSession } from "./streaming"
 import { countSyncPerformance } from "./performance-diagnostics"
 import { runBackgroundNetworkTask } from "@/lib/background-network"
 import { recordDirectoryRecoveryEvent } from "./directory-recovery-snapshots"
-import { applyRecoverableQuestionEvents } from "./recoverable-questions"
+import { applyRecoverableQuestionEvents, isRepostedQuestion } from "./recoverable-questions"
 import { adoptSessionMove } from "./session-actions"
 import { applySessionEventToGlobalSessions } from "./session-event-router"
 import { shouldConsumeBulkArchiveEcho } from "./bulk-archive-echo"
@@ -179,6 +179,9 @@ export function handleEvent(
 
   if (payload.type === "session.deleted" && expectedRuntimeKey === getRuntimeKey()) {
     const sessionID = syncEventSessionID(payload)
+    for (const [key, checked] of pendingVSCodePermissionEvents) {
+      if (checked.sessionID === sessionID) pendingVSCodePermissionEvents.delete(key)
+    }
     if (sessionID && directory && directory !== "global") {
       cleanupPersistedSessionState({ runtimeKey: expectedRuntimeKey, directory, sessionId: sessionID })
     }
@@ -189,9 +192,13 @@ export function handleEvent(
     ? resolveCachedSessionDirectory(payload.properties.sessionID)
     : null
 
+  const reposted = payload.type === "form.created" && isRepostedQuestion(payload.properties.form)
+
   if (!globalEffectsAlreadyApplied && expectedRuntimeKey === getRuntimeKey()) noteSessionChildEvent(payload)
 
-  if (!globalEffectsAlreadyApplied) {
+  const awaitsAutoAnswer = payload.type === "permission.asked" && isVSCodeRuntime() && !autoAnswerDeclined && Boolean(directory) && directory !== "global"
+
+  if (!globalEffectsAlreadyApplied && !awaitsAutoAnswer) {
     if (batch) {
       batch.globalSessionEvents.push(payload)
       const statusEvents = batch.globalStatusEventsByDirectory.get(directory)
@@ -226,7 +233,7 @@ export function handleEvent(
     }
     if (payload.type === "server.connected") {
       if (expectedRuntimeKey === getRuntimeKey()) notifyServerConnect()
-      void runBackgroundNetworkTask(() => refreshBackgroundImages(() => opencodeClient.listRunningImageJobs()))
+      void runBackgroundNetworkTask(() => refreshBackgroundImages(() => opencodeClient.listRunningMediaJobs()))
         .catch(() => undefined)
       if (expectedRuntimeKey === getRuntimeKey() && claimFirstServerConnect(childStores, expectedRuntimeKey)) {
         childStores.retryFailedBootstraps()
@@ -267,6 +274,7 @@ export function handleEvent(
     if (payload.type === "session.revert.committed") {
       getImperativeSessionMessageLoader()?.invalidateSession({ directory: resolvedDirectory, sessionID: payload.properties.sessionID })
     }
+    if (awaitsAutoAnswer) applyGlobalBlockingRequestEvents(directory, [payload])
     notifyBlockingRequestWithoutStore(payload, directory)
     if (payload.type === "mcp.status.changed") scheduleMcpStatusRefresh(directory)
     const result = reduceGlobalEvent(payload)
@@ -283,9 +291,9 @@ export function handleEvent(
 
   if (payload.type === "permission.asked") {
     const permission: PermissionRequest = payload.properties
-    if (isVSCodeRuntime() && !autoAnswerDeclined) {
+    if (awaitsAutoAnswer) {
       const eventKey = getVSCodePermissionEventKey(expectedRuntimeKey, resolvedDirectory, permission.sessionID, permission.id)
-      const eventToken = Symbol(eventKey ?? permission.id)
+      const eventToken = { sessionID: permission.sessionID }
       if (eventKey) pendingVSCodePermissionEvents.set(eventKey, eventToken)
       updateRoutingIndexFromEvent(routingIndex, resolvedDirectory, payload)
       const completePermissionCheck = (accepted: boolean) => {
@@ -310,6 +318,7 @@ export function handleEvent(
       )
       return
     }
+    if (autoAnswerDeclined) applyGlobalBlockingRequestEvents(directory, [payload])
     notifyPermissionAsked(permission, resolvedDirectory)
   }
 
@@ -327,7 +336,7 @@ export function handleEvent(
   if (payload.type === "form.created") {
     const { form } = payload.properties
     const pending = getDirectoryEventState(store, batch).form[form.sessionID]?.some((item) => item.id === form.id)
-    if (!pending) dropFormDraftsForRequest(expectedRuntimeKey, form.sessionID, form.id)
+    if (!pending && !reposted) dropFormDraftsForRequest(expectedRuntimeKey, form.sessionID, form.id)
     notifyFormCreated(form, resolvedDirectory)
   }
 
@@ -345,6 +354,7 @@ export function handleEvent(
     if (idleSessionId && resolvedDirectory && resolvedDirectory !== "global") {
       const sessionState = getDirectoryEventState(store, batch)
       const parentID = sessionState.session.find((s) => s.id === idleSessionId)?.parentID
+        ?? useGlobalSessionsStore.getState().entityById.get(idleSessionId)?.parentID
       if (parentID) {
         enqueueSessionMaterialization(resolvedDirectory, parentID, childStores, { reason: "child-session-idle" })
       }
@@ -361,7 +371,8 @@ export function handleEvent(
     ? current.part[toolPartRef.messageID]?.find((part) => part.id === toolPartRef.partID)
     : undefined
   const directoryBeforePatch = payload.type === "session.patched" && payload.properties.patch.directory !== undefined
-    ? current.session.find((session) => session.id === payload.properties.sessionID)?.directory
+    ? (current.session.find((session) => session.id === payload.properties.sessionID)?.directory
+      ?? useGlobalSessionsStore.getState().entityById.get(payload.properties.sessionID)?.directory)
     : undefined
   let sessionMove: SessionMove | null = null
   const draft: State = { ...current }

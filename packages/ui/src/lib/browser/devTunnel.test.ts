@@ -364,7 +364,7 @@ describe('loopback navigations against a remote instance', () => {
   test('a failed native listener never falls back to the phone dev server', async () => {
     asMobile();
     mobilePort = 0;
-    expect(resolveBrowsableUrl('http://localhost:64111/')).rejects.toBeInstanceOf(DevTunnelUnavailableError);
+    await expect(resolveBrowsableUrl('http://localhost:64111/')).rejects.toBeInstanceOf(DevTunnelUnavailableError);
   });
 
   test('a same-origin hosted web runtime refuses to load client loopback in an iframe', () => {
@@ -417,7 +417,7 @@ describe('loopback navigations against a remote instance', () => {
     expect(toDisplayUrl(resolved)).toBe('http://localhost:4320/shop?a=1');
     expect(asked).toEqual([[MACHINE, 4320]]);
 
-    expect(resolveBrowsableUrl('http://localhost:4321/', MACHINE, answer(403, '{"code":"preview_not_local"}'))).rejects.toBeInstanceOf(DevTunnelUnavailableError);
+    await expect(resolveBrowsableUrl('http://localhost:4321/', MACHINE, answer(403, '{"code":"preview_not_local"}'))).rejects.toBeInstanceOf(DevTunnelUnavailableError);
     const failure = (status: number, body: string) => resolveBrowsableUrl('http://localhost:4321/', MACHINE, answer(status, body)).then(
       () => 'resolved',
       (error: unknown) => (error instanceof DevTunnelUnavailableError ? { onlyOnHub: error.onlyOnHub, retryable: error.retryable } : 'other'),
@@ -437,7 +437,7 @@ describe('loopback navigations against a remote instance', () => {
     expect(canOpenFrameExternally('http://localhost:4325/', '', '/Users/me/app')).toBe(true);
     expect(await frameExternalUrl('http://localhost:4325/a', '', '/Users/me/app', fresh)).toBe('http://localhost:4325/a');
     const offline = async () => new Response('{"code":"node_unreachable"}', { status: 503 });
-    expect(frameExternalUrl('http://localhost:4325/a', 'http://openchamber-preview.localhost:49155/a', MACHINE, offline)).rejects.toBeInstanceOf(DevTunnelUnavailableError);
+    await expect(frameExternalUrl('http://localhost:4325/a', 'http://openchamber-preview.localhost:49155/a', MACHINE, offline)).rejects.toBeInstanceOf(DevTunnelUnavailableError);
   });
 
   test('a remote browser opens the machine through its HTTPS launch URL', async () => {

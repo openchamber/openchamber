@@ -3,17 +3,19 @@ import type { Session } from '@/lib/opencode/model';
 import * as sessionRoutes from './session-archive-batch';
 import { opencodeClient } from '@/lib/opencode/client';
 import { switchRuntimeEndpoint } from '@/lib/runtime-switch';
+import { markHostSettingsApplied } from '@/lib/settings/appliedHostSettings';
 import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
 import { useUIStore } from '@/stores/useUIStore';
 import { useSessionUIStore } from './session-ui-store';
-import { getSafeStorage } from '@/stores/utils/safeStorage';
+import { getSafeStorage, listStorageKeys } from '@/stores/utils/safeStorage';
 import { replaceGlobalSessionStatusById } from './global-session-status';
 import { applySessionEventToGlobalSessions } from './session-event-router';
-import { buildSessionRetentionCandidates, currentRetentionAbsences, recordRetentionRun, resetRetentionClock, inWorkKeepsSessions, isSessionKeptByUser, runSessionRetentionCleanup, useSessionRetentionRunStore } from './session-retention';
+import { buildSessionRetentionCandidates, currentRetentionAbsences, lastRetentionRunAt, recordRetentionRun, resetRetentionClock, inWorkKeepsSessions, isSessionKeptByUser, runSessionRetentionCleanup, useSessionRetentionRunStore } from './session-retention';
 
 const now = Date.now();
 const CLOCK_KEY = 'openchamber.sessionRetention.clock';
-const storedClock = () => JSON.parse(getSafeStorage().getItem(CLOCK_KEY) ?? 'null');
+const hostClockKey = (host: string) => `openchamber.sessionRetention.hostClock:${host}`;
+const storedClock = () => JSON.parse(getSafeStorage().getItem(hostClockKey('retention-test')) ?? 'null');
 const day = 86_400_000;
 const session = (id: string, patch: Partial<Session> = {}): Session => ({
   id, projectID: 'project', directory: '/retention-project', title: id, cost: 0, tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
@@ -36,7 +38,10 @@ const seed = (sessions: Session[]) => useGlobalSessionsStore.getState().applySna
 
 beforeEach(() => {
   switchRuntimeEndpoint({ apiBaseUrl: 'https://retention.test', runtimeKey: 'retention-test' });
-  getSafeStorage().removeItem(CLOCK_KEY);
+  markHostSettingsApplied();
+  for (const key of listStorageKeys(getSafeStorage())) {
+    if (key.startsWith('openchamber.sessionRetention.')) getSafeStorage().removeItem(key);
+  }
   useGlobalSessionsStore.getState().resetForRuntimeSwitch();
   useSessionUIStore.setState({ currentSessionId: null, isLoading: false });
   replaceGlobalSessionStatusById(new Map());
@@ -492,5 +497,223 @@ describe('time away from the app', () => {
     expect(currentRetentionAbsences({ storedLastRunAt: now - 2 * day, cutoffDays: 3, now })).toEqual([[now - day, now]]);
     recordRetentionRun({ ranAt: now, absences: [[now - 40 * day, now - 39 * day], [now - 2 * day, now - day]], cutoffDays: 3 });
     expect(storedClock().absences).toEqual([[now - 2 * day, now - day]]);
+  });
+});
+
+describe('sessions of other machines', () => {
+  const machine = '/nodes/0123456789ab/work/project';
+  const away = (id: string, patch: Partial<Session> = {}) => session(id, { directory: machine, ...patch });
+  const awayArchived = (id: string, patch: Partial<Session> = {}) => archived(id, { directory: machine, ...patch });
+  const archivedAt = (age: number) => ({ created: now - 90 * day, updated: now - 80 * day, archived: now - age * day });
+  const requested = (conditionalRoute: 'deleted' | 'unsupported' = 'deleted') => {
+    const sent: string[] = [];
+    spyOn(sessionRoutes, 'requestArchivedSessionDelete').mockImplementation(async (id) => {
+      sent.push(`delete-if-archived ${id}`);
+      return conditionalRoute;
+    });
+    spyOn(opencodeClient, 'deleteSession').mockImplementation(async (id) => {
+      sent.push(`delete ${id}`);
+      return true;
+    });
+    spyOn(sessionRoutes, 'requestSessionArchiveBatch').mockImplementation(async (_directory, ids) => {
+      sent.push(...ids.map((id) => `archive ${id}`));
+      return { outcome: 'archived', archived: ids.map((id) => ({ id, archivedAt: now })), failedIds: [] };
+    });
+    return sent;
+  };
+
+  const cases = [
+    { name: 'delete archived sessions', onlyArchived: true, action: 'delete', route: 'deleted', sends: ['delete-if-archived own'] },
+    { name: 'delete archived sessions on a server without the conditional route', onlyArchived: true, action: 'delete', route: 'unsupported', sends: ['delete-if-archived own', 'delete own'] },
+    { name: 'archive unarchived sessions', onlyArchived: false, action: 'archive', route: 'deleted', sends: ['archive own'] },
+    { name: 'delete unarchived sessions', onlyArchived: false, action: 'delete', route: 'deleted', sends: ['delete own'] },
+  ] as const;
+  for (const force of [false, true]) {
+    for (const { name, onlyArchived, action, route, sends } of cases) {
+      test(`${force ? 'a forced' : 'an automatic'} run leaves them when it would ${name}`, async () => {
+        const [own, other] = onlyArchived ? [archived, awayArchived] : [session, away];
+        seed([...(onlyArchived ? recentArchived : []), own('own'), other('other')]);
+        useUIStore.setState({ sessionRetentionOnlyArchived: onlyArchived, sessionRetentionAction: action, autoDeleteLastRunAt: now - 2 * day });
+        const sent = requested(route);
+        const result = await runSessionRetentionCleanup({ force });
+        expect(sent).toEqual([...sends]);
+        expect(result.completedIds).toEqual(['own']);
+      });
+    }
+  }
+
+  test('their newer sessions take none of the five places that protect this host', async () => {
+    seed([
+      ...Array.from({ length: 5 }, (_, index) => archived(`own-${index}`, { time: archivedAt(40) })),
+      archived('own-oldest', { time: archivedAt(50) }),
+      ...Array.from({ length: 5 }, (_, index) => awayArchived(`other-${index}`, { time: archivedAt(35) })),
+    ]);
+    useUIStore.setState({ sessionRetentionOnlyArchived: true });
+    const sent = requested();
+    await runSessionRetentionCleanup({ force: true });
+    expect(sent).toEqual(['delete-if-archived own-oldest']);
+  });
+
+  test('a session that moves to a machine during the run is kept', async () => {
+    seed([session('first'), session('second')]);
+    const remove = spyOn(opencodeClient, 'deleteSession').mockImplementation(async () => {
+      useGlobalSessionsStore.getState().upsertSessions([away('second')]);
+      return true;
+    });
+    const result = await runSessionRetentionCleanup({ force: true });
+    expect(result.completedIds).toEqual(['first']);
+    expect(result.failedIds).toEqual([]);
+    expect(remove.mock.calls).toHaveLength(1);
+  });
+
+  test('a child or parent on a machine still protects its relative on this host', () => {
+    expect(candidates([session('parent'), away('child', { parentID: 'parent' })])).toEqual([]);
+    expect(candidates([away('parent'), session('child', { parentID: 'parent' }), session('unrelated')])).toEqual(['unrelated']);
+  });
+
+  test('a session whose directory is unknown is kept', async () => {
+    seed([session('lost', { directory: '' })]);
+    const sent = requested();
+    await runSessionRetentionCleanup({ force: true });
+    expect(sent).toEqual([]);
+  });
+});
+
+describe('a clock per host', () => {
+  let time = now;
+  const connect = (key: string) => {
+    switchRuntimeEndpoint({ apiBaseUrl: `https://${key}.test`, runtimeKey: key });
+    markHostSettingsApplied();
+    useGlobalSessionsStore.getState().resetForRuntimeSwitch();
+  };
+  const visit = (key: string, ...sessions: Session[]) => {
+    connect(key);
+    seed([...recentArchived, ...sessions]);
+    return runSessionRetentionCleanup();
+  };
+  // Archived 40 days ago with a 30-day period: kept only while these 20 days away are not counted.
+  const away = [[now - 25 * day, now - 5 * day]] as const;
+
+  beforeEach(() => {
+    time = now;
+    spyOn(Date, 'now').mockImplementation(() => time);
+    spyOn(opencodeClient, 'deleteSession').mockResolvedValue(true);
+    useUIStore.setState({ sessionRetentionOnlyArchived: true, autoDeleteLastRunAt: null });
+  });
+
+  test('a run on one host does not hold back another', async () => {
+    connect('host-b');
+    recordRetentionRun({ ranAt: now - 2 * day, absences: [], cutoffDays: 30 });
+    await visit('host-a');
+    time = now + 60 * 60_000;
+    expect((await visit('host-b', archived('due-on-b'))).completedIds).toEqual(['due-on-b']);
+  });
+
+  test('an automatic run waits for the settings of the host it switched to', async () => {
+    connect('host-b');
+    recordRetentionRun({ ranAt: now - 2 * day, absences: [], cutoffDays: 30 });
+    await visit('host-a');
+    switchRuntimeEndpoint({ apiBaseUrl: 'https://host-b.test', runtimeKey: 'host-b' });
+    seed([...recentArchived, archived('due-on-b')]);
+    expect((await runSessionRetentionCleanup()).skippedReason).toBe('loading');
+    expect(opencodeClient.deleteSession).not.toHaveBeenCalled();
+
+    markHostSettingsApplied();
+    expect((await runSessionRetentionCleanup()).completedIds).toEqual(['due-on-b']);
+  });
+
+  test('keeps counting a host as away while another is used daily', async () => {
+    const left = now - 14 * day;
+    const work = archived('b-work', { time: { created: 1, updated: 2, archived: left - 60 * 60_000 } });
+    useUIStore.setState({ autoDeleteAfterDays: 7, autoDeleteLastRunAt: left - 2 * day });
+    time = left;
+    await visit('host-b', work);
+    for (let daysAgo = 13; daysAgo >= 1; daysAgo -= 1) {
+      time = now - daysAgo * day + (14 - daysAgo) * 1000;
+      await visit('host-a');
+    }
+    time = now + 60 * 60_000;
+    expect((await visit('host-b', work)).completedIds).toEqual([]);
+    expect(useGlobalSessionsStore.getState().entityById.has('b-work')).toBe(true);
+  });
+
+  test('every host without its own clock starts from the old shared one, absences included', async () => {
+    const shared = JSON.stringify({ lastRunAt: now - 2 * day, absences: away });
+    getSafeStorage().setItem(CLOCK_KEY, shared);
+    expect((await visit('host-a', archived('kept'))).skippedReason).toBe('no-candidates');
+    expect((await visit('host-b', archived('kept'))).skippedReason).toBe('no-candidates');
+    expect(getSafeStorage().getItem(CLOCK_KEY)).toBe(shared);
+  });
+
+  test('a new host deletes nothing on its first automatic run although another host has run', async () => {
+    useUIStore.setState({ autoDeleteLastRunAt: now - 2 * day });
+    await visit('host-a');
+    expect(useUIStore.getState().autoDeleteLastRunAt).toBe(now);
+    time = now + 2 * day;
+    expect((await visit('host-b', archived('old-on-b'))).skippedReason).toBe('no-history');
+    expect(opencodeClient.deleteSession).not.toHaveBeenCalled();
+  });
+
+  test('turning cleanup on or off on one host leaves the other hosts their clocks', async () => {
+    connect('host-b');
+    recordRetentionRun({ ranAt: now - 2 * day, absences: away, cutoffDays: 30 });
+    connect('host-a');
+    resetRetentionClock();
+    useUIStore.setState({ autoDeleteEnabled: false });
+    seed(recentArchived);
+    await runSessionRetentionCleanup({ force: true });
+    useUIStore.setState({ autoDeleteEnabled: true });
+    expect((await visit('host-b', archived('kept'))).skippedReason).toBe('no-candidates');
+  });
+
+  test('a reset shared clock is no history for a host without its own, however late it is first visited', async () => {
+    getSafeStorage().setItem(CLOCK_KEY, JSON.stringify({ lastRunAt: null, absences: [] }));
+    expect((await visit('host-a', archived('old'))).skippedReason).toBe('no-history');
+    time = now + 10 * day;
+    expect((await visit('host-b', archived('old'))).skippedReason).toBe('no-history');
+    expect(opencodeClient.deleteSession).not.toHaveBeenCalled();
+  });
+
+  test('the stamp of a manual run that reset the shared clock is not history for another host', async () => {
+    getSafeStorage().setItem(CLOCK_KEY, JSON.stringify({ lastRunAt: null, absences: [] }));
+    useUIStore.setState({ autoDeleteLastRunAt: now - 2 * day });
+    expect((await visit('host-b', archived('due-on-b'))).skippedReason).toBe('no-history');
+    expect(opencodeClient.deleteSession).not.toHaveBeenCalled();
+  });
+
+  test('a write for one host leaves the stored clock of another byte for byte the same', () => {
+    const stored = `{ "lastRunAt": ${now - day}, "absences": [] }`;
+    getSafeStorage().setItem(hostClockKey('host-b'), stored);
+    connect('host-a');
+    recordRetentionRun({ ranAt: now, absences: [], cutoffDays: 30 });
+    resetRetentionClock();
+    expect(getSafeStorage().getItem(hostClockKey('host-b'))).toBe(stored);
+    connect('host-b');
+    expect(lastRetentionRunAt(null)).toBe(now - day);
+  });
+
+  test('a window writing for one host keeps what another window wrote for its host meanwhile', () => {
+    connect('host-a');
+    resetRetentionClock();
+    connect('host-b');
+    const storage = getSafeStorage();
+    const setItem = storage.setItem.bind(storage);
+    spyOn(storage, 'setItem').mockImplementationOnce((key, value) => {
+      connect('host-a');
+      recordRetentionRun({ ranAt: now, absences: [], cutoffDays: 30 });
+      connect('host-b');
+      setItem(key, value);
+    });
+    recordRetentionRun({ ranAt: now - day, absences: [], cutoffDays: 30 });
+    connect('host-a');
+    expect(lastRetentionRunAt(null)).toBe(now);
+  });
+
+  test('a malformed clock of one host does not affect another', async () => {
+    getSafeStorage().setItem(hostClockKey('host-a'), JSON.stringify({ lastRunAt: now - 2 * day, absences: away }));
+    getSafeStorage().setItem(hostClockKey('host-b'), '{"lastRunAt":"junk"}');
+    expect((await visit('host-a', archived('kept'))).skippedReason).toBe('no-candidates');
+    useUIStore.setState({ autoDeleteLastRunAt: now - 2 * day });
+    expect((await visit('host-b', archived('old-on-b'))).skippedReason).toBe('no-history');
   });
 });

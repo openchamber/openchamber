@@ -23,7 +23,7 @@ host.onReady((ctx) => {
 });
 ```
 
-Zestaw używa kolorów tekstu obliczonych przez hosta w delikatnie zabarwionych przyciskach, plakietkach, tytułach powiadomień, komunikatach walidacji i linkach. Nie trzeba samodzielnie obliczać kontrastu.
+Zestaw używa kolorów tekstu obliczonych przez hosta w przyciskach destrukcyjnych, plakietkach, komunikatach walidacji i linkach. Nie trzeba samodzielnie obliczać kontrastu.
 
 Do własnego CSS `applyHostReady` udostępnia `--primary-text`, `--success-text`, `--warning-text`, `--error-text` i `--info-text` oraz odpowiadające im aliasy `--oc-*-text`. Używaj ich do tekstu na neutralnych lub lekko zabarwionych tłach. Dla wypełnień zachowaj kolory bazowe, a dla tekstu na pełnym wypełnieniu `--oc-primary` używaj `--oc-primary-fg`. Stosuj każdy stan z `onReady`, aby kolory były aktualne.
 
@@ -70,7 +70,7 @@ Aby zamienić formaty, zamień obie wartości w stanie i wywołaj `update({ valu
 
 | Funkcja | Co rysuje |
 | --- | --- |
-| `mountButton` | Przycisk. `variant` to `default`, `secondary`, `outline`, `ghost` lub `destructive`; `size` to `default`, `sm` lub `xs`. `loading` pokazuje spinner i blokuje kliknięcia. |
+| `mountButton` | Przycisk. `variant` to `default`, `secondary`, `outline`, `ghost`, `destructive` lub `destructive-confirm`; `size` to `default`, `sm` lub `xs`. `loading` pokazuje spinner i blokuje kliknięcia. `success` pokazuje znacznik wyboru. |
 | `mountTextField` | Pole z etykietą albo textarea z `multiline`. Opcjonalny tekst `helper` lub `error`, maskowanie `password` i `mono` dla tokenów i identyfikatorów. |
 | `mountSearchField` | Pole wyszukiwania z lupą i przyciskiem czyszczenia. Escape je czyści. |
 | `mountSelect` | Lista rozwijana. `searchable` dodaje pole filtra na górze listy. Strzałki przesuwają, Enter wybiera, Escape zamyka. |
@@ -80,13 +80,37 @@ Aby zamienić formaty, zamień obie wartości w stanie i wywołaj `update({ valu
 | `mountList` | Lista przyjazna klawiaturze. Każdy wiersz może mieć klucz z przodu, tytuł, podtytuł, tekst meta wyrównany do prawej i odznakę. |
 | `mountEmpty` | Wyśrodkowany stan pusty z tytułem, linią treści i opcjonalnym przyciskiem. |
 | `mountSpinner` | Pierścień ładowania z opcjonalną etykietą. |
-| `mountBanner` | Kolorowy komunikat z tytułem, treścią i opcjonalną akcją. |
+| `mountBanner` | Delikatnie zabarwiony komunikat z kolorową ikoną, tytułem, treścią i opcjonalną akcją. |
 | `mountSeparator` | Cienka linia, opcjonalnie z etykietą pośrodku. |
 | `mountProgress` | Pasek postępu od 0 do 100. |
-| `mountMenu` | Przycisk, który otwiera listę akcji. Pozycje mogą być destrukcyjne, wyłączone albo być separatorem. |
+| `mountMenu` | Przycisk, który otwiera listę akcji. Pozycje mogą być destrukcyjne, wyłączone albo być separatorem. Bez `variant` przycisk jest typu `secondary`. |
 | `mountText` | Tekst od Twojego dostawcy. Obrazy i linki `http(s)` w stylu Markdown stają się prawdziwymi obrazami i linkami; cała reszta pozostaje zwykłym tekstem, więc niezaufaną treść można bezpiecznie pokazać. |
 
 Obok kontrolek dostajesz trzy proste funkcje pomocnicze. `filterSelectOptions(options, query)` to dopasowanie, którego używa `mountSelect`. `splitTextMedia(text)` to to, co `mountText` robi przed rysowaniem. `moveListSelection` to krok klawiatury wspólny dla listy, selecta i menu, na wypadek gdybyś budował własną listę.
+
+## Wybór przycisku i potwierdzenie wyniku
+
+`default` to wypełniony przycisk dla jednej głównej akcji na stronie. Do pozostałych używaj `outline`, `secondary` lub `ghost`. `destructive` to czerwony tekst dla akcji, która otwiera potwierdzenie, a `destructive-confirm` to wypełniony czerwony przycisk, który ją kończy.
+
+`success` przyjmuje wynik zapisany słowami, na przykład `"Copied"`. Znacznik wyboru zajmuje miejsce etykiety, czytniki ekranu odczytują tekst, a przycisk zachowuje rozmiar. Ustawiaj go dopiero po udanej akcji i samodzielnie wyczyść, aby przywrócić etykietę:
+
+```ts
+import { mountButton } from "@openchamber/sdk/ui";
+
+let clearCheck: ReturnType<typeof setTimeout> | undefined;
+const copy = mountButton(root, {
+  label: "Copy",
+  variant: "outline",
+  onClick: async () => {
+    await host.writeClipboard(text);
+    clearTimeout(clearCheck);
+    copy.update({ success: "Copied" });
+    clearCheck = setTimeout(() => copy.update({ success: null }), 1500);
+  },
+});
+```
+
+Gdy `loading` jest włączone, zamiast znacznika widać spinner. `success` nie blokuje kliknięć.
 
 ## Lista z wyszukiwaniem
 

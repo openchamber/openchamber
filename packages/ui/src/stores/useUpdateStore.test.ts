@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, mock, test } from 'bun:test'
+import { afterEach, beforeEach, describe, expect, mock, test } from 'bun:test'
 import type { UpdateInfo } from '@/lib/desktop'
 
 let restartAttempts = 0
@@ -7,9 +7,12 @@ let desktopCheckResult: UpdateInfo | null = null
 let desktopCheckError: Error | null = null
 let downloadHandler: () => Promise<boolean> = async () => true
 let idleQueueResult: 'waiting' | 'unavailable' | 'failure' = 'waiting'
+let runtime: 'desktop' | 'web' = 'desktop'
+const defaultServerAnswer = () => Response.json({ available: false, nextSuggestedCheckInSec: 3600 })
+let serverAnswer: () => Response | Promise<Response> = defaultServerAnswer
 
 mock.module('@/lib/runtime-fetch', () => ({
-  runtimeFetch: async () => new Response(JSON.stringify({ nextSuggestedCheckInSec: 3600 })),
+  runtimeFetch: async () => serverAnswer(),
 }))
 
 const desktop = await import('@/lib/desktop')
@@ -18,8 +21,8 @@ const desktop = await import('@/lib/desktop')
 mock.module('@/lib/desktop', () => ({
   ...desktop,
   isVSCodeRuntime: () => false,
-  isWebRuntime: () => false,
-  isElectronShell: () => true,
+  isWebRuntime: () => runtime === 'web',
+  isElectronShell: () => runtime === 'desktop',
   isDesktopLocalOriginActive: () => true,
   hasDesktopInvoke: () => true,
   invokeDesktop: async (command: string) => {
@@ -42,9 +45,10 @@ mock.module('@/lib/desktop', () => ({
   },
 }))
 
-const { parseUpdateCheckResponse, useUpdateStore } = await import('./useUpdateStore')
+const { checkConnectedServerForUpdates, parseUpdateCheckResponse, useUpdateStore } = await import('./useUpdateStore')
 const { getUpdateInstallErrorMessage } = await import('@/lib/updateInstallError')
 const { getUpdateCheckErrorMessage } = await import('@/lib/updateCheckError')
+const { formatMessage, useI18nStore } = await import('@/lib/i18n/store')
 
 const updaterDisabledError = () => getUpdateInstallErrorMessage(new Error('The command is disabled and cannot be executed'))
 
@@ -177,6 +181,7 @@ describe('useUpdateStore idle install', () => {
 describe('parseUpdateCheckResponse', () => {
   test('keeps the reasons the server cannot install an update and drops unknown ones', () => {
     expect(parseUpdateCheckResponse({ available: true, installBlocked: 'manual-install' }).installBlocked).toBe('manual-install')
+    expect(parseUpdateCheckResponse({ available: true, installBlocked: 'container' }).installBlocked).toBe('container')
     expect(parseUpdateCheckResponse({ available: true, installBlocked: 'service-manager' }).installBlocked).toBe('service-manager')
     expect(parseUpdateCheckResponse({ available: true, installBlocked: 'desktop-host' }).installBlocked).toBe('desktop-host')
     expect(parseUpdateCheckResponse({ available: true, installBlocked: 'something-else' }).installBlocked).toBeUndefined()
@@ -189,6 +194,8 @@ describe('parseUpdateCheckResponse', () => {
       requiredOpenCodeVersion: '2.3.0',
       openCodeVersion: '2.2.6',
     })).toMatchObject({ installBlocked: 'opencode-version', requiredOpenCodeVersion: '2.3.0', openCodeVersion: '2.2.6' })
+    expect(parseUpdateCheckResponse({ available: true, installBlocked: 'container', requiredOpenCodeVersion: '2.3.0', openCodeVersion: '2.2.6' }))
+      .toMatchObject({ installBlocked: 'container', requiredOpenCodeVersion: '2.3.0', openCodeVersion: '2.2.6' })
     expect(parseUpdateCheckResponse({ available: true, installBlocked: 'opencode-version', openCodeVersion: '2.2.6' }))
       .toMatchObject({ installBlocked: undefined, requiredOpenCodeVersion: undefined, openCodeVersion: undefined })
   })
@@ -224,6 +231,21 @@ describe('useUpdateStore checkForUpdates', () => {
     expect(useUpdateStore.getState().downloaded).toBe(false)
     expect(useUpdateStore.getState().downloading).toBe(false)
     expect(useUpdateStore.getState().progress).toBeNull()
+  })
+
+  test('background progress follows the offered version and stops on failure or verified completion', () => {
+    useUpdateStore.setState({ downloaded: false, transfer: null })
+    const { applyTransfer } = useUpdateStore.getState()
+    const version = '2.0.0'
+    applyTransfer({ version: 'unrelated', status: 'downloading' })
+    expect(useUpdateStore.getState().transfer).toBeNull()
+    applyTransfer({ version, status: 'downloading', progress: { downloaded: 64, total: 100 } })
+    expect(useUpdateStore.getState().transfer?.progress?.downloaded).toBe(64)
+    applyTransfer({ version, status: 'failed' })
+    expect(useUpdateStore.getState().transfer?.status).toBe('failed')
+    applyTransfer({ version, status: 'ready' })
+    applyTransfer({ version, status: 'downloading' })
+    expect(useUpdateStore.getState()).toMatchObject({ downloaded: true, transfer: null })
   })
 
   test('the same offered version keeps the downloaded payload', async () => {
@@ -353,5 +375,82 @@ describe('useUpdateStore checkForUpdates', () => {
     expect(secondRenderer.getState().error).toContain('already in progress')
     await secondRenderer.getState().restartToUpdate()
     expect(restartAttempts).toBe(0)
+  })
+})
+
+describe('web update check', () => {
+  const registryFailure = 'Unable to read the latest version from the npm registry (ENOTFOUND)'
+  const failedCheck = () => Response.json({ available: false, currentVersion: '2.11.1', error: registryFailure })
+
+  beforeEach(() => {
+    runtime = 'web'
+    useUpdateStore.setState({
+      available: true,
+      info: { available: true, currentVersion: '2.11.1', version: '2.11.2' },
+      error: null,
+      runtimeType: 'web',
+    })
+  })
+
+  afterEach(() => {
+    runtime = 'desktop'
+    serverAnswer = defaultServerAnswer
+  })
+
+  const invalidAnswer = formatMessage(useI18nStore.getState().dictionary, 'updateDialog.error.checkInvalidAnswer')
+  const failures = [
+    ['the error the server reports', failedCheck, getUpdateCheckErrorMessage(new Error(registryFailure))],
+    ['a failed request', () => new Response('<html>Bad gateway</html>', { status: 502 }), 'Server responded with 502'],
+    ['malformed JSON', () => new Response('<html>Sign in</html>'), invalidAnswer],
+    ['an answer without a result', () => Response.json({}), invalidAnswer],
+  ] as const
+  for (const [name, answer, error] of failures) {
+    test(`a failed check drops the last offer and shows ${name} instead of up to date`, async () => {
+      serverAnswer = answer
+      await useUpdateStore.getState().checkForUpdates()
+      expect(useUpdateStore.getState()).toMatchObject({ available: false, info: null, error })
+    })
+  }
+
+  test('a successful check offers the release', async () => {
+    serverAnswer = () => Response.json({ available: true, version: '2.12.0', currentVersion: '2.11.1' })
+    await useUpdateStore.getState().checkForUpdates()
+    expect(useUpdateStore.getState()).toMatchObject({ available: true, error: null, info: { version: '2.12.0' } })
+  })
+
+  test('an older Stable answer cannot restore its offer after the newer Canary check failed', async () => {
+    let releaseStable!: (response: Response) => void
+    serverAnswer = () => new Promise<Response>((resolve) => { releaseStable = resolve })
+    const stable = useUpdateStore.getState().checkForUpdates()
+    serverAnswer = failedCheck
+    await useUpdateStore.getState().checkForUpdates()
+    const failed = { checking: false, available: false, info: null, error: getUpdateCheckErrorMessage(new Error(registryFailure)) }
+    expect(useUpdateStore.getState()).toMatchObject(failed)
+
+    releaseStable(Response.json({ available: true, version: '2.11.2', currentVersion: '2.11.1' }))
+    await stable
+    expect(useUpdateStore.getState()).toMatchObject(failed)
+  })
+
+  test('an older answer leaves the newer check running and its caller waits for that result', async () => {
+    const release: Array<(response: Response) => void> = []
+    serverAnswer = () => new Promise<Response>((resolve) => { release.push(resolve) })
+    const older = useUpdateStore.getState().checkForUpdates().then(() => useUpdateStore.getState())
+    const newer = useUpdateStore.getState().checkForUpdates()
+    const settledVersions: Array<string | undefined> = []
+    const unsubscribe = useUpdateStore.subscribe((state) => { if (!state.checking) settledVersions.push(state.info?.version) })
+    release[0](Response.json({ available: false, version: '2.11.1', currentVersion: '2.11.1' }))
+    release[1](Response.json({ available: true, version: '2.12.0', currentVersion: '2.11.1' }))
+
+    const seenByOlder = await older
+    await newer
+    unsubscribe()
+    expect(settledVersions).toEqual(['2.12.0'])
+    expect(seenByOlder).toMatchObject({ checking: false, available: true, info: { version: '2.12.0' } })
+  })
+
+  test('a connected server reports the error from its check', async () => {
+    serverAnswer = failedCheck
+    await expect(checkConnectedServerForUpdates()).rejects.toThrow(registryFailure)
   })
 })

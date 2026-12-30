@@ -5,12 +5,13 @@ import { z } from 'zod';
 
 import { areRemoteMachineFilesBlocked, areRemoteMachinesBlocked, REMOTE_MACHINE_FILES_BLOCKED_ERROR } from '../enterprise-mode.js';
 import { createMachineFileSeal, machineFileKeyProof, machineFileKeySchema } from '../node-self/file-seal.js';
+import { NODE_SESSION_MOVE_WORKTREE_CAPABILITY } from '../node-self/status.js';
 import type { RelayIdentity } from '../relay/identity.js';
 import type { PrepareMachineFileSeal } from '../nodes/file-sealing.js';
 import { nodeKeyOf } from '../nodes/paths.js';
 import type { JsonValue } from '../shared/json-values.js';
-import { IntakeError } from './intake.js';
-import { MOVE_PEER_ROUTE, movePlanSourceSchema, moveProjectsSchema, moveSnapshotSchema, type MovePeerRequest } from './move-participant.js';
+import { IntakeError, type MoveDestination, type prepareSchema } from './intake.js';
+import { MOVE_PEER_ROUTE, movePlanSourceSchema, moveProjectsSchema, moveSnapshotSchema, moveTargetProjectsSchema, type MovePeerRequest } from './move-participant.js';
 import { newSessionId, rewriteExport } from './move-session.js';
 import { MoveJournalWriteError, type MoveJob, type MovedSessions } from './moved-sessions.js';
 import { answerCode, answerError, callNodeJson, type RequestNode } from './node-call.js';
@@ -21,7 +22,20 @@ const okSchema = z.object({ ok: z.literal(true) });
 const directorySchema = z.object({ directory: z.string() });
 const timeoutMs = 10 * 60_000;
 
-export function createMoveCoordinator({ journal, requestNode, local, prepareMachineFileSeal, getRelayIdentity, openMachineFilePayload, nodeServerId, logger = console }: {
+type PlannedCheckout = z.infer<typeof moveProjectsSchema>[number] | z.infer<typeof moveTargetProjectsSchema>[number];
+
+const assertExistingCheckoutUsable = (checkout: PlannedCheckout, branch: string | null) => {
+  if (!branch || !('holder' in checkout)) return;
+  const { holder, branchDiverged, branchClash } = checkout;
+  if (holder?.dirty && !holder.headMatchesCommit) {
+    throw new IntakeError('checkout_dirty', `${branch} is checked out at ${holder.directory} with changes of its own; commit or stash them there first`);
+  }
+  if (holder?.diverged) throw new IntakeError('branch_diverged', `${branch} at ${holder.directory} went another way than this commit; it is left as it is`);
+  if (branchDiverged) throw new IntakeError('branch_diverged', `${branch} there went another way than this commit; it is left as it is`);
+  if (branchClash) throw new IntakeError('branch_name_conflict', `${branch} conflicts with another branch name there`);
+};
+
+export function createMoveCoordinator({ journal, requestNode, local, prepareMachineFileSeal, getRelayIdentity, openMachineFilePayload, nodeServerId, targetCapabilities = async () => [], rereadNodeProjects, logger = console }: {
   journal: MovedSessions;
   requestNode: RequestNode;
   local: (request: JsonValue) => Promise<JsonValue>;
@@ -29,6 +43,8 @@ export function createMoveCoordinator({ journal, requestNode, local, prepareMach
   getRelayIdentity: () => Promise<RelayIdentity>;
   openMachineFilePayload: (sealed: string, purpose: string) => Promise<JsonValue>;
   nodeServerId: (id: string) => Promise<string | null>;
+  targetCapabilities?: ((id: string) => Promise<readonly string[] | null>) | undefined;
+  rereadNodeProjects?: ((id: string) => void) | undefined;
   logger?: Pick<Console, 'warn'>;
 }) {
   const running = new Set<string>();
@@ -59,26 +75,39 @@ export function createMoveCoordinator({ journal, requestNode, local, prepareMach
     return parsed.data;
   }
 
+  const supportsWorktree = async (target: MoveMachine) => {
+    if (target.id === null) return true;
+    const capabilities = await targetCapabilities(target.id);
+    if (capabilities === null) throw new IntakeError('machine_unreachable', `Could not reach ${target.name}`, 502);
+    return capabilities.includes(NODE_SESSION_MOVE_WORKTREE_CAPABILITY);
+  };
+
   const plan = async (source: MoveMachine, target: MoveMachine, sessionId: string) => {
-    const details = await call(source.id, { action: 'plan', sessionId }, movePlanSourceSchema);
-    const checkouts = await call(target.id, { action: 'projects', identity: details.identity }, moveProjectsSchema);
+    const [details, worktreeSupported] = await Promise.all([
+      call(source.id, { action: 'plan', sessionId }, movePlanSourceSchema),
+      supportsWorktree(target),
+    ]);
+    const checkouts = worktreeSupported
+      ? await call(target.id, { action: 'plan-target', identity: details.identity, branch: details.branch, commit: details.commit }, moveTargetProjectsSchema)
+      : await call(target.id, { action: 'projects', identity: details.identity }, moveProjectsSchema);
     return {
       ...details,
       needsPush: !details.onRemote,
       canPush: !details.onRemote && details.branch !== null,
+      worktreeSupported,
       checkouts,
     };
   };
 
-  const prepare = async (target: MoveMachine, snapshot: z.infer<typeof moveSnapshotSchema>, projectDirectory: string, operation: string, copyId: string, seal: Awaited<ReturnType<PrepareMachineFileSeal>>) => {
+  const prepare = async (target: MoveMachine, snapshot: z.infer<typeof moveSnapshotSchema>, projectDirectory: string, destination: MoveDestination, operation: string, copyId: string, seal: Awaited<ReturnType<PrepareMachineFileSeal>>) => {
     const { state, identity } = snapshot;
-    const payload = await seal({
-      identity, checkout: {
-        directory: projectDirectory, branch: state.branch, commit: state.commit,
-        patch: state.patch || null,
-        untracked: state.untracked,
-      },
-    }, movePurpose('prepare', operation));
+    const checkout: z.infer<typeof prepareSchema> = {
+      directory: projectDirectory, branch: state.branch, commit: state.commit,
+      patch: state.patch || null,
+      untracked: state.untracked,
+    };
+    if (destination === 'worktree') checkout.destination = destination;
+    const payload = await seal({ identity, checkout }, movePurpose('prepare', operation));
     return call(target.id, { action: 'prepare', operation, sessionId: copyId, ...payload }, directorySchema);
   };
 
@@ -107,6 +136,7 @@ export function createMoveCoordinator({ journal, requestNode, local, prepareMach
       running.add(operation);
       try {
         await settle(operation, job);
+        if (job.phase === 'commit' && job.target !== null) rereadNodeProjects?.(job.target);
       } catch (error) {
         logger.warn(`[machine-work] Could not recover session move ${operation}: ${error instanceof IntakeError ? error.code : 'unavailable'}`);
       } finally {
@@ -132,13 +162,18 @@ export function createMoveCoordinator({ journal, requestNode, local, prepareMach
       closed = true;
       if (recovery) clearTimeout(recovery);
     },
-    async move(source: MoveMachine, target: MoveMachine, sessionId: string, projectDirectory: string, push: boolean) {
+    async move(source: MoveMachine, target: MoveMachine, sessionId: string, projectDirectory: string, push: boolean, destination: MoveDestination = 'existing') {
       const busy = () => journal.jobs().some(([, job]) => job.source === source.id && job.sessionId === sessionId);
       if (busy()) {
         throw new IntakeError('session_moving', 'A move of this session is still being recovered');
       }
       const reviewed = await plan(source, target, sessionId);
-      if (!reviewed.checkouts.some((entry) => entry.directory === projectDirectory)) throw new IntakeError('not_a_project', 'Choose a registered checkout of this repository', 404);
+      const selected = [...reviewed.checkouts].find((entry) => entry.directory === projectDirectory);
+      if (!selected) throw new IntakeError('not_a_project', 'Choose a registered checkout of this repository', 404);
+      if (destination === 'worktree' && !reviewed.worktreeSupported) {
+        throw new IntakeError('needs_update', `Update OpenChamber on ${target.name} to move a session into a new worktree`, 409);
+      }
+      if (destination === 'existing') assertExistingCheckoutUsable(selected, reviewed.branch);
       const hubIdentity = await getRelayIdentity();
       const seal = target.id ? await prepareMachineFileSeal(target.id, 'session-move') : await createMachineFileSeal(hubIdentity.serverId, machineFileKeySchema.parse(hubIdentity.hostEncPubJwk));
       if (busy()) throw new IntakeError('session_moving', 'This session is already part of a move');
@@ -155,7 +190,7 @@ export function createMoveCoordinator({ journal, requestNode, local, prepareMach
         const staging: MoveJob = { ...base, phase: 'staging' };
         journal.saveJob(operation, staging);
         job = staging;
-        const checkout = await prepare(target, snapshot, projectDirectory, operation, copyId, seal);
+        const checkout = await prepare(target, snapshot, projectDirectory, destination, operation, copyId, seal);
         const directory = path.posix.join(checkout.directory, snapshot.relative);
         const moves: [string, string][] = [[snapshot.state.checkout, checkout.directory]];
         if (snapshot.state.projectRoot !== snapshot.state.checkout) moves.push([snapshot.state.projectRoot, projectDirectory]);
@@ -177,7 +212,11 @@ export function createMoveCoordinator({ journal, requestNode, local, prepareMach
         };
         journal.saveJob(operation, commit);
         job = commit;
-        return await settle(operation, commit);
+        const result = await settle(operation, commit);
+        if (target.id !== null && path.posix.normalize(checkout.directory) !== path.posix.normalize(projectDirectory.replace(/\\/g, '/'))) {
+          rereadNodeProjects?.(target.id);
+        }
+        return result;
       } catch (error) {
         if (error instanceof MoveJournalWriteError) throw new IntakeError('move_journal_unavailable', 'Restart this computer to recover the session move', 503);
         if (job.phase === 'commit') throw new IntakeError('session_moving', 'The destination is confirmed. The move will finish when both computers are available.', 503);

@@ -3,6 +3,7 @@ import type { ReferenceLinkTarget } from '@/components/references/resolveCompose
 import { referenceLinkChip as presentReferenceLinkChip } from '@/lib/messages/referenceLinkChip';
 import type { RepositoryUrlMatcher } from '@/lib/source-control/repositoryUrlMatcher';
 import type { TrackerUrlMatcher } from '@/lib/trackers/matchTrackerUrl';
+import type { QueuedContextPart } from '@/stores/messageQueueStore';
 
 import { composerReferenceKey, withReferenceSourceLinks, type ComposerReference } from './composerReferences';
 
@@ -10,12 +11,17 @@ const WEB_LINK = /https?:\/\/[^\s<>()"'`]+/gi;
 
 type WebLinkRange = { start: number; end: number; link: string };
 
-export const findWebLinks = (text: string): WebLinkRange[] => {
+export const findWebLinks = (text: string, pageLinks: readonly string[] = []): WebLinkRange[] => {
     if (!text.includes('http')) return [];
     const found: WebLinkRange[] = [];
-    for (const match of text.matchAll(WEB_LINK)) {
-        const link = match[0].replace(/[.,;:!?*_~]+$/, '');
-        found.push({ start: match.index, end: match.index + link.length, link });
+    const scanner = new RegExp(WEB_LINK);
+    for (let match = scanner.exec(text); match; match = scanner.exec(text)) {
+        const start = match.index;
+        const page = pageLinks.find((url) => text.startsWith(url, start));
+        const link = page ?? match[0].replace(/[.,;:!?*_~]+$/, '');
+        const end = start + link.length;
+        found.push({ start, end, link });
+        if (page) scanner.lastIndex = end;
     }
     return found;
 };
@@ -92,6 +98,9 @@ export const referenceTextLinks = (reference: ComposerReference): string[] => [
     ...(reference.kind === 'change-request' ? reference.sourceLinks ?? [] : []),
 ];
 
+export const sharedPageLinks = (references: readonly ComposerReference[]) =>
+    references.flatMap((reference) => reference.kind === 'shared-page' ? [referenceTextLink(reference)] : []);
+
 export const withoutReferenceSourceLinks = (
     references: readonly ComposerReference[],
     links: ReadonlySet<string>,
@@ -111,29 +120,57 @@ export const withoutReferenceSourceLinks = (
 
 export const referencesLinkedIn = (text: string, references: readonly ComposerReference[]): ComposerReference[] => {
     if (references.length === 0) return [];
-    const links = new Set(findWebLinks(text).map(({ link }) => link));
+    const links = new Set(findWebLinks(text, sharedPageLinks(references)).map(({ link }) => link));
     return references.filter((reference) => referenceTextLinks(reference).some((link) => links.has(link)));
 };
 
 export const withMissingReferenceLinks = (text: string, references: readonly ComposerReference[]): string => {
-    const links = new Set(findWebLinks(text).map(({ link }) => link));
-    const missing = Array.from(new Set(references
-        .filter((reference) => !referenceTextLinks(reference).some((link) => links.has(link)))
-        .map(referenceTextLink)));
+    const links = new Set(findWebLinks(text, sharedPageLinks(references)).map(({ link }) => link));
+    const missing = references.filter((reference) => !referenceTextLinks(reference).some((link) => links.has(link)));
     if (missing.length === 0) return text;
     const head = text.replace(/\s+$/, '');
-    return head ? `${head} ${missing.join(' ')}` : missing.join(' ');
+    const appended = Array.from(new Set(missing.map(referenceTextLink))).join(' ');
+    const separator = missing.at(-1)?.kind === 'shared-page' ? '' : ' ';
+    return `${head ? `${head} ` : ''}${appended}${separator}`;
 };
 
-export const withoutSharedPageLinks = (text: string, references: readonly ComposerReference[]): string => {
-    const links = new Set(references.filter((reference) => reference.kind === 'shared-page').map(referenceTextLink));
-    if (links.size === 0) return text;
-    const ranges = findWebLinks(text).filter((range) => links.has(range.link));
-    let result = text;
-    for (const range of ranges.reverse()) {
-        const before = result.slice(0, range.start).replace(/[ \t]+$/, '');
-        const after = result.slice(range.end).replace(/^[ \t]+/, '');
-        result = before && after && !/\n$/.test(before) && !/^\n/.test(after) ? `${before} ${after}` : `${before}${after}`;
+export const markSharedPages = (references: readonly ComposerReference[]): ComposerReference[] =>
+    references.map((reference) => reference.kind === 'shared-page'
+        ? { ...reference, marker: `[Page ${crypto.getRandomValues(new Uint32Array(1))[0].toString(16).padStart(8, '0')}]` }
+        : reference);
+
+const replaceSharedPageLinks = (text: string, references: readonly ComposerReference[], mode: 'preview' | 'send'): string => {
+    const markers = new Map<string, string>();
+    for (const reference of references) {
+        if (reference.kind !== 'shared-page') continue;
+        const label = mode === 'preview' ? reference.title || reference.host : reference.marker;
+        if (label) markers.set(referenceTextLink(reference), label);
     }
-    return result.trim() ? result : '';
+    if (!markers.size) return text;
+    let result = '';
+    let cursor = 0;
+    for (const range of findWebLinks(text, [...markers.keys()])) {
+        const marker = markers.get(range.link);
+        if (!marker) continue;
+        result += text.slice(cursor, range.start) + marker;
+        cursor = range.end;
+    }
+    return result + text.slice(cursor);
+};
+
+export const withSharedPageMarkers = (text: string, references: readonly ComposerReference[]) =>
+    replaceSharedPageLinks(text, references, 'send');
+
+export const withSharedPageTitles = (text: string, references: readonly ComposerReference[]) =>
+    replaceSharedPageLinks(text, references, 'preview');
+
+export const restoreSharedPageLinks = (text: string, context: readonly QueuedContextPart[] = []): string => {
+    for (const part of context) {
+        if (part.kind !== 'context') continue;
+        const page = part.metadata.openchamberContext;
+        if (page.kind !== 'shared-page' || !page.marker) continue;
+        const link = referenceTextLink({ ...page, shareKey: page.receivedId ?? page.host, contextText: part.text });
+        text = text.replaceAll(page.marker, () => link);
+    }
+    return text;
 };

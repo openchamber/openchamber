@@ -51,7 +51,13 @@ const projectStateSchema = z.object({
   canonical: z.string(),
   name: z.string().nullable(),
   cursor: z.number().nullable(),
+  read: z.object({ to: z.number(), answeredAt: z.record(dayKeySchema, z.number()) }).optional(),
 });
+
+const sessionBoundsSchema = z.object({ from: z.number().optional(), through: z.number().optional() });
+
+export type ProjectState = z.infer<typeof projectStateSchema>;
+export type SessionBounds = z.infer<typeof sessionBoundsSchema>;
 
 export const historyFileSchema = z.object({
   version: z.literal(HISTORY_FILE_VERSION),
@@ -59,6 +65,8 @@ export const historyFileSchema = z.object({
   projects: z.record(z.string(), projectStateSchema),
   days: z.record(dayKeySchema, z.record(z.string(), projectDaySchema)),
   baselines: z.record(z.string(), z.record(dayKeySchema, projectDaySchema)),
+  sessionProjects: z.record(z.string(), z.string()).optional(),
+  sessionBounds: z.record(z.string(), sessionBoundsSchema).optional(),
 });
 
 export type HistoryFile = z.infer<typeof historyFileSchema>;
@@ -132,31 +140,69 @@ export function accumulateProjectDay(kept: ProjectDay | undefined, baseline: Pro
   };
 }
 
-const addTokens = (a: UsageTokens, b: UsageTokens): UsageTokens => ({
-  input: a.input + b.input,
-  output: a.output + b.output,
-  reasoning: a.reasoning + b.reasoning,
-  cacheRead: a.cacheRead + b.cacheRead,
-  cacheWrite: a.cacheWrite + b.cacheWrite,
+const combineTokens = (a: UsageTokens, b: UsageTokens, combine: (x: number, y: number) => number): UsageTokens => ({
+  input: combine(a.input, b.input),
+  output: combine(a.output, b.output),
+  reasoning: combine(a.reasoning, b.reasoning),
+  cacheRead: combine(a.cacheRead, b.cacheRead),
+  cacheWrite: combine(a.cacheWrite, b.cacheWrite),
 });
 
-const addProjectDays = (a: ProjectDay, b: ProjectDay): ProjectDay => {
-  const models = new Map(a.models.map((model) => [modelKey(model), model]));
-  for (const model of b.models) {
-    const previous = models.get(modelKey(model));
-    models.set(modelKey(model), previous
-      ? { ...model, steps: previous.steps + model.steps, tokens: addTokens(previous.tokens, model.tokens), cost: previous.cost + model.cost }
-      : model);
+const hasModelUsage = (model: ModelUsage) => model.steps > 0 || tokenTotal(model.tokens) > 0 || model.cost > 0;
+
+export const hasProjectDayUsage = (day: ProjectDay) =>
+  !isEmptyProjectDay(day) || day.sessions > 0 || day.subagents > 0 || day.models.some(hasModelUsage);
+
+const combineProjectDays = (
+  a: ProjectDay,
+  b: ProjectDay,
+  combine: (x: number, y: number) => number,
+  mode: 'union' | 'keepLeft',
+): ProjectDay => {
+  const bModels = new Map(b.models.map((model) => [modelKey(model), model]));
+  const seen = new Set<string>();
+  const models: ModelUsage[] = [];
+  for (const model of a.models) {
+    const key = modelKey(model);
+    seen.add(key);
+    const other = bModels.get(key);
+    if (!other) {
+      if (hasModelUsage(model)) models.push(model);
+      continue;
+    }
+    const next: ModelUsage = {
+      ...model,
+      steps: combine(model.steps, other.steps),
+      tokens: combineTokens(model.tokens, other.tokens, combine),
+      cost: combine(model.cost, other.cost),
+    };
+    if (hasModelUsage(next)) models.push(next);
+  }
+  if (mode === 'union') {
+    for (const model of b.models) {
+      if (!seen.has(modelKey(model)) && hasModelUsage(model)) models.push(model);
+    }
   }
   return {
-    sessions: a.sessions + b.sessions,
-    subagents: a.subagents + b.subagents,
-    prompts: a.prompts + b.prompts,
-    steps: a.steps + b.steps,
-    models: [...models.values()],
-    unattributed: { tokens: addTokens(a.unattributed.tokens, b.unattributed.tokens), cost: a.unattributed.cost + b.unattributed.cost },
+    sessions: combine(a.sessions, b.sessions),
+    subagents: combine(a.subagents, b.subagents),
+    prompts: combine(a.prompts, b.prompts),
+    steps: combine(a.steps, b.steps),
+    models,
+    unattributed: {
+      tokens: combineTokens(a.unattributed.tokens, b.unattributed.tokens, combine),
+      cost: combine(a.unattributed.cost, b.unattributed.cost),
+    },
   };
 };
+
+export const addProjectDays = (a: ProjectDay, b: ProjectDay): ProjectDay =>
+  combineProjectDays(a, b, (x, y) => x + y, 'union');
+
+const subtract = (x: number, y: number) => (x - y > 1e-9 ? x - y : 0);
+
+export const subtractProjectDay = (kept: ProjectDay, minus: ProjectDay): ProjectDay =>
+  combineProjectDays(kept, minus, subtract, 'keepLeft');
 
 export interface HistoryProject {
   key: string;

@@ -77,7 +77,10 @@ own data fetching and reconciliation; Work status owns its column width.
   Breakdown counters accumulate across round trips in a multi-step turn, so
   summing them overstates the current window.
 - Row values keep their width while labels truncate, so long names cannot hide
-  the reading. Authored names and titles use automatic direction, branches and
+  the reading. The panel is 300 px whatever the text size, so the Context row,
+  whose label is a fixed word, moves its value to a second line when both do not
+  fit, and a section title keeps up to 60% of its heading while the summary
+  truncates. Authored names and titles use automatic direction, branches and
   paths use left-to-right direction, and translated labels follow the interface.
   Numeric values retain their own direction in RTL layouts.
 - Row actions sit above a stretched, explicitly named row button. Nested buttons
@@ -85,7 +88,8 @@ own data fetching and reconciliation; Work status owns its column width.
   controls use a wrapper to keep their tooltip reachable despite row pointer
   filtering.
 - Dense rows indicate interactivity through text rather than hover fills, which
-  resemble selection at this density. Tooltips open above rows so they leave
+  resemble selection at this density. Card headings do the same: the title and
+  its chevron brighten together, and expanding only turns the chevron. Tooltips open above rows so they leave
   subsequent rows and their actions visible.
 - A nonzero context meter has a visible dot-sized minimum fill and keeps vertical
   room around its text. Its explanatory captions align with the meter and icon
@@ -114,6 +118,9 @@ own data fetching and reconciliation; Work status owns its column width.
 - Built-in section ids stay stable because saved order and visibility use them.
   Hidden-state checks test membership of available sections because stale ids
   from removed sections can inflate a count.
+- On leads outside VS Code, Subagents adds squads to the same list, count and
+  fold. Squad progress uses Overview's reads and formatter. The header opens
+  Overview and each squad opens its tasks. Workflows keeps its own section.
 - Subagent permission requests remain visible in the work-status section because
   the parent transcript has no representation of those child blockers.
 - Presence reports clear on section unmount, so an absent section cannot keep the
@@ -167,11 +174,62 @@ Every readout is a **labelled row**: icon, name, trailing value. A number
 without a name is unreadable at a glance, which is what an unlabelled stream of
 values degenerates into.
 
-Rows are grouped into **named sections**, one component each, composed in
-order by `WorkStatusPanel`. They are parted by space alone, no rule. The gap
-is a `:not(:first-child)` CSS rule rather than a prop, because every section renders
+Rows are grouped into **sections**, one component each, composed in order by
+`WorkStatusPanel`. On desktop each section is a card (`WorkStatusCard`): a
+flat `oc-tile` one tone step above the chat background, its caption a muted word inside
+the card's top line with no icon, cards parted by 8px. The gap is a
+`:not(:first-child)` CSS rule rather than a prop, because every section renders
 conditionally; passing "am I first?" down would mean each one tracking what the
-sections above it decided to render.
+sections above it decided to render. The phone keeps its captions above toned
+cards (`WorkStatusTouchContext`).
+
+Session and Project carry no caption on desktop: their rows name themselves
+(the project, the branch, Context). When they stand next to each other in the
+saved order, `WorkStatusSectionList` hands `mergedAt` to
+`WorkStatusPrimaryGroup`, which draws them as one card at the first of the two
+places, Project rows first and Context last.
+
+A card eases into its new height when the user folds or unfolds something in
+it, the same height motion an open dropdown uses
+(`useSettledHeightMorphRef`), and rows it reveals fade in on the same
+spring (`oc-status-reveal`). Content that arrives on its own, such as figures
+loading after the panel opens or a subagent finishing, lands in place: a panel
+that springs on open reads as unsettled.
+
+Switching sessions changes a card once. While the new session's own sources
+are still on their way (pinned knowledge, the image count), Context sources
+keeps the height and presence it had, rows that arrive early clipped to it
+(`useHeldHeightRef`, at most
+`HOLD_LIMIT_MS`) and takes its new size when they answer. Without the hold
+the section shrank and grew back in steps as each answer landed, and every
+card below it jumped with it. The hold keeps a height, never the previous
+session's rows. The Session card appears only for a context reading, a cost
+or a goal the session really has, so an empty session shows no blank tile.
+
+The docked column has no fill and no edge of its own; the cards carry the
+tone, and a second tone and a rule behind them made the column read as a box
+of boxes. A theme look
+that colours the `work-status` part still paints it.
+
+### Why lists fold and live rows never do
+
+A session with dozens of subagents or workflow runs turned the column into one
+long list where the work happening now was buried under history. Each list now
+keeps what needs the user or is happening in view and folds the rest behind one
+row (`WorkStatusRowFold`, `WorkStatusFoldRow`), reset when the panel shows
+another session (`useListFold`):
+
+- Subagents and Workflows show every running, blocked or waiting entry, then
+  the newest finished ones (two subagents, one run), then "N earlier".
+- Tasks shows five, active and pending first; Pinned and Context sources show
+  three; Usage shows three providers.
+- MCP shows servers that are on or need the user (sign-in, failure, busy) and
+  folds the ones switched off. A server the user switched in this view stays in
+  it, so switching it off does not fold it away under the pointer.
+- A fold that would hide a single row shows that row instead.
+
+Scrolling a capped list was the alternative and kept the history in view, at
+the cost of a scroller inside a scroller.
 
 Sections render nothing when they have no rows, so the panel collapses upward
 instead of reserving empty space. Turn stats keeps its header for a
@@ -181,8 +239,8 @@ selected session even without metrics, so a saved collapsed state can reopen.
 
 It is **not** a context-panel surface. It is not registered in
 `lib/surfaces/registry.ts`, has no rail icon, no tab, no persisted width and no
-resizer. The inline column fills the chat frame from top to bottom, with a
-quiet divider and a slight tint. Sections flow from the top in the configured
+resizer. The inline column fills the chat frame from top to bottom on the chat
+background, with no divider or tint: its cards set it apart. Sections flow from the top in the configured
 order, even when there are only a few. Over the transcript it takes the dropdown's
 full edge, lit top and tight shadows included (`data-edge-floating`).
 When it overlays the transcript, it uses the shared `oc-glass-panel` surface;
@@ -205,6 +263,12 @@ Opening the panel slides it in from the window's edge
 while the card moves with the chat's edge; closing reverses that. The
 answer is known while the panel is closed too, so the commit that opens it
 already animates to the final width.
+
+Opening or closing the column starts the shared layout animation
+(`beginLayoutAnimation`), so the transcript's width pin moves the text to its
+final width in the first frame while the column slides, as it does for the
+context panel. Without it the column's own width transition left the pin
+idle and the transcript re-wrapped on every frame of the slide.
 
 The card has the lowest priority in the row: it claims no room from the left
 zone and never makes the session sidebar fold. A panel dragged wider stops
@@ -380,10 +444,10 @@ its own read when requested.
 | Subagent report | the newest subagent report (`<background-result kind="subagent">`) in the parent: a report message for a background run, the call's own result for a foreground one (`useSubagentReports`) | recomputed when the parent's message list changes (per message, never per streamed part), with each message's and each part array's reports cached; nothing is read while the session has no subagents |
 | Subagent blockers | directory `permission` / `question` maps | one subscription covers every child |
 | Workflows | `useSessionWorkflowRuns` (`lib/workflows/store.ts`): the session's runs read once from the server, then kept current by `openchamber:workflow-run` events | only while workflows are shown: not in VS Code, and only with the workflow tool on (`selectWorkflowsShown`) |
-| Usage | `components/usage/usageGroups.ts` over `useQuotaStore`, the scope of the session's machine (`nodeIdOfLocation` of the section list's directory), switching with the session; a machine that stopped answering keeps its last figures with *Last known* as the summary | grouping shared with the mobile popover; presentation is not: a provider line in the text colour with its logo muted (`ProviderLogo tint`), groups set apart by 8px, limit rows under the name at the label x with a short reset time (`formatQuotaResetShort`) and compacted counts (`compactQuotaValueLabel`), full figures in the row tooltip; the collapsed headline compacts the same way and truncates its label before its value; values muted unless a limit is in its warning or critical band (`usageValueTone`) |
+| Usage | `components/usage/usageGroups.ts` over `useQuotaStore`, the scope of the session's machine (`nodeIdOfLocation` of the section list's directory), switching with the session; a machine that stopped answering keeps its last figures with *Last known* as the summary | grouping shared with the mobile popover; presentation is not: a provider line in the text colour with its logo muted (`ProviderLogo tint`), each provider folded by default to one line on the limit closest to running out (`pickProviderGlanceRow`), folded providers stacked like plain rows and an opened one followed by 8px, below only, so the row just clicked stays under the pointer; providers drag into the order people want (`SortableProviders`), saved as the order of `usageDropdownProviders`, so it survives reloads and every surface that lists usage follows it, opened to its limit rows under the name at the label x with a short reset time (`formatQuotaResetShort`) and compacted counts (`compactQuotaValueLabel`), full figures in the row tooltip; the collapsed headline compacts the same way and truncates its label before its value; values muted unless a limit is in its warning or critical band (`usageValueTone`) |
 | Linked plans | `useProjectContextStore` plans of the session's project whose `session.sessionId` is this session | refreshed through `observeProjectContext` |
 | Linked threads | `lib/linkedIssues.ts` over session metadata; state from tracked items | written by the flows that attach an issue or PR, and removable from the row; a linked PR that is also the checked-out branch's PR shows the branch summary, as its sidebar row does |
-| Turn stats | `telemetry.ts` over `useSessionMessageRecords` | computed while authoritatively idle, including when collapsed; active mounts read warm records once for the previous turn; either rate above 5,000 tok/s is reported as unknown (see the two-rate description below) |
+| Turn stats | `telemetry.ts` over `useSessionMessageRecords` | computed while authoritatively idle, including when collapsed; active mounts read warm records once for the previous turn, and again when history arrives if that found nothing; either rate above 5,000 tok/s is reported as unknown (see the two-rate description below) |
 | Keep-warm switch | `useSessionWarmingStore`, mirrored from the server's `lib/session-warming` | on the Context row, shown only while Settings chose per-session warming and for a root session outside an isolated space; the tooltip's countdown ticks only while it is open |
 | Goal | `useSessionGoal` | respects the Settings toggle |
 | MCP | `useMcpStore` | the switch reuses `useMcpStore.setEnabled`; a failed toggle shows its error in a toast and leaves the switch usable |
@@ -625,9 +689,18 @@ There is no cost-only fallback row. A row labelled "Context" showing nothing but
 a price is not a context reading; cost rides along with the percentage or waits
 for it.
 
-### Why the cache row shows the last reply and not session totals
+### Why the cache reading shows the last reply and not session totals
 
-The row under the context meter answers "what is the provider caching now":
+On desktop the Context row carries its meter between the label and the
+reading, and the cache hit leads the muted line under it as "Cache 99.9%"
+(the full name and what it means in its tooltip), with the session and
+subagent cost split at the line's end when there is one, or on a line of its
+own when it does not fit there, so the amounts are never cut off. With no cache
+reading the split stays at the line's end while it fits, so it does not jump
+when the reading goes away. Text that wraps begins at the line's start. A narrow
+line breaks only after the dot, keeping each label with its amount. Hidden in a tooltip it
+went unread, and it is a figure people watch. It is a row of its own on the
+phone and when there is no context reading to attach it to. The cache reading answers "what is the provider caching now":
 the cache hit of the reply the context reading comes from, on every surface.
 Its output was dropped as uninteresting for one reply. Whole-session totals
 were tried here and dropped too: they span every
@@ -742,7 +815,7 @@ saved order, so it comes back where the user put it.
 The default order is by durability:
 
 1. **Session** (goal, context, cost), **Project** (attention, branch,
-   changes, PR, checks), **Usage**, **Context sources**, and **Turn stats**
+   changes, PR, checks), **Recap**, **Usage**, **Context sources**, and **Turn stats**
    (session telemetry: throughput, duration, TTFT, cache hit rate) — true for as
    long as the session is open. Usage sits here rather than lower down because a
    spent quota stops the work outright, and Context sources because it holds the
@@ -750,11 +823,30 @@ The default order is by durability:
 2. **Subagents**, **Tasks** and **Workflows** — what is happening right now;
 3. **MCP** and **Pinned messages** provide supporting material.
 
+Recap uses the same paragraph and inline Markdown cleanup for all sessions.
+For a lead, it reads the team summary and date from `openchamber.lead.summary`
+on the first render. The date uses the section header's trailing metadata slot.
+Only Overview shows an outdated label or a refresh failure.
+The reader mounts only for a lead with a known directory. A change of
+lead mark discards any earlier summary, including a late server response.
+The visible expanded section follows Overview's change signals, language,
+15-minute cooldown and shared server generation. A hidden panel, background
+tab or collapsed section requests no refresh. Without a saved summary the
+section takes no space. Its first read depends on the open panel, so even
+a dock with no other sections can show the first result. Once text arrives
+from metadata or Overview, the paragraph must be in view for refreshes. A newer summary
+updates the paragraph and date in place. VS Code keeps the ordinary recap.
+
+Ordinary Recap shows the session's last complete summary throughout a new turn. A fresh
+summary replaces the text in place. Recap starts expanded and keeps the user's
+choice across summary updates. With generation disabled, no summary yet,
+or a reverted session, the section takes no space.
+
 The sections dialog has drag handles for changing this order, including hidden
 sections. A drop updates the panel immediately. `workStatusSectionOrder` is a
 profile preference persisted through the settings registry and the local UI
 store. Missing or empty order uses the default; duplicate and obsolete ids are
-discarded, and new sections append in default order. Tasks goes immediately after Subagents in saved lists that lack it. Visibility
+discarded, and new sections append in default order. Saved lists missing Recap place it after the later of Session and Project. Tasks goes immediately after Subagents in saved lists that lack it. Visibility
 changes never alter positions.
 
 Clients saved the default as their order without the user choosing it, so a
@@ -777,12 +869,13 @@ a body portal, so an unmarked press on one reads as an outside click and closes
 the card before the item's action runs. A menu added to the panel later has to
 carry the marker too.
 
-The first rendered section heading reserves space on its right for the panel's
-settings button. The scroller selects the first actual section DOM node, so
-hidden and empty sections do not claim that space. Both heading variants expose
-`data-work-status-heading`; only the heading is inset, leaving body rows at full
-width. Heading summaries truncate within a bounded share of the available width
-so project names and usage summaries cannot push actions under settings.
+The first line of the first rendered card reserves space on its right for the
+panel's settings button: its heading, or its first row when the card has no
+caption (Session and Project). The scroller selects the first actual section
+DOM node, so hidden and empty sections do not claim that space, and only that
+line is inset, leaving the rows under it at full width. Heading summaries
+truncate within a bounded share of the available width so project names and
+usage summaries cannot push actions under settings.
 
 ## Extension sections
 
@@ -827,7 +920,7 @@ An extension that declares `statusSection.source` gets no frame. `WorkStatusGues
 
 The source receives the directory and session shown by Work Status. Drafts have no session ID, even if the source path names one. The host keys the section content by extension installation, package revision, source path, directory, and session. Changing that scope clears its rows, header controls, and summary at once, even while a read or action for the previous scope is still pending. Closing the panel keeps the section in the closing content until the fade ends, like every other section, and the panel unmounts it with the rest. The old poller drops late reads. An action that finishes after its body unmounts cannot refresh a replacement section, and a failed action still reports the failure to the user who clicked it.
 
-A failed read keeps the last view on screen, faded, under an error note; before the first answer the body says it is reading. An action holds its control, in a row or in the header, while the request runs, shows a chosen value at once, and keeps it until a read that started after the service's answer is on screen (`StatusViewPoller.refresh` resolves then), so a read already under way cannot flip it back. A refused action drops the choice and shows the service's message, or a generic one, in a toast. A row's tooltip covers the whole row, except on a row with a chart, whose own hover label owns the middle; there the tooltip sits on the label.
+A failed read keeps the last view on screen, faded, under an error note; before the first answer the body says it is reading. A button that asks for confirmation reserves the width of both labels, so arming it never moves the row. An action holds its control, in a row or in the header, while the request runs, shows a chosen value at once, and keeps it until a read that started after the service's answer is on screen (`StatusViewPoller.refresh` resolves then), so a read already under way cannot flip it back. A refused action drops the choice and shows the service's message, or a generic one, in a toast. A row's tooltip covers the whole row, except on a row with a chart, whose own hover label owns the middle; there the tooltip sits on the label.
 
 #### Why the summary stays with the header
 
@@ -1113,6 +1206,12 @@ Rows that name something the app can already show are buttons:
 | Pinned (pin icon) | unpins the message |
 | Pinned (text) | jumps the transcript to that message |
 
+### Why a busy row remembers which control was pressed
+
+An MCP server's switch and its Retry start the same work. The section keeps the
+control that started it, so only that one shows the progress; a
+`WorkStatusRowAction` keeps its label's room meanwhile.
+
 ### Why the MCP sign-in runs under its row
 
 A `needs_auth` server cannot be connected into working order: `connect`
@@ -1216,6 +1315,11 @@ The plan the session works on and linked issues and change requests first,
 then pinned knowledge, the skills the session loaded, memory, skills and MCP
 counts.
 
+The skill count uses the session directory's last confirmed OpenCode list,
+excluding skills without descriptions, manual-only skills and denials from
+integration, agent and session rules. Disk scans only populate the installed
+catalog. A partial answer cannot replace a confirmed count.
+
 ### Skills the session loaded
 
 One row per skill, in the order it first loaded, read from the session's
@@ -1287,18 +1391,18 @@ the server (`packages/web/server/lib/openchamber-sessions/session-link.js`).
 A failed removal reports `chat.workStatus.linkedIssues.unlinkFailed` rather than
 leaving the row looking removed.
 
-Before the close control sits a copy-link control (`useCopyReferenceLink`, the
-same one the Tracker preview's header uses). It shows on hover or focus inside
-the row, and always on a coarse pointer, which has no hover: at rest a row
-keeps one action, and the copy is confirmed by a toast since nothing on screen
-changes.
+Before the close control sits a copy-link control. It shows on hover or focus
+inside the row, and always on a coarse pointer, which has no hover: at rest a
+row keeps one action. A check replaces its icon after a copy, announced through
+a live region. Only a failure opens a toast.
 
 ### Why the copy control takes no space at rest and not a reserved slot
 
 A slot kept for it cut every linked title short by an icon's width, though the
-control is used now and then. It is out of the layout until the row is hovered
-or focused, so the title is full width at rest and narrows only under the
-pointer.
+control is used now and then. It lies over the end of the title, which fades
+out under it while the row is hovered or has keyboard focus, so the title is
+full width at rest and nothing in the row moves. A coarse pointer sees it all
+the time, so there it takes its own place in the row.
 
 Stored in session metadata as a **snapshot** (`lib/linkedIssues.ts`, namespace
 `openchamber.linked_issues`), persisted through the same server-owned metadata
@@ -1407,6 +1511,10 @@ animation frame.
 - Test/build/dev-server status and LSP diagnostics — a separate track. Note
   that `state.lsp` already exists in the sync state.
 
-## Session images
+## Session media
 
-Context sources reads one distinct image count while the gallery is collapsed. If other sources already establish the section's presence, opening Context sources starts that read. Only the expanded grid pages through the image index. OpenCode 2.6 applies `distinct` before reversing the order, so the grid deduplicates the descending results by key to keep the newest message link. Visible cells use the background network lane for previews. The viewer snapshots the gallery at open. A missing or disabled index never triggers a transcript scan.
+Context sources sums the distinct image and video counts while Media is collapsed. It keeps the last answer for the 50 latest sessions during refresh. If other sources already establish the section's presence, opening Context sources starts that read. Only the expanded grid pages through the index. OpenCode 2.6 applies `distinct` before reversing the order, so the grid deduplicates descending results by key to keep the newest message link. When a reply links a temporary video, the tile keeps that reply as its message link and uses the generated entry with the same file key for playback. A missing or disabled index never triggers a transcript scan.
+
+Visible image cells load previews in the background. The image viewer snapshots only the images, and the video player keeps the clip it opened with, so new media in the session does not restart playback. Video tiles use a play icon and the indexed `durationMs` when available. Opening one mounts the same player as expanding a completed `generate_video` notice. Files stream from the runtime's authenticated raw URL. For a file outside the workspace, the player first asks the grant route in `packages/web/server/lib/markdown-image-grants/`, which checks the path against the message that saved it. OpenCode drops a video job's record 24 hours after it finishes, so the job blob is only a fallback for a file the server cannot read or the player fails to open. A job can save several clips; the notice text gives each one its position among the job's blobs. OpenCode leaves deleted blobs out of the job, so the fallback refuses a job with fewer blobs than saved clips. The URL token lasts a minute, so a later playback error reloads the URL and resumes at the same position.
+
+Relay and Capacitor connections that cannot use asset URLs fetch the file into memory, with the same 50 MiB limit as other in-memory previews. VS Code's webview policy blocks blob playback, so it reads nothing. A clip that cannot play shows a note and its saved path. Closing the player aborts pending reads and releases its object URL. Both kinds use the indexed message ID for Go to message.

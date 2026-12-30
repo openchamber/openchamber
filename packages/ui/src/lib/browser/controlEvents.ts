@@ -12,6 +12,7 @@ const browserControlRequestSchema = z.object({
   action: z.string().min(1),
   parameters: z.record(z.string(), z.unknown()).catch({}),
   context: browserControlRequestContextSchema.catch(UNKNOWN_BROWSER_CONTROL_CONTEXT),
+  timeoutMs: z.number().positive().nullable().catch(null),
   preferredConnectionId: z.string().min(1).nullable().catch(null),
 });
 

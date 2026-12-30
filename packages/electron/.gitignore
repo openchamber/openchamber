@@ -18,4 +18,6 @@ resources/ripgrep/*
 .DS_Store
 resources/notifier/
 native/notifier/target/
+resources/window-blur/
+native/window-blur/target/
 resources/notifier-macos/

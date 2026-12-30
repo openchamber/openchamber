@@ -1,3 +1,4 @@
+import path from 'path';
 import { z } from 'zod';
 import { isRecord, isString } from '../shared/object-guards.js';
 
@@ -54,3 +55,9 @@ export const parseAttachment = z.unknown().transform((value): QueuedAttachment |
 }).parse;
 
 export const toPublicAttachment = ({ dataUrl: _dataUrl, original: _original, ...attachment }: QueuedAttachment): PublicQueuedAttachment => attachment;
+
+export const attachmentWireName = ({ filename, agentPath }: QueuedAttachment): string => {
+  if (!agentPath) return filename;
+  const { basename } = /^(?:[A-Za-z]:\\|\\\\)/.test(agentPath) ? path.win32 : path.posix;
+  return basename(agentPath) === filename ? agentPath : filename;
+};

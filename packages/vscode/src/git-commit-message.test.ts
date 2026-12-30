@@ -1,6 +1,7 @@
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  buildCommitGenerationPrompt,
   commitPathUsesStagedDiff,
   commitRepositoryDirectory,
   formatCommitMessageForScm,
@@ -17,6 +18,13 @@ describe('git-commit-message', () => {
     assert.equal(commitRepositoryDirectory(fsPath), workspaceFolder.path);
     assert.equal(commitRepositoryDirectory(fsPath), 'C:\\work\\repo');
     assert.equal(commitRepositoryDirectory('/work/repo'), '/work/repo');
+  });
+
+  test('puts file names and commit subjects into the prompt as they are', () => {
+    const { prompt } = buildCommitGenerationPrompt(['a$$b.ts'], '- fix: escape $& in templates', '', {});
+
+    assert.ok(prompt.includes('- a$$b.ts'));
+    assert.ok(prompt.includes('- fix: escape $& in templates'));
   });
 
   test('uses staged paths when any exist, otherwise unstaged and untracked', () => {

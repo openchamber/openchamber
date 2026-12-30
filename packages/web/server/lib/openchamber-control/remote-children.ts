@@ -13,11 +13,15 @@ import type { ControlOptions } from './service.js';
 
 export const NOT_REMOTE = Symbol('not-remote');
 
-const ownerInputSchema = z.object({ sessionId: z.string().regex(/^[A-Za-z0-9_-]{4,128}$/), ownWork: z.boolean().optional(), returnResult: z.boolean().optional(), chosenByAuto: z.literal(true).optional() });
+const ownerInputSchema = z.object({
+  sessionId: z.string().regex(/^[A-Za-z0-9_-]{4,128}$/), ownWork: z.boolean().optional(), returnResult: z.boolean().optional(),
+  chosenByAuto: z.literal(true).optional(), authority: z.string().optional(), teamRules: z.string().optional(), rulesOnly: z.literal(true).optional(),
+});
 
 const sentReceiptSchema = z.object({ assignmentId: z.string().optional(), commandPosition: commandPositionSchema.optional() });
 
 export interface RemoteCreateOptions {
+  authority?: string;
   remoteOwner?: RemoteOwner;
   remoteHubLabel: string;
   beforePrompt: (sessionId: string) => Promise<void>;
@@ -31,16 +35,17 @@ export interface MachineWork {
 }
 
 interface RemoteChildrenDependencies {
+  syncTeam?: ReturnType<typeof import('../session-knowledge/runtime.js').createSessionKnowledgeRuntime>['syncTeam'] | undefined;
   reserveSlot: () => Promise<SlotReservation>;
   register: (entry: { parentSessionId: string; sessionId: string; dispatchedAt: number; afterIdleId?: string | null; remoteOwner: { hub: string; hubLabel: string }; follow: boolean; chosenByAuto?: true; prompt?: SentPrompt }) => Promise<{ id: string }>;
   noteParentMessage: (message: ParentMessage) => Promise<void>;
   unregister: (id: string) => Promise<void>;
-  readSession: (sessionId: string) => Promise<{ metadata?: unknown }>;
+  readSession: (sessionId: string) => Promise<{ metadata?: unknown; time?: { archived?: number | null } }>;
   archive: (sessionId: string) => Promise<{ failedIds: string[] }>;
   now?: () => number;
 }
 
-export const createRemoteChildren = ({ reserveSlot, register, noteParentMessage, unregister, readSession, archive, now = Date.now }: RemoteChildrenDependencies) => {
+export const createRemoteChildren = ({ syncTeam, reserveSlot, register, noteParentMessage, unregister, readSession, archive, now = Date.now }: RemoteChildrenDependencies) => {
   const archiveForHub = async (input: ControlInput, caller: HubCaller) => {
     const sessionId = z.string().min(1).safeParse(input.sessionId).data;
     if (!sessionId) throw new OpenChamberControlError('sessionId is required', 400);
@@ -72,11 +77,15 @@ export const createRemoteChildren = ({ reserveSlot, register, noteParentMessage,
       remoteHubLabel: caller.hubLabel,
       beforePrompt: async (sessionId) => {
         reservation?.bind(sessionId);
+        if (remoteOwner && request?.teamRules) {
+          await syncTeam?.(sessionId, '', { owner: remoteOwner.sessionId, hub: caller.hub, rules: request.teamRules });
+        }
         if (!request || !returnResult) return;
         registration = await register({ parentSessionId: request.sessionId, sessionId, dispatchedAt: now(), afterIdleId: null, remoteOwner: caller, follow: remoteOwner !== undefined, ...auto });
       },
     };
     if (remoteOwner) options.remoteOwner = remoteOwner;
+    if (remoteOwner && request?.authority) options.authority = request.authority;
     const unwind = async () => {
       reservation?.release();
       if (registration) await unregister(registration.id).catch((error: Error) => console.warn('[node-self] could not unwind a failed launch:', error));
@@ -90,20 +99,26 @@ export const createRemoteChildren = ({ reserveSlot, register, noteParentMessage,
     const sessionId = z.string().min(1).safeParse(input.sessionId).data;
     const request = ownerInputSchema.safeParse(input.remoteOwner).data;
     if (!sessionId || !request) throw new OpenChamberControlError('Name the session and the hub session that owns it', 400);
-    const owner = childOwnerOf(await readSession(sessionId));
+    const session = await readSession(sessionId);
+    const owner = childOwnerOf(session);
     const owned = owner?.kind === 'remote' && owner.hub === caller.hub && owner.sessionId === request.sessionId;
     if (!owned && request.returnResult === false) return runAction(null);
     if (!owned) {
       throw new OpenChamberControlError(`${sessionId} is not owned by that session on this hub`, 403);
     }
+    if (request.teamRules !== undefined) {
+      await syncTeam?.(sessionId, '', { owner: owner.sessionId, hub: caller.hub, rules: request.teamRules });
+      if (request.rulesOnly) return runAction(null);
+    }
+    const resumes = Boolean(session.time?.archived) && input.returnResult !== false && input.wait !== true;
     const dispatchedAt = now();
     const answer = await runAction(null);
     if (!('promptDispatched' in answer) || answer.promptDispatched !== true) return answer;
     const baseline = 'baselineIdleRecordId' in answer ? z.string().nullable().safeParse(answer.baselineIdleRecordId).data : undefined;
-    const prompt = sentPromptOf(sentReceiptSchema.parse(answer));
-    if (request.returnResult === false) {
+    const prompt = sentPromptOf(sentReceiptSchema.parse(answer), input.answerNow === true);
+    if (request.returnResult === false && !resumes) {
       if (prompt) await noteParentMessage({ parentSessionId: owner.sessionId, sessionId, dispatchedAt, remoteOwner: caller, prompt }).catch((error: Error) => console.warn('[node-self] could not note a message from the hub:', error));
-      return answer;
+      return { ...answer, remoteOwnerConfirmed: true };
     }
     const registration: Parameters<typeof register>[0] = { parentSessionId: owner.sessionId, sessionId, dispatchedAt, remoteOwner: caller, follow: true };
     if (owner.chosenByAuto) registration.chosenByAuto = true;

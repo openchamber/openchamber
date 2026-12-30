@@ -1,36 +1,18 @@
 import React from 'react';
 import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
-import { isVSCodeRuntime } from '@/lib/desktop';
-import { cn } from '@/lib/utils';
 
 interface SettingsSidebarLayoutProps {
   header?: React.ReactNode;
-  footer?: React.ReactNode;
   children: React.ReactNode;
-  className?: string;
-  variant?: 'sidebar' | 'background';
 }
 
 export const SettingsSidebarLayout: React.FC<SettingsSidebarLayoutProps> = ({
   header,
-  footer,
   children,
-  className,
-  variant = 'sidebar',
 }) => {
-  const isVSCode = React.useMemo(() => isVSCodeRuntime(), []);
-
   const scrollRef = React.useRef<HTMLElement | null>(null);
   const [showTopShadow, setShowTopShadow] = React.useState(false);
   const [showBottomShadow, setShowBottomShadow] = React.useState(false);
-
-  const bgClass = variant === 'background'
-    ? 'bg-background'
-    : (isVSCode ? 'bg-background' : 'bg-sidebar');
-
-  const bgVar = bgClass === 'bg-background'
-    ? 'var(--surface-background)'
-    : 'var(--surface-muted)';
   
   const updateScrollShadows = React.useCallback(() => {
     const el = scrollRef.current;
@@ -62,13 +44,7 @@ export const SettingsSidebarLayout: React.FC<SettingsSidebarLayoutProps> = ({
   }, [updateScrollShadows]);
 
   return (
-    <div
-      className={cn(
-        'flex h-full flex-col',
-        bgClass,
-        className
-      )}
-    >
+    <div className="flex h-full flex-col bg-background">
       {header}
 
       <div className="relative flex flex-1 min-h-0 flex-col">
@@ -83,18 +59,16 @@ export const SettingsSidebarLayout: React.FC<SettingsSidebarLayoutProps> = ({
         {showTopShadow && (
           <div
             className="pointer-events-none absolute inset-x-0 top-0 h-4"
-            style={{ background: `linear-gradient(to bottom, ${bgVar} 0%, transparent 100%)` }}
+            style={{ background: 'linear-gradient(to bottom, var(--surface-background) 0%, transparent 100%)' }}
           />
         )}
         {showBottomShadow && (
           <div
             className="pointer-events-none absolute inset-x-0 bottom-0 h-6"
-            style={{ background: `linear-gradient(to top, ${bgVar} 0%, transparent 100%)` }}
+            style={{ background: 'linear-gradient(to top, var(--surface-background) 0%, transparent 100%)' }}
           />
         )}
       </div>
-
-      {footer}
     </div>
   );
 };

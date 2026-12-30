@@ -413,7 +413,7 @@ export function createSourceControlAuthStore({ filePath, fsImpl = fs, lockWaitMs
     let value;
     try { value = JSON.parse(encoded); }
     catch (error) { throw invalidState(error); }
-    if (value.version === 2) {
+    if (value?.version === 2) {
       return { version: AUTH_VERSION, providers: { ...parseGitLabSection(value.providers), github: { instances: {} } } };
     }
     return parseVersionThreeToFive(value);

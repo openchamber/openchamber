@@ -88,7 +88,7 @@ export function ScheduledTaskProjectColumn({ scopes, counts, countsSettled, sele
                   aria-current={selected ? 'true' : undefined}
                   onClick={() => onSelect(scope.id)}
                   className={cn(
-                    'flex w-full min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-start typography-ui-label focus-visible:outline-none',
+                    'flex w-full min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-start typography-ui-label oc-control-focus outline-none',
                     selected ? 'bg-interactive-selection' : 'hover:bg-interactive-hover/50 hover:text-foreground',
                     selected || count ? 'text-foreground' : 'text-muted-foreground',
                   )}

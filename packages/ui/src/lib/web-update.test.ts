@@ -1,5 +1,10 @@
-import { describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { installWebUpdate, reportedUnreachable, waitForUpdateApplied } from './web-update';
+import { startIdleClock } from '@/test/idle-clock';
+
+let restoreClock: () => void = () => undefined;
+beforeEach(() => { restoreClock = startIdleClock(); });
+afterEach(() => restoreClock());
 
 describe('browser host updates', () => {
   test('keeps the native target version returned by the install request', async () => {
@@ -26,6 +31,12 @@ describe('browser host updates', () => {
     }, { status: 409 }))).toEqual({ success: false, error, unwritableDirectory: '/usr/local/bin' });
   });
 
+  test('tells a container refusal apart so the dialog can show the host steps', async () => {
+    expect(await installWebUpdate(async () => Response.json({
+      code: 'CONTAINER_UPDATE_MANUAL', error: 'Update it from the host',
+    }, { status: 409 }))).toEqual({ success: false, error: 'Update it from the host', refusedInContainer: true });
+  });
+
   test('keeps native polling on the web host route until the target is installed', async () => {
     let requests = 0;
     const result = await waitForUpdateApplied({ owner: 'electron', version: '1.22.3' }, '1.22.2', {
@@ -50,6 +61,15 @@ describe('browser host updates', () => {
       }, { status: 503 }),
     });
     expect(result).toEqual({ status: 'failed', error: 'Signature rejected' });
+  });
+
+  test('ends the wait when a command prevents the service restart', async () => {
+    const error = 'Update installed. The server did not restart.';
+    const result = await waitForUpdateApplied({ owner: 'package-manager' }, '1.22.2', {
+      maxWaitMs: 100, intervalMs: 1,
+      fetchUpdate: async () => Response.json({ code: 'UPDATE_RESTART_FAILED', error }, { status: 503 }),
+    });
+    expect(result).toEqual({ status: 'failed', error });
   });
 
   test('reports a failed package install with the version the restarted server still runs', async () => {

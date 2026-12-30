@@ -1,16 +1,17 @@
 import { create } from 'zustand';
-import { IMAGE_JOB_LIFETIME_MS, readImageJobEnd, readImageJobStart, type RunningImageJob } from '@/lib/opencode/background-image';
+import { mediaJobLifetime, readMediaJobEnd, readMediaJobStart, type RunningMediaJob } from '@/lib/opencode/background-image';
 import { traitsOf } from '@/lib/locations/traits';
 import type { SyncEvent } from '@/lib/opencode/events';
 
 
-type TrackedImageJob = RunningImageJob & {
+type TrackedImageJob = RunningMediaJob & {
   inSpace: boolean;
 };
 
 type BackgroundImagesState = {
   byId: ReadonlyMap<string, TrackedImageJob>;
   sessionIds: ReadonlySet<string>;
+  videoSessionIds: ReadonlySet<string>;
 };
 
 const EMPTY_SESSION_IDS: ReadonlySet<string> = new Set();
@@ -19,6 +20,7 @@ const MAX_TOUCHED = 500;
 export const useBackgroundImagesStore = create<BackgroundImagesState>()(() => ({
   byId: new Map(),
   sessionIds: EMPTY_SESSION_IDS,
+  videoSessionIds: EMPTY_SESSION_IDS,
 }));
 
 let revision = 0;
@@ -45,14 +47,16 @@ const touch = (id: string): void => {
 
 const touchedSince = (id: string, since: number): boolean => (touchedAt.get(id) ?? 0) > since;
 
-const sessionIdsOf = (byId: ReadonlyMap<string, TrackedImageJob>, previous: ReadonlySet<string>): ReadonlySet<string> => {
+const sessionIdsOf = (byId: ReadonlyMap<string, TrackedImageJob>, previous: ReadonlySet<string>, videoOnly = false): ReadonlySet<string> => {
   const next = new Set<string>();
-  for (const job of byId.values()) next.add(job.sessionID);
+  for (const job of byId.values()) {
+    if (!videoOnly || job.kind === 'video') next.add(job.sessionID);
+  }
   const same = next.size === previous.size && [...next].every((id) => previous.has(id));
   return same ? previous : next;
 };
 
-const expiresAt = (job: RunningImageJob): number => job.startedAt + IMAGE_JOB_LIFETIME_MS;
+const expiresAt = (job: RunningMediaJob): number => job.startedAt + mediaJobLifetime(job.kind);
 
 const scheduleExpiry = (byId: ReadonlyMap<string, TrackedImageJob>): void => {
   if (expiryTimer) clearTimeout(expiryTimer);
@@ -72,7 +76,10 @@ const scheduleExpiry = (byId: ReadonlyMap<string, TrackedImageJob>): void => {
 
 const publish = (byId: Map<string, TrackedImageJob>): void => {
   const state = useBackgroundImagesStore.getState();
-  useBackgroundImagesStore.setState({ byId, sessionIds: sessionIdsOf(byId, state.sessionIds) });
+  useBackgroundImagesStore.setState({
+    byId, sessionIds: sessionIdsOf(byId, state.sessionIds),
+    videoSessionIds: sessionIdsOf(byId, state.videoSessionIds, true),
+  });
   scheduleExpiry(byId);
 };
 
@@ -83,14 +90,17 @@ export const applyBackgroundImageEvents = (directory: string, payloads: readonly
     if (payload.type === 'message.tool.transition') {
       const { transition, sessionID } = payload.properties;
       if (transition.kind !== 'success') continue;
-      const started = readImageJobStart(transition.metadata);
-      if (!started || ended.has(endedKey(sessionID, started.id)) || current().has(started.id)) continue;
+      const started = readMediaJobStart(transition.metadata);
+      if (!started || ended.has(endedKey(sessionID, started.id))) continue;
+      const previous = current().get(started.id);
+      if (previous && (previous.sessionID !== sessionID || previous.model || !started.model)) continue;
       touch(started.id);
       draft ??= new Map(current());
-      draft.set(started.id, { ...started, sessionID, startedAt: transition.end, inSpace: traitsOf(directory).ownServer });
+      draft.set(started.id, previous ? { ...previous, model: started.model }
+        : { ...started, sessionID, startedAt: transition.end, inSpace: traitsOf(directory).ownServer });
       continue;
     }
-    if (payload.type === 'image.job.updated' && payload.properties.job) {
+    if (payload.type === 'media.job.updated' && payload.properties.job) {
       const { job } = payload.properties;
       if (ended.has(endedKey(job.sessionID, job.id)) || current().has(job.id)) continue;
       touch(job.id);
@@ -98,9 +108,9 @@ export const applyBackgroundImageEvents = (directory: string, payloads: readonly
       draft.set(job.id, { ...job, inSpace: traitsOf(directory).ownServer });
       continue;
     }
-    const end = payload.type === 'image.job.updated'
+    const end = payload.type === 'media.job.updated'
       ? payload.properties
-      : payload.type === 'message.updated' ? { id: readImageJobEnd(payload.properties.info), sessionID: payload.properties.info.sessionID } : undefined;
+      : payload.type === 'message.updated' ? { id: readMediaJobEnd(payload.properties.info), sessionID: payload.properties.info.sessionID } : undefined;
     if (end?.id === undefined) continue;
     const tracked = current().get(end.id);
     if (tracked && tracked.sessionID !== end.sessionID) continue;
@@ -115,7 +125,7 @@ export const applyBackgroundImageEvents = (directory: string, payloads: readonly
   if (draft) publish(draft);
 };
 
-export const replaceImageJobs = (jobs: readonly RunningImageJob[], since: number): void => {
+export const replaceImageJobs = (jobs: readonly RunningMediaJob[], since: number): void => {
   const state = useBackgroundImagesStore.getState();
   let draft: Map<string, TrackedImageJob> | null = null;
   const listed = new Set(jobs.map((job) => job.id));
@@ -133,12 +143,12 @@ export const replaceImageJobs = (jobs: readonly RunningImageJob[], since: number
 };
 
 export const refreshBackgroundImages = async (
-  listRunningImageJobs: () => Promise<RunningImageJob[] | null>,
+  listRunningMediaJobs: () => Promise<RunningMediaJob[] | null>,
 ): Promise<void> => {
   const startedGeneration = generation;
   const read = ++readCount;
   const since = revision;
-  const jobs = await listRunningImageJobs();
+  const jobs = await listRunningMediaJobs();
   if (jobs === null || startedGeneration !== generation || read < appliedRead) return;
   appliedRead = read;
   replaceImageJobs(jobs, since);
@@ -154,7 +164,7 @@ export const resetBackgroundImages = (): void => {
   appliedRead = readCount;
   if (expiryTimer) clearTimeout(expiryTimer);
   expiryTimer = null;
-  useBackgroundImagesStore.setState({ byId: new Map(), sessionIds: EMPTY_SESSION_IDS });
+  useBackgroundImagesStore.setState({ byId: new Map(), sessionIds: EMPTY_SESSION_IDS, videoSessionIds: EMPTY_SESSION_IDS });
 };
 
 export const backgroundImagesOfSessions = (

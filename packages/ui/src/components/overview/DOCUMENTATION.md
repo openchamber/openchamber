@@ -15,7 +15,13 @@ left to build are in `ADR.md` beside this file.
 - `lib/overview/overviewModel.ts` decides where a session or worktree goes.
   It is pure and owns every rule below; tests sit beside it.
 - `useOverviewData.ts` gathers the facts from stores the app already keeps
-  live and follows what the page needs while it is open.
+  live and follows what the page needs while it is open. It also holds the
+  waiting row's text and the open answer area (they live here because a
+  component file may export only components).
+- `OverviewAnswer.tsx` draws the Answer button and the area that answers a
+  question form under its row.
+- `overviewReasons.ts` names why a row is listed and picks the guessed waits
+  that Mark done covers.
 - `useWorktreeChangeRequests.ts` reads each worktree branch's change request.
 - `overviewActions.ts` runs Done and Clean up.
 - `OverviewView.tsx` draws the page.
@@ -35,6 +41,82 @@ sidebar's one repository-thread path (`getLinkedSidebarChanges`,
 
 - Session rows are top-level. A subagent's running and its requests roll up
   to the session the user opens; `/btw` side questions have no row.
+- A waiting row says what is asked, a subagent's request included: the first
+  permission, else the first form, else the first page. A form shows its first
+  question's description, else its title, else the form's title, led by the
+  number of questions when there are several. A permission shows the chat's
+  summary with its target and, on a safety-net hold, the chat's note. A page
+  shows its title.
+- Nothing on a resting row sends. "Answer" shows only for a form the blocking
+  index kept `fields` for and that is not the web-search consent form
+  (`metadata.kind`); everything else keeps "Open", permissions included: the
+  index holds too little of a permission to approve it safely (no diff, working
+  folder or full command).
+- The answer area shows every question with the chat's own field control and
+  one Submit, off until every field has an answer (a boolean starts answered),
+  while the connection is lost, or while the machine holding the session is
+  unreachable. There is no Cancel: cancelling tells the agent so, and "Open"
+  offers it. Enter in a text box submits as the chat's card does; on the phone
+  layout only with Ctrl or Cmd. A half-typed answer is the chat's draft for that
+  form (same scope as the chat's dock), so it survives closing and "Open"
+  shows it. The chat stays mounted under the page, so the dock, the in-chat card
+  and the area follow that draft through `subscribeFormDraft`
+  (`components/chat/formDrafts.ts`). It fires only when the answers change, so
+  each surface keeps its own step and two surfaces cannot echo each other.
+- The area belongs to one request (its own session id and form id) and shows
+  the form as it was opened. When that form leaves the index by any road but
+  the area's own reply, the area stays where it is with its fields and Submit
+  off, says it was already answered or is no longer there, and offers "Close";
+  "Answer" and Escape close it too. It works again, with what was typed, when the
+  form returns unchanged under the same id, as after an OpenCode restart. A form
+  replaced under that id with another title, wording, options, defaults or limits
+  is another question (`formSignatureOf`), also when no settle was seen between
+  them: the area goes off, its draft does not carry over, and the new form needs
+  its own "Answer". A reply refused for the same reason ends
+  in that same message. After a successful reply the area closes, and for
+  500 ms every click on the page does nothing, "Mark done", "Remove" and the
+  counts included: the rows move up, so a second tap on Submit's place would
+  land on one of them. Closing by "Close", "Answer" or Escape starts no such
+  pause. Any other failure keeps the area and what was typed, with the chat's
+  text. The
+  session's next form needs its own "Answer".
+- While an area is open, only order and height are held: a row keeps its place
+  and whether it has a second line, and everything else is live. A second line
+  with nothing left to say keeps its old text, invisible also to screen readers,
+  so its height stays. A row that now has a question but had no second line
+  gets its text when the area closes. A row that left the list stays as drawn,
+  its actions invisible (not removed, so nothing resizes). Once another section
+  draws a row for its session (Running, Looks done, or an open In work group),
+  or the session is marked done, it keeps only its place, empty; behind a closed
+  group it stays as drawn. New
+  rows go last. The session that holds the area keeps a
+  live row also once nothing of it waits, and that row draws the area's form.
+  The held rows are React state, so an abandoned render leaves nothing behind,
+  and a page that is not ready holds nothing.
+- On the phone the title has the first line to itself; label, project and time
+  go below it, and the second line may take two lines. A second line that grows
+  from one line to two while an area is open moves the rows below it by a line.
+  On the line under the title the time is never cut. Project and machine names
+  give way with an ellipsis first, then what the session does is cut. On a
+  clean-up row the project name does not give way: it is whole up to 5rem, and
+  the reason is cut first.
+- The count at the top is the rows listed under Needs you, rows held for an open
+  area included; a row left empty is not counted. The row holding the area is
+  never left empty, so a session that starts running after its form was answered
+  elsewhere is in Needs you and in Running until the area closes.
+- A section header keeps one height with or without its button, so "Mark all
+  done" coming or going does not move an open area. A touch-sized button reaches
+  past the header.
+- While the page shows, the chat's permission shortcuts do nothing. The page
+  marks its root with `data-overview-page`, because the phone and iPad shell
+  shows it without setting `isOverviewOpen`.
+- Opening focuses the area, closing returns focus to "Answer". Escape inside the
+  page closes the area and stops there, so the phone surface does not close.
+- On the phone the 36px touch size comes from the global rule in
+  `styles/mobile.css`; the area adds no sizes of its own. It has no scroll box
+  there either, so the page is the only thing that scrolls and the browser can
+  bring the focused text box into view above the keyboard. Desktop keeps the
+  height limit.
 - Needs you also lists account pages still expecting the recipient's answer,
   using the same received-pages feed as the Shared pages badge. Each row
   names the sender and the time since receipt and opens the page. Pages can
@@ -52,12 +134,23 @@ sidebar's one repository-thread path (`getLinkedSidebarChanges`,
   GitHub reports it cannot merge.
 - An unread session waits on the user even when it looks done: it reaches
   Looks done once it is read.
+- A followed session whose last reply seems to wait for the user
+  (`isWaitingOnYou`) stays in Needs you, read or not. A failed turn or a blocked
+  PR keeps its own label. Its row shows the recap and Open, and offers Mark done
+  while In work is on and the session is in work; with In work off nothing
+  dismisses a wrong guess but the next message. On the phone Mark done takes the
+  place of Open, since both leave the label no room and a tap on the row opens
+  the session. While the session holds the open answer area its row stays the
+  question's, and neither Mark done nor Mark all done covers it until the area
+  is closed. Marked done while another row's area is open, it keeps only its
+  place, empty.
 - Done signals rank: a merged PR (branch or linked) while no PR of the session
   is open or of unknown state, then every linked issue closed (none open or
   unknown: "issue closed" when any was completed, "issue dropped" when every
   one was not planned or canceled), then Jev's current `suggestDoneAt`. A
   closed unmerged PR counts neither way. A failed last turn, a current
-  assist suggestion, or uncommitted files in the session's own worktree veto
+  assist reply that continues unfinished work (one that answers a question or an
+  offer does not count), or uncommitted files in the session's own worktree veto
   any of them; the row stays under In work and shows the veto. No Jev call is
   made for the page.
 - Stalled is in work, idle, not done, and untouched for 3 days
@@ -107,8 +200,10 @@ sidebar's one repository-thread path (`getLinkedSidebarChanges`,
 - Marking sessions done isolates failures per session so the remaining sessions
   still proceed; failed sessions are returned to the caller.
 - Bulk actions: Mark all done covers Looks done, including rows that rest on
-  Jev alone, since Done comes back with the next message. Clean up all covers
-  only worktrees where nothing is lost. Each confirmation lists what it touches
+  Jev alone, since Done comes back with the next message, and the sessions in
+  work that only seem to wait for the user. The button sits in Looks
+  done, and in Needs you while Looks done is empty. Clean up all covers only
+  worktrees where nothing is lost. Each confirmation lists what it touches
   and, folded, what it leaves out and why.
 - Bulk Clean up marks every selected row pending before the removal loop starts,
   including rows waiting for their turn, so a second click cannot race the loop.

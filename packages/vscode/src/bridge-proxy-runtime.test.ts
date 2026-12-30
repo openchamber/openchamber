@@ -218,6 +218,21 @@ describe('VS Code API proxy Git initialization', () => {
   });
 });
 
+describe('VS Code API proxy local file routes', () => {
+  test('hands them the session folder decoded from its header', async () => {
+    const folders: Array<string | null> = [];
+    await handleProxyBridgeMessage(
+      { id: 'find_name', type: 'api:proxy', payload: { method: 'GET', path: '/api/fs/find-by-name?name=setup.md', headers: { 'X-OpenCode-Directory': encodeURIComponent('/home/张三/proj'), 'x-opencode-directory-encoding': 'uri' } } },
+      ctx,
+      { ...deps, tryHandleLocalFsProxy: async (_method: string, _path: string, directory: string | null) => {
+        folders.push(directory);
+        return { status: 200, headers: {}, bodyText: '{"paths":[]}' };
+      } },
+    );
+    assert.deepEqual(folders, ['/home/张三/proj']);
+  });
+});
+
 describe('VS Code API proxy during a worktree removal', () => {
   test('holds a request for a folder of the worktree being removed until the removal settles', async () => {
     const originalFetch = globalThis.fetch;

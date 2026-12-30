@@ -8,6 +8,7 @@ import { useUIStore } from '@/stores/useUIStore';
 import { I18nProvider } from '@/lib/i18n';
 import { SyncProvider } from '@/sync/sync-context';
 import { getSyncChildStores } from '@/sync/sync-refs';
+import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
 import { getSyncPerformanceDiagnostics, resetSyncPerformanceDiagnostics, setSyncPerformanceDiagnosticsEnabled } from '@/sync/performance-diagnostics';
 let WorkStatusTelemetrySection: typeof import('./WorkStatusTelemetrySection').WorkStatusTelemetrySection;
 
@@ -82,6 +83,7 @@ describe('mounted turn telemetry with live sync stores', () => {
 
   beforeEach(async () => {
     dom = installDom();
+    useGlobalSessionsStore.getState().applySnapshot([], []);
     ({ WorkStatusTelemetrySection } = await import('./WorkStatusTelemetrySection'));
     root = createRoot(dom.container);
     tokenReads = 0;
@@ -95,6 +97,7 @@ describe('mounted turn telemetry with live sync stores', () => {
 
   afterEach(async () => {
     await act(async () => root.unmount());
+    useGlobalSessionsStore.getState().applySnapshot([], []);
     setSyncPerformanceDiagnosticsEnabled(false);
     dom.restore();
   });
@@ -110,10 +113,20 @@ describe('mounted turn telemetry with live sync stores', () => {
     if (!heading) throw new Error('Expected section heading');
     // No response speed without text parts; elapsed time and cost still show.
     expect(heading.textContent).toBe('Turn stats6.0s · $0.01');
-    expect(heading.querySelectorAll('svg').length).toBe(2);
-    expect(dom.container.querySelectorAll('svg').length).toBe(2);
+    // The heading carries only its fold chevron; metric rows carry no icons.
+    expect(heading.querySelectorAll('svg').length).toBe(1);
+    expect(dom.container.querySelectorAll('svg').length).toBe(1);
     expect(tokenReads > 0).toBe(true);
     expect(messageRequests).toBe(0);
+  });
+
+  test('archived sessions still show completed turn stats when status is invalidated', async () => {
+    await act(async () => {
+      useGlobalSessionsStore.getState().applySnapshot([], [{ ...session, time: { ...session.time, archived: 123 } }]);
+      store().setState({ session: [], sessionStatusReady: false, sessionStatusInvalidated: { [sessionId]: true } });
+    });
+    expect(dom.container.textContent).toContain('~6 tok/s');
+    expect(dom.container.textContent).toContain('100 ↑ · 30 ↓');
   });
 
   test('a pre-archive snapshot cannot enable turn stats after status invalidation', async () => {
@@ -267,6 +280,28 @@ describe('mounted turn telemetry with live sync stores', () => {
         await render(false);
       }
     }
+  });
+
+  test('a turn that starts before the messages load shows the previous turn once they arrive, then ignores streaming', async () => {
+    const prompt: UserMessage = { ...user, id: 'user-2', time: { created: 8000 } };
+    const streaming: AssistantMessage = { ...assistant, id: 'streaming', time: { created: 9000 } };
+    const heading = () => dom.container.querySelector('[data-work-status-heading]')?.textContent;
+    await render(false);
+    await act(async () => store().setState({ message: {}, session_status: { [sessionId]: { type: 'busy' } } }));
+    await render();
+    expect(heading()).toBe('Turn stats');
+    await act(async () => store().setState({ message: { [sessionId]: [prompt] } }));
+    expect(heading()).toBe('Turn stats');
+    await act(async () => store().setState({ message: { [sessionId]: [user, assistant, prompt, streaming] } }));
+    expect(heading()).toBe('Turn statsPrevious turn · 6.0s · $0.01');
+    tokenReads = 0;
+    for (let i = 0; i < 20; i += 1) {
+      await act(async () => store().setState({ part: { [streaming.id]: [{
+        id: 'streaming-text', sessionID: sessionId, messageID: streaming.id, type: 'text', text: String(i),
+      }] } }));
+    }
+    expect(tokenReads).toBe(0);
+    expect(messageRequests).toBe(0);
   });
 
   test('active mounts never substitute incomplete, missing or reverted history', async () => {

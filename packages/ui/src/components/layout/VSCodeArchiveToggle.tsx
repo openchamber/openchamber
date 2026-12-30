@@ -13,8 +13,8 @@ export const VSCodeArchiveToggle: React.FC = () => {
       type="button"
       onClick={toggleArchivedSessions}
       className={cn(
-        'inline-flex h-8 w-8 items-center justify-center p-2 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
-        showArchivedSessions ? 'text-primary' : 'text-muted-foreground hover:text-foreground',
+        'inline-flex h-8 w-8 items-center justify-center p-2 transition-colors',
+        showArchivedSessions ? 'text-foreground' : 'text-muted-foreground hover:text-foreground',
       )}
       aria-label={t('sessions.sidebar.header.displayMode.showArchived')}
       aria-pressed={showArchivedSessions}

@@ -1,10 +1,11 @@
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { WorkflowAgentStopped } from './agent-session.js';
 import { createWorkflowRuntime } from './runtime.js';
+import { shortenTimer } from '../../../test/short-deadlines.js';
 import { createWorkflowRunStore } from './store.js';
 
 const directories = [];
@@ -184,7 +185,7 @@ describe('workflow durability checkpoints', () => {
     const delivered = new Set();
     const { runtime, act, finished } = await setup(agents, {
       postSynthetic: async (sessionId, body) => {
-        if (delivered.has(body.id)) throw Object.assign(new Error('duplicate'), { status: 409 });
+        if (delivered.has(body.id)) return;
         delivered.add(body.id);
         agents.reports.push({ sessionId, body });
         if (body.metadata.source === 'openchamber-round-decision') throw new Error('lost acknowledgement');
@@ -517,7 +518,7 @@ describe('workflow durability checkpoints', () => {
     expect(await restartedStore.get(next.runId)).toMatchObject({ state: 'awaiting-approval' });
   });
 
-  it('retains a posted report id after marker failure and reconciles 409 on reload without more agents', async () => {
+  it('retains a posted report id after marker failure and reconciles idempotent 200 on reload without more agents', async () => {
     const disk = diskFault();
     const agents = fakeAgentSessions();
     const { runtime, act, store, dataDir } = await setup(agents, { storeFs: disk.fs });
@@ -534,13 +535,39 @@ describe('workflow durability checkpoints', () => {
     const restartedStore = reload(dataDir);
     expect((await restartedStore.get(runId)).report).toEqual({ messageId, delivered: false, resume: true });
     const posted = [];
-    const restarted = createWorkflowRuntime({ store: restartedStore, agentSessions: agents, postSynthetic: async (_, body) => { posted.push(body.id); throw Object.assign(new Error('already admitted'), { status: 409 }); }, fsPromises: fs, path });
+    const restarted = createWorkflowRuntime({ store: restartedStore, agentSessions: agents, postSynthetic: async (_, body) => { posted.push(body.id); }, fsPromises: fs, path });
     await restarted.start();
     await restarted.deliverPending();
     await restarted.deliverPending();
     expect(posted).toEqual([messageId]);
     expect((await reload(dataDir).get(runId)).report).toEqual({ messageId, delivered: true, resume: true });
     expect(agents.started).toEqual(['work']);
+  });
+
+  it('recovers a workflow report from a genuine 409 ID conflict by persisting a fresh report message id once', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const agents = fakeAgentSessions();
+    const posted = [];
+    let conflictingId = null;
+    const { runtime, act, store } = await setup(agents, {
+      postSynthetic: async (sessionId, body) => {
+        posted.push(body.id);
+        conflictingId ??= body.id;
+        if (body.id === conflictingId) throw Object.assign(new Error('conflict'), { status: 409 });
+        agents.reports.push({ sessionId, body });
+      },
+    });
+    const { runId } = await act('workflow.run', { script: script("return agent('work')") });
+    await runtime.approve({ runId });
+    await waitFor(() => agents.reports.length === 1);
+    await store.flush();
+
+    expect(posted).toHaveLength(3);
+    expect(posted.slice(0, 2)).toEqual([conflictingId, conflictingId]);
+    expect(posted[2]).not.toBe(conflictingId);
+    expect((await store.get(runId)).report).toEqual({ messageId: posted[2], delivered: true, resume: true });
+    expect(warn).toHaveBeenCalled();
+    warn.mockRestore();
   });
 
   it('keeps a completed agent answer when its final save fails, and handles the ignored cleanup promise', async () => {
@@ -1399,7 +1426,12 @@ describe('workflow runtime', () => {
   });
 });
 
-const questionSetup = async (agents = fakeAgentSessions()) => {
+/** With `parkSoon`, a run that waits for an answer is put down after 20 ms instead of a second. */
+const questionSetup = async (agents = fakeAgentSessions(), { parkSoon = false } = {}) => {
+  if (parkSoon) {
+    const delay = shortenTimer(1_000, 20);
+    onTestFinished(() => delay.mockRestore());
+  }
   const pages = [];
   const context = await setup(agents, { onQuestionChange: (change) => pages.push(change) });
   const parked = (runId) => waitFor(async () => (await context.store.get(runId)).state === 'waiting' && !context.runtime.hasLiveRun());
@@ -1449,7 +1481,7 @@ describe('durable workflow runs', () => {
 
   it('parks on a question, shows it as waiting for the user, and finishes once it is answered', async () => {
     const agents = fakeAgentSessions();
-    const { runtime, act, pages, parked, finished, dataDir } = await questionSetup(agents);
+    const { runtime, act, pages, parked, finished, dataDir } = await questionSetup(agents, { parkSoon: true });
     const { runId } = await act('workflow.run', { script: askScript });
     await runtime.approve({ runId });
     await parked(runId);
@@ -1479,7 +1511,7 @@ describe('durable workflow runs', () => {
 
   it('keeps the question across a restart and wakes the run on an answer in the new server', async () => {
     const agents = fakeAgentSessions();
-    const first = await questionSetup(agents);
+    const first = await questionSetup(agents, { parkSoon: true });
     const { runId } = await first.act('workflow.run', { script: askScript });
     await first.runtime.approve({ runId });
     await first.parked(runId);
@@ -1509,7 +1541,7 @@ describe('durable workflow runs', () => {
 
   it('marks the question of a run started from the panel, so Needs you opens the panel', async () => {
     const agents = fakeAgentSessions();
-    const { runtime, act, pages, parked, dataDir } = await questionSetup(agents);
+    const { runtime, act, pages, parked, dataDir } = await questionSetup(agents, { parkSoon: true });
     await act('workflow.save', { script: askScript });
     const { runId } = await runtime.startSaved({ directory: dataDir, sessionId: 'ses_parent', name: 'test-flow' });
     await parked(runId);
@@ -1521,7 +1553,7 @@ describe('durable workflow runs', () => {
 
   it('continues a parked run whose answer was saved but whose wake was lost', async () => {
     const agents = fakeAgentSessions();
-    const first = await questionSetup(agents);
+    const first = await questionSetup(agents, { parkSoon: true });
     const { runId } = await first.act('workflow.run', { script: askScript });
     await first.runtime.approve({ runId });
     await first.parked(runId);
@@ -1571,7 +1603,7 @@ describe('durable workflow runs', () => {
 
   it('stops a parked run without waking it', async () => {
     const agents = fakeAgentSessions();
-    const { runtime, act, pages, parked, finished } = await questionSetup(agents);
+    const { runtime, act, pages, parked, finished } = await questionSetup(agents, { parkSoon: true });
     const { runId } = await act('workflow.run', { script: askScript });
     await runtime.approve({ runId });
     await parked(runId);

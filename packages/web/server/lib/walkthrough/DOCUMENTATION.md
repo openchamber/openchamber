@@ -4,6 +4,13 @@ Generates a guided, ordered reading path through a diff: the small model groups
 related hunks into stops and chapters and explains each group, and the UI
 renders those stops interleaved with the code they describe.
 
+The single response starts with an independent Markdown article (`story`)
+and one diagram for the entire change. Inline links such as `[save](#h2,h7)`
+resolve through the digest alias map independently of Code stop allocation.
+Only Code uses chapters, stops and technical explanations (`prose`). The client owns
+the drawing syntax. Invalid diagrams are dropped as a unit so missing edges
+cannot imply a different outcome. Older entries retain their step notes.
+
 Generation is **always user-initiated**. Nothing here runs on a timer, on a file
 change, or as a side effect of opening a panel — it spends tokens, so a person
 has to ask for it.
@@ -42,7 +49,8 @@ five kinds: `decision` (a product or architecture call that could have gone
 another way), `cost` (code in another language, a dependency or pinned
 version, a second implementation), `limitation` (what users still cannot do),
 `asymmetry` (two paths of the same thing behaving differently for the user),
-and `unproven` (the main promise has no test). Each stop carries an
+and `unproven` (a supplied check falls short of the stated behavior). A diff
+alone cannot establish which tests exist elsewhere. Each stop carries an
 `observations` array, empty on most; the normalizer drops unknown kinds and
 empty notes and keeps at most two per stop and `MAX_OBSERVATIONS` in all.
 Entries written before observations existed have no array, and the client
@@ -52,6 +60,13 @@ The focus line says what changes for the people using the software, worked out
 from the code: strings, docs, tests and what the new code connects to.
 `critical` is meant for the stop or two the change rests on; the size guidance
 gives the model a ceiling for both critical stops and observations.
+
+Code follows each changed behavior from its entry point to the outcome.
+The number of behaviors determines the outline. The prompt places regression
+tests beside their implementation and asks for the specific input and
+assertion. Only a stop with prose can claim a hunk. Within that stop the
+first mention of each patch sets its place in the explanation. Its hunks
+stay together in diff order, including when the model interleaves files.
 
 The reader's own preferences come from the Walkthrough Magic Prompt
 (`walkthrough.instructions`), read on the server for the directory through
@@ -137,8 +152,9 @@ API names refs literally, a bare name resolves to the bound remote's copy
 (`origin/main`, what the pull request compares against) and to the local branch
 only when the remote has none, an explicit `refs/heads/` choice stays local, and
 a base outside the bound remote is not a comparison this repository can make. A
-chosen base that no longer resolves, or a candidate naming the branch or its own
-remote copy, gives way to the next. The toolbars use
+chosen base that no longer resolves, or one naming the local branch itself,
+gives way to the next; a detected candidate naming the branch or its own remote
+copy also gives way, while an explicit choice of that remote copy is kept. The toolbars use
 `packages/ui/src/components/views/git/BranchComparisonSelector.tsx` to select or
 change the base directly; its Automatic item drops the choice. Walkthrough allows selecting Branch before a base is
 known and waits for a valid choice before loading or generating. Opening
@@ -537,7 +553,8 @@ The cost of this is that a job everyone abandoned keeps spending until it
 finishes; the generation timeout bounds it.
 
 That timeout is a hang guard, not a pace-setter, and it scales with the diff:
-120s plus 1s per hunk, capped at 15 minutes. A fixed number made a three-hunk
+120s plus 5s per hunk, capped at 15 minutes. Generating both Story and Code
+exceeded the former 148s limit on a 28-hunk diff. A fixed number made a three-hunk
 edit and a 500-hunk pull request wait the same, which guarded nothing in the
 small case and risked killing the big one just short of the finish line. It errs
 long on purpose — losing a nearly-complete generation costs real money, while an

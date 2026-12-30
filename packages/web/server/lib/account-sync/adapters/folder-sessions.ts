@@ -1,4 +1,4 @@
-import path from 'node:path';
+import { isInsideOrSameDirectory } from '../../git/repository-paths.js';
 import type { MachineSessions, SessionFolder, StoredFolderSnapshot } from '../../session-folders/contracts.js';
 import type { IndexedSession, SessionIndexChange, SessionIndexState } from '../../session-index/index.js';
 import type { ItemBody } from '../contracts.js';
@@ -20,11 +20,6 @@ export const machineSessionsItem = (value: MachineSessions): ItemBody => jsonIte
   sessions: Object.fromEntries(Object.entries(value.sessions).map(([id, { title, pin }]) => [id, { title, pin: pin && { at: pin.at, list: pin.list } }])),
 });
 
-const isInside = (root: string, directory: string) => {
-  const relative = path.relative(root, directory);
-  return relative === '' || (relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative));
-};
-
 export const ownFolderMembers = (folders: readonly SessionFolder[], deviceId: string) => new Set(folders.flatMap((folder) => (
   folder.sessionIds.filter((id) => (folder.sessionSources?.[id] ?? deviceId) === deviceId)
 )));
@@ -42,13 +37,13 @@ export const ownMachineSessions = async (
   const visible = [...entries].filter((entry) => !entry.parentID && !entry.hidden && entry.archived === null);
   const pinnedEntries = visible.filter((entry) => entry.pin && entry.directory);
   const worktrees = new Map(await Promise.all(directories
-    .filter((directory) => pinnedEntries.some((entry) => !isInside(directory, entry.directory)))
+    .filter((directory) => pinnedEntries.some((entry) => !isInsideOrSameDirectory(directory, entry.directory)))
     .map(async (directory) => [directory, await worktreesOf(directory)] as const)));
   for (const entry of visible) {
     for (const directory of directories) {
       const filed = members.get(directory)?.has(entry.id) === true;
-      const pinned = entry.pin !== null && (filed || Boolean(entry.directory && (isInside(directory, entry.directory)
-        || worktrees.get(directory)?.some((worktree) => isInside(worktree, entry.directory)))));
+      const pinned = entry.pin !== null && (filed || Boolean(entry.directory && (isInsideOrSameDirectory(directory, entry.directory)
+        || worktrees.get(directory)?.some((worktree) => isInsideOrSameDirectory(worktree, entry.directory)))));
       if (!filed && !pinned) continue;
       const sessions = byDirectory.get(directory) ?? new Map();
       sessions.set(entry.id, { title: entry.title, pin: pinned ? entry.pin : null });

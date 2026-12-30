@@ -1,6 +1,6 @@
 # Performance on the iOS app (Capacitor WebKit)
 
-For lag, stutter or a slow keyboard in the iOS app, and before writing motion,
+For lag, stutter or a slow keyboard in the iOS app, motion,
 focus handling or large always-mounted markup that runs there.
 
 - *Measure on the phone*: the setup and `bun run profile:ios`.
@@ -14,7 +14,7 @@ The simulator runs WebKit on the Mac's CPU and composites in its own way:
 latency, frame rate and what reaches the compositor are true only on a device.
 Use the simulator for layout and flows (`serve-sim`), the phone for timing.
 
-1. Build a Debug app and install it. Capacitor makes the WKWebView inspectable
+1. Reuse a matching Debug build or install one on the authorized test device. Capacitor makes the WKWebView inspectable
    only in Debug. From `packages/mobile`, with the phone on USB (its id from
    `xcrun devicectl list devices`):
 
@@ -25,7 +25,7 @@ Use the simulator for layout and flows (`serve-sim`), the phone for timing.
    xcrun devicectl device process launch --device <udid> com.openchamber.app
    ```
 
-2. Start the inspector bridge and leave it running:
+2. Run the inspector bridge for the capture and stop your bridge afterward:
    `pymobiledevice3 webinspector cdp` (install with `pipx install pymobiledevice3`).
    It serves the app's page over CDP at `http://127.0.0.1:9222`.
    "Device is not connected" means the phone is off USB or not trusted.
@@ -53,25 +53,22 @@ What the bridge gives and what it does not:
 - Every figure the page reports is the main thread's view. A jump that only
   the compositor draws (an animation's last frame, a layer swap) shows in a
   screen recording from Control Center and in no DOM number. When `frames`
-  shows nothing moving and the person still sees a jump, ask for a
-  recording.
+  shows nothing moving and the person still sees a jump, check a recording of the device screen. Request one if you cannot capture it locally.
 
 Chat scroll on the phone:
 
-- A programmatic `scrollTop` change does not release end-follow, so
-  LegendList never compensates; dispatch
+- A programmatic `scrollTop` change does not release end-follow. Dispatch
   `new WheelEvent('wheel', { deltaY: -100 })` on the chat scroller first.
 - `location.reload()` remounts the scroller; look it up on every frame
   instead of keeping the element.
 - Programmatic scrolling has no momentum. For a real finger scroll, install a
-  logger in the page, ask the person to scroll, then read the log back in
+  logger in the page, scroll on the device or ask the person holding it to scroll, then read the log back in
   chunks of about 150 entries (`Runtime.evaluate` returns plain values only).
 - Momentum runs at 120 Hz against a 60 Hz rAF, so main-thread scroll reads
   alternate and per-frame deltas are no jank signal. Any MVCP `scrollBy`
   during momentum, even 2 px, stalls it a frame; large ones partly revert.
-- A/B against an old commit: build its mobile web in a detached worktree,
-  copy its `packages/mobile/dist` into this checkout's
-  `packages/mobile/ios/App/App/public`, and `xcodebuild` here.
+- For a worktree comparison against an old commit: build its mobile web in a detached worktree,
+  stage its `packages/mobile/dist` as `packages/mobile/ios/App/App/public` in a disposable build copy and run `xcodebuild` there. Keep the native shell identical across builds.
 
 To learn the shape of a native motion such as the keyboard, record it with
 `xcrun simctl io booted recordVideo` and trace the edge frame by frame: shape
@@ -126,7 +123,7 @@ slides over the space as a transform (`useIpadPanelSlide` in
 open and the end of a close.
 
 **Inherited custom properties on the root restyle the page.** The general
-rule is in `SKILL.md` (*Known Costs*); on iOS it cost 150 ms per keyboard
+rule is in `SKILL.md` (*Known Costs In This Codebase*); on iOS it cost 150 ms per keyboard
 open and close and held the composer still while the keyboard rose, and
 45 ms per iPad panel toggle. Keyboard geometry is written through
 `lib/mobileKeyboardInsets.ts` only; the chat's insets for overlays live in a

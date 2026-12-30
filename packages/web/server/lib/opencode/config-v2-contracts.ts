@@ -102,6 +102,7 @@ export interface ProviderEntity {
   name?: string;
   package?: string;
   env?: string[];
+  compatibility?: Record<string, ConfigField>;
   settings?: Record<string, ConfigField>;
   headers?: Record<string, string>;
   body?: Record<string, ConfigField>;

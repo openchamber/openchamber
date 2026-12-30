@@ -1,6 +1,7 @@
 import { afterAll, beforeEach, describe, expect, test } from 'bun:test';
 
-import { convertSharePageRecipientToLink, fetchSharePageGroup, sendSharePageMessage } from './api';
+import { fetchReceivedPages, setReceivedPageArchived } from '../received-pages/api';
+import { convertSharePageRecipientToLink, fetchSentPages, fetchSharePageGroup, sendSharePageMessage, setSentPageArchived } from './api';
 
 type Reply = { status: number; body: object };
 
@@ -40,4 +41,42 @@ describe('a refused account recipient', () => {
 test('a message draft goes out with the edited text', async () => {
   await sendSharePageMessage('ses_1', 'call_1', 'Sushi instead?');
   expect(requests).toEqual([{ path: '/api/openchamber/sessions/ses_1/share-pages/call_1/send', body: { message: 'Sushi instead?' } }]);
+});
+
+test('history keeps valid rows and leaves answers and credentials in the detail', async () => {
+  const answer = { summary: 'Lunch', data: { reply: 'Sushi' }, submittedAt: 4 };
+  const detail = {
+    ...group, sessionId: 's', callId: 'c', createdAt: 1, archivedAt: 7, documentReady: true,
+    recipients: [{ ...recipient, status: 'answered', sentAt: 2, openedAt: 3, answeredAt: 5, answer, delivered: false }],
+  };
+  reply = { status: 200, body: { pages: [null, detail] } };
+  const pages = await fetchSentPages();
+  expect(pages).toHaveLength(1);
+  expect(pages[0]?.recipients[0]).toEqual({
+    recipientId: 'r1', label: 'Yulia', delivery: 'account', email: 'yulia@example.com', status: 'answered',
+    expiresAt: 1, sentAt: 2, openedAt: 3, answeredAt: 5, delivered: false,
+  });
+  expect(pages[0]?.archivedAt).toBe(7);
+  reply.body = detail;
+  expect((await fetchSharePageGroup('s', 'c')).recipients[0]?.answer).toEqual(answer);
+  reply.body = { pages: [null] };
+  await expect(fetchSentPages()).rejects.toThrow();
+  await expect(fetchReceivedPages()).rejects.toThrow();
+  reply = { status: 403, body: { code: 'enterprise_mode', error: 'Unavailable' } };
+  const refusal = await fetchSentPages().catch((error: unknown) => error);
+  expect(refusal).toMatchObject({ status: 403, code: 'enterprise_mode' });
+});
+
+test('archive writes identify the page and reject missing or contradictory acknowledgements', async () => {
+  reply.body = { archived: true };
+  await setSentPageArchived('a/b', 'c d', true);
+  reply.body = { archived: false };
+  await setReceivedPageArchived('rp_1', false);
+  expect(requests).toEqual([
+    { path: '/api/openchamber/sessions/a%2Fb/share-pages/c%20d/archive', body: { archived: true } },
+    { path: '/api/openchamber/received-pages/rp_1/archive', body: { archived: false } },
+  ]);
+  await expect(setSentPageArchived('s', 'c', true)).rejects.toThrow();
+  reply.body = {};
+  await expect(setReceivedPageArchived('rp_1', true)).rejects.toThrow();
 });

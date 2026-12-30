@@ -15,7 +15,7 @@ type SessionActivitySnapshotEntry = {
   startedAgoMs?: number;
 };
 
-const sessionActivityPhases = new Map<string, { phase: ActivityPhase; updatedAt: number; startedAt?: number }>();
+const sessionActivityPhases = new Map<string, { phase: ActivityPhase; startedAt?: number }>();
 const sessionActivityCooldowns = new Map<string, NodeJS.Timeout>();
 const SESSION_COOLDOWN_DURATION_MS = 2000;
 
@@ -64,14 +64,13 @@ const setSessionActivityPhase = (sessionId: string, phase: ActivityPhase, starte
   const current = sessionActivityPhases.get(sessionId);
   if (current?.phase === phase) {
     if (phase === 'busy' && startedAt !== undefined && startedAt !== current.startedAt) {
-      sessionActivityPhases.set(sessionId, { ...current, updatedAt: Date.now(), startedAt });
+      sessionActivityPhases.set(sessionId, { ...current, startedAt });
     }
     return;
   }
 
   sessionActivityPhases.set(sessionId, {
     phase,
-    updatedAt: Date.now(),
     startedAt: phase === 'busy' ? startedAt : undefined,
   });
 
@@ -87,7 +86,7 @@ const setSessionActivityPhase = (sessionId: string, phase: ActivityPhase, starte
     const timer = setTimeout(() => {
       const now = sessionActivityPhases.get(sessionId);
       if (now?.phase === 'cooldown') {
-        sessionActivityPhases.set(sessionId, { phase: 'idle', updatedAt: Date.now() });
+        sessionActivityPhases.set(sessionId, { phase: 'idle' });
         chatViewProvider?.postMessage({
           type: 'openchamber:session-activity',
           properties: {
@@ -138,23 +137,18 @@ const deriveSessionActivity = (event: OpenCodeEvent): SessionActivity | null => 
   }
 };
 
-const waitForOpenCodePort = async (manager: OpenCodeManager, timeoutMs = 30000): Promise<number | null> => {
+const waitForOpenCodeUrl = async (manager: OpenCodeManager): Promise<boolean> => {
   const start = Date.now();
-  while (Date.now() - start < timeoutMs) {
-    const apiUrl = manager.getApiUrl();
-    if (apiUrl) {
-      try {
-        const url = new URL(apiUrl);
-        if (url.port) {
-          return parseInt(url.port, 10);
-        }
-      } catch {
-        // ignore
-      }
+  while (Date.now() - start < 30_000) {
+    try {
+      new URL(manager.getApiUrl() ?? '');
+      return true;
+    } catch {
+      // No address yet.
     }
     await new Promise(r => setTimeout(r, 500));
   }
-  return null;
+  return false;
 };
 
 export const startGlobalEventWatcher = async (
@@ -169,12 +163,12 @@ export const startGlobalEventWatcher = async (
   clearGlobalEventWatcherRetry();
   chatViewProvider = provider;
 
-  const port = await waitForOpenCodePort(manager);
+  const hasUrl = await waitForOpenCodeUrl(manager);
   if (startToken !== globalEventWatcherStartToken) {
     return;
   }
-  if (!port) {
-    console.warn('[VSCode:Activity] OpenCode port unavailable; will retry');
+  if (!hasUrl) {
+    console.warn('[VSCode:Activity] OpenCode address unavailable; will retry');
     globalEventWatcherRetryTimer = setTimeout(() => {
       globalEventWatcherRetryTimer = null;
       if (startToken === globalEventWatcherStartToken) {
@@ -253,13 +247,7 @@ export const stopGlobalEventWatcher = (): void => {
   clearGlobalEventWatcherRetry();
   openCodeTrust.followLocations(false);
 
-  if (globalEventWatcherAbortController) {
-    try {
-      globalEventWatcherAbortController.abort();
-    } catch {
-      // ignore
-    }
-  }
+  globalEventWatcherAbortController?.abort();
   globalEventWatcherAbortController = null;
   chatViewProvider = null;
 
@@ -268,8 +256,4 @@ export const stopGlobalEventWatcher = (): void => {
   }
   sessionActivityCooldowns.clear();
   sessionActivityPhases.clear();
-};
-
-export const setChatViewProvider = (provider: { postMessage: (message: unknown) => void } | null): void => {
-  chatViewProvider = provider;
 };

@@ -1,5 +1,6 @@
 import React from 'react';
 import { DraftProjectName } from '@/components/chat/DraftProjectName';
+import { DraftTitleMount } from '../composer/input/ComposerDraftTitle';
 import { keptMachineProject, machineDraftProjects } from '@/components/chat/composer/state/machineTargetOptions';
 import { DraftPresetChips } from '../DraftPresetChips';
 import { useInputStore } from '@/sync/input-store';
@@ -10,7 +11,7 @@ import { hasRightToLeftText, isolateInsertedText } from '@/lib/i18n/textDirectio
 import { cn, formatDirectoryName } from '@/lib/utils';
 import { useDraftHeading } from '../useDraftHeading';
 
-const PROJECT_PLACEHOLDER = '{project}';
+import { draftTitleParts } from '../draftTitleParts';
 
 const getProjectDisplayLabel = (project: { label?: string; path: string }): string => {
     const label = project.label?.trim();
@@ -19,21 +20,23 @@ const getProjectDisplayLabel = (project: { label?: string; path: string }): stri
 
 const renderDraftTitle = (template: string, projectLabel: string | null): React.ReactNode => {
     if (!projectLabel) return template;
-    const projectIndex = template.indexOf(PROJECT_PLACEHOLDER);
-    if (projectIndex === -1) return template;
+    const parts = draftTitleParts(template);
+    if (!parts) return template;
 
     return (
         <>
-            {template.slice(0, projectIndex)}
+            {parts.before}
             <DraftProjectName
                 label={isolateInsertedText(projectLabel, hasRightToLeftText(template))}
-                trailingText={template.slice(projectIndex + PROJECT_PLACEHOLDER.length)}
+                punctuation={parts.punctuation}
             />
+            {parts.after}
         </>
     );
 };
 
 export const DraftWelcome: React.FC<{ exiting?: boolean }> = ({ exiting = false }) => {
+    const mount = React.useContext(DraftTitleMount);
     const draftTarget = useSessionUIStore((state) => state.newSessionDraft.target);
     const selectedProjectId = useSessionUIStore((state) => state.newSessionDraft.selectedProjectId ?? null);
     const directoryOverride = useSessionUIStore((state) => state.newSessionDraft.directoryOverride ?? null);
@@ -55,7 +58,8 @@ export const DraftWelcome: React.FC<{ exiting?: boolean }> = ({ exiting = false 
             'oc-draft-center flex min-h-0 flex-1 flex-col items-center justify-center-safe overflow-y-auto px-6 text-center transition-opacity duration-[120ms] ease-out motion-reduce:transition-none',
             exiting && 'pointer-events-none opacity-0',
         )}>
-            <h1 className="w-full wrap-anywhere text-balance text-3xl font-normal tracking-tight text-foreground">
+            <div ref={mount} className="peer w-full empty:hidden" />
+            <h1 className="hidden w-full wrap-anywhere text-balance text-3xl font-normal tracking-tight text-foreground peer-empty:block">
                 {renderDraftTitle(draftHeading, projectLabel)}
             </h1>
             <DraftPresetChips

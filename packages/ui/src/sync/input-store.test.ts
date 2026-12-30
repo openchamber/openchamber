@@ -1,14 +1,15 @@
 import { beforeEach, describe, expect, mock, spyOn, test } from "bun:test"
 import { strToU8, zipSync } from "fflate"
-import { useInputStore } from "./input-store"
+import { restoredAttachedFile, useInputStore } from "./input-store"
 import { getChatDraftIdentityKey } from "@/lib/chatDraftPersistence"
-import { opencodeClient } from "@/lib/opencode/client"
+import { OpencodeApiError, opencodeClient } from "@/lib/opencode/client"
+import { toast } from "@/components/ui"
 import { attachmentWireName } from "@/lib/attachmentIdentity"
 import { useConfigStore } from "@/stores/useConfigStore"
 import { serverAttachmentSchema, toAttachedFile, toServerAttachment, withOriginalAttachment } from "@/stores/messageQueueAttachments"
 import { attachedFilesForModel, filesForModel } from "./model-attachment-paths"
 import { fileReferenceNoteText, savedFileNoteText } from "./attachment-files"
-import { saveAttachmentsHeldForSend as saveHeldForSend } from "@/components/chat/composer/input/saveAttachmentsHeldForSend"
+import { saveAttachmentsHeldForSend as saveHeldForSend, useAttachmentUploads } from "@/components/chat/composer/input/saveAttachmentsHeldForSend"
 
 // A HEIC conversion that fails the way the vendored decoder does for Apple's
 // HDR gain-map photos.
@@ -66,9 +67,32 @@ const waitForReaderCount = async (count: number) => {
   }
 }
 
+const attachMedia = async (name: string, type: string) => {
+  const readers = pendingReaders.length
+  const file = new File([new Uint8Array([0, 1, 2, 3, 4])], name, { type })
+  const adding = useInputStore.getState().addAttachedFile(file)
+  await waitForReaderCount(readers + 1)
+  resolveReader(pendingReaders[readers], `data:${type};base64,AAECAwQ=`)
+  expect(await adding).toBe(true)
+  return file
+}
+
 const pngBytes = new Uint8Array([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])
 
 describe("input-store composer restore", () => {
+  test("Edit and Fork restore exact video bytes from both path note forms after OpenCode strips the marker", () => {
+    const filename = "clip.mp4"
+    const path = `/tmp/${filename}`
+    const video = { sizeBytes: 26_214_409, duration: 30.2, width: 1008, height: 2244, fps: 30, hasAudio: false }
+    for (const text of [fileReferenceNoteText(path, "25 MB", video), savedFileNoteText(filename, path, "Saved.", video)]) {
+      expect(text).toContain("25 MB, 30.2s, 1008x2244, 30 fps, no audio")
+      const url = `data:text/plain;base64,${btoa(text)}`
+      const restored = restoredAttachedFile({ url, filename, mimeType: "text/plain" })
+      expect(restored.size).toBe(video.sizeBytes)
+      expect(restored.dataUrl.startsWith("data:text/plain;x-openchamber=path-note;")).toBe(true)
+    }
+  })
+
   beforeEach(() => {
     useInputStore.setState({ pendingComposerRestore: null })
   })
@@ -129,17 +153,66 @@ describe("input-store attachments", () => {
     expect(useInputStore.getState().attachedFiles.map((file) => file.filename).sort()).toEqual(["pasted.png", "shot.jpg"])
   })
 
-  testWithMockFileReader("refuses a file over 10 MB without reading it when it has no path on disk", async () => {
+  testWithMockFileReader("a large file stays file-backed until Send and only its path note is queued", async () => {
     const big = new File([new Uint8Array(10 * 1024 * 1024 + 1)], "place.rbxl")
-
-    await expect(useInputStore.getState().addAttachedFile(big)).rejects.toThrow("place.rbxl")
-
-    expect(pendingReaders).toHaveLength(0)
-    expect(useInputStore.getState().attachedFiles).toEqual([])
+    const write = spyOn(opencodeClient, "writeOpenCodeTempFiles").mockResolvedValue([{ filename: big.name, path: "/tmp/place.rbxl" }])
+    try {
+      expect(await useInputStore.getState().addAttachedFile(big)).toBe(true)
+      const { attachedFiles } = useInputStore.getState()
+      expect(attachedFiles[0]?.file).toBe(big)
+      expect(attachedFiles[0]?.dataUrl).toBe("")
+      expect(attachedFiles[0]?.saveOnSend).toBe(true)
+      expect(pendingReaders).toHaveLength(0)
+      expect(write).not.toHaveBeenCalled()
+      const saving = saveHeldForSend(null, "/repo", attachedFiles, (key) => key)
+      await waitForReaderCount(1)
+      expect(write.mock.calls[0][1][0].bytes).toBe(big)
+      resolveReader(pendingReaders[0], "data:text/plain;base64,bm90ZQ==")
+      expect(await saving).toBe("saved")
+      const [note] = useInputStore.getState().attachedFiles
+      expect(note.agentPath).toBe("/tmp/place.rbxl")
+      expect(toServerAttachment(note).original).toBeUndefined()
+    } finally {
+      write.mockRestore()
+    }
   })
 
-  testWithMockFileReader("refuses a file over 20 MB without suggesting an @-mention, which OpenCode would refuse too", async () => {
-    const huge = new File([new Uint8Array(20 * 1024 * 1024 + 1)], "map.png", { type: "image/png" })
+  testWithMockFileReader("holds 100 MiB without reading it and refuses HARs and notebooks above that", async () => {
+    const input = useInputStore.getState()
+    const max = new File([], "map.bin")
+    Object.defineProperty(max, "size", { value: 100 * 1024 * 1024 })
+    await input.addAttachedFile(max)
+    expect(useInputStore.getState().attachedFiles.map(({ dataUrl, saveOnSend }) => [dataUrl, saveOnSend])).toEqual([["", true]])
+    for (const name of ["capture.har", "notes.ipynb"]) {
+      const unsafe = new File([], name)
+      Object.defineProperty(unsafe, "size", { value: 100 * 1024 * 1024 + 1 })
+      await expect(input.addAttachedFile(unsafe, undefined, undefined, { saveOnSend: "reference" })).rejects.toThrow(name)
+    }
+    expect(useInputStore.getState().attachedFiles).toHaveLength(1)
+    expect(pendingReaders).toHaveLength(0)
+  })
+
+  testWithMockFileReader("small media for a capable model keeps its inline part and gets one saved copy", async () => {
+    const write = spyOn(opencodeClient, "writeOpenCodeTempFiles").mockResolvedValue([{ filename: "clip.mp4", path: "/tmp/clip.mp4" }])
+    try {
+      await attachMedia("clip.mp4", "video/mp4")
+      const saving = saveHeldForSend(null, "/repo", useInputStore.getState().attachedFiles, (key) => key, ["text", "video"])
+      await waitForReaderCount(2)
+      resolveReader(pendingReaders[1], "data:text/plain;base64,bm90ZQ==")
+      expect(await saving).toBe("saved")
+      const [video, note] = useInputStore.getState().attachedFiles
+      expect(video.dataUrl).toBe("data:video/mp4;base64,AAECAwQ=")
+      expect(video.saveOnSend).toBeUndefined()
+      expect(note.agentPath).toBe("/tmp/clip.mp4")
+      expect(write).toHaveBeenCalledTimes(1)
+    } finally {
+      write.mockRestore()
+    }
+  })
+
+  testWithMockFileReader("refuses a file over 100 MiB without suggesting an @-mention", async () => {
+    const huge = new File([], "map.png", { type: "image/png" })
+    Object.defineProperty(huge, "size", { value: 100 * 1024 * 1024 + 1 })
 
     let message = ""
     try {
@@ -154,13 +227,55 @@ describe("input-store attachments", () => {
     expect(useInputStore.getState().attachedFiles).toEqual([])
   })
 
-  testWithMockFileReader("refuses a file held for Send over 20 MB by name without reading it", async () => {
-    const huge = new File([new Uint8Array(20 * 1024 * 1024 + 1)], "deck.pptx")
+  testWithMockFileReader("cancelling the second upload preserves both files and stops Send without an error", async () => {
+    const error = spyOn(toast, "error").mockReturnValue("error")
+    let started = () => {}
+    const second = new Promise<void>((resolve) => { started = resolve })
+    const write = spyOn(opencodeClient, "writeOpenCodeTempFiles").mockImplementation(async (_, [file], options) => {
+      if (file.filename === "two.mp4") {
+        options?.onProgress?.(2, 5)
+        started()
+        await new Promise((_, reject) => options?.signal?.addEventListener("abort", () => reject(options.signal?.reason), { once: true }))
+      }
+      return [{ filename: file.filename, path: `/tmp/${file.filename}` }]
+    })
+    try {
+      for (const name of ["one.mp4", "two.mp4"]) await attachMedia(name, "video/mp4")
+      const { attachedFiles } = useInputStore.getState()
+      const saving = saveHeldForSend(null, "/repo", attachedFiles, (key) => key)
+      await waitForReaderCount(3)
+      resolveReader(pendingReaders[2], "data:text/plain;base64,bm90ZQ==")
+      await second
+      const active = useAttachmentUploads.getState().get(null)
+      expect(active).toMatchObject({ filename: "two.mp4", loaded: 2, size: 5 })
+      active?.cancel()
+      expect(await saving).toBe("stopped")
+      expect(useInputStore.getState().attachedFiles).toBe(attachedFiles)
+      expect(useAttachmentUploads.getState().size).toBe(0)
+      expect(error).not.toHaveBeenCalled()
+    } finally {
+      write.mockRestore()
+      error.mockRestore()
+    }
+  })
 
-    await expect(useInputStore.getState().addAttachedFile(huge, undefined, undefined, { saveOnSend: "reference" })).rejects.toThrow("deck.pptx")
-
-    expect(pendingReaders).toHaveLength(0)
-    expect(useInputStore.getState().attachedFiles).toEqual([])
+  testWithMockFileReader("413 gives proxy guidance and generic failures name the file, leaving it held", async () => {
+    const error = spyOn(toast, "error").mockReturnValue("error")
+    const write = spyOn(opencodeClient, "writeOpenCodeTempFiles")
+    try {
+      await attachMedia("mix.wav", "audio/wav")
+      const { attachedFiles } = useInputStore.getState()
+      for (const status of [413, 500]) {
+        write.mockResolvedValueOnce([{ filename: "mix.wav", error: new OpencodeApiError("file.write", "Failed", { status }) }])
+        expect(await saveHeldForSend(null, "/repo", attachedFiles, (key) => key)).toBe("stopped")
+        expect(error.mock.calls.at(-1)?.[0]).toBe(status === 413 ? "chat.chatInput.toast.uploadLimit" : "chat.chatInput.toast.fileSaveFailed")
+        expect(useInputStore.getState().attachedFiles).toBe(attachedFiles)
+        expect(useAttachmentUploads.getState().size).toBe(0)
+      }
+    } finally {
+      write.mockRestore()
+      error.mockRestore()
+    }
   })
 
   testWithMockFileReader("holds a HEIC the decoder cannot read until Send, writes it once there and Edit gets the photo back", async () => {
@@ -189,7 +304,8 @@ describe("input-store attachments", () => {
       const [, files] = write.mock.calls[0]
       expect(files.map(({ filename }) => filename)).toEqual(["IMG_4015.heic"])
       const bytes = files[0].bytes
-      expect(new TextDecoder().decode(bytes instanceof Uint8Array ? bytes : await bytes())).toBe("heic-data")
+      expect(bytes).toBe(held?.file)
+      expect(await held?.file.text()).toBe("heic-data")
       const [reference] = useInputStore.getState().attachedFiles
       expect(reference?.mimeType).toBe("text/plain")
       expect(reference?.agentPath).toBe("/tmp/opencode/openchamber/abc/IMG_4015.heic")
@@ -318,9 +434,8 @@ describe("input-store attachments", () => {
     try {
       const big = new File([new Uint8Array(10 * 1024 * 1024 + 1)], "scan.png", { type: "image/png" })
       const adding = useInputStore.getState().addAttachedFile(big, undefined, undefined, { saveOnSend: "copy" })
-      await waitForReaderCount(1)
-      resolveReader(pendingReaders[0], "data:image/png;base64,AAAA")
       expect(await adding).toBe(true)
+      expect(pendingReaders).toHaveLength(0)
       const [held] = useInputStore.getState().attachedFiles
       expect(held?.saveOnSend).toBe(true)
       expect(held?.saveCopyOnSend).toBeUndefined()
@@ -454,9 +569,12 @@ describe("input-store attachments", () => {
     }
   })
 
-  test("refuses a VS Code file over 20 MB, which OpenCode would refuse on every send", () => {
-    expect(() => useInputStore.getState().addVSCodeFileAttachment("/workspace/map.bin", "map.bin", 20 * 1024 * 1024 + 1)).toThrow("map.bin")
-    expect(useInputStore.getState().attachedFiles).toEqual([])
+  test("large VS Code disk references send only the path without asking OpenCode to inline the file", async () => {
+    useInputStore.getState().addVSCodeFileAttachment("/workspace/map.bin", "map.bin", 120 * 1024 * 1024)
+    const [reference] = useInputStore.getState().attachedFiles
+    expect(reference.dataUrl.startsWith("data:text/plain;x-openchamber=path-note;")).toBe(true)
+    expect(await reference.file.text()).toContain("/workspace/map.bin")
+    expect(reference.saveOnSend).toBeUndefined()
   })
 
   testWithMockFileReader("does not attach a local file that finishes reading after attachments are cleared", async () => {

@@ -1014,6 +1014,16 @@ describe('core-routes', () => {
       .expect(400, { error: 'Invalid or expired pairing session' });
   });
 
+  it('names itself in the answer to a redeemed pairing link once it knows its id', async () => {
+    const redeem = async (getServerId) => (await request(createPairingRouteApp({ getServerId }).app)
+      .post('/api/client-auth/pairing/redeem').send({ pairingId: 'pair_1', secret: 'secret' }).expect(200)).body;
+
+    expect(await redeem(async () => 'studio')).toMatchObject({ clientToken: 'oc_client_token', serverId: 'studio' });
+    const unnamed = await redeem(async () => { throw new Error('not ready'); });
+    expect(unnamed.clientToken).toBe('oc_client_token');
+    expect(unnamed).not.toHaveProperty('serverId');
+  });
+
   it('removes the push registrations of the device record a pairing replaces before answering', async () => {
     const removeClientPushDevices = vi.fn(async () => {});
     const { app, dependencies } = createPairingRouteApp({ removeClientPushDevices });
@@ -1065,6 +1075,21 @@ describe('core-routes', () => {
       .send({ pairingId: 'pair_rate', secret: 'wrong-after-reset' })
       .expect(400, { error: 'Invalid or expired pairing session' });
     expect(dependencies.clientPairingRuntime.redeemPairingSession).toHaveBeenCalledTimes(11);
+  });
+
+  it('counts oversized pairing ids from one address in a single bucket', async () => {
+    const { app, dependencies } = createPairingRouteApp();
+    dependencies.clientPairingRuntime.redeemPairingSession.mockRejectedValue(new Error('Invalid or expired pairing session'));
+    const redeem = (pairingId) => request(app)
+      .post('/api/client-auth/pairing/redeem')
+      .send({ pairingId, secret: 'wrong' });
+
+    for (let index = 0; index < 10; index += 1) {
+      await redeem(`${index}-${'x'.repeat(1000)}`).expect(400, { error: 'Invalid or expired pairing session' });
+    }
+
+    await redeem(`10-${'x'.repeat(1000)}`).expect(429, { error: 'Invalid or expired pairing session' });
+    await redeem(`pair_${'a'.repeat(24)}`).expect(400, { error: 'Invalid or expired pairing session' });
   });
 
   describe('account connect grant redeem', () => {
@@ -1324,13 +1349,14 @@ describe('client auth routes', () => {
   it('creates, lists, and revokes remote client tokens', async () => {
     const app = express();
     const dependencies = createDependencies();
-    registerAuthAndAccessRoutes(app, dependencies);
+    registerAuthAndAccessRoutes(app, { ...dependencies, getServerId: async () => 'server-1' });
 
     const created = await request(app)
       .post('/api/client-auth/clients')
       .send({ label: 'Laptop' });
     expect(created.status).toBe(201);
     expect(created.body.token).toBe('oc_client_secret');
+    expect(created.body.serverId).toBe('server-1');
     expect(created.headers['cache-control']).toBe('no-store');
 
     const listed = await request(app).get('/api/client-auth/clients');

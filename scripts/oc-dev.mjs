@@ -232,7 +232,6 @@ function normalizeAction(action = '') {
     'web-dev': 'start-web-dev',
     mobile: 'mobile-tools',
     'mobile-menu': 'mobile-tools',
-    'remote-deploy-web': 'remote-deploy-web',
     'electron-dev': 'start-electron-app',
     'opencode-server': 'prepare-opencode-server',
     'electron-opencode-server': 'prepare-opencode-server',
@@ -376,7 +375,7 @@ async function selectRemoteDeployments(config, options) {
     const apiOnly = ['test', 'testing', 'test-api', 'api', 'api-only'].includes(normalizedTarget);
     const withUi = ['test-ui', 'ui', 'with-ui'].includes(normalizedTarget);
     if (!apiOnly && !withUi) throw new Error('Invalid --target. Use test-api or test-ui.');
-    const remote = config.remoteDeployments.find((entry) => Boolean(entry.apiOnly) === apiOnly || (!entry.apiOnly && withUi));
+    const remote = config.remoteDeployments.find((entry) => Boolean(entry.apiOnly) === apiOnly);
     if (remote) return [remote];
   }
 
@@ -507,7 +506,6 @@ async function mobileTools(options, config) {
       const xcodeAppName = process.env.XCODE_APP_NAME || config.ios?.xcodeAppName || (config.ios?.useXcodeBeta ? 'Xcode-beta' : 'Xcode');
       log.info(`Target physical device: ${deviceName}`);
       log.warn('CLI can sync/build/install parts of iOS, but attaching Apple\'s debugger to a physical iPhone is still Xcode\'s job. Select the device in Xcode and press Run.');
-      if (process.platform !== 'darwin') throw new Error('Opening Xcode requires macOS.');
       return step(`Opening iOS workspace in ${xcodeAppName}`, () => run('open', ['-a', xcodeAppName, path.join(mobileCwd, 'ios/App/App.xcworkspace')]));
     }
     default:
@@ -568,7 +566,7 @@ function prepareOpenCodeServer() {
 
 function buildElectronApp() {
   prepareOpenCodeServer();
-  run('bun', ['run', 'electron:build'], { env: { CSC_IDENTITY_AUTO_DISCOVERY: 'false' } });
+  run('bun', ['run', 'electron:build'], { env: isMac ? {} : { CSC_IDENTITY_AUTO_DISCOVERY: 'false' } });
   const distDir = path.join(repoRoot, 'packages/electron/dist');
   if (!existsSync(distDir) || !isMac) return;
   const artifact = latestFileByExtensions(distDir, ['.dmg', '-mac.zip']);
@@ -631,7 +629,7 @@ async function confirmServerReplacement(options) {
 async function installElectronApp(options) {
   if (!isMac) throw new Error('install-electron-app replaces /Applications/OpenChamber.app and runs on macOS only.');
   prepareOpenCodeServer();
-  run('bun', ['run', 'electron:build', '--', '--dir'], { env: { CSC_IDENTITY_AUTO_DISCOVERY: 'false' } });
+  run('bun', ['run', 'electron:build', '--', '--dir']);
   const distDir = path.join(repoRoot, 'packages/electron/dist');
   const built = readdirSync(distDir)
     .filter((name) => name.startsWith('mac'))

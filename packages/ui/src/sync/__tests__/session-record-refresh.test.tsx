@@ -514,6 +514,27 @@ describe('directory store metadata reconciliation and global fallback (#8558)', 
         } } },
     });
 
+    test('a rebuilt digest leaves the strip alone but an answer at the same timestamp updates its badge', async () => {
+        const store = childStores.ensureChild(PROJECT_A, { bootstrap: false });
+        const session = makeSession('ses_lead', PROJECT_A, '');
+        const publish = (answered: string[]) => {
+            const lead = { ...leadMetadata(2).openchamber.lead, answered };
+            store.setState({ session: [{ ...session, metadata: { openchamber: { lead } } }] });
+        };
+        publish([]);
+        let commits = 0;
+        await mount(<I18nProvider><React.Profiler id="strip" onRender={() => { commits++; }}>
+            <LeadDigestRow sessionId="ses_lead" directory={PROJECT_A} />
+        </React.Profiler></I18nProvider>);
+        const badge = () => document.querySelector('[data-lead-digest] [aria-hidden="true"]')?.textContent;
+        expect(badge()).toBe('2');
+        const initial = commits;
+        await act(async () => publish([]));
+        expect(commits).toBe(initial);
+        await act(async () => publish(['q0@1']));
+        expect(badge()).toBe('1');
+    });
+
     const metadataEvents = [
         ['tagged WebSocket', {
             type: 'openchamber:session-metadata', properties: { sessionID: 'ses_lead', metadata: leadMetadata(2) },

@@ -135,7 +135,7 @@ describe('a shared ui page', () => {
 
 describe('a message or plan page', () => {
     const page = { html: '', title: '', share: { recipients: ['yulia@example.com'], message: 'Pizza?' } };
-    const group = { title: 'Lunch', kind: 'message', expectAnswer: true, summary: null, expiresAt: 1, documentState: 'preparing' as const, message: 'Sushi instead?', plan: null, recipients: [] };
+    const group = { sessionId: 's', callId: 'c', createdAt: 1, archivedAt: null, title: 'Lunch', kind: 'message', expectAnswer: true, summary: null, expiresAt: 1, documentState: 'preparing' as const, message: 'Sushi instead?', plan: null, recipients: [] };
 
     test('a message carries the text the user sent from the card, not the agent\'s draft', () => {
         expect(sharePageContent(page, group, '')).toEqual({

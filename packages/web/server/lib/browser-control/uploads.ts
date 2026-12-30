@@ -1,3 +1,4 @@
+import { isInsideOrSameDirectory } from '../git/repository-paths.js';
 import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -26,11 +27,6 @@ const UPLOAD_TOKEN_TTL_MS = 2 * 60 * 1000;
 export class UploadRefusedError extends Error {}
 
 const uploadPathsSchema = z.array(z.string().trim().min(1)).min(1);
-
-const isInside = (root: string, candidate: string) => {
-  const relative = path.relative(root, candidate);
-  return relative === '' || (!relative.startsWith('..') && !path.isAbsolute(relative));
-};
 
 const realRoot = async (folder: string) => {
   try {
@@ -61,7 +57,7 @@ export const resolveUploadFiles = async ({ paths, directory, tempDirectory = pat
     } catch {
       throw new UploadRefusedError(`${raw} does not exist`);
     }
-    if (!roots.some((root) => isInside(root, real))) {
+    if (!roots.some((root) => isInsideOrSameDirectory(root, real))) {
       throw new UploadRefusedError(`${raw} is outside this session's folder and ${tempDirectory}; only files there can be uploaded`);
     }
     const stat = await fsp.stat(real);

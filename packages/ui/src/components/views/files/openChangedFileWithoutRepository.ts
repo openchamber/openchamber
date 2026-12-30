@@ -18,12 +18,13 @@ type RepositoryKnowledge = {
   repositories: readonly string[];
 };
 
-export const isProjectFileOutsideRepositories = (
+export const isChangedFileOutsideRepositories = (
   file: string,
   { rootDirectory, rootIsGitRepo, nestedRepos, repositories }: RepositoryKnowledge,
 ): boolean => {
-  if (!rootDirectory || rootIsGitRepo !== false || !Array.isArray(nestedRepos)) return false;
-  if (!isFilePathWithinDirectory(file, rootDirectory)) return false;
+  if (!rootDirectory) return false;
+  if (!isFilePathWithinDirectory(file, rootDirectory)) return findFileRepository(file, repositories) === null;
+  if (rootIsGitRepo !== false || !Array.isArray(nestedRepos)) return false;
   return findFileRepository(file, [...nestedRepos, ...repositories]) === null;
 };
 

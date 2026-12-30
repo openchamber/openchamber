@@ -7,6 +7,7 @@ import { MachineFileSealError, type PrepareMachineFileSeal } from '../nodes/file
 import { NODES_ROUTE } from '../nodes/http.js';
 import { NODE_ID } from '../nodes/registry.js';
 import { asControlError } from '../openchamber-control/error.js';
+import { carriesSecretValue } from '../openchamber-control/secret-request.js';
 import type { createOpenChamberControlService } from '../openchamber-control/service.js';
 import { isSecureOrLocalConnection } from '../security/client-address.js';
 import type { Application, ExpressFactory, Request, Response } from '../shared/http-contracts.js';
@@ -68,7 +69,7 @@ export function registerHubSecretRoutes(app: Application, express: ExpressFactor
     const machine = nodeId ? (await knownNodes()).find((node) => node.id === nodeId) : undefined;
     if (!nodeId || !machine) return res.status(404).json({ error: 'There is no such machine', code: 'node_not_found' });
     if (await hubOf(req)) return res.status(403).json({ error: 'Answer this card from a window that sees the machine', code: 'no_transit' });
-    if (!isSecureOrLocalConnection(req)) return res.status(403).json({ error: INSECURE_CONNECTION_ERROR, code: 'insecure_connection' });
+    if (carriesSecretValue(req.body ?? {}) && !isSecureOrLocalConnection(req)) return res.status(403).json({ error: INSECURE_CONNECTION_ERROR, code: 'insecure_connection' });
     if (areRemoteMachineFilesBlocked()) return res.status(403).json({ error: SECRETS_BLOCKED_ERROR, code: 'enterprise_mode' });
     const capabilities = await confirmedCapabilities(nodeId);
     if (capabilities === null) return res.status(502).json({ error: `Could not reach ${machine.name}`, code: 'machine_unreachable' });

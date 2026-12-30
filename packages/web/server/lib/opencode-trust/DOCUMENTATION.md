@@ -35,6 +35,11 @@ The prompt lives in the shared UI (`packages/ui/src/lib/opencodeTrust.ts`,
 refusal to it, shows what would run, saves a "trust" answer here and sends the
 refused request again.
 
+Declining pauses the refused folder, and with it the client's own spelling of
+that folder. A request that acts on a session can be refused for the session's
+folder while the client works in another one, such as right after a move, so it
+pauses the client's folder only when the refusal names it.
+
 An assessment is the contract the prompt renders: `items` holds one entry per
 plugin, package, MCP server, language server, formatter, shell, unreadable
 configuration, `{env:…}`/`{file:…}` value and counted allow. `source` is that
@@ -97,7 +102,7 @@ Where the check runs:
   routes, such as a form's reply and cancel, run in the folder the request
   names, so only that folder is checked. A lookup of `global` answers 400, which would refuse
   every reply to such a form.
-- The trust store keeps the latest 20 fingerprints per repository. Sharing
+- The trust store keeps the latest 100 fingerprints per repository. Sharing
   by source identity requires a verified checkout. For linked worktrees,
   the `.git` pointer must resolve under the repository's canonical
   `.git/worktrees` directory, and `commondir` and the `gitdir` backlink must

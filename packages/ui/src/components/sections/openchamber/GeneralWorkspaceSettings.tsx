@@ -14,6 +14,7 @@ import {
   SettingsFieldRow,
   SettingsStackedField,
   SettingsCheckboxRow,
+  SETTINGS_SWITCH_INSET_CLASS,
   SettingsChipGroup,
   SETTINGS_NUMBER_INPUT_CLASS,
   SETTINGS_NUMBER_STEPPER_ROW_CLASS,
@@ -36,6 +37,7 @@ import { isTerminalShell } from '@/lib/terminalShell';
 import { useConfigStore } from '@/stores/useConfigStore';
 import { useEnterpriseMode, useEnterprisePolicyStore } from '@/stores/useEnterprisePolicyStore';
 import { useUIStore } from '@/stores/useUIStore';
+import { useEffectiveDirectory } from '@/hooks/useEffectiveDirectory';
 import { railDockOf } from '@/lib/workspace/zones';
 import { MobileWorkspaceTabsSettings } from './MobileWorkspaceTabsSettings';
 
@@ -330,6 +332,9 @@ const PanelsAndLinksSection: React.FC = () => {
   const setSessionTabsEnabled = useUIStore((state) => state.setSessionTabsEnabled);
   const sessionTabsPerWorkspace = useUIStore((state) => state.sessionTabsPerWorkspace);
   const setSessionTabsPerWorkspace = useUIStore((state) => state.setSessionTabsPerWorkspace);
+  const directory = useEffectiveDirectory() ?? '';
+  const panelsPerFolder = useUIStore((state) => state.sharedContextPanels === null);
+  const setPanelsRememberedPerFolder = useUIStore((state) => state.setPanelsRememberedPerFolder);
   const layoutAnimations = useUIStore((state) => state.layoutAnimations);
   const setLayoutAnimations = useUIStore((state) => state.setLayoutAnimations);
   const sidebarEdgePeekEnabled = useUIStore((state) => state.sidebarEdgePeekEnabled);
@@ -362,7 +367,16 @@ const PanelsAndLinksSection: React.FC = () => {
           label={t('settings.openchamber.visual.field.sessionTabsPerWorkspace')}
           ariaLabel={t('settings.openchamber.visual.field.sessionTabsPerWorkspaceAria')}
           info={t('settings.openchamber.visual.field.sessionTabsPerWorkspaceInfo')}
-          className="ps-6"
+          className={SETTINGS_SWITCH_INSET_CLASS}
+        />
+      ) : null}
+      {!isMobile ? (
+        <SettingsCheckboxRow
+          checked={panelsPerFolder}
+          onChange={(next) => setPanelsRememberedPerFolder(directory, next)}
+          label={t('settings.layout.general.panels.perFolder')}
+          description={t('settings.layout.general.panels.perFolderDescription')}
+          settingsItem="layout.panels-per-folder"
         />
       ) : null}
       {!isMobile ? (

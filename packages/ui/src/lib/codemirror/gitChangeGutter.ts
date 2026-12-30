@@ -1,7 +1,7 @@
 import { EditorState, RangeSet, RangeSetBuilder, StateEffect, StateField, Text, type Extension, type Range } from '@codemirror/state';
 import { Decoration, type DecorationSet, EditorView, GutterMarker, ViewPlugin, WidgetType, gutter, keymap, type ViewUpdate } from '@codemirror/view';
 import { parseDiffFromFile } from '@pierre/diffs';
-
+import { changedLineBlocks } from './changedLines';
 
 type GitLineChange = 'added' | 'modified' | 'deleted' | 'deletedAbove';
 
@@ -14,10 +14,22 @@ type GitHunk = {
 
 const RECOMPUTE_DELAY_MS = 300;
 const MAX_DIFFED_CHARS = 1_000_000;
+const QUICK_EDITS = 200;
+const EXACT_EDITS = 1_000;
+const REWRITE_REFINED_LINES = 20_000;
 
-export const computeGitHunks = (baseline: string, current: string): GitHunk[] => {
-  if (baseline === current) return [];
-  const diff = parseDiffFromFile({ name: 'file', contents: baseline }, { name: 'file', contents: current });
+const parseWithin = (baseline: string, current: string, maxEditLength: number): ReturnType<typeof parseDiffFromFile> | null => {
+  const limits = { context: 4, maxEditLength };
+  try {
+    return parseDiffFromFile({ name: 'file', contents: baseline }, { name: 'file', contents: current }, limits);
+  } catch {
+    return null;
+  }
+};
+
+const hunksWithin = (baseline: string, current: string, maxEditLength: number): GitHunk[] | null => {
+  const diff = parseWithin(baseline, current, maxEditLength);
+  if (!diff) return null;
   const lineStarts = [0];
   for (const line of diff.additionLines) lineStarts.push(lineStarts[lineStarts.length - 1] + line.length);
   const offsetOfLine = (index: number) => lineStarts[Math.min(index, lineStarts.length - 1)];
@@ -36,6 +48,45 @@ export const computeGitHunks = (baseline: string, current: string): GitHunk[] =>
     }
   }
   return hunks;
+};
+
+const fewestEdits = (before: readonly string[], after: readonly string[]): number => {
+  const counts = new Map<string, number>();
+  for (const line of before) counts.set(line, (counts.get(line) ?? 0) + 1);
+  for (const line of after) counts.set(line, (counts.get(line) ?? 0) - 1);
+  let edits = 0;
+  for (const count of counts.values()) edits += Math.abs(count);
+  return edits;
+};
+
+const linesOf = (text: string): string[] => text.match(/[^\n]*\n|[^\n]+$/g) ?? [];
+
+const hunksOfRewrite = (before: readonly string[], after: readonly string[]): GitHunk[] => {
+  const offsets = [0];
+  for (const line of after) offsets.push(offsets[offsets.length - 1] + line.length);
+  let editsLeft = REWRITE_REFINED_LINES;
+  return changedLineBlocks(before, after).flatMap(({ beforeFrom, beforeTo, afterFrom, afterTo }): GitHunk[] => {
+    const removed = beforeTo - beforeFrom;
+    const added = afterTo - afterFrom;
+    const from = offsets[afterFrom];
+    const original = before.slice(beforeFrom, beforeTo).join('');
+    if (removed > 0 && added > 0 && removed + added > 2 && removed + added <= editsLeft) {
+      editsLeft -= removed + added;
+      const refined = hunksWithin(original, after.slice(afterFrom, afterTo).join(''), QUICK_EDITS);
+      if (refined) return refined.map((hunk) => ({ ...hunk, from: from + hunk.from, to: from + hunk.to }));
+    }
+    return [{ kind: added === 0 ? 'deleted' : removed === 0 ? 'added' : 'modified', from, to: offsets[afterTo], original }];
+  });
+};
+
+export const computeGitHunks = (baseline: string, current: string): GitHunk[] => {
+  if (baseline === current) return [];
+  const quick = hunksWithin(baseline, current, QUICK_EDITS);
+  if (quick) return quick;
+  const before = linesOf(baseline);
+  const after = linesOf(current);
+  return (fewestEdits(before, after) <= EXACT_EDITS ? hunksWithin(baseline, current, EXACT_EDITS) : null)
+    ?? hunksOfRewrite(before, after);
 };
 
 const markerLineStart = (doc: Text, hunk: GitHunk): number => (

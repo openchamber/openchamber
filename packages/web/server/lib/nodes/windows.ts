@@ -59,9 +59,15 @@ const hostOf = (node: NodeRecord, window: MachineWindow, secrets: WindowSecrets 
   return host;
 };
 
+const needsWindow = (node: NodeRecord) => isHubLinked(node) && node.removal !== 'pending' && !node.windows?.length;
+
 export const desktopWindowsOf = (state: RegistryState) => {
   const windows = state.nodes.flatMap((node) => (node.windows ?? []).map((window) => ({ node, window, secrets: state.credentials[node.id]?.windows?.[window.hostId] })));
   return {
+    unpairedWindows: state.nodes.filter(needsWindow).map(({ id, name, serverId, routes }) => ({
+      id, name, serverId,
+      addresses: routes.flatMap((route) => route.kind === 'direct' && !route.headers ? [route.url] : []),
+    })),
     hosts: windows.map(({ node, window, secrets }) => hostOf(node, window, secrets)),
     sshInstances: windows.flatMap(({ window, secrets }): SshInstanceEntry[] => (window.ssh ? [{ ...window.ssh, id: window.hostId, auth: secrets?.sshAuth ?? {} }] : [])),
   };
@@ -153,8 +159,29 @@ const windowRecordFor = (state: RegistryState, hostId: string, serverId: string,
   return created;
 };
 
+const followServer = (state: RegistryState, hostId: string, serverId: string, clientToken: string | undefined, now: string) => {
+  const held = recordOfWindow(state, hostId);
+  const window = held?.windows?.find((entry) => entry.hostId === hostId);
+  if (!held || !window || !serverId || !held.serverId || held.serverId === serverId) return;
+  const secrets = secretsOf(state, held.id, hostId);
+  if (secrets?.clientToken && (!clientToken || secrets.clientToken === clientToken)) return;
+  if (!isHubLinked(held) && held.windows?.length === 1 && !state.nodes.some((node) => node.serverId === serverId)) {
+    held.serverId = serverId;
+    return;
+  }
+  reconcileRoutes(held, windowRoutes(window, secrets), []);
+  setSecrets(state, held.id, hostId, () => ({}));
+  held.windows = held.windows?.filter((entry) => entry !== window) ?? [];
+  if (held.windows.length === 0) {
+    delete held.windows;
+    if (!isHubLinked(held)) state.nodes = state.nodes.filter((node) => node !== held);
+  }
+  setWindow(state, windowRecordFor(state, hostId, serverId, held.name, now), window, () => ({ ...secrets }));
+};
+
 const upsertHost = (state: RegistryState, host: DesktopHostEntry, now: string) => {
   const serverId = serverIdOf(host);
+  followServer(state, host.id, serverId, host.clientToken, now);
   const node = windowRecordFor(state, host.id, serverId, nameOf(host.label, host.url), now);
   node.name = nameOf(host.label, node.name);
   if (!node.serverId && serverId) node.serverId = serverId;
@@ -201,6 +228,15 @@ export function createDesktopWindows({ directory, now = () => new Date().toISOSt
     return { state: apply(state, removed) ?? state, result: removed };
   });
 
+  const attachWindow = (host: DesktopHostEntry) => change((state) => {
+    const node = state.nodes.find((entry) => entry.id === host.nodeId && entry.serverId === host.serverId);
+    if (!node || !needsWindow(node) || recordOfWindow(state, host.id) || !host.clientToken
+      || (host.relay && parseRelayRoute(host.relay)?.serverId !== node.serverId)) {
+      throw new Error('The machine or its desktop connection changed during sign-in');
+    }
+    upsertHost(state, { ...host, label: node.name }, now());
+  });
+
   const writeHosts = (hosts: DesktopHostEntry[]) => change((state, removed) => {
     const wanted = new Set(hosts.map((host) => host.id));
     for (const node of [...state.nodes]) {
@@ -218,7 +254,8 @@ export function createDesktopWindows({ directory, now = () => new Date().toISOSt
     for (const instance of instances) attachSsh(state, instance, now());
   });
 
-  const updateSshHostRuntime = (hostId: string, label: string, url: string, clientToken: string) => change((state) => {
+  const updateSshHostRuntime = (hostId: string, label: string, url: string, clientToken: string, serverId = '') => change((state) => {
+    followServer(state, hostId, serverId, clientToken.trim(), now());
     const node = windowRecordFor(state, hostId, '', nameOf(label, hostId), now());
     node.name = nameOf(label, node.name);
     const previous = node.windows?.find((entry) => entry.hostId === hostId);
@@ -240,5 +277,5 @@ export function createDesktopWindows({ directory, now = () => new Date().toISOSt
     return next;
   });
 
-  return { writeHosts, setSshInstances, updateSshHostRuntime, persistSshLocalPort, importDesktopSettings };
+  return { attachWindow, writeHosts, setSshInstances, updateSshHostRuntime, persistSshLocalPort, importDesktopSettings };
 }

@@ -8,6 +8,10 @@ const preview = (payload: ContextPartPayload, content = '') => getQueuedMessageP
 });
 
 describe('queued message preview', () => {
+    test('a shared page shows its title where it was pasted', () => {
+        expect(preview({ kind: 'shared-page', host: 'relay.dev', receivedId: 'rp_1', opened: true, title: 'Plan', marker: '[Page 1234abcd]' },
+            'Review [Page 1234abcd].')).toBe('Review Plan.');
+    });
     test('shows comments from chat, files, browser, and PR context without composer text', () => {
         const payloads: ContextPartPayload[] = [
             { kind: 'chat-quote', quote: 'Quoted answer', text: 'Please explain this' },

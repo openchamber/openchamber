@@ -34,17 +34,20 @@ export const subjectOf = (wait: WaitSubject) => (wait.label ? `${cleanText(wait.
 export const buildWakeMessage = (wait: WakingWait, source: string, builtIn: string | null) => {
   const subject = subjectOf(wait);
   const script = builtIn === 'script';
-  const summary = script ? wait.wake.summary.trim() : cleanText(wait.wake.summary);
-  const shown = script ? escapeText(summary) : summary;
+  const alarm = builtIn === 'alarm';
+  const summary = script || alarm ? wait.wake.summary.trim() : cleanText(wait.wake.summary);
+  const shown = script || alarm ? escapeText(summary) : summary;
   const fired = wait.wake.outcome === 'fired';
   const timer = builtIn === 'timer';
   const report = timer
-    ? [`${subject} fired: ${summary}`]
+    ? [`${subject} fired: ${summary}`, ...(wait.args.note ? [`Your note: ${cleanText(String(wait.args.note)).slice(0, 1000)}`] : [])]
     : script
       ? [`${subject} fired. What your script returned:`, shown]
       : [`${subject} fired. What the extension "${wait.guestId}" reports, its own words and not the user's:`, summary];
-  const lines = fired
-    ? [...report, 'The wait is over. Act on it; start another wait only for something still pending that will not wake you itself, never to watch a subagent or session that reports back.']
+  const lines = alarm
+    ? [`Alarm ${fired ? 'fired' : 'ended without firing'}. Your note: ${escapeText(String(wait.args.note))}`, shown]
+    : fired
+    ? [...report, 'The wait is over. Act on it; start another wait only for something still pending that will not wake you itself.']
     : [
       `${subject} ended without firing: ${shown}.`,
       script

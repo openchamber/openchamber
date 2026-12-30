@@ -4,7 +4,7 @@ import { isValidElement, type MouseEvent, type ReactNode } from "react"
 import { toast as sonnerToast } from "sonner"
 import type { ExternalToast } from "sonner"
 import { copyTextToClipboard } from '@/lib/clipboard'
-import { formatMessage, useI18nStore } from '@/lib/i18n'
+import { formatMessage, useI18nStore } from '@/lib/i18n/store'
 import { flattenNotificationText, sanitizeNotificationText } from '@/sync/notification-record'
 import {
   appendNotification,
@@ -54,8 +54,8 @@ const getToastCopyText = (message: string | ReactNode, data?: ExternalToast): st
   return flattenNotificationText(message)
 }
 
-const toastActionLabel = (key: 'toast.action.ok' | 'toast.action.copy'): string => (
-  formatMessage(useI18nStore.getState().dictionary, key)
+const toastActionLabel = (): string => (
+  formatMessage(useI18nStore.getState().dictionary, 'toast.action.ok')
 )
 
 const parseToastAction = (value: ExternalToast["action"]): ToastAction | null => {
@@ -106,9 +106,16 @@ const recordToast = (
   return recorded?.id ?? null
 }
 
+const copyAction = (message: string | React.ReactNode, data?: ExternalToast) => ({
+  label: formatMessage(useI18nStore.getState().dictionary, 'errorBoundary.actions.copy'),
+  onClick: () => copyToClipboard(getToastCopyText(message, data)),
+})
+
 const DEFAULT_TOAST_DURATION_MS = 4000
 
-const withCountdown = (data: ExternalToast): ExternalToast => {
+export const KEEP_TOAST_REACHABLE_CLASS = "oc-toast-keep-reachable"
+
+const withCountdown = (data?: ExternalToast): ExternalToast => {
   const duration = data?.duration ?? DEFAULT_TOAST_DURATION_MS
   if (!Number.isFinite(duration)) return { ...data }
   return {
@@ -160,41 +167,35 @@ export const toast: AppToast = {
   success: (message: string | ReactNode, data?: OpenChamberToastOptions) => showRecordedToast(
     'success',
     sonnerToast.success,
-    () => ({ label: toastActionLabel('toast.action.ok'), onClick: () => {} }),
+    () => ({ label: toastActionLabel(), onClick: () => {} }),
     message,
     data,
   ),
   info: (message: string | ReactNode, data?: OpenChamberToastOptions) => showRecordedToast(
     'info',
     sonnerToast.info,
-    () => ({ label: toastActionLabel('toast.action.ok'), onClick: () => {} }),
+    () => ({ label: toastActionLabel(), onClick: () => {} }),
     message,
     data,
   ),
   error: (message: string | ReactNode, data?: OpenChamberToastOptions) => showRecordedToast(
     'error',
     sonnerToast.error,
-    (toastMessage, toastData) => ({
-      label: toastActionLabel('toast.action.copy'),
-      onClick: () => { void copyToClipboard(getToastCopyText(toastMessage, toastData)) },
-    }),
+    copyAction,
     message,
     data,
   ),
   warning: (message: string | ReactNode, data?: OpenChamberToastOptions) => showRecordedToast(
     'warning',
     sonnerToast.warning,
-    (toastMessage, toastData) => ({
-      label: toastActionLabel('toast.action.copy'),
-      onClick: () => { void copyToClipboard(getToastCopyText(toastMessage, toastData)) },
-    }),
+    copyAction,
     message,
     data,
   ),
   message: (message: string | ReactNode, data?: OpenChamberToastOptions) => showRecordedToast(
     'info',
     sonnerToast.message,
-    () => ({ label: toastActionLabel('toast.action.ok'), onClick: () => {} }),
+    () => ({ label: toastActionLabel(), onClick: () => {} }),
     message,
     data,
   ),

@@ -8,6 +8,10 @@ const MAX_QUEUED_BYTES = 4 * 1024 * 1024;
 const MAX_QUEUED_FRAMES = 4096;
 const MAX_OUTSTANDING_FRAMES = 4096;
 const QUEUE_DELAY_TARGET_MS = 100;
+const READ_AHEAD_BYTES = 64 * 1024;
+
+export const NEXT_FRAME_WAIT_MS = 2;
+export const HEARTBEAT_WAIT_MS = 250;
 
 interface QueuedFrame<BufferType extends ArrayBufferLike> { frame: Uint8Array<BufferType>; resolve: () => void; streamId: number }
 interface DownstreamSchedulerOptions<BufferType extends ArrayBufferLike> {
@@ -29,10 +33,19 @@ export const createDownstreamScheduler = <BufferType extends ArrayBufferLike = A
   let windowLimited = false;
   let draining = false;
   let closed = false;
+  let drainQueued = false;
+  let waitTimer: NodeJS.Timeout | null = null;
+  let waitUntil = 0;
   let sending: QueuedFrame<BufferType>[] = [];
+
+  const stopWaiting = () => {
+    if (waitTimer) clearTimeout(waitTimer);
+    waitTimer = null;
+  };
 
   const close = () => {
     closed = true;
+    stopWaiting();
     for (const queue of queues.values()) for (const entry of queue) entry.resolve();
     for (const entry of sending) entry.resolve();
     sending = [];
@@ -50,6 +63,7 @@ export const createDownstreamScheduler = <BufferType extends ArrayBufferLike = A
   const drain = async () => {
     if (draining || closed) return;
     draining = true;
+    stopWaiting();
     try {
       while (!closed) {
         const selected: QueuedFrame<BufferType>[] = [];
@@ -95,22 +109,44 @@ export const createDownstreamScheduler = <BufferType extends ArrayBufferLike = A
     }
   };
 
+  const queueDrain = () => {
+    if (drainQueued) return;
+    drainQueued = true;
+    setImmediate(() => {
+      drainQueued = false;
+      void drain();
+    });
+  };
+
+  const drainWithin = (waitMs: number) => {
+    const at = now() + waitMs;
+    if (waitTimer && waitUntil <= at) return;
+    stopWaiting();
+    waitUntil = at;
+    waitTimer = setTimeout(() => {
+      waitTimer = null;
+      void drain();
+    }, waitMs);
+  };
+
   return {
-    send(frame: Uint8Array<BufferType>) {
+    send(frame: Uint8Array<BufferType>, waitMs = 0) {
       if (closed) return Promise.resolve();
       const { streamId } = decodeTunnelFrame(frame);
       if (queuedBytes + frame.length > MAX_QUEUED_BYTES || queuedFrames >= MAX_QUEUED_FRAMES) {
         fail(new Error('relay downstream queue limit exceeded'));
         return Promise.resolve();
       }
-      return new Promise<void>(resolve => {
+      const sent = new Promise<void>(resolve => {
         const queue = queues.get(streamId) ?? [];
         queue.push({ frame, resolve, streamId });
         queues.set(streamId, queue);
         queuedBytes += frame.length;
         queuedFrames += 1;
-        queueMicrotask(() => { void drain(); });
+        if (waitMs > 0) drainWithin(waitMs);
+        else queueDrain();
       });
+      return waitMs > 0 && queuedBytes <= READ_AHEAD_BYTES ? Promise.resolve() : sent;
     },
     acknowledge(bytes: number) {
       if (closed) return;

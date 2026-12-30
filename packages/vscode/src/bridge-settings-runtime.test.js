@@ -203,6 +203,18 @@ test.skipIf(!settingsHome)('a VS Code read resets the old Changes view default o
   }
 });
 
+test.skipIf(!settingsHome)('a VS Code save ignores a goal budget below 1 and stores a budget of 1', async () => {
+  try {
+    await persistSettings({ sessionGoalDefaultBudget: 50_000 });
+    await persistSettings({ sessionGoalDefaultBudget: 0.5 });
+    expect(readSettings().sessionGoalDefaultBudget).toBe(50_000);
+    await persistSettings({ sessionGoalDefaultBudget: 1 });
+    expect(readSettings().sessionGoalDefaultBudget).toBe(1);
+  } finally {
+    await rm(path.join(settingsHome, '.config'), { recursive: true, force: true });
+  }
+});
+
 const createCtx = (workingDirectory) => ({
   manager: {
     getApiUrl: () => 'http://opencode.test',
@@ -228,7 +240,7 @@ describe('fetchOpenCodeSkillsFromApi payload mapping', () => {
     const workspaces = [
       { id: 'v2-path-skill', name: 'v2-path-skill', path: path.join(projectRoot, '.agents', 'skills', 'v2-path-skill'), description: 'v2 path', content: 'content-v2' },
       { id: 'v1-location-skill', name: 'v1-location-skill', location: path.join(projectRoot, '.agents', 'skills', 'v1-location-skill'), description: 'v1 location', content: 'content-v1' },
-      { id: 'builtin-skill', name: 'builtin-skill', path: '<built-in>', description: 'built-in' },
+      { id: 'builtin-skill', name: 'builtin-skill', path: '<built-in>', description: 'built-in', autoinvoke: false },
       { id: 'opencode', name: 'OpenCode', path: '/builtin/opencode.md', description: 'v2 built-in', content: 'builtin-content' },
       { id: 'report', name: 'Report', path: 'skill://report/SKILL.md', description: '2.2.7 built-in', content: 'report-content' },
       { id: 'unlocated-skill', name: 'unlocated-skill', description: 'no location at all' },
@@ -243,6 +255,7 @@ describe('fetchOpenCodeSkillsFromApi payload mapping', () => {
 
     // OpenCode v2 payload: the item carries `path` instead of `location`.
     expect(byName.get('v2-path-skill')).toEqual({
+      modelSkillId: 'v2-path-skill',
       name: 'v2-path-skill',
       path: path.join(projectRoot, '.agents', 'skills', 'v2-path-skill'),
       scope: 'project',
@@ -253,6 +266,7 @@ describe('fetchOpenCodeSkillsFromApi payload mapping', () => {
 
     // OpenCode v1 payload: `location` is still accepted as the fallback.
     expect(byName.get('v1-location-skill')).toEqual({
+      modelSkillId: 'v1-location-skill',
       name: 'v1-location-skill',
       path: path.join(projectRoot, '.agents', 'skills', 'v1-location-skill'),
       scope: 'project',
@@ -274,6 +288,7 @@ describe('fetchOpenCodeSkillsFromApi payload mapping', () => {
 
     // OpenCode v2 built-ins carry a synthetic `/builtin/` path; normalize to the read-only marker.
     expect(byName.get('OpenCode')).toEqual({
+      modelSkillId: 'opencode',
       id: 'opencode',
       name: 'OpenCode',
       path: '<built-in>',
@@ -285,6 +300,7 @@ describe('fetchOpenCodeSkillsFromApi payload mapping', () => {
 
     // OpenCode 2.2.7 reports a built-in as `skill://<id>/SKILL.md`, which is no file either.
     expect(byName.get('Report')).toEqual({
+      modelSkillId: 'report',
       id: 'report',
       name: 'Report',
       path: '<built-in>',

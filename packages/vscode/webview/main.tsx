@@ -1,7 +1,8 @@
 import { createVSCodeAPIs } from './api';
 import { createRemovalTombstones } from './inlineCommentRemovals';
 import { needsComposerDraft, resolveCommentTarget, type InlineCommentRecord } from './inlineCommentTarget';
-import { findNotificationReply, observeTurnReply, prepareNotificationLastMessage, resolveReplyTarget, resolvesNotificationReply, terminalNotificationOf } from './notificationMessage';
+import { isPausedForSubagents } from './subagentPause';
+import { createNotificationCooldown, findNotificationReply, observeTurnReply, prepareNotificationLastMessage, resolveReplyTarget, resolvesNotificationReply, terminalNotificationOf } from './notificationMessage';
 import { findMessagePageItem } from '@openchamber/ui/lib/opencode/messagePaging';
 import { BridgeRequestError, bridgeRequestErrorResponse, onCommand, onHostMessage, onThemeChange, postBridgeNotification, proxyApiRequest, proxySessionMessageRequest, sendBridgeMessage, sendBridgeMessageWithOptions, startSseProxy, stopSseProxy } from './api/bridge';
 import { vscodeStreamPerfCount, vscodeStreamPerfMeasure, vscodeStreamPerfObserve } from './api/streamPerf';
@@ -43,7 +44,6 @@ declare global {
   interface Window {
     __OPENCHAMBER_RUNTIME_APIS__?: RuntimeAPIs;
     __VSCODE_CONFIG__?: {
-      apiUrl?: string;
       workspaceFolder: string;
       workspaceFolders?: Array<{ name: string; path: string }>;
       theme: string;
@@ -579,60 +579,8 @@ const handleLocalApiRequest = async (input: RequestInfo | URL, url: URL, init: R
     });
   }
 
-  if (pathname === '/health') {
-    const connectionStatus = window.__OPENCHAMBER_CONNECTION__?.status;
-    const isReady = connectionStatus === 'connected';
-    const cliAvailable = window.__OPENCHAMBER_CONNECTION__?.cliAvailable ?? true;
-    return new Response(JSON.stringify({ 
-      status: isReady ? 'ok' : 'connecting', 
-      isOpenCodeReady: isReady,
-      cliAvailable,
-    }), {
-      status: 200,
-      headers: { 'Content-Type': 'application/json' },
-    });
-  }
-
   const fsRoute = await handleFsBridgeRequest(input, url, init, method, sendBridgeMessage);
   if (fsRoute) return fsRoute;
-
-  if (pathname.startsWith('/api/vscode/pick-files')) {
-    const data = await sendBridgeMessage('api:files/pick');
-    return new Response(JSON.stringify(data), { status: 200, headers: { 'Content-Type': 'application/json' } });
-  }
-
-  if (pathname.startsWith('/api/vscode/drop-files') && method === 'POST') {
-    const body = await extractJsonBody(input, init, method);
-    const uris = Array.isArray((body as { uris?: unknown[] }).uris)
-      ? (body as { uris: unknown[] }).uris.filter((value): value is string => typeof value === 'string')
-      : [];
-    const data = await sendBridgeMessage('api:files/drop', { uris });
-    return new Response(JSON.stringify(data), { status: 200, headers: { 'Content-Type': 'application/json' } });
-  }
-
-  if (pathname.startsWith('/api/vscode/save-image') && method === 'POST') {
-    const body = await extractJsonBody(input, init, method);
-    const fileName = typeof (body as { fileName?: unknown }).fileName === 'string'
-      ? (body as { fileName: string }).fileName
-      : undefined;
-    const dataUrl = typeof (body as { dataUrl?: unknown }).dataUrl === 'string'
-      ? (body as { dataUrl: string }).dataUrl
-      : undefined;
-    const data = await sendBridgeMessage('api:files/save-image', { fileName, dataUrl });
-    return new Response(JSON.stringify(data), { status: 200, headers: { 'Content-Type': 'application/json' } });
-  }
-
-  if (pathname.startsWith('/api/vscode/save-markdown') && method === 'POST') {
-    const body = await extractJsonBody(input, init, method);
-    const fileName = typeof (body as { fileName?: unknown }).fileName === 'string'
-      ? (body as { fileName: string }).fileName
-      : undefined;
-    const content = typeof (body as { content?: unknown }).content === 'string'
-      ? (body as { content: string }).content
-      : undefined;
-    const data = await sendBridgeMessage('api:files/save-markdown', { fileName, content });
-    return new Response(JSON.stringify(data), { status: 200, headers: { 'Content-Type': 'application/json' } });
-  }
 
   if (pathname === '/api/config/disabled-agents') {
     const directory = getRequestDirectoryHint(url, input, init);
@@ -1217,16 +1165,14 @@ window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
   const pathname = targetUrl?.pathname || '';
   const normalizedPathname = pathname.replace(/\/{2,}/g, '/');
   if (targetUrl && normalizedPathname === '/health') {
-    const connectionStatus = window.__OPENCHAMBER_CONNECTION__?.status;
-    const isReady = connectionStatus === 'connected';
-    const cliAvailable = window.__OPENCHAMBER_CONNECTION__?.cliAvailable ?? true;
-    return new Response(JSON.stringify({ 
-      status: isReady ? 'ok' : 'connecting', 
+    const connection = window.__OPENCHAMBER_CONNECTION__;
+    const isReady = connection?.status === 'connected';
+    return jsonResponse({
+      status: isReady ? 'ok' : 'connecting',
+      openCodeRunning: isReady,
       isOpenCodeReady: isReady,
-      cliAvailable,
-    }), {
-      status: 200,
-      headers: { 'Content-Type': 'application/json' },
+      cliAvailable: connection?.cliAvailable ?? true,
+      lastOpenCodeError: connection?.status === 'error' ? connection.error : undefined,
     });
   }
 
@@ -1306,6 +1252,7 @@ window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
         },
       });
 
+      signal?.throwIfAborted();
       let start;
       try {
         start = await vscodeStreamPerfMeasure('vscode.webview.sse_start_ms', () => startSseProxy({ path: upstreamPath, headers, streamId }));
@@ -1503,26 +1450,6 @@ onCommand('removeLineComment', (payload) => {
   });
 });
 
-onCommand('addFileMentions', (payload) => {
-  const rawPaths = Array.isArray((payload as { paths?: unknown[] })?.paths)
-    ? (payload as { paths: unknown[] }).paths
-    : [];
-  const paths = rawPaths
-    .filter((entry): entry is string => typeof entry === 'string')
-    .map((entry) => entry.trim())
-    .filter((entry) => entry.length > 0);
-
-  if (paths.length === 0) {
-    return;
-  }
-
-  const mentionText = paths.map((relativePath) => `@${relativePath}`).join(' ');
-
-  import('@/sync/input-store').then(({ useInputStore }) => {
-    useInputStore.getState().setPendingInputText(mentionText, 'append-inline');
-  });
-});
-
 onCommand('addFileAttachments', (payload) => {
   const rawFiles = Array.isArray((payload as { files?: unknown[] })?.files)
     ? (payload as { files: unknown[] }).files
@@ -1657,9 +1584,9 @@ const showOpenChamberNotification = (payload: { title: string; body: string; ses
 
 registerSessionNavigation();
 
-const readyNotificationCooldowns = new Map<string, number>();
-const errorNotificationCooldowns = new Map<string, number>();
-const READY_NOTIFICATION_COOLDOWN_MS = 5000;
+const NOTIFICATION_COOLDOWN_MS = 5000;
+const claimReadyNotification = createNotificationCooldown(NOTIFICATION_COOLDOWN_MS);
+const claimErrorNotification = createNotificationCooldown(NOTIFICATION_COOLDOWN_MS);
 let notificationSettingsSyncPromise: Promise<void> | null = null;
 
 const ensureNotificationSettingsSynced = async () => {
@@ -1799,10 +1726,7 @@ window.addEventListener('openchamber:vscode-notification-event', (event) => {
       if (!session) return;
       const isSubtask = Boolean(session.parentID);
       if (isSubtask ? !settings.notifyOnSubtasks : !settings.notifyOnCompletion) return;
-      const now = Date.now();
-      const lastAt = readyNotificationCooldowns.get(sessionId) ?? 0;
-      if (now - lastAt < READY_NOTIFICATION_COOLDOWN_MS) return;
-      readyNotificationCooldowns.set(sessionId, now);
+      if (await isPausedForSubagents(sessionId, directory) || !claimReadyNotification(sessionId)) return;
       const templateKey: NotificationTemplateKey = isSubtask ? 'subtask' : 'completion';
       const defaults = notificationTemplateDefaults(templateKey);
       const template = getNotificationTemplate(settings, templateKey);
@@ -1821,10 +1745,7 @@ window.addEventListener('openchamber:vscode-notification-event', (event) => {
       if (!settings.notifyOnError) return;
       const errorSession = settings.notifyOnSubagentErrors ? undefined : await opencodeClient.getSession(sessionId, directory).catch(() => undefined);
       if (errorSession?.parentID) return;
-      const now = Date.now();
-      const lastAt = errorNotificationCooldowns.get(sessionId) ?? 0;
-      if (now - lastAt < READY_NOTIFICATION_COOLDOWN_MS) return;
-      errorNotificationCooldowns.set(sessionId, now);
+      if (!claimErrorNotification(sessionId)) return;
       const defaults = notificationTemplateDefaults('error');
       const template = getNotificationTemplate(settings, 'error');
       const title = resolveTemplate(template.title, variables) || resolveTemplate(defaults.title, variables);

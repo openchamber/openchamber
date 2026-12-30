@@ -14,6 +14,7 @@ import type { NativeUserMessage, UserMessageInput } from './userMessage';
 const importDom = installDom();
 const { createRoot } = await import('react-dom/client');
 const { RuntimeAPIContext } = await import('@/contexts/runtimeAPIContext');
+const { DedicatedMobileAppProvider } = await import('@/apps/mobileAppContext');
 const { I18nProvider } = await import('@/lib/i18n');
 const { useSkillsStore } = await import('@/stores/useSkillsStore');
 const { useMessageSelectionStore } = await import('@/stores/useMessageSelectionStore');
@@ -37,7 +38,6 @@ const runtimeApis: RuntimeAPIs = {
     get git() { return unavailable(); },
     files: { listDirectory: unavailable, search: unavailable, createDirectory: unavailable },
     get settings() { return unavailable(); },
-    get permissions() { return unavailable(); },
     get notifications() { return unavailable(); },
     get sourceControl() { return unavailable(); },
 };
@@ -137,15 +137,16 @@ function NativeFixture({ value, hub }: { value: UserMessageInput; hub: IslandHub
     return <div ref={host} data-fixture="native"><IslandHost hub={hub} /></div>;
 }
 
-const mount = async (value: UserMessageInput, { surface = 'default', hub = new IslandHub(), conversationOnlyRewind = true }: {
+const mount = async (value: UserMessageInput, { surface = 'default', hub = new IslandHub(), conversationOnlyRewind = true, openReceivedPage }: {
     surface?: 'default' | 'mini-chat';
     hub?: IslandHubType;
     conversationOnlyRewind?: boolean | null;
+    openReceivedPage?: (page: { receivedId: string; title: string }) => void;
 } = {}) => {
     rewindSupport = conversationOnlyRewind ?? (conversationOnlyRewind === null ? undefined : true);
     const render = async (next: UserMessageInput) => {
         await act(async () => {
-            root.render(<RuntimeAPIContext.Provider value={runtimeApis}>
+            const fixture = <RuntimeAPIContext.Provider value={runtimeApis}>
                 <SyncProvider sdk={sdk} directory="">
                     <I18nProvider>
                         <ChatColumnSessionContext.Provider value={{ sessionId: 'session', directory: '/project' }}>
@@ -160,7 +161,10 @@ const mount = async (value: UserMessageInput, { surface = 'default', hub = new I
                         </ChatColumnSessionContext.Provider>
                     </I18nProvider>
                 </SyncProvider>
-            </RuntimeAPIContext.Provider>);
+            </RuntimeAPIContext.Provider>;
+            root.render(openReceivedPage ? <DedicatedMobileAppProvider actions={{
+                openSharedPage: (route, title) => { if (route.kind === 'received') openReceivedPage({ receivedId: route.receivedId, title }); }, openChanges: unavailable, openFiles: unavailable, openPlan: unavailable, openSourceBoard: unavailable,
+            }}>{fixture}</DedicatedMobileAppProvider> : fixture);
         });
     };
     await render(value);
@@ -216,6 +220,25 @@ test('native user markdown matches ChatMessage', async () => {
     const { react, native } = await compare(input([text('**Bold** and `x < 3`.\n\n- One\n- Two')]));
     expect(native.querySelector('strong')?.textContent).toBe('Bold');
     expect(react.querySelector('strong')?.textContent).toBe('Bold');
+});
+
+const video: Part = { ...record, id: 'clip', type: 'file', filename: 'demo.mp4', mime: 'video/mp4', url: 'data:video/mp4;base64,AA==' };
+
+test('both user renderers keep only tiles when every citation names an attachment', async () => {
+    const { native, react } = await compare(input([text(' [demo.mp4]\n[note.txt] '), video, ...attachments]));
+    for (const frame of [native, react]) {
+        expect(frame.querySelectorAll('[data-attachment-open], [data-user-text-part]')).toHaveLength(0);
+        expect(frame.querySelectorAll('[data-attachment-tile-part]')).toHaveLength(3);
+    }
+});
+
+test('both renderers keep the poster, citations and other text in a captioned message', async () => {
+    const { native, react } = await compare(input([text('[demo.mp4]'), text('Check [missing.mp4]', 'caption'), video]));
+    for (const frame of [native, react]) {
+        expect(frame.querySelector('[data-attachment-open="demo.mp4"]')).not.toBeNull();
+        expect(frame.querySelector('[data-attachment-tile-part="clip"]')).not.toBeNull();
+        expect(frame.textContent).toContain('Check [missing.mp4]');
+    }
 });
 
 test('image and file tiles plus inline attachment citations match ChatMessage', async () => {
@@ -398,14 +421,50 @@ test('prompt origin link matches ChatMessage', async () => {
     expect(native.querySelector('button[title="Source session"]')?.getAttribute('dir')).toBe('auto');
 });
 
-test('shared page preview mounts inside the native card with the original markup', async () => {
-    const { native, hub } = await compare(input([
+test('a legacy page without a local id shows its title alone', async () => {
+    const { native } = await compare(input([
         contextPart({ kind: 'shared-page', receivedId: null, host: 'localhost', title: 'Shared report', opened: false }),
     ]));
-    const card = native.querySelector('[data-component="received-page-card"]');
-    expect(card?.textContent).toContain('Shared report');
-    expect(hub.getSnapshot().some((island) => island.node === card)).toBe(true);
+    expect(native.querySelector('button[disabled][data-component="received-page-pill"]')?.textContent).toBe('Shared report');
 });
+
+test('a page sent alone and a page inside backticks both open the matching mobile viewer', async () => {
+    await loadMarkdownRendererModule();
+    useUIStore.setState({ userMessageRenderingMode: 'markdown' });
+    const opened: string[] = [];
+    const page = contextPart({ kind: 'shared-page', marker: '[Page 12345678]', receivedId: 'rp_1', host: 'localhost', title: 'One', opened: true });
+    const { native, react, render } = await mount(input([text('[Page 12345678]'), page]), {
+        openReceivedPage: ({ receivedId, title }) => opened.push(`${receivedId}:${title}`),
+    });
+    for (const frame of [native, react]) {
+        expect(frame.querySelector('.typography-markdown-body')?.textContent).toBe('One');
+        frame.querySelector<HTMLButtonElement>('[data-component="received-page-pill"]')?.click();
+    }
+    await render(input([text('`[Page 12345678]`'), page]));
+    for (const frame of [native, react]) {
+        expect(frame.querySelector('.typography-markdown-body')?.textContent).toBe('`One`');
+        frame.querySelector<HTMLButtonElement>('[data-component="received-page-pill"]')?.click();
+    }
+    expect(opened).toEqual(Array(4).fill('rp_1:One'));
+});
+
+for (const mode of ['plain', 'markdown'] as const) {
+    test(`received pages stay inline among files and prose in ${mode}`, async () => {
+        if (mode === 'markdown') await loadMarkdownRendererModule();
+        useUIStore.setState({ userMessageRenderingMode: mode });
+        const { native, react } = await compare(input([
+            text('See [Page abcdef12] and [note.txt] before [Page 12345678].'),
+            ...attachments,
+            contextPart({ kind: 'shared-page', marker: '[Page 12345678]', receivedId: 'rp_2', host: 'localhost', title: 'Two', opened: true }, 'second'),
+            contextPart({ kind: 'shared-page', marker: '[Page abcdef12]', receivedId: 'rp_1', host: 'localhost', title: 'One', opened: true }, 'first'),
+        ]));
+        for (const frame of [native, react]) {
+            expect(frame.querySelectorAll('[data-component="received-page-pill"]')).toHaveLength(2);
+            expect(frame.querySelector('.typography-markdown-body')?.textContent?.replaceAll('\u2060', '')).toBe('See One and note.txt before Two.');
+            expect(frame.textContent).not.toContain('Context body');
+        }
+    });
+}
 
 test('pending steer and sliced prompt attributes match ChatMessage', async () => {
     const value = input([text('While you work')], { pending: true, steer: true });

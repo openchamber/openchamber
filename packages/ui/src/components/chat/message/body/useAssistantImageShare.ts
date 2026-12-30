@@ -3,6 +3,7 @@ import { toast } from '@/components/ui';
 import { useI18n } from '@/lib/i18n';
 import { useOptionalThemeSystem } from '@/contexts/useThemeSystem';
 import { useRuntimeAPIs } from '@/hooks/useRuntimeAPIs';
+import { useGuestInlineWidgetRules, type GuestInlineWidgetRule } from '@/lib/guests/inline-widgets';
 import { assistantTextSegments } from '@/lib/messages/messageText';
 import type { Part } from '@/lib/opencode/model';
 import type { ImageExportTarget } from '@/stores/useUIStore';
@@ -25,20 +26,22 @@ export const useAssistantImageShare = (input: AssistantImageInput) => {
     const vscode = useRuntimeAPIs().vscode;
     const imageExportTarget = useImageExportTarget();
     const slice = React.useContext(MessageSliceContext);
+    const inlineWidgets = useGuestInlineWidgetRules();
     return React.useMemo(
-        () => assistantImageActions(input, { t, theme, vscode, sliced: Boolean(slice), imageExportTarget }),
-        [imageExportTarget, input, t, theme, vscode, slice],
+        () => assistantImageActions(input, { t, theme, vscode, sliced: Boolean(slice), imageExportTarget, inlineWidgets }),
+        [imageExportTarget, input, t, theme, vscode, slice, inlineWidgets],
     );
 };
 
 export function assistantImageActions({ messageId, messageContentRef, messageTextContentRef, assistantTextParts, earlierAssistantText }: AssistantImageInput, {
-    t, theme, vscode, sliced, imageExportTarget,
+    t, theme, vscode, sliced, imageExportTarget, inlineWidgets,
 }: {
     t: ReturnType<typeof useI18n>['t'];
     theme: NonNullable<ReturnType<typeof useOptionalThemeSystem>>['currentTheme'] | undefined;
     vscode: ReturnType<typeof useRuntimeAPIs>['vscode'];
     sliced: boolean;
     imageExportTarget: ImageExportTarget;
+    inlineWidgets?: readonly GuestInlineWidgetRule[];
 }) {
     const shareMessageAsImage = async (requestedSourceElement?: HTMLElement | null) => {
         const sourceElement = requestedSourceElement ?? messageTextContentRef.current ?? messageContentRef.current;
@@ -70,6 +73,7 @@ export function assistantImageActions({ messageId, messageContentRef, messageTex
             turnSource = await buildTurnImageExportSource(segments, syntaxStyle, {
                 width: resolveMessageImageExportWidth(messageContentRef.current),
                 theme,
+                inlineWidgets,
             });
         } catch (error) {
             console.error('Failed to generate image:', error);

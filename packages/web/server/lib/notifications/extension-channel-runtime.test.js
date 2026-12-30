@@ -58,7 +58,7 @@ const harness = async ({ settings = {}, visible = false } = {}) => {
     if (kind === 'question') await runtime.maybeSendPushForTrigger({ type: 'form.created', properties: { ...properties, form: { id: 'form_1', sessionID: properties.sessionID, title: 'Private question', fields: [{ title: 'Private field' }] } } });
     if (kind === 'permission') await runtime.maybeSendPushForTrigger({ type: 'permission.asked', properties: { ...properties, id: 'permission_1', action: 'bash', resources: ['private command'] } });
     if (kind === 'review') await runtime.notifyAutoReviewEnded({ sessionId: properties.sessionID, directory: properties.directory, status: 'clean' });
-    if (kind.startsWith('goal_')) await runtime.sendGoalSettlePush({ sessionId: properties.sessionID, directory: properties.directory, status: { goal_complete: 'complete', goal_blocked: 'blocked', goal_budget: 'budgetLimited' }[kind], title: 'Private goal', body: 'Private body' });
+    if (kind.startsWith('goal_')) await runtime.notifyGoalSettled({ sessionId: properties.sessionID, directory: properties.directory, status: { goal_complete: 'complete', goal_blocked: 'blocked', goal_budget: 'budgetLimited' }[kind], goal: { objective: 'Private goal', statusReason: 'Private body' } });
     await vi.advanceTimersByTimeAsync(600);
   };
   return { delivered, trigger };

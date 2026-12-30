@@ -1,5 +1,4 @@
 import {
-  ensureProjectSkillDir,
   getProjectSkillDir,
   getProjectSkillPath,
   getUserSkillDir,
@@ -46,7 +45,7 @@ const BUILT_IN_SKILL_LOCATION = '<built-in>';
 type Scope = DiscoveredSkill['scope'];
 type Source = DiscoveredSkill['source'];
 type Directory = string | null;
-export interface ListedSkill extends DiscoveredSkill { id?: string; content?: string }
+export interface ListedSkill extends DiscoveredSkill { id?: string; content?: string; modelSkillId?: string }
 interface SkillLocation { scope: Scope; source: Source; installationId?: string | undefined }
 interface SkillSelection { scope: Scope | null; path: string | null; source: Source | null }
 type MarkdownFields = { name?: unknown; description?: unknown; metadata?: unknown; 'disable-model-invocation'?: unknown };
@@ -473,7 +472,6 @@ async function createSkillNow(skillName: string, config: SkillConfig, workingDir
   const requestedSource = config?.source === 'agents' ? 'agents' : 'opencode';
 
   if (requestedScope === SKILL_SCOPE.PROJECT && workingDirectory) {
-    ensureProjectSkillDir(workingDirectory);
     if (requestedSource === 'agents') {
       targetDir = getProjectAgentsSkillDir(workingDirectory, skillName);
       targetPath = getProjectAgentsSkillPath(workingDirectory, skillName);
@@ -493,8 +491,6 @@ async function createSkillNow(skillName: string, config: SkillConfig, workingDir
     targetScope = SKILL_SCOPE.USER;
   }
 
-  fs.mkdirSync(targetDir, { recursive: true });
-
   const {
     instructions,
     scope: _scopeFromConfig,
@@ -512,6 +508,7 @@ async function createSkillNow(skillName: string, config: SkillConfig, workingDir
   if (!frontmatter.description) {
     throw new Error('Skill description is required');
   }
+  fs.mkdirSync(targetDir, { recursive: true });
   if (disableModelInvocation === true) {
     applyModelInvocation(frontmatter, true);
   }

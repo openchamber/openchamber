@@ -275,6 +275,7 @@ export const startIsolatedServer = async ({ repo, dist, state, project, port, fi
     TMPDIR: process.env.TMPDIR ?? "/tmp",
     LANG: process.env.LANG ?? "en_US.UTF-8",
     OPENCHAMBER_DATA_DIR: join(state, "oc-data"),
+    OPENCHAMBER_SKIP_ONBOARDING: "1",
     OPENCHAMBER_DIST_DIR: dist,
     OPENCODE_CONFIG_CONTENT: JSON.stringify(config),
     ...extraEnv,

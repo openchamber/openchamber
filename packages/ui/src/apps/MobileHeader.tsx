@@ -90,9 +90,9 @@ export const MobileHeader: React.FC<{
       <header
         data-theme-part="header"
         className="oc-mobile-header relative z-30 flex shrink-0 items-center gap-1 bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/80"
-        style={{ paddingTop: 'var(--oc-safe-area-top, 0px)' }}
+        style={{ paddingTop: 'var(--oc-mobile-header-top, 0px)' }}
       >
-        <div className="oc-header-row flex h-[var(--oc-header-height,56px)] w-full items-center gap-1">
+        <div className="oc-header-row flex h-[var(--oc-mobile-header-height)] w-full items-center gap-1">
           <button
             type="button"
             className={MOBILE_HEADER_BUTTON_CLASS}
@@ -107,7 +107,7 @@ export const MobileHeader: React.FC<{
             ref={titleRef}
             type="button"
             className={cn(
-              'flex min-w-0 items-center rounded-lg px-2 py-1.5 text-start transition-colors active:bg-interactive-active focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+              'group/title flex min-w-0 items-center rounded-md px-2 py-1.5 text-start',
               compactTitle ? 'shrink' : 'flex-1',
             )}
             aria-label={t('sessions.switcher.openAria')}
@@ -121,8 +121,8 @@ export const MobileHeader: React.FC<{
               <Icon
                 name="arrow-down-s"
                 className={cn(
-                  'size-4 shrink-0 text-muted-foreground transition-transform duration-150',
-                  switcherOpen && 'rotate-180',
+                  'size-4 shrink-0 text-muted-foreground transition-[rotate,color] duration-150 group-hover/title:text-foreground group-active/title:text-foreground motion-reduce:transition-none',
+                  switcherOpen && 'rotate-180 text-foreground',
                 )}
               />
             </span>
@@ -167,7 +167,7 @@ export const MobileHeader: React.FC<{
             <Icon name="pencil-ruler-2" className="size-5" />
             {hasUncommittedChanges ? (
               <span
-                className="absolute inset-e-1.5 top-1.5 size-2.5 rounded-full border-2 border-[var(--background)] bg-[var(--status-warning)]"
+                className="absolute inset-e-1 top-1 size-2.5 rounded-full border-2 border-[var(--background)] bg-[var(--status-warning)]"
                 aria-hidden
               />
             ) : null}

@@ -4,6 +4,7 @@ import { createExistingSessionTasks } from './existing-session.js';
 import { createScheduledTaskService } from './service.js';
 import { registerScheduledTaskRoutes } from './routes.js';
 import { createScheduledTasksRuntime } from './runtime.js';
+import { createSessionArchive } from '../openchamber-sessions/session-archive.js';
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -23,9 +24,9 @@ const setup = (overrides = {}) => {
       stored = { ...stored, state: { ...stored.state, ...patch } };
       return { task: stored };
     },
-    updateScheduledTaskStateIf: async (_project, _task, predicate, patch) => {
+    updateScheduledTaskStateIf: async (_project, _task, predicate, patch, options) => {
       if (!predicate(stored)) return { task: stored, updated: false };
-      stored = { ...stored, state: { ...stored.state, ...patch } };
+      stored = { ...stored, state: { ...stored.state, ...(options?.resolvePatch?.(stored) ?? patch) } };
       return { task: stored, updated: true };
     },
     upsertScheduledTask: async (_project, input) => {
@@ -373,7 +374,7 @@ describe('existing session scheduling', () => {
   });
 
   it('refuses archived and foreign targets and admits linked worktrees', async () => {
-    await expect(setup({ isSessionArchived: () => true }).runtime.validateTarget('project-1', 'ses_target')).rejects.toMatchObject({ statusCode: 409, message: 'Scheduled target is archived' });
+    await expect(setup({ sessionArchive: { isArchived: () => true } }).runtime.validateTarget('project-1', 'ses_target')).rejects.toMatchObject({ statusCode: 409, message: 'Scheduled target is archived' });
     const foreign = () => ({ session: { get: async () => ({ id: 'ses_target', location: { directory: '/worktree' } }) } });
     await expect(setup({ createClient: foreign }).runtime.validateTarget('project-1', 'ses_target')).rejects.toMatchObject({ statusCode: 409 });
     await expect(setup({ createClient: foreign, resolvePrimaryWorktreeRoot: async () => ({ root: '/repo' }) }).runtime.validateTarget('project-1', 'ses_target')).resolves.toMatchObject({ directory: '/worktree' });
@@ -462,12 +463,12 @@ describe('existing session scheduling', () => {
     const notFound = () => Response.json({ name: 'NotFoundError', message: 'Not found' }, { status: 404 });
 
     // One minute before the task is due, with the scheduler started on a store that holds it.
-    const startOnce = async ({ answer = (_call, url) => found(url), stub = () => {} } = {}) => {
+    const startOnce = async ({ answer = (_call, url) => found(url), stub = () => {}, runCheckCommand } = {}) => {
       vi.useFakeTimers();
       vi.setSystemTime(new Date('2026-10-07T08:00:00Z'));
       const fixture = setup();
       await fixture.projectConfigRuntime.upsertScheduledTask('project-1', ONCE);
-      stub(fixture);
+      await stub(fixture);
       const lookups = vi.fn((url) => answer(lookups.mock.calls.length, url));
       vi.stubGlobal('fetch', async (url) => lookups(url));
       const warn = vi.fn();
@@ -477,11 +478,65 @@ describe('existing session scheduling', () => {
         chatsScope: { id: 'project-1', root: '/repo', contains: () => true },
         buildOpenCodeUrl: (route) => `http://opencode.test${route}`, getOpenCodeAuthHeaders: () => ({}),
         sendRetry: { maxAttempts: 3, delayMs: () => 10_000, leaseMs: 120_000 },
+        runCheckCommand,
       });
       const scheduler = createScheduler();
       await scheduler.start();
       return { ...fixture, scheduler, createScheduler, lookups, warn };
     };
+
+    it('shares one retry budget across two schedulers when the session is down', async () => {
+      const { scheduler, createScheduler, stored, lookups } = await startOnce({ answer: notFound });
+      const peer = createScheduler();
+      try {
+        vi.spyOn(Math, 'random').mockReturnValue(0);
+        await peer.start();
+        await vi.advanceTimersByTimeAsync(90_000);
+        expect(lookups).toHaveBeenCalledTimes(3);
+        expect(stored()).toMatchObject({ enabled: false, state: { lastStatus: 'failed' } });
+      } finally {
+        vi.restoreAllMocks();
+        scheduler.stop();
+        peer.stop();
+      }
+    });
+
+    it('uses the saved prompt and ignores a check removed after the timer was armed', async () => {
+      const runCheckCommand = vi.fn();
+      const { scheduler, projectConfigRuntime, messageQueueRuntime } = await startOnce({
+        runCheckCommand,
+        stub: ({ projectConfigRuntime }) => projectConfigRuntime.upsertScheduledTask('project-1',
+          { ...ONCE, execution: { ...ONCE.execution, check: 'old check' } }),
+      });
+      try {
+        await projectConfigRuntime.upsertScheduledTask('project-1', { ...ONCE, execution: { ...ONCE.execution, prompt: 'Changed' } });
+        await vi.advanceTimersByTimeAsync(65_000);
+        expect(runCheckCommand).not.toHaveBeenCalled();
+        expect(messageQueueRuntime.enqueue).toHaveBeenCalledWith('ses_target', '/repo', expect.objectContaining({ content: 'Changed' }));
+      } finally {
+        scheduler.stop();
+      }
+    });
+
+    it('a skipped check consumes only the time it claimed, even if the task moved during the check', async () => {
+      const { scheduler, stored, projectConfigRuntime, messageQueueRuntime } = await startOnce({
+        stub: ({ projectConfigRuntime }) => projectConfigRuntime.upsertScheduledTask('project-1',
+          { ...ONCE, execution: { ...ONCE.execution, check: 'empty' } }),
+        runCheckCommand: async () => {
+          await projectConfigRuntime.upsertScheduledTask('project-1', { ...ONCE, schedule: { ...ONCE.schedule, time: '08:02' } });
+          return { command: 'empty', success: true, exitCode: 0, stdout: '', capturedBytes: 0 };
+        },
+      });
+      try {
+        await vi.advanceTimersByTimeAsync(65_000);
+        expect(stored()).toMatchObject({ enabled: true, schedule: { time: '08:02' } });
+        expect(messageQueueRuntime.enqueue).not.toHaveBeenCalled();
+        await vi.advanceTimersByTimeAsync(60_000);
+        expect(messageQueueRuntime.enqueue).toHaveBeenCalledOnce();
+      } finally {
+        scheduler.stop();
+      }
+    });
 
     it('stays on while its prompt waits in the queue and turns off once the prompt is sent', async () => {
       const { scheduler, messageQueueRuntime, stored, warn } = await startOnce();
@@ -708,6 +763,211 @@ describe('existing session scheduling', () => {
   });
 });
 
+const guardedArchive = (unarchive) => async (id, mayRestore) => {
+  if (!await mayRestore()) return 'refused';
+  return (await unarchive([id])).failedIds.length > 0 ? 'failed' : 'restored';
+};
+
+describe('Run now on an archived target', () => {
+  // `sessions` is what OpenCode answers, `archived` the ids the archive holds.
+  const setupArchive = ({ sessions = {}, archived = ['ses_target'], ...overrides } = {}) => {
+    const known = { ses_target: { location: { directory: '/repo' } }, ...sessions };
+    const held = new Set(archived);
+    const unarchive = vi.fn(async (ids) => {
+      for (const id of ids) held.delete(id);
+      return { failedIds: [] };
+    });
+    const sessionArchive = { isArchived: (id) => held.has(id), archiveState: async (id) => (held.has(id) ? 'archived' : 'active'), unarchiveIf: guardedArchive(unarchive) };
+    const fixture = setup({
+      sessionArchive,
+      createClient: () => ({
+        session: {
+          get: async ({ sessionID }) => {
+            if (!known[sessionID]) throw Object.assign(new Error('gone'), { _tag: 'SessionNotFoundError' });
+            return { id: sessionID, ...known[sessionID] };
+          },
+        },
+      }),
+      ...overrides,
+    });
+    return {
+      ...fixture, known, held, unarchive, sessionArchive,
+      runNow: (input = task, mayStart = undefined) => fixture.runtime.run('project-1', input, 'manual', undefined, {}, mayStart, true),
+    };
+  };
+  const withCheck = { ...task, execution: { ...task.execution, check: 'look' } };
+  const expectUntouched = ({ held, unarchive, messageQueueRuntime }) => {
+    expect(unarchive).not.toHaveBeenCalled();
+    expect(held.has('ses_target')).toBe(true);
+    expect(messageQueueRuntime.enqueue).not.toHaveBeenCalled();
+  };
+
+  it('restores the target and queues the prompt from the button, while the timer and a plain manual run refuse it', async () => {
+    const fixture = setupArchive();
+    for (const args of [['manual'], ['scheduled', Date.now()]]) {
+      expect(await fixture.runtime.run('project-1', task, ...args)).toMatchObject({ ok: false, statusCode: 409, error: 'Scheduled target is archived' });
+    }
+    expectUntouched(fixture);
+    expect(await fixture.runNow()).toMatchObject({ ok: true, sessionID: 'ses_target' });
+    expect(fixture.unarchive).toHaveBeenCalledExactlyOnceWith(['ses_target']);
+    expect(fixture.messageQueueRuntime.enqueue).toHaveBeenCalledOnce();
+  });
+
+  it('restores through the Run now request only, not through the service call agents and the CLI use', async () => {
+    const fixture = setupArchive();
+    vi.stubGlobal('fetch', async () => Response.json({ data: { id: 'ses_target', location: { directory: '/repo' } } }));
+    const scheduler = createScheduledTasksRuntime({
+      projectConfigRuntime: fixture.projectConfigRuntime, messageQueueRuntime: fixture.messageQueueRuntime, sessionArchive: fixture.sessionArchive,
+      listProjects: async () => [{ id: 'project-1', path: '/repo' }],
+      chatsScope: { id: 'project-1', root: '/repo', contains: () => true },
+      buildOpenCodeUrl: (route) => `http://opencode.test${route}`, getOpenCodeAuthHeaders: () => ({}),
+    });
+    await scheduler.syncProject('project-1');
+    const service = createScheduledTaskService({
+      projectConfigRuntime: fixture.projectConfigRuntime, scheduledTasksRuntime: scheduler,
+      readSettingsFromDiskMigrated: async () => ({ projects: [{ id: 'project-1', path: '/repo' }] }), sanitizeProjects: (projects) => projects,
+    });
+    await expect(service.run('project-1', task.id)).rejects.toMatchObject({ statusCode: 409, message: 'Scheduled target is archived' });
+    expectUntouched(fixture);
+
+    const handlers = new Map();
+    const app = Object.fromEntries(['get', 'put', 'delete', 'patch', 'post'].map((method) => [method, (route, handler) => handlers.set(`${method}:${route}`, handler)]));
+    registerScheduledTaskRoutes(app, { scheduledTaskService: service });
+    const response = { statusCode: 200, body: null, status(code) { this.statusCode = code; return this; }, json(body) { this.body = body; return this; } };
+    await handlers.get('post:/api/projects/:projectId/scheduled-tasks/:taskId/run')({ params: { projectId: 'project-1', taskId: task.id } }, response);
+    expect(response).toMatchObject({ statusCode: 200, body: { ok: true, sessionId: 'ses_target' } });
+    expect(fixture.unarchive).toHaveBeenCalledExactlyOnceWith(['ses_target']);
+  });
+
+  it.each([['skips', { exitCode: 0, stdout: '' }], ['fails', { exitCode: 2, stderr: 'broken' }]])('leaves the target archived when the check %s', async (_outcome, output) => {
+    const fixture = setupArchive({ runCheckCommand: async (command) => ({ command, success: true, capturedBytes: 0, ...output }) });
+    expect(await fixture.runNow(withCheck)).toMatchObject({ ok: false });
+    expectUntouched(fixture);
+  });
+
+  it.each(['cancelled', 'deleted', 'retargeted', 'refused'])('leaves the target archived when the task is %s after its check', async (change) => {
+    let allowed = true;
+    const fixture = setupArchive({
+      // The parent lookup is the last read before the write, so the change lands after the check.
+      sessions: { ses_target: { parentID: 'ses_parent', location: { directory: '/repo' } }, ses_parent: {} },
+      runCheckCommand: async (command) => ({ command, success: true, capturedBytes: 0, exitCode: 0, stdout: 'work' }),
+    });
+    fixture.sessionArchive.archiveState = async () => {
+      if (change === 'cancelled') await fixture.runtime.cancel('project-1', task.id);
+      if (change === 'deleted') fixture.projectConfigRuntime.listScheduledTasks = async () => [];
+      if (change === 'retargeted') await fixture.projectConfigRuntime.upsertScheduledTask('project-1', { ...task, targetSessionId: 'ses_another' });
+      if (change === 'refused') allowed = false;
+      return 'active';
+    };
+    expect(await fixture.runNow(withCheck, async () => allowed)).toMatchObject({ ok: false, skipped: true });
+    expectUntouched(fixture);
+  });
+
+  it.each(['foreign', 'moved during the check', 'untrusted after the check'])('leaves a %s target archived', async (change) => {
+    let trusted = true;
+    const fixture = setupArchive({
+      sessions: change === 'foreign' ? { ses_target: { location: { directory: '/elsewhere' } } } : {},
+      resolvePrimaryWorktreeRoot: async (directory) => ({ root: directory === '/worktree' ? '/repo' : directory }),
+      isTrustedDirectory: async () => trusted,
+      runCheckCommand: async (command) => {
+        if (change.startsWith('moved')) fixture.known.ses_target = { location: { directory: '/worktree' } };
+        if (change.startsWith('untrusted')) trusted = false;
+        return { command, success: true, capturedBytes: 0, exitCode: 0, stdout: 'work' };
+      },
+    });
+    expect(await fixture.runNow(withCheck)).toMatchObject({ ok: false, statusCode: change.startsWith('untrusted') ? 403 : 409 });
+    expectUntouched(fixture);
+  });
+
+  const operatorChild = { metadata: { openchamber: { kind: 'operator-child', parentID: 'ses_parent' } } };
+  it.each([
+    ['archived', { parentID: 'ses_parent' }, 'Parent session is archived; child session remains archived'],
+    ['archived', operatorChild, 'Parent session is archived; child session remains archived'],
+    ['missing', { parentID: 'ses_parent' }, 'Parent session is missing or could not be read; child session remains archived'],
+    ['unreadable', { parentID: 'ses_parent' }, 'Parent session is missing or could not be read; child session remains archived'],
+  ])('refuses a subsession whose parent is %s without restoring it', async (parent, link, error) => {
+    const fixture = setupArchive({
+      sessions: { ses_target: { ...link, location: { directory: '/repo' } }, ses_parent: {} },
+      archived: parent === 'archived' ? ['ses_target', 'ses_parent'] : ['ses_target'],
+    });
+    if (parent === 'missing') delete fixture.known.ses_parent;
+    if (parent === 'unreadable') fixture.sessionArchive.archiveState = async () => 'unknown';
+    expect(await fixture.runNow()).toMatchObject({ ok: false, statusCode: 409, error });
+    expectUntouched(fixture);
+  });
+
+  it('restores a subsession under an active parent', async () => {
+    const fixture = setupArchive({ sessions: { ses_target: { ...operatorChild, location: { directory: '/repo' } }, ses_parent: {} } });
+    expect(await fixture.runNow()).toMatchObject({ ok: true });
+    expect(fixture.unarchive).toHaveBeenCalledExactlyOnceWith(['ses_target']);
+  });
+
+  it.each([
+    ['is unavailable', undefined],
+    ['reports a failed id', async () => ({ failedIds: ['ses_target'] })],
+    ['leaves the target archived', async () => ({ failedIds: [] })],
+  ])('answers 409 and queues nothing when the restore %s', async (_case, unarchive) => {
+    const archivedInOpenCode = { ses_target: { time: { archived: 1 }, location: { directory: '/repo' } } };
+    const { runNow, messageQueueRuntime } = setupArchive({
+      sessions: archivedInOpenCode,
+      sessionArchive: unarchive && { isArchived: () => true, archiveState: async () => 'archived', unarchiveIf: guardedArchive(unarchive) },
+    });
+    expect(await runNow()).toMatchObject({ ok: false, statusCode: 409 });
+    expect(messageQueueRuntime.enqueue).not.toHaveBeenCalled();
+  });
+
+  it.each(['deleted', 'retargeted', 'left alone'])('waits for an earlier archive operation, with the task %s meanwhile', async (change) => {
+    let archivedAt = 1;
+    const setArchived = vi.fn(async (_id, value) => { archivedAt = value ? 1 : null; });
+    const sessionArchive = createSessionArchive({
+      store: { entry: async () => undefined, forget: async () => ({ failedIds: [] }) },
+      openCode: { setArchived, readArchivedAt: async () => archivedAt, stopShells: () => {} },
+    });
+    const earlier = Promise.withResolvers();
+    const waiting = Promise.withResolvers();
+    const { runNow, projectConfigRuntime, messageQueueRuntime } = setupArchive({
+      sessionArchive: {
+        ...sessionArchive,
+        unarchiveIf: (...args) => {
+          const outcome = sessionArchive.unarchiveIf(...args);
+          waiting.resolve();
+          return outcome;
+        },
+      },
+    });
+    void sessionArchive.runForSession('ses_target', () => earlier.promise);
+    const run = runNow();
+    await waiting.promise;
+    if (change === 'deleted') projectConfigRuntime.listScheduledTasks = async () => [];
+    if (change === 'retargeted') await projectConfigRuntime.upsertScheduledTask('project-1', { ...task, targetSessionId: 'ses_another' });
+    expect(setArchived).not.toHaveBeenCalled();
+    earlier.resolve();
+    const untouched = change === 'left alone';
+    expect(await run).toMatchObject(untouched ? { ok: true } : { ok: false, skipped: true });
+    expect(archivedAt).toBe(untouched ? null : 1);
+    expect(messageQueueRuntime.enqueue).toHaveBeenCalledTimes(untouched ? 1 : 0);
+  });
+
+  it('refuses the queued prompt when the target is archived again before it is sent', async () => {
+    const { runNow, runtime, held, messageQueueRuntime } = setupArchive();
+    await runNow();
+    held.add('ses_target');
+    await expect(runtime.beforeSend('ses_target', '/repo', messageQueueRuntime.enqueue.mock.calls[0][2])).rejects.toMatchObject({ statusCode: 409, message: 'Scheduled target is archived' });
+  });
+
+  it('refuses to save a task into an archived session', async () => {
+    const { runtime, projectConfigRuntime, unarchive } = setupArchive();
+    const upsertScheduledTask = vi.spyOn(projectConfigRuntime, 'upsertScheduledTask');
+    const service = createScheduledTaskService({
+      projectConfigRuntime, scheduledTasksRuntime: { validateTarget: runtime.validateTarget, syncProject: async () => [] },
+      readSettingsFromDiskMigrated: async () => ({ projects: [{ id: 'project-1', path: '/repo' }] }), sanitizeProjects: (projects) => projects,
+    });
+    await expect(service.upsert('project-1', task)).rejects.toMatchObject({ statusCode: 409, message: 'Scheduled target is archived' });
+    expect(upsertScheduledTask).not.toHaveBeenCalled();
+    expect(unarchive).not.toHaveBeenCalled();
+  });
+});
+
 describe('eligible target discovery', () => {
   it('accepts a linked-worktree session the renderer topology need not know', async () => {
     const { runtime } = setup({
@@ -740,7 +1000,7 @@ describe('eligible target discovery', () => {
         { id: 'project-1', path: '/repo' },
         { id: 'project-2', path: '/other' },
       ],
-      isSessionArchived: async (sessionId) => sessionId === 'ses_archived',
+      sessionArchive: { isArchived: async (sessionId) => sessionId === 'ses_archived' },
       resolvePrimaryWorktreeRoot: async () => null,
     });
 

@@ -286,6 +286,14 @@ the user is still speaking, so only the tail is left to transcribe on stop.
 
 ## Decisions
 
+### Why sessions keep PCM chunks until commit
+
+The manager and worker pass immutable audio. Joining each new packet to the
+whole segment copied 232 MB for 120 one-second packets. Remote sessions copy
+the chunks directly into the WAV. Sherpa takes a single chunk as is or joins
+several once. A view smaller than half its backing buffer is copied on append
+so a short tail cannot keep a large packet alive through the next segment.
+
 ### Why stream event fields remain unchecked
 
 The stream manager uses TypeScript but does not validate forwarded worker event

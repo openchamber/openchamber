@@ -10,7 +10,8 @@ import { autoReviewUpdateSchema, queueUpdateSchema } from '../spaces/space-event
 import { createUpstreamEventSources } from '../upstreams/event-sources.js';
 import { createNoticePacer } from '../upstreams/notice-pacer.js';
 import type { UpstreamPending } from '../upstreams/event-sources.js';
-import { failureCode } from './errors.js';
+import { failureCode, shortText } from './errors.js';
+import { nodeWaitUpdate, WAITS_UPDATED } from './extension-waits.js';
 import { changesNodeSidebar } from '../node-self/sidebar.js';
 import { GUEST_ID } from './guests.js';
 import type { NodeReach } from './host.js';
@@ -38,6 +39,7 @@ const GUEST_SERVICE_EVENT = 'openchamber:guest-service-event';
 const TERMINAL_SESSIONS_CHANGED = 'openchamber:terminal-sessions-changed';
 const LEAD_OVERVIEW_CHANGED = 'openchamber:lead-overview-changed';
 const LEAD_BRIEF_CHANGED = 'openchamber:lead-brief-changed';
+const SAFETY_SKIPPED = 'openchamber:routing.safety-skipped';
 
 const SYNC_INTERVAL_MS = 15_000;
 
@@ -53,6 +55,7 @@ const statusEventSchema = z.object({ type: z.literal(NODE_STATUS_EVENT), propert
 const settingsEventSchema = z.object({ properties: z.object({ changedKeys: z.array(z.string()) }) });
 const projectContextEventSchema = z.object({ properties: z.object({ projectId: z.string().min(1), nodeId: z.never().optional() }) });
 const leadChangeEventSchema = z.object({ properties: z.object({ sessionId: z.string().min(1) }) });
+const safetySkippedEventSchema = z.object({ properties: z.object({ sessionId: z.string().min(1), error: z.string() }) });
 const turnEndEventSchema = z.object({
   type: z.literal(TURN_END_EVENT),
   properties: z.object({ sessionID: z.string().min(1), messageID: z.string().min(1), turnID: z.string().min(1), kind: z.enum(['ready', 'error']), hub: z.string().min(1), replyID: z.string().min(1).nullish().catch(null), announcedAt: z.number().nullish().catch(null) }),
@@ -226,7 +229,10 @@ export function createNodeEventSources({ host, sessions, hub, broadcastUiEvent, 
         const type = typeOf(payload);
         if (type === QUEUE_UPDATED) forwardQueueUpdate(nodeId, payload);
         else if (type === AUTO_REVIEW_UPDATED) forwardAutoReviewUpdate(nodeId, payload);
-        else if (type === TERMINAL_SESSIONS_CHANGED) terminalNotices.note(nodeId);
+        else if (type === WAITS_UPDATED) {
+          const update = nodeWaitUpdate(nodeId, index, payload);
+          if (update) broadcastUiEvent(update);
+        } else if (type === TERMINAL_SESSIONS_CHANGED) terminalNotices.note(nodeId);
         else if (type === NODE_STATUS_EVENT) {
           const parsed = statusEventSchema.safeParse(payload);
           if (parsed.success) host.acceptStatus(nodeId, parsed.data.properties);
@@ -244,6 +250,9 @@ export function createNodeEventSources({ host, sessions, hub, broadcastUiEvent, 
         else if (type === LEAD_OVERVIEW_CHANGED || type === LEAD_BRIEF_CHANGED) {
           const sessionId = leadChangeEventSchema.safeParse(payload).data?.properties.sessionId;
           if (sessionId && index.claimedBy(sessionId) === keyOf(nodeId)) broadcastUiEvent({ type, properties: { sessionId } });
+        } else if (type === SAFETY_SKIPPED) {
+          const failed = safetySkippedEventSchema.safeParse(payload).data?.properties;
+          if (failed && index.claimedBy(failed.sessionId) === keyOf(nodeId)) broadcastUiEvent({ type, properties: { sessionId: failed.sessionId, error: shortText(failed.error) } });
         }
       },
     },

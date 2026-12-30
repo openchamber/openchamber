@@ -15,7 +15,8 @@ import { getDirectoryState } from '@/sync/sync-refs';
 import { useDirectorySync } from '@/sync/sync-context';
 import { getRuntimeKey } from '@/lib/runtime-switch';
 import { useDirectoryStore } from '@/stores/useDirectoryStore';
-import { createInputHistorySubmission } from '@/stores/useInputHistoryStore';
+import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
+import { queuedHistorySubmission } from '@/stores/useInputHistoryStore';
 import { buildSkillMentionInstruction } from '@/lib/skillMentionInstruction';
 import * as sessionActions from '@/sync/session-actions';
 import { isCompactionAdmitted } from '@/lib/opencode/queued-compaction';
@@ -87,7 +88,7 @@ export const buildQueuedAutoSendPayload = (queue: QueuedMessage[]) => {
 
   return {
     queuedMessageId: queued.id,
-    historySubmissions: [createInputHistorySubmission(queued.content, queued.attachments ?? [])],
+    historySubmissions: [queuedHistorySubmission(queued.content, queued.attachments ?? [], queued.context)],
     primaryText: queued.text,
     primaryAttachments: queued.attachments ?? [],
     agentMentionName: queued.agentMention,
@@ -253,14 +254,16 @@ export function useQueuedMessageAutoSend(enabledOrOptions?: boolean | { enabled?
   const queuedMessages = useMessageQueueStore((state) => state.queuedMessages);
   const sessionStatusRecord = useDirectorySync((state) => state.session_status);
   const currentDirectory = useDirectoryStore((state) => state.currentDirectory);
+  const archivedSessions = useGlobalSessionsStore((state) => state.archivedSessions);
+  const archivedSessionIds = React.useMemo(() => new Set(archivedSessions.map((session) => session.id)), [archivedSessions]);
   const queuedSessionIds = React.useMemo(() => {
     const ids = new Set<string>();
     for (const key of Object.keys(queuedMessages)) {
       const target = parseMessageQueueKey(key);
-      if (target && target.runtimeKey === getRuntimeKey() && target.directory === currentDirectory) ids.add(target.sessionId);
+      if (target && target.runtimeKey === getRuntimeKey() && target.directory === currentDirectory && !archivedSessionIds.has(target.sessionId)) ids.add(target.sessionId);
     }
     return [...ids].sort();
-  }, [currentDirectory, queuedMessages]);
+  }, [archivedSessionIds, currentDirectory, queuedMessages]);
   const trailingMessageSignature = useDirectorySync(useShallow((state) => queuedSessionIds.map((sessionId) => {
     const messages = state.message[sessionId];
     const last = messages?.[messages.length - 1];

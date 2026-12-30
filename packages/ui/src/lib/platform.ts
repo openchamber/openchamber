@@ -37,3 +37,7 @@ export const getClientPlatform = (): ClientPlatform => {
   if (isDesktopShell()) return 'desktop';
   return 'web';
 };
+
+export const isAndroidApp = (): boolean => (
+  isCapacitorApp() && getClientPlatform() === 'android'
+);

@@ -45,6 +45,15 @@ export async function buildServer(outputDirectory = path.join(webRoot, 'build'))
     }
   };
   await copyAssets('server');
+  const conpty = 'server/lib/terminal/conpty';
+  const { verifyBinding } = require(path.join(webRoot, conpty, 'loader.cjs'));
+  for (const arch of ['x64', 'arm64']) {
+    const relative = path.join(conpty, `win32-${arch}`, 'conpty.node');
+    const source = path.join(webRoot, relative);
+    verifyBinding(source, arch, require('node-pty/package.json').version);
+    await fs.mkdir(path.dirname(path.join(outputDirectory, relative)), { recursive: true });
+    await fs.copyFile(source, path.join(outputDirectory, relative));
+  }
   await copyAssets('bin');
   await vendorAccountCore(outputDirectory);
   await fs.chmod(path.join(outputDirectory, 'bin', 'cli.js'), 0o755);

@@ -3,7 +3,7 @@ import type { Message, Session } from "@/lib/opencode/model"
 import { findMessagePageItem } from "@/lib/opencode/messagePaging"
 import { captureRuntimeInstance } from "@/lib/runtime-switch"
 import { revertToMessage } from "./session-actions"
-import { getSyncSessionDirectory } from "./sync-refs"
+import { getKnownSessionDirectory } from "./known-session"
 
 const hasNoSnapshot = (message: Message) => message.role === "assistant" && !message.snapshot?.start
 
@@ -26,7 +26,6 @@ export async function revertAndReportFiles(sessionId: string, messageId: string,
       const messages = {
         "staged-files": "chat.revert.toast.stagedFiles",
         unsupported: "chat.revert.toast.unsupported",
-        cascade: "chat.revert.toast.cascade",
       } as const
       const key = error instanceof ConversationRevertRefused ? messages[error.reason] : "chat.revert.toast.failed"
       toast.error(formatMessage(useI18nStore.getState().dictionary, key))
@@ -36,7 +35,7 @@ export async function revertAndReportFiles(sessionId: string, messageId: string,
   if (files === false) return { filesUnchanged: isCurrentRuntime() }
   let filesUnchanged = !staged.snapshot
   try {
-    filesUnchanged = await revertLeftFilesUnchanged(sessionId, staged, getSyncSessionDirectory(sessionId))
+    filesUnchanged = await revertLeftFilesUnchanged(sessionId, staged, getKnownSessionDirectory(sessionId))
   } catch (error) {
     console.warn("[revert] could not read the reverted turns' snapshots:", error)
   }

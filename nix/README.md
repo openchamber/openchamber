@@ -12,7 +12,7 @@ OpenCode uses its upstream Nix dependency recipe and upstream hashes at the revi
 
 When changing the `@opencode/server` version in `packages/electron/package.json` (devDependencies), update the matching OpenCode tag in `flake.nix` and run `nix flake update opencode`.
 
-On Linux the desktop also carries the notification helper the server service runs while no window is open, built from `packages/electron/native/notifier` by `nix/notifier.nix` and exposed as `.#openchamber-notifier`. Its Cargo dependencies come from that crate's `Cargo.lock`.
+On Linux the desktop also carries the notification helper the server service runs while no window is open, built from `packages/electron/native/notifier` by `nix/notifier.nix` and exposed as `.#openchamber-notifier`. Its Cargo dependencies come from that crate's `Cargo.lock`. The window blur helper from `packages/electron/native/window-blur` ships the same way, through `nix/window-blur.nix` and `.#openchamber-window-blur`.
 
 Validate changes with `nix build .#openchamber .#openchamber-desktop` and `nix run .#openchamber -- --version`. Desktop launch requires a graphical session.
 

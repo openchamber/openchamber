@@ -220,7 +220,10 @@ const OPENCHAMBER_STATUS = new Map(Object.entries<ToolActionStatus>({
     },
     openchamber_render: { fallback: 'chat.agentStatus.render' },
     openchamber_image: { fallback: 'chat.agentStatus.image' },
-    openchamber_secret: { fallback: 'chat.agentStatus.secret', actions: { 'secret.run': 'chat.agentStatus.secretRun' } },
+    openchamber_secret: {
+        fallback: 'chat.agentStatus.secret',
+        actions: { 'secret.run': 'chat.agentStatus.secretRun', run: 'chat.agentStatus.secretRun', 'secret.list': 'chat.agentStatus.secretList', list: 'chat.agentStatus.secretList' },
+    },
 }));
 
 const getOpenChamberStatus = (call: OpenChamberToolCall, running: boolean): AgentStatus => {

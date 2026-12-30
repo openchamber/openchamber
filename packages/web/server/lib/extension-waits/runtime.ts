@@ -13,19 +13,19 @@ import {
 } from '@openchamber/sdk';
 import { waitArgsSchema, waitCheckResultSchema, waitStartResultSchema } from '@openchamber/sdk/schemas';
 
-import { assertOpenCodeApiResponse } from '../opencode/prompt-response.js';
-import { unwrapOpenCodeResponse } from '../opencode/response-envelope.js';
-import { createMessageId } from '../dispatch-results/runtime.js';
+import { createOpenCodeRequest } from '../opencode/session-request.js';
 import { applyCheckResults } from './check-results.js';
 import { groupExtensionChecks, type WaitProvider } from './extension-check-groups.js';
-import { EXTENSION_WAIT_SOURCE, buildWakeMessage, subjectOf } from './wake-message.js';
+import { EXTENSION_WAIT_SOURCE, subjectOf, type buildWakeMessage } from './wake-message.js';
 import { createStopWaits } from './stop-notices.js';
 import { createWaitFile, parse, parseJson, sessionIdSchema } from './wait-file.js';
 import { createBuiltInWaits, isBuiltIn, isScript } from './builtin-waits.js';
 import { sourceOf, toPublicWait } from './public-wait.js';
+import { createWakeDelivery, isWakingWait } from './wake-delivery.js';
 import { createHubSubscription } from '../event-stream/hub-subscription.js';
 import type { ScriptAutomationRequest } from './script-wait.js';
 import type { PreparedWait } from './builtin-waits.js';
+import type { ALARM, AlarmSources } from './alarm.js';
 import type { PublicWait } from './public-wait.js';
 import type { GuestWaitParam, WaitContribution } from '@openchamber/sdk';
 import type { GuestRecord } from '../guests/contracts.js';
@@ -33,7 +33,7 @@ import type { proxyGuestServiceRequest } from '../guests/service.js';
 import type { SessionActivityOptions } from '../opencode/session-activity.js';
 import type { PrWatchEventHub } from '../pr-watch/runtime.js';
 import type { Wait } from './wait-file.js';
-import type { WaitArgs, WakingWait } from './wake-message.js';
+import type { WaitArgs } from './wake-message.js';
 
 export { EXTENSION_WAIT_SOURCE };
 
@@ -73,14 +73,13 @@ type WaitServiceBody = { v: number; requestId: string } & (
   | { wait: Pick<Wait, 'id' | 'type' | 'args' | 'state'> }
   | { waits: Pick<Wait, 'id' | 'type' | 'args' | 'state'>[] }
 );
-type OpenCodeRequestHeaders = { Accept: string; 'Content-Type'?: string };
 
 export interface PublicWaitSource {
   source: string;
   extension: string;
   title: string;
   description: string;
-  params: Record<string, GuestWaitParam>;
+  params: Record<string, GuestWaitParam> | typeof ALARM.params;
 }
 
 export interface ExtensionWaitsSnapshot {
@@ -101,6 +100,7 @@ export interface StopWaitInput {
 }
 
 export interface ExtensionWaitsOptions extends Pick<SessionActivityOptions, 'buildOpenCodeUrl' | 'getOpenCodeAuthHeaders'> {
+  alarmSources?: AlarmSources;
   listGuests: () => Promise<GuestRecord[]>;
   proxyServiceRequest: (request: ProxyRequest) => ReturnType<typeof proxyGuestServiceRequest>;
   persistPath: string;
@@ -137,12 +137,9 @@ const isFailureObject = (value: unknown): value is object => value !== null
 const hasFailureMessage = (value: unknown): value is { message: unknown } => isFailureObject(value) && 'message' in value;
 const hasFailureCode = (value: unknown): value is { code: string } => isFailureObject(value)
   && 'code' in value && typeof value.code === 'string';
-const hasFailureStatus = (value: unknown): value is { status: unknown } => isFailureObject(value) && 'status' in value;
 const failureMessage = (cause: unknown) => hasFailureMessage(cause) ? cause.message : undefined;
 const failureCode = (cause: unknown) => hasFailureCode(cause) ? cause.code : undefined;
-const failureStatus = (cause: unknown) => hasFailureStatus(cause) ? cause.status : undefined;
 const isTextInput = (value: unknown): value is string => typeof value === 'string';
-const isWakingWait = (wait: Wait): wait is Wait & WakingWait => Boolean(wait.wake);
 
 const httpError = (message: string, status: number) => Object.assign(new Error(message), { status });
 
@@ -170,6 +167,7 @@ const toPublicSource = (guest: WaitProvider, wait: WaitContribution): PublicWait
 const UNAVAILABLE_CODES = new Set(['NO_SERVICE', 'DISABLED', 'CANCELLED']);
 
 export function createExtensionWaitsRuntime({
+  alarmSources,
   listGuests,
   proxyServiceRequest,
   persistPath,
@@ -202,16 +200,11 @@ export function createExtensionWaitsRuntime({
   const restored = new WeakSet<Wait>();
   const waitingForOpenCode = new WeakSet<Wait>();
   const checkFailures = new Map<string, number>();
-  const wakeTimers = new Map<string, WaitTimer>();
-  const retryTimers = new Map<string, WaitTimer>();
-  const delivering = new Set<string>();
-  const deliveryFailures = new Map<string, number>();
   const reservations = new Map<string, number>();
   const deletedSessions = new Set<string>();
   let reservedTotal = 0;
 
   const waitsOf = (sessionID: string) => Array.from(waits.values()).filter((wait) => wait.sessionID === sessionID);
-  const readyWake = (sessionID: string) => waitsOf(sessionID).filter(isWakingWait).find((wait) => !retryTimers.has(wait.id));
   const isCurrent = (wait: Wait) => !stopped && waits.get(wait.id) === wait;
 
   const load = () => {
@@ -398,7 +391,7 @@ export function createExtensionWaitsRuntime({
       for (const sessionID of rung) arm(sessionID, 0);
     }
     try {
-      if (remaining.length > 0) await Promise.all([checkExtensions(remaining.filter((wait) => !isBuiltIn(wait))), builtIns.checkScripts(remaining)]);
+      if (remaining.length > 0) await Promise.all([checkExtensions(remaining.filter((wait) => !isBuiltIn(wait))), builtIns.checkPending(remaining)]);
     } finally {
       for (const wait of due) checking.delete(wait.id);
     }
@@ -406,7 +399,7 @@ export function createExtensionWaitsRuntime({
     if (remaining.length > 0) {
       const changed = remaining.filter((wait) => isCurrent(wait) && (wait.wake || labelsBefore.get(wait.id) !== wait.label)).map((wait) => wait.sessionID);
       await (changed.length > 0 ? commit(...changed) : persist()).catch(() => undefined);
-      for (const wait of remaining) if (isCurrent(wait) && wait.wake && !wakeTimers.has(wait.sessionID)) arm(wait.sessionID, 0);
+      for (const wait of remaining) if (isCurrent(wait) && wait.wake) wakeDelivery.armIfIdle(wait.sessionID, 0);
     }
     scheduleChecks();
   }
@@ -434,24 +427,11 @@ export function createExtensionWaitsRuntime({
   };
 
 
-  const openCodeRequest = async (fetchPath: string, { method = 'GET', body }: { method?: string; body?: object } = {}) => {
-    const headers: OpenCodeRequestHeaders = { Accept: 'application/json', ...getOpenCodeAuthHeaders() };
-    const init: RequestInit = { method, headers, signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) };
-    if (body) {
-      headers['Content-Type'] = 'application/json';
-      init.body = JSON.stringify(body);
-    }
-    const response = await fetchImpl(buildOpenCodeUrl(fetchPath, ''), init);
-    if (!response.ok) {
-      const detail = await response.text().catch(() => '');
-      throw Object.assign(httpError(`OpenCode ${method} ${fetchPath} failed with ${response.status}${detail ? `: ${detail.slice(0, 200)}` : ''}`, response.status), { detail });
-    }
-    assertOpenCodeApiResponse(response, `OpenCode ${method} ${fetchPath}`);
-    return unwrapOpenCodeResponse(await response.json().catch(() => null));
-  };
+  const openCodeRequest = createOpenCodeRequest({ buildOpenCodeUrl, getOpenCodeAuthHeaders, fetchImpl, timeoutMs: FETCH_TIMEOUT_MS });
 
   const scriptRequest: ScriptAutomationRequest = (fetchPath, init) => openCodeRequest(fetchPath, init);
   const builtIns = createBuiltInWaits({
+    alarmSources,
     request: scriptRequest,
     owner: createHash('sha256').update(dataDir).digest('hex').slice(0, 8),
     storedWaits: () => Array.from(waits.values()),
@@ -466,29 +446,6 @@ export function createExtensionWaitsRuntime({
     failureLimitMs: CHECK_FAILURE_LIMIT_MS,
     warn,
   });
-
-  const clearWakeTimer = (sessionID: string) => {
-    const timer = wakeTimers.get(sessionID);
-    if (timer) timers.clearTimeout(timer);
-    wakeTimers.delete(sessionID);
-  };
-
-  const clearRetryTimer = (waitId: string) => {
-    const timer = retryTimers.get(waitId);
-    if (timer) timers.clearTimeout(timer);
-    retryTimers.delete(waitId);
-  };
-
-  const arm = (sessionID: string, delayMs = quietMs) => {
-    if (stopped || !readyWake(sessionID) || !hub.isConnected()) return;
-    clearWakeTimer(sessionID);
-    const timer = timers.setTimeout(() => {
-      wakeTimers.delete(sessionID);
-      return deliver(sessionID).catch((error) => warn('[extension-waits] wake failed:', failureMessage(error) ?? error));
-    }, Math.max(0, delayMs));
-    timer.unref?.();
-    wakeTimers.set(sessionID, timer);
-  };
 
   const drop = async (ending: Wait[], { pendingOnly = false } = {}): Promise<Wait[]> => {
     const [first] = ending;
@@ -510,91 +467,34 @@ export function createExtensionWaitsRuntime({
       if (!changed) return [];
     } catch (error) {
       scheduleChecks();
-      if (!wakeTimers.has(sessionID)) arm(sessionID);
+      wakeDelivery.armIfIdle(sessionID);
       throw error;
     }
-    for (const wait of removed) {
-      deliveryFailures.delete(wait.id);
-      clearRetryTimer(wait.id);
-    }
+    wakeDelivery.onRemoved(removed, sessionID);
     builtIns.release(removed);
-    if (!readyWake(sessionID)) clearWakeTimer(sessionID);
-    else if (!wakeTimers.has(sessionID)) arm(sessionID);
     scheduleChecks();
     return removed;
   };
 
-  const retry = (wait: Wait, cause: unknown): Promise<Wait[]> | undefined => {
-    if (stopped || !hub.isConnected() || !isCurrent(wait)) return undefined;
-    const count = (deliveryFailures.get(wait.id) ?? 0) + 1;
-    deliveryFailures.set(wait.id, count);
-    if (count >= MAX_DELIVERY_FAILURES) {
-      warn(`[extension-waits] giving up waking ${wait.sessionID}: ${cause}`);
-      return drop([wait]);
-    }
-    clearRetryTimer(wait.id);
-    const timer = timers.setTimeout(() => {
-      retryTimers.delete(wait.id);
-      return deliver(wait.sessionID).catch((error) => warn('[extension-waits] wake failed:', failureMessage(error) ?? error));
-    }, retryDelayMs(count));
-    timer.unref?.();
-    retryTimers.set(wait.id, timer);
-    return undefined;
-  };
+  const wakeDelivery = createWakeDelivery({
+    maxFailures: MAX_DELIVERY_FAILURES,
+    quietMs,
+    now,
+    timers,
+    retryDelayMs,
+    isStopped: () => stopped,
+    isConnected: () => hub.isConnected(),
+    isCurrent,
+    waitsOf,
+    readArchiveState,
+    routeWake,
+    mutate,
+    drop: (ending) => drop(ending),
+    postSynthetic: (sessionID, body) => openCodeRequest(`/api/session/${encodeURIComponent(sessionID)}/synthetic`, { method: 'POST', body }).then(() => undefined),
+    warn,
+  });
 
-  const settle = (wait: Wait, ...ending: Wait[]) => drop(ending).catch((error) => retry(wait, `the wait could not be removed: ${failureMessage(error) ?? error}`));
-
-  async function deliver(sessionID: string) {
-    if (stopped || !hub.isConnected() || delivering.has(sessionID)) return;
-    const wait = readyWake(sessionID);
-    if (!wait) return;
-    delivering.add(sessionID);
-    try {
-      await attemptWake(wait);
-    } finally {
-      delivering.delete(sessionID);
-      if (!wakeTimers.has(sessionID)) arm(sessionID);
-    }
-  }
-
-  async function attemptWake(wait: Wait & WakingWait) {
-    const { sessionID } = wait;
-    const archive = await readArchiveState(sessionID).catch(() => 'unknown');
-    if (!isCurrent(wait)) return undefined;
-    if (archive === 'unknown') return retry(wait, 'could not read the session archive state');
-    if (archive === 'archived') return settle(wait, ...waitsOf(sessionID));
-    const message = buildWakeMessage(wait, sourceOf(wait), isBuiltIn(wait) ? wait.type : null);
-    try {
-      if (await routeWake(sessionID, message, wait.id)) return settle(wait, wait);
-    } catch (error) {
-      return retry(wait, failureMessage(error) ?? String(error));
-    }
-    if (!wait.wake.messageID) {
-      const messageID = createMessageId(now());
-      try {
-        await mutate(() => {
-          const { wake } = wait;
-          if (!isCurrent(wait) || !wake || wake.messageID) return null;
-          wake.messageID = messageID;
-          return () => {
-            if (wake.messageID === messageID) wake.messageID = null;
-          };
-        });
-      } catch (error) {
-        return retry(wait, `the wake could not be saved: ${failureMessage(error) ?? error}`);
-      }
-      if (!isCurrent(wait) || !wait.wake.messageID) return undefined;
-    }
-    try {
-      await openCodeRequest(`/api/session/${encodeURIComponent(sessionID)}/synthetic`, {
-        method: 'POST',
-        body: { id: wait.wake.messageID, ...message, delivery: 'steer', resume: true },
-      });
-    } catch (error) {
-      if (failureStatus(error) !== 409 && failureStatus(error) !== 404) return retry(wait, failureMessage(error) ?? String(error));
-    }
-    return settle(wait, wait);
-  }
+  const arm = wakeDelivery.arm;
 
   const requireSession = (rawSessionID: StartWaitInput['sessionID'], action: string) => {
     const sessionID = parse(sessionIdSchema, rawSessionID);
@@ -613,7 +513,7 @@ export function createExtensionWaitsRuntime({
     }
     const sources: PublicWaitSource[] = insideSpace ? [] : await builtIns.sources();
     for (const guest of providers.values()) for (const wait of guest.waits) sources.push(toPublicSource(guest, wait));
-    return { waiting: waitsOf(sessionID).map(toPublicWait), sources };
+    return { sources, waiting: waitsOf(sessionID).map(toPublicWait) };
   };
 
   const startWait = async ({ sessionID: rawSessionID, directory, source, args: rawArgs }: StartWaitInput) => {
@@ -623,7 +523,7 @@ export function createExtensionWaitsRuntime({
     const builtIn = builtIns.prepare(name, { sessionID, directory, rawArgs });
     if (builtIn) return startBuiltIn(sessionID, builtIn);
     const match = /^([a-z][a-z0-9-]*)\/([a-z][a-z0-9-]*)$/.exec(name);
-    if (!match) throw httpError('source must be "timer", "script", or "<extension>/<wait>" as wait.list names it', 400);
+    if (!match) throw httpError('source must be "alarm", "timer", "script", or "<extension>/<wait>" as wait.list names it', 400);
     const guestId = match[1] ?? '';
     const typeId = match[2] ?? '';
     await load();
@@ -792,8 +692,7 @@ export function createExtensionWaitsRuntime({
     const unsubscribe = hub.attach(globalEventHub, {
       onPayload: processPayload,
       onConnect: () => {
-        deliveryFailures.clear();
-        for (const waitId of retryTimers.keys()) clearRetryTimer(waitId);
+        wakeDelivery.resetFailures();
         void load().then(() => syncAfterConnect(0, true)).catch(() => undefined);
       },
     });
@@ -807,9 +706,7 @@ export function createExtensionWaitsRuntime({
     builtIns.stop();
     if (checkTimer) timers.clearTimeout(checkTimer);
     checkTimer = null;
-    for (const timer of wakeTimers.values()) timers.clearTimeout(timer);
-    wakeTimers.clear();
-    for (const waitId of retryTimers.keys()) clearRetryTimer(waitId);
+    wakeDelivery.stop();
   };
 
   return {

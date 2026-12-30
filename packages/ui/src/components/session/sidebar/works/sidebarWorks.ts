@@ -121,8 +121,9 @@ export const orderSidebarWorks = (
 ): SidebarWorkRef[] => {
   const rankByKey = new Map<string, { ref: SidebarWorkRef; rank: number }>();
   orderedSessions.forEach((session, position) => {
-    if (!include(session)) return;
-    const ref = index.bySessionId.get(session.id) ?? resolveUnindexedWork?.(session);
+    const indexed = index.bySessionId.get(session.id);
+    if ((indexed && rankByKey.has(indexed.key)) || !include(session)) return;
+    const ref = indexed ?? resolveUnindexedWork?.(session);
     if (ref && !rankByKey.has(ref.key)) rankByKey.set(ref.key, { ref, rank: position });
   });
   if (archiveAnchors.size === 0) return [...rankByKey.values()].map((entry) => entry.ref);
@@ -183,6 +184,23 @@ export const selectInWorkSessions = (
   });
 };
 
+const archivedDirectories = new WeakMap<readonly Session[], ReadonlyMap<string, readonly Session[]>>();
+
+const topArchivedByDirectory = (archivedSessions: readonly Session[]): ReadonlyMap<string, readonly Session[]> => {
+  const known = archivedDirectories.get(archivedSessions);
+  if (known) return known;
+  const byDirectory = new Map<string, Session[]>();
+  for (const session of archivedSessions) {
+    const directory = session.parentID ? null : normalizePath(session.directory ?? null);
+    if (!directory) continue;
+    const listed = byDirectory.get(directory);
+    if (listed) listed.push(session);
+    else byDirectory.set(directory, [session]);
+  }
+  archivedDirectories.set(archivedSessions, byDirectory);
+  return byDirectory;
+};
+
 export const buildWorktreeArchiveAnchors = ({
   groupWorks,
   archivedSessions,
@@ -203,12 +221,12 @@ export const buildWorktreeArchiveAnchors = ({
     const directory = normalizePath(ref.group.directory ?? null);
     return directory ? [[directory, ref.key] as const] : [];
   }));
+  const archivedByDirectory = topArchivedByDirectory(archivedSessions);
   const newestByKey = new Map<string, number>();
-  for (const session of archivedSessions) {
-    if (session.parentID) continue;
-    const key = keyByDirectory.get(normalizePath(session.directory ?? null) ?? '');
-    if (!key) continue;
-    newestByKey.set(key, Math.max(newestByKey.get(key) ?? Number.NEGATIVE_INFINITY, orderValueOf(session)));
+  for (const [directory, key] of keyByDirectory) {
+    for (const session of archivedByDirectory.get(directory) ?? []) {
+      newestByKey.set(key, Math.max(newestByKey.get(key) ?? Number.NEGATIVE_INFINITY, orderValueOf(session)));
+    }
   }
   if (newestByKey.size === 0) return EMPTY_ARCHIVE;
   const gapBefore = (isBoundary: (session: Session) => boolean) => {

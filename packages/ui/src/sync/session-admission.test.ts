@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, jest, test } from 'bun:test';
+import { Window } from 'happy-dom';
 import { getOpenCodeTrustSnapshot, settleOpenCodeTrust, forgetOpenCodeTrustDeclines, requestOpenCodeTrust, subscribeOpenCodeTrust } from '@/lib/opencodeTrust';
 import { ensureChatsRootDirectory } from '@/lib/chatDirectories';
 import { configureRuntimeUrlResolver, getRuntimeUrlResolver, setRuntimeUrlResolver } from '@/lib/runtime-url';
@@ -210,6 +211,11 @@ describe('session admission', () => {
     }
   });
   describe('a child in a folder outside the projects waits for an answer', () => {
+    const originalFrames = {
+      requestAnimationFrame: globalThis.requestAnimationFrame,
+      cancelAnimationFrame: globalThis.cancelAnimationFrame,
+    };
+    let dom: Window;
     const request = { id: 'per_1', sessionID: 'worker', action: 'bash', resources: ['x'], save: [] };
     const originalLists = { forms: opencodeClient.listPendingForms, permissions: opencodeClient.listPendingPermissions, active: opencodeClient.getActiveSessionStatuses };
     let pending: (typeof request)[] = [];
@@ -227,7 +233,11 @@ describe('session admission', () => {
       await Promise.all(runs);
     };
     beforeEach(() => {
-      globalThis.requestAnimationFrame ??= (run) => { run(0); return 0; };
+      dom = new Window();
+      Object.assign(globalThis, {
+        requestAnimationFrame: dom.requestAnimationFrame.bind(dom),
+        cancelAnimationFrame: dom.cancelAnimationFrame.bind(dom),
+      });
       pending = [request];
       listed = [];
       opencodeClient.listPendingForms = async () => [];
@@ -246,13 +256,15 @@ describe('session admission', () => {
       useGlobalSessionsStore.getState().upsertSession(child);
       send({ type: 'session.status', properties: { sessionID: 'worker', status: { type: 'busy' } } });
     });
-    afterEach(() => {
+    afterEach(async () => {
       opencodeClient.listPendingForms = originalLists.forms;
       opencodeClient.listPendingPermissions = originalLists.permissions;
       opencodeClient.getActiveSessionStatuses = originalLists.active;
       stores.disposeAll();
       replaceGlobalSessionStatusById(new Map());
       resetGlobalBlockingRequests();
+      Object.assign(globalThis, originalFrames);
+      await dom.happyDOM.close();
     });
     test('the card survives a reconnect, a wake and a reload of the parent folder, and an answer clears it', async () => {
       send({ type: 'permission.asked', properties: request });
@@ -625,6 +637,35 @@ describe('session admission', () => {
     expect(registrations).toEqual([]);
   });
 
+  test('moving the viewed managed Chat to a registered project keeps the selection throughout', async () => {
+    await ensureChatsRootDirectory();
+    const chat = session('ses_managed_move', '/managed/chats/today/session-2');
+    const destination = '/kept';
+    useGlobalSessionsStore.getState().upsertSession(chat);
+    await useSessionUIStore.getState().setCurrentSession(chat.id, chat.directory);
+    expect(useSessionUIStore.getState().currentSessionId).toBe(chat.id);
+
+    const selections: (string | null)[] = [];
+    const stopSelection = useSessionUIStore.subscribe((state, previous) => {
+      if (state.currentSessionId !== previous.currentSessionId) selections.push(state.currentSessionId);
+    });
+    const stopAdmission = subscribeSessionAdmission();
+    try {
+      moveSession(chat.id, destination, chat.directory);
+      useSessionUIStore.getState().setSessionDirectory(chat.id, destination);
+      await settle();
+
+      expect(selections).toEqual([]);
+      expect(useSessionUIStore.getState().currentSessionId).toBe(chat.id);
+      expect(useSessionUIStore.getState().currentSessionDirectory).toBe(destination);
+      expect(trustReads).toBe(0);
+      expect(registrationReads).toBe(0);
+    } finally {
+      stopAdmission();
+      stopSelection();
+    }
+  });
+
   test('a live move of the viewed session puts it aside and brings it back once its folder is admitted', async () => {
     useGlobalSessionsStore.getState().upsertSession(session('viewed', '/kept'));
     useSessionUIStore.setState({ currentSessionId: 'viewed', currentSessionDirectory: '/kept' });
@@ -856,6 +897,44 @@ describe('session admission', () => {
       expect(await resume).toBe(true);
       expect(await moved).toBe(canonical);
       expect(isSessionAdmitted(canonical)).toBe(true);
+    } finally {
+      held.resolve();
+      stop();
+      unsubscribe();
+    }
+  });
+
+  for (const [title, heldRead, leaves] of [
+    ['an open that joins a background move asks about its declined folder', 'destination', false],
+    ['an open that joins a background registration asks about its declined canonical folder', 'canonical', false],
+    ['an open that joins a background move and is left does not ask about its declined folder', 'destination', true],
+  ] as const) test(title, async () => {
+    const alias = '/tmp/joined';
+    const folder = heldRead === 'canonical' ? requireCanonicalApproval('joined').canonical : alias;
+    const declined = requestOpenCodeTrust(folder, { deliberate: true });
+    await settle();
+    expect(await settleOpenCodeTrust('skip')).toBe('skipped');
+    expect(await declined).toBe(false);
+
+    const held = deferred<void>(), reading = deferred<void>();
+    onTrustRead = (directory) => {
+      if (directory === folder) { reading.resolve(); return held.promise; }
+    };
+    const stop = subscribeSessionAdmission();
+    const { prompt, unsubscribe } = watchTrustPrompt();
+    try {
+      moveSession('moving', alias);
+      await reading.promise;
+      let stillSelected = true;
+      const opened = admitSession('moving', alias, true, () => stillSelected);
+      if (leaves) stillSelected = false;
+      held.resolve();
+
+      expect(await Promise.race([opened, prompt])).toBe(leaves ? null : folder);
+      if (leaves) return;
+      expect(await settleOpenCodeTrust('trust')).toBe('saved');
+      expect(await opened).toBe(folder);
+      expect(isSessionAdmitted(folder)).toBe(true);
     } finally {
       held.resolve();
       stop();

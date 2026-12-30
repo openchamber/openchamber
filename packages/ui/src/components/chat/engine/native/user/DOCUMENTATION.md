@@ -29,6 +29,8 @@ origin. The transcript owns the row, its position and its lifetime.
   target before opening a file, navigating to an item, or showing a dialog.
   The tile strip follows the same rendered-chip visibility check as the
   React message body, including when the clamp changes after mount.
+  Video posters stay visible beside captions. Both renderers omit the text
+  only when every prose part consists of citations for files in the strip.
   The row owns the preview overlay separately from the action strip.
 - A caller can pass already projected `visibleParts`. During collapse,
   unchanged parts keep their DOM nodes so text selection and focus survive.
@@ -67,5 +69,5 @@ sheet lists both rewind actions directly.
 ### Which user content still uses row islands
 
 The attachment box and scroller are native. The existing attachment tiles,
-measured scrollbar, and selection checkbox still mount in their slots. Shared
-page and rich context previews keep their own renderers.
+measured scrollbar, and selection checkbox still mount in their slots. A
+received page uses a native inline button. It opens the same viewer as React.

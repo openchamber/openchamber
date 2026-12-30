@@ -11,14 +11,12 @@ beforeEach(() => {
   process.env.OPENCHAMBER_DATA_DIR = tempDataDir;
 });
 
+// The data folder stays set: a write an earlier test left pending must not land in the real one.
 afterEach(() => {
-  delete process.env.OPENCHAMBER_DATA_DIR;
   clearCache();
   vi.restoreAllMocks();
   fs.rmSync(tempDataDir, { recursive: true, force: true });
 });
-
-const flushDiskWrites = async () => new Promise((resolve) => setTimeout(resolve, 1200));
 
 describe('scanWithCache', () => {
   it('retains loosely checked disk values without promising a scan shape', async () => {
@@ -85,8 +83,15 @@ describe('scanWithCache', () => {
   });
 
   it('persists successful scans to disk for later processes', async () => {
-    await scanWithCache('persisted', async () => ({ ok: true, items: [{ skillName: 'x' }] }));
-    await flushDiskWrites();
+    vi.resetModules();
+    const fresh = await import('./cache.js');
+    vi.useFakeTimers({ toFake: ['setTimeout'] });
+    try {
+      await fresh.scanWithCache('persisted', async () => ({ ok: true, items: [{ skillName: 'x' }] }));
+      vi.advanceTimersByTime(1000);
+    } finally {
+      vi.useRealTimers();
+    }
 
     const onDisk = JSON.parse(fs.readFileSync(path.join(tempDataDir, 'skills-catalog-cache.json'), 'utf8'));
     expect(onDisk.persisted.value.items).toEqual([{ skillName: 'x' }]);

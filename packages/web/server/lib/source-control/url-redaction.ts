@@ -60,5 +60,5 @@ export function redactSensitiveText<Value>(value: Value) {
       return `${redactRemoteUrl(remote)}${suffix}`;
     })
     .replace(/([a-z][a-z0-9+.-]*:\/\/)([^\s/@]+)@/gi, '$1')
-    .replace(/\b(authorization|private-token|oauth-token)\s*[:=]\s*[^\s,;]+/gi, '$1=[redacted]');
+    .replace(/\b(authorization|private-token|oauth-token)\s*[:=]\s*(?:(?:bearer|basic|token)\s+)?[^\s,;]+/gi, '$1=[redacted]');
 }

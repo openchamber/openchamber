@@ -7,7 +7,7 @@ const BATCH_DELAY_MS = 2000;
 
 export const AUTO_RELIST_MAX_ENTRIES = 1000;
 
-export type FileTreeChangeBatch = { directories: string[] | null };
+export type FileTreeChangeBatch = { directories: string[] | null; byUser?: string[] };
 
 type Options = {
   root: string;
@@ -22,6 +22,7 @@ export const useFileTreeChanges = ({ root, active, whileInactive, onChanges }: O
   const activeRef = React.useRef(active);
   activeRef.current = active;
   const pendingRef = React.useRef<Set<string> | null | undefined>(undefined);
+  const byUserRef = React.useRef<Set<string>>(new Set());
   const timerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const flush = React.useCallback(() => {
@@ -29,7 +30,12 @@ export const useFileTreeChanges = ({ root, active, whileInactive, onChanges }: O
     const pending = pendingRef.current;
     if (pending === undefined || !activeRef.current || document.hidden) return;
     pendingRef.current = undefined;
-    onChangesRef.current({ directories: pending === null ? null : [...pending] });
+    const byUser = [...byUserRef.current];
+    byUserRef.current = new Set();
+    onChangesRef.current({
+      directories: pending === null ? null : [...pending],
+      byUser: byUser.length > 0 ? byUser : undefined,
+    });
   }, []);
 
   const schedule = React.useCallback(() => {
@@ -46,6 +52,7 @@ export const useFileTreeChanges = ({ root, active, whileInactive, onChanges }: O
       const directories = affectedDirectories(change, changeRoot)
         ?.map((directory) => `${root}${directory.slice(changeRoot.length)}`) ?? null;
       if (directories !== null && directories.length === 0) return;
+      if (change.byUser) directories?.forEach((directory) => byUserRef.current.add(directory));
       const pending = pendingRef.current;
       if (directories === null || pending === null) {
         pendingRef.current = null;
@@ -59,12 +66,16 @@ export const useFileTreeChanges = ({ root, active, whileInactive, onChanges }: O
       if (timerRef.current !== null) clearTimeout(timerRef.current);
       timerRef.current = null;
       pendingRef.current = undefined;
+      byUserRef.current = new Set();
     };
   }, [root, schedule, whileInactive]);
 
   React.useEffect(() => {
     if (!active) {
-      if (whileInactive === 'drop') pendingRef.current = undefined;
+      if (whileInactive === 'drop') {
+        pendingRef.current = undefined;
+        byUserRef.current = new Set();
+      }
       return;
     }
     schedule();

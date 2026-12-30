@@ -18,6 +18,8 @@ const retryDelayMs = (attempts: number) => Math.min(FIRST_RETRY_MS * 2 ** Math.m
 
 export const retryNote = (reason: string) => `${(reason || 'The prompt was not sent').replace(/[.\s]+$/, '')}. Trying again.`;
 
+export type AdmissionClaim = Pick<ScheduledTask['state'], 'sendRetry' | 'nextRunAt'>;
+
 interface AdmissionResult {
   ok: boolean;
   skipped?: boolean;
@@ -88,7 +90,8 @@ export const createOnceDelivery = ({ store, dueMsOf, maxAttempts = MAX_ATTEMPTS,
       ? { sendRetry: undefined, nextRunAt: undefined, lastStatus: 'failed', lastError: reason || undefined }
       : { sendRetry: { due, attempts }, nextRunAt: retryAt, lastStatus: 'queued', lastError: retryNote(reason), lastScheduledFor: undefined };
     const written = await store.updateScheduledTaskStateIf(projectID, task.id, (candidate) => waits(candidate, due)
-      && (!unfinished || (candidate.state.lastScheduledFor === due && (candidate.state.nextRunAt ?? 0) <= Date.now())), patch);
+      && (!unfinished || (candidate.state.sendRetry?.due === due && candidate.state.sendRetry.attempts === attempts
+        && candidate.state.lastScheduledFor === due && (candidate.state.nextRunAt ?? 0) <= Date.now())), patch);
     if (written.task) remember(projectID, written.task);
     if (!written.task || !written.updated) {
       if (written.task) resume(projectID, written.task);
@@ -119,7 +122,7 @@ export const createOnceDelivery = ({ store, dueMsOf, maxAttempts = MAX_ATTEMPTS,
     return due !== null;
   };
 
-  const attempt = async <Result extends AdmissionResult>(projectID: string, task: ScheduledTask, due: number, admit: (claimed: ScheduledTaskStatePatch) => Promise<Result>, divertFailure: () => Promise<Result | null>): Promise<Result> => {
+  const attempt = async <Result extends AdmissionResult>(projectID: string, task: ScheduledTask, due: number, admit: (claimed: AdmissionClaim) => Promise<Result>, divertFailure: () => Promise<Result | null>): Promise<Result> => {
     const key = `${projectID}:${task.id}`;
     const attempts = (task.state.sendRetry?.due === due ? task.state.sendRetry.attempts : 0) + 1;
     admitting.add(key);
@@ -130,7 +133,7 @@ export const createOnceDelivery = ({ store, dueMsOf, maxAttempts = MAX_ATTEMPTS,
       admitting.delete(key);
     }
     if (result.status === 'skipped' && result.task) {
-      await consume(projectID, result.task);
+      await consume(projectID, task);
     } else if (!result.ok && !result.skipped && !result.queued) {
       const diverted = await divertFailure();
       if (diverted) return diverted;

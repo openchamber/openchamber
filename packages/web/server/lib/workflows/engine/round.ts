@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { createMessageId } from '../../dispatch-results/runtime.js';
 import { OpenChamberControlError } from '../../openchamber-control/error.js';
-import { hasErrorStatus } from '../contracts.js';
+import { formatSyntheticConflictWarning, sendSyntheticWithConflictRecovery } from '../../opencode/synthetic-conflict.js';
 import type { AgentOptions, WorkflowInput, WorkflowRuntimeOptions } from '../contracts.js';
 import type { WorkflowRun } from '../store.js';
 
@@ -68,6 +68,7 @@ export const checkRoundCall = (round: Round, options: AgentOptions) => {
 export const createRoundQueue = (run: WorkflowRun, persist: (run: WorkflowRun) => Promise<void>) => {
   let committed = run.round;
   const waiters = new Map<number, (value: string | null) => void>();
+  const rotatedNotices = new Set<number>();
   let saving = false;
   const next = async (index: number) => {
     if (!committed || !Number.isSafeInteger(index) || index < 0 || index >= roundBudget(committed) + 8
@@ -100,22 +101,41 @@ export const createRoundQueue = (run: WorkflowRun, persist: (run: WorkflowRun) =
       if (last && needs.sequence !== last.sequence && (!last.delivered || now - last.at < 60_000)) {
         return { state: run.state, agents: [], notified: false };
       }
-      const notice = last?.sequence === needs.sequence ? last
+      let currentNotice = last?.sequence === needs.sequence ? last
         : { sequence: needs.sequence, id: createMessageId(now), at: now, delivered: false, jobs: needs.jobs };
+      const parentSessionId = run.parentSessionId;
       saving = true;
       try {
-        run.round = { ...previous, notice };
+        let activeRound = { ...previous, notice: currentNotice };
+        run.round = activeRound;
         await persist(run);
-        committed = run.round;
-        const delivered = await post(run.parentSessionId, {
-          id: notice.id, description: 'Round needs a decision', delivery: 'steer', resume: true,
-          metadata: { source: 'openchamber-round-decision', runId: run.id, name: run.name, state: run.state },
-          text: `Round ${run.name} (${run.id}) needs a decision or permission. Check the coordinator status and journal for these job IDs: ${notice.jobs.join(', ')}. Other work continues.`,
-        }).then(() => true, error => hasErrorStatus(error) && error.status === 409);
+        committed = activeRound;
+        const delivered = await sendSyntheticWithConflictRecovery(currentNotice.id, {
+          now: () => now,
+          send: (id) => post(parentSessionId, {
+            id, description: 'Round needs a decision', delivery: 'steer', resume: true,
+            metadata: { source: 'openchamber-round-decision', runId: run.id, name: run.name, state: run.state },
+            text: `Round ${run.name} (${run.id}) needs a decision or permission. Check the coordinator status and journal for these job IDs: ${currentNotice.jobs.join(', ')}. Other work continues.`,
+          }),
+          rotateId: rotatedNotices.has(currentNotice.sequence) ? undefined : async () => {
+            const replacement = { ...currentNotice, id: createMessageId(now) };
+            const nextRound = { ...activeRound, notice: replacement };
+            run.round = nextRound;
+            try { await persist(run); } catch (error) { run.round = activeRound; throw error; }
+            activeRound = nextRound;
+            committed = activeRound;
+            currentNotice = replacement;
+            rotatedNotices.add(currentNotice.sequence);
+            return replacement.id;
+          },
+          onConflict: (event) => console.warn(formatSyntheticConflictWarning('workflows-round', { sessionID: parentSessionId, entityId: run.id }, event)),
+        }).then((outcome) => outcome !== 'aborted', () => false);
         if (!delivered) return { state: run.state, agents: [], notified: false };
-        run.round = { ...committed, notice: { ...notice, delivered: true } };
+        rotatedNotices.delete(currentNotice.sequence);
+        activeRound = { ...activeRound, notice: { ...currentNotice, delivered: true } };
+        run.round = activeRound;
         await persist(run);
-        committed = run.round;
+        committed = activeRound;
         return { state: run.state, agents: [], notified: true };
       } catch (error) {
         run.round = committed;

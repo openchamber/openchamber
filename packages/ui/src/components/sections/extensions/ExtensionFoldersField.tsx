@@ -62,7 +62,7 @@ const ExtensionFoldersField: React.FC<FoldersFieldProps & Partial<HeldDraftProps
                 type="button"
                 variant="ghost"
                 size="icon"
-                className="h-6 w-6 shrink-0 text-muted-foreground hover:text-foreground"
+                className="size-6 shrink-0"
                 disabled={disabled}
                 aria-label={t('settings.extensions.folders.remove.aria', { folder: formatPathForDisplay(folder, homeDirectory) })}
                 onClick={() => onChange(folders.filter((entry) => entry !== folder))}
@@ -87,7 +87,7 @@ const ExtensionFoldersField: React.FC<FoldersFieldProps & Partial<HeldDraftProps
             dir="ltr"
             placeholder={FOLDER_PLACEHOLDER}
             aria-label={t('settings.extensions.folders.input.aria')}
-            className={cn('h-8 min-w-0 flex-1 rounded-md ps-3 font-mono', nativePaths ? 'pe-8' : 'pe-3')}
+            className={cn('min-w-0 flex-1 font-mono', nativePaths && 'pe-8')}
             disabled={disabled}
           />
           {nativePaths ? (
@@ -95,7 +95,7 @@ const ExtensionFoldersField: React.FC<FoldersFieldProps & Partial<HeldDraftProps
               type="button"
               variant="ghost"
               size="icon"
-              className="absolute inset-e-1 top-1/2 h-6 w-6 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+              className="size-6 absolute inset-e-1 top-1/2 -translate-y-1/2"
               aria-label={t('settings.extensions.folders.browse.aria')}
               disabled={disabled}
               onClick={() => void browse()}

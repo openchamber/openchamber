@@ -62,4 +62,45 @@ describe('computeGitHunks', () => {
     ];
     for (const [baseline, current] of cases) expect(revertAll(baseline, current)).toBe(baseline);
   });
+
+  const randomFrom = (seed: number) => (limit: number) => {
+    seed = (seed * 1103515245 + 12345) % 2147483648;
+    return Math.floor((seed / 2147483648) * limit);
+  };
+
+  test('reverting every hunk restores the baseline for any two texts', () => {
+    const random = randomFrom(11);
+    const text = (length: number, kinds: number) => (
+      Array.from({ length: random(length) }, () => `l${random(kinds)}`).join('\n') + (random(2) ? '\n' : '')
+    );
+    for (let index = 0; index < 400; index += 1) {
+      const baseline = text(12, 6);
+      const current = text(12, 6);
+      expect(revertAll(baseline, current)).toBe(baseline);
+    }
+    for (const kinds of [3, 60, 5_000, 1_000_000]) {
+      const baseline = text(4_000, kinds);
+      const current = text(4_000, kinds);
+      expect(revertAll(baseline, current)).toBe(baseline);
+    }
+  });
+
+  test('scattered edits keep one hunk each when there are more of them than the exact diff takes', () => {
+    const baseline = Array.from({ length: 20_000 }, (_, index) => (index % 5 === 4 ? '}' : `line ${index}`));
+    const current = baseline.map((line, index) => (index % 25 === 3 ? `${line} changed` : line));
+    const hunks = computeGitHunks(lines(...baseline), lines(...current));
+    expect(hunks).toHaveLength(800);
+    expect(hunks[1]).toMatchObject({ kind: 'modified', original: 'line 28\n' });
+    expect(revertAll(lines(...baseline), lines(...current))).toBe(lines(...baseline));
+  });
+
+  // The exact diff takes minutes on these, so losing the bound fails the test by its timeout.
+  test('a rewrite at the size limit does not freeze the editor', () => {
+    const text = (key: string, step: number) => lines(...Array.from({ length: 45_000 }, (_, index) => `${key} ${(index * step) % 45_000} text`));
+    const rewritten: Array<[string, string]> = [
+      [text('old', 1), text('new', 1)],
+      [text('same', 1), text('same', 7_919)],
+    ];
+    for (const [baseline, current] of rewritten) expect(revertAll(baseline, current)).toBe(baseline);
+  }, 60_000);
 });

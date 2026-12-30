@@ -12,7 +12,7 @@ export function useFileReadAloud({ fileDocument }: {
       if (isTTSPlaying) {
         stopTTS();
       } else if (fileContent.trim()) {
-        void playTTS(fileContent);
+        void playTTS(fileContent, { fromUserGesture: true });
       }
     };
 

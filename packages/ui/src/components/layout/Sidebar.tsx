@@ -7,6 +7,7 @@ import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
 import { holdLayoutAnimation, LAYOUT_ANIMATION_EASING } from '@/lib/layoutAnimation';
 import { useLayoutAnimationMs } from '@/hooks/useLayoutAnimationMs';
 import { useSidebarSpring } from '@/hooks/useSidebarSpring';
+import { canSkipRendering } from './useZoneCardRest';
 import type { SidebarPeek } from './useSidebarPeek';
 
 const SIDEBAR_CONTENT_WIDTH = 280;
@@ -196,6 +197,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, isMobile, children, to
     const peekAnimation = peeking && peek && peek.animationMs > 0
         ? `${peekState === 'in' ? 'oc-sidebar-peek-in' : 'oc-sidebar-peek-out'} ${peek.animationMs}ms ${LAYOUT_ANIMATION_EASING} forwards`
         : undefined;
+    const restsInert = contentSkipped && !peeking && !canSkipRendering();
     const isClosing = !isOpen && !contentSkipped && !peeking;
 
     return (
@@ -219,10 +221,10 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, isMobile, children, to
                 className={cn(
                     'flex h-full shrink-0 flex-col',
                     peeking
-                        ? 'absolute inset-s-0 top-0 z-[25] bg-sidebar shadow-xl'
+                        ? 'absolute inset-s-0 top-0 z-[25] bg-sidebar shadow-[var(--oc-elevation-floating)]'
                         : 'relative z-10',
                     isResizing && 'pointer-events-none',
-                    contentSkipped && !peeking && 'pointer-events-none select-none'
+                    restsInert && 'pointer-events-none select-none'
                 )}
                 style={{
                     width: 'var(--oc-left-sidebar-width)',
@@ -232,7 +234,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, isMobile, children, to
                     // SAFETY: a CSS custom property, which `CSSProperties` has no key for.
                     ['--oc-peek-offset' as string]: direction === 'rtl' ? '100%' : '-100%',
                 }}
-                inert={(contentSkipped && !peeking) || undefined}
+                inert={restsInert || undefined}
                 onPointerEnter={peeking ? peek?.overlayHandlers.onPointerEnter : undefined}
                 onPointerLeave={peeking ? peek?.overlayHandlers.onPointerLeave : undefined}
                 onAnimationEnd={peeking ? peek?.overlayHandlers.onAnimationEnd : undefined}
@@ -244,22 +246,21 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, isMobile, children, to
                 </ScrollableOverlay>
             </aside>
         </div>
-        {isOpen && (
-            <div
-                className={cn(
-                    'oc-sidebar-resize relative z-20 shrink-0 cursor-col-resize touch-none after:absolute after:inset-y-0 after:inset-s-0 after:w-[3px] after:rounded-full after:transition-colors hover:after:bg-[var(--interactive-border)]/80',
-                    isResizing && 'after:bg-[var(--interactive-border)]'
-                )}
-                onPointerDown={handlePointerDown}
-                onPointerMove={handlePointerMove}
-                onPointerUp={handlePointerEnd}
-                onPointerCancel={handlePointerEnd}
-                onLostPointerCapture={handlePointerEnd}
-                role="separator"
-                aria-orientation="vertical"
-                aria-label={t('sidebar.resize.leftPanelAria')}
-            />
-        )}
+        <div
+            hidden={!isOpen}
+            className={cn(
+                'oc-sidebar-resize relative z-20 shrink-0 cursor-col-resize touch-none after:absolute after:inset-y-0 after:inset-s-0 after:w-[3px] after:rounded-full after:transition-colors hover:after:bg-[var(--interactive-border)]/80',
+                isResizing && 'after:bg-[var(--interactive-border)]'
+            )}
+            onPointerDown={handlePointerDown}
+            onPointerMove={handlePointerMove}
+            onPointerUp={handlePointerEnd}
+            onPointerCancel={handlePointerEnd}
+            onLostPointerCapture={handlePointerEnd}
+            role="separator"
+            aria-orientation="vertical"
+            aria-label={t('sidebar.resize.leftPanelAria')}
+        />
         </>
     );
 };

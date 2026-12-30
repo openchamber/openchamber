@@ -72,14 +72,39 @@ export function openOrchestrator(directory: string) {
     db.exec('PRAGMA journal_mode=WAL');
     const initialized = () => {
       const version = db.get('PRAGMA user_version')?.user_version;
-      if (Number.isInteger(version) && Number(version) >= 0 && Number(version) < 8) return false;
-      if (version !== 8) throw new Error('Unsupported openchamber.sqlite version');
+      if (Number.isInteger(version) && Number(version) >= 0 && Number(version) < 13) return false;
+      if (version !== 13) throw new Error('Unsupported openchamber.sqlite version');
       return true;
     };
     if (!initialized()) db.transaction(() => {
       if (initialized()) return;
-      if (db.get('PRAGMA user_version')?.user_version !== 7) upgradeToSeven(db, directory, open);
-      db.exec(`CREATE INDEX lead_measurements ON lead_facts(owner,json_extract(body,'$.assignment.ended'),sequence)
+      if (Number(db.get('PRAGMA user_version')?.user_version) < 9) upgradeToNine(db, directory, open);
+      db.exec(`CREATE TABLE IF NOT EXISTS board_marks(owner TEXT NOT NULL,item TEXT NOT NULL,through INTEGER NOT NULL,at INTEGER NOT NULL,PRIMARY KEY(owner,item));
+        PRAGMA user_version=13`);
+    });
+    return db;
+  } catch (error) {
+    db.close();
+    throw error;
+  }
+}
+
+function upgradeToNine(db: SqliteConnection, directory: string, open: SqliteOpener) {
+  if (db.get('PRAGMA user_version')?.user_version !== 8) upgradeToEight(db, directory, open);
+  db.exec(`CREATE TABLE pool_artifacts(
+          id TEXT PRIMARY KEY, pool TEXT NOT NULL, task TEXT NOT NULL, metadata TEXT NOT NULL, content BLOB NOT NULL);
+        CREATE INDEX pool_artifact_owner ON pool_artifacts(pool);
+        CREATE TABLE pool_artifact_revocations(pool TEXT PRIMARY KEY);
+        CREATE TRIGGER pool_artifact_cleanup AFTER DELETE ON pools BEGIN
+          DELETE FROM pool_artifacts WHERE pool=OLD.id;
+          DELETE FROM pool_artifact_revocations WHERE pool=OLD.id;
+        END;
+        PRAGMA user_version=9`);
+}
+
+function upgradeToEight(db: SqliteConnection, directory: string, open: SqliteOpener) {
+  if (db.get('PRAGMA user_version')?.user_version !== 7) upgradeToSeven(db, directory, open);
+  db.exec(`CREATE INDEX lead_measurements ON lead_facts(owner,json_extract(body,'$.assignment.ended'),sequence)
         WHERE json_extract(body,'$.assignment') IS NOT NULL;
         CREATE INDEX lead_worker_member ON lead_workers(member);
         CREATE TABLE pool_schedule(id TEXT PRIMARY KEY, revision INTEGER NOT NULL, plan TEXT NOT NULL, queue TEXT NOT NULL);
@@ -88,12 +113,6 @@ export function openOrchestrator(directory: string) {
           FROM lead_pool_snapshots,json_each(lead_pool_snapshots.body) j ORDER BY j.key DESC;
         DROP TABLE lead_pool_snapshots;
         PRAGMA user_version=8`);
-    });
-    return db;
-  } catch (error) {
-    db.close();
-    throw error;
-  }
 }
 
 function upgradeToSeven(db: SqliteConnection, directory: string, open: SqliteOpener) {

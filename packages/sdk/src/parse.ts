@@ -25,9 +25,6 @@ import {
   GUEST_ORIGINS_MAX,
   GUEST_PROVIDER_LOGOS_MAX,
   GUEST_SERVICE_PROVIDES,
-  GUEST_TONES,
-  GUEST_TOOL_CARD_FIELDS_MAX,
-  GUEST_TOOL_CARD_TONES_MAX,
   PANEL_ID,
   hasGuestPage,
   isGuestFilesystemPattern,
@@ -66,7 +63,8 @@ import {
   GUEST_LINK_KEY,
   GUEST_LINK_KEYS_MAX,
 } from './manifest.ts';
-import { isBuildableLinkTemplate, isHttpsUrl, isWildcardLinkOrigin, linkOriginValidator } from './links.ts';
+import { isBuildableLinkTemplate, isHttpsUrl, isWildcardLinkOrigin } from './links.ts';
+import { checkLinkTemplates, guestInlineWidgetsSchema, inlineWidgetIssue, inlineWidgetsCallService, invalidInlineWidgetsMessage, linkUrlsSchema } from './inline-widget-schemas.ts';
 import { trackerCapabilitiesSchema } from './tracker-capabilities.ts';
 import { isGuestRequestPath, type JsonValue } from './contract.ts';
 import { sourceControlUrlsSchema } from './source-control-urls.ts';
@@ -91,7 +89,7 @@ import {
   GUEST_FILE_EDITOR_TITLE_MAX,
   isFileEditorPattern,
 } from './file-editor.ts';
-import { guestToolsSchema, toolRuleIssues } from './tool-presentation-schemas.ts';
+import { guestToolAccentsSchema, guestToolsSchema, toolAccentIssue, toolRuleIssues, toolRuleSummary } from './tool-presentation-schemas.ts';
 import { openCodePluginContributionSchema, openCodePluginIssueMessage, type ManifestIssue } from './opencode-plugin-schemas.ts';
 
 const isSafeApiPath = (value: string): boolean => {
@@ -488,33 +486,19 @@ const fileEditorSchema = z.object({
 const fileEditorsSchema = z.array(fileEditorSchema).min(1).max(GUEST_FILE_EDITORS_MAX)
   .refine((editors) => uniqueBy(editors, (editor) => editor.id), { message: 'file editor ids must be unique' });
 
-const IPV4_HOSTNAME = /^\d+(?:\.\d+){3}$/;
-const isLinkOrigin = linkOriginValidator((value) => isApprovableOrigin(value) && !IPV4_HOSTNAME.test(new URL(value).hostname));
-
 export const guestLinksSchema = z.object({
   action: z.enum(GUEST_LINK_ACTIONS),
   identifier: z.object({
     keys: z.array(z.string().trim().regex(GUEST_LINK_KEY)).min(1).max(GUEST_LINK_KEYS_MAX)
       .refine((keys) => new Set(keys).size === keys.length, { message: 'keys must be unique' }),
   }).strict().optional(),
-  urls: z.object({
-    origin: z.string().trim().refine(isLinkOrigin, { message: 'must be a public https origin with no path, like https://tasks.example.com, or https://*.example.com for its subdomains' }),
-    identifier: z.enum(TRACKER_IDENTIFIER_KINDS),
-    item: z.array(z.string().trim().min(1)).min(1).max(TRACKER_URL_TEMPLATES_MAX)
-      .refine((templates) => new Set(templates).size === templates.length, { message: 'link templates must be unique' }),
-  }).strict().optional(),
+  urls: linkUrlsSchema.optional(),
 }).strict().superRefine((value, ctx) => {
   if (!value.identifier && !value.urls) {
     ctx.addIssue({ code: 'custom', path: [], message: 'declare identifier, urls or both' });
     return;
   }
-  value.urls?.item.forEach((template, index) => {
-    if (isTrackerUrlTemplate(template)) return;
-    ctx.addIssue({
-      code: 'custom', path: ['urls', 'item', index],
-      message: `templates start with "/" and use literal segments and ${TRACKER_URL_TOKENS.join(', ')}, with {id} once, in the path or as "?name={id}".`,
-    });
-  });
+  checkLinkTemplates(value.urls, ctx);
   if (value.action === 'attach' && !value.urls?.item.some(isBuildableLinkTemplate)) {
     ctx.addIssue({
       code: 'custom', path: ['urls'],
@@ -586,6 +570,7 @@ const contributesSchema = z.object({
   actions: actionsSchema.optional(),
   commands: commandsSchema.optional(),
   tools: guestToolsSchema.optional(),
+  toolAccents: guestToolAccentsSchema.optional(),
   providerLogos: guestProviderLogosSchema.optional(),
   iconPacks: z.array(iconPackPath.regex(/\.json$/i)).min(1).max(GUEST_ICON_PACKS_MAX)
     .refine((paths) => new Set(paths).size === paths.length, 'Icon pack paths must be unique').optional(),
@@ -609,6 +594,7 @@ const contributesSchema = z.object({
   mentions: z.object({ label: z.string().trim().min(1).max(GUEST_MENTIONS_LABEL_MAX) }).strict().optional(),
   blocks: blocksSchema.optional(),
   links: guestLinksSchema.optional(),
+  inlineWidgets: guestInlineWidgetsSchema.optional(),
 });
 
 const hasStatusSource = (contributes: z.output<typeof contributesSchema>): boolean => (
@@ -632,7 +618,7 @@ const runtimeContributions = (contributes: z.output<typeof contributesSchema>): 
   if (contributes.service !== undefined && !contributes.service.provides?.length && !contributes.service.surface
     && !contributes.service.keepRunning && !contributes.service.schedule
     && !hasStatusSource(contributes) && contributes.sessionEvents === undefined
-    && contributes.mentions === undefined && contributes.waits === undefined) declared.push('service');
+    && contributes.mentions === undefined && contributes.waits === undefined && !inlineWidgetsCallService(contributes.inlineWidgets)) declared.push('service');
   if (contributes.filesystem !== undefined) declared.push('filesystem');
   if (contributes.origins !== undefined) declared.push('origins');
   if (contributes.urlSchemes !== undefined) declared.push('urlSchemes');
@@ -752,6 +738,11 @@ export const openChamberManifestSchema = z.object({
       });
       return;
     }
+    const widgetIssue = inlineWidgetIssue(contributes);
+    if (widgetIssue) {
+      ctx.addIssue({ code: 'custom', ...widgetIssue });
+      return;
+    }
     for (const key of ['sessionControl', 'instructions', 'marks', 'mentions', 'waits', 'providerAccounts'] as const) {
       if (contributes[key] !== undefined && !contributes.service) {
         ctx.addIssue({
@@ -790,7 +781,7 @@ export const openChamberManifestSchema = z.object({
     ctx.addIssue({
       code: 'custom',
       path: ['panel'],
-      message: `${needsRuntime.map((key) => `contributes.${key}`).join(', ')} needs panel.entry or background.entry; an extension without either may only declare tools, provider logos and icon packs.`,
+      message: `${needsRuntime.map((key) => `contributes.${key}`).join(', ')} needs panel.entry or background.entry; an extension without either may only declare tools, tool accents, provider logos and icon packs.`,
     });
   }),
 });
@@ -884,8 +875,6 @@ const failureFromIssue = (issue: ManifestIssue): ParseManifestFailure => {
       return fail('invalid-panel', `panel.size is a whole number of CSS pixels from ${GUEST_SURFACE_DOCK_SIZE_MIN} to ${GUEST_SURFACE_DOCK_SIZE_MAX}.`);
     case 'contributes.panel.mobile':
       return fail('invalid-panel', 'panel.mobile is true or left out.');
-    case 'contributes.capabilities':
-      return fail('invalid-capabilities', DECLARED_CAPABILITIES_MESSAGE);
     default:
       break;
   }
@@ -939,13 +928,10 @@ const failureFromIssue = (issue: ManifestIssue): ParseManifestFailure => {
       'contributes.commands lists up to 8 entries with a unique name matching /^[a-z][a-z0-9-]{0,23}$/ and an optional description of 1 to 80 characters.',
     );
   }
+  if (path.startsWith('contributes.toolAccents')) return fail('invalid-tools', `${fieldPath(issue.path)}: ${toolAccentIssue}`);
   if (path.startsWith('contributes.tools')) {
-    if (segments.includes('inputCode') || segments.includes('hideInputPreview')) {
-      return fail('invalid-tools', `${fieldPath(issue.path)}: ${issue.message}`);
-    }
-    return fail('invalid-tools', issue.code === 'custom' && segments.includes('card')
-      ? `${fieldPath(issue.path)}: ${issue.message}`
-      : `contributes.tools lists up to 16 entries with a match of 1 to 128 characters ([A-Za-z0-9_.:-], "*" only at the end), optional name (1 to 40), icon (Remixicon name or package .svg path), title and subtitle templates (1 to 200), output "auto" | "text" | "json" | "markdown" | "code" | "table" | "card", language (code only), columns (table only, 1 to 16), and card (card only): { label?, title?, status?: { value, tones?: up to ${GUEST_TOOL_CARD_TONES_MAX} of "status text": ${GUEST_TONES.map((tone) => `"${tone}"`).join(' | ')} }, fields?: 1 to ${GUEST_TOOL_CARD_FIELDS_MAX} of { label, value }, link?: { label, url }, open?: { label, item } } with no other keys, where label, title, status.value, fields[].value, link.url and open.item are templates (1 to 200) and the other labels are text (1 to 40).`);
+    const specific = segments.includes('inputCode') || segments.includes('hideInputPreview') || (issue.code === 'custom' && segments.includes('card'));
+    return fail('invalid-tools', specific ? `${fieldPath(issue.path)}: ${issue.message}` : toolRuleSummary);
   }
   if (path.startsWith('contributes.iconPacks')) {
     return fail('invalid-icon-packs', `contributes.iconPacks lists 1 to ${GUEST_ICON_PACKS_MAX} distinct JSON paths inside the package.`);
@@ -994,6 +980,10 @@ const failureFromIssue = (issue: ManifestIssue): ParseManifestFailure => {
     return fail('invalid-links', issue.code === 'custom'
       ? `${field}: ${issue.message}`
       : `${field} is invalid: contributes.links is { action: "open" | "attach", identifier?: { keys: 1 to ${GUEST_LINK_KEYS_MAX} upper-case keys like "PROJ" }, urls?: { origin: "https://...", identifier: ${TRACKER_IDENTIFIER_KINDS.map((kind) => `"${kind}"`).join(' | ')}, item: link templates } }.`);
+  }
+  if (path === 'contributes.inlineWidgets' || path.startsWith('contributes.inlineWidgets.')) {
+    const field = fieldPath(issue.path);
+    return fail('invalid-inline-widgets', issue.code === 'custom' ? `${field}: ${issue.message}` : invalidInlineWidgetsMessage(field));
   }
   if (path === 'contributes.waits' || path.startsWith('contributes.waits.')) {
     return fail('invalid-waits', issue.code === 'custom' && path === 'contributes.waits'

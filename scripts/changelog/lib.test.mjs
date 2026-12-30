@@ -5,6 +5,24 @@ import path from 'node:path';
 import test from 'node:test';
 
 import { loadReleases, parseRelease, promoteUnreleased, renderAppChangelog, renderIndex, renderOutputs, renderReleaseNotes, renderVsCodeChangelog } from './lib.mjs';
+import { examples } from '../../.agents/skills/update-changelog/references/examples.mjs';
+
+test('promotion keeps themed drawings and ordered icons out of the prose', (t) => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'release-art-'));
+  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const source = (art) => `---\ntitle: A release\npresentation: ${JSON.stringify(art)}\n---\n## App\n### New\n- **One:** A.\n- **Two:** B.\n### Fixes\n- **Three:** C.\n`;
+  for (const [version, art] of Object.entries(examples)) {
+    fs.writeFileSync(path.join(directory, 'unreleased.md'), source(art));
+    promoteUnreleased(directory, version, '2026-12-21');
+    const loaded = loadReleases(directory);
+    const entry = JSON.parse(renderIndex(loaded)).find((item) => item.version === version);
+    assert.deepEqual(JSON.parse(entry.presentation), art);
+    assert.doesNotMatch(renderReleaseNotes(loaded.releases.at(-1)), /presentation|paths/);
+  }
+  const art = examples['2.11.1'];
+  assert.throws(() => parseRelease(source({ ...art, icons: ['mic'] }), 'draft'), /one icon/);
+  assert.throws(() => parseRelease(source({ ...art, paths: [{ d: 'M0 0', fill: 'url(foo)' }] }), 'draft'), /invalid presentation/);
+});
 
 const release = `---
 version: 1.2.3

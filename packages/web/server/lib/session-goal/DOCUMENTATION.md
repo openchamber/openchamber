@@ -327,7 +327,8 @@ before touching the filesystem). Rationale: metadata rides every
    `emitGoalNotification` so the user hears about it even with the UI closed:
    desktop + UI broadcast + the standard push fanout (web-push with full
    text; APNs with a generic per-type title and the session name as body).
-   It obeys the notify-on-completion setting. Conversely, while a goal is
+   `../notifications/goal-notice.ts` words it in the interface language and
+   applies the switches and focus rules of a finished turn. Conversely, while a goal is
    ACTIVE the notifications runtime suppresses per-turn "ready"
    notifications on every channel — they would only echo the loop's own
    continuations; error/question/permission notifications are untouched.
@@ -488,8 +489,7 @@ Creation coerces its objective with `String(objective ?? '')` before fitting it.
 Warning causes retain arbitrary thrown values and the existing `message || cause`
 logging fallback. The persistence callback's return value is ignored, but its
 completion is awaited before the goal is returned. Small-model generation owns
-the string contract for distilled text and accepts the existing `sessionID` and
-omitted options.
+the string contract for distilled text and accepts omitted options.
 
 ### Why the loop checks fields at their point of use
 

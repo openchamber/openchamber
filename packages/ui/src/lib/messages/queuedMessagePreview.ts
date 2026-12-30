@@ -1,5 +1,5 @@
 import type { QueuedMessage } from '@/stores/messageQueueStore';
-import type { ContextPartPayload } from './contextParts';
+import { withPageTitles, type ContextPartPayload } from './contextParts';
 
 function contextPreview(payload: ContextPartPayload): string {
     switch (payload.kind) {
@@ -36,6 +36,9 @@ function contextPreview(payload: ContextPartPayload): string {
 
 export function getQueuedMessagePreview(message: Pick<QueuedMessage, 'content' | 'context' | 'contextPreview' | 'attachments'>): string {
     let text = message.content.trim() || message.contextPreview?.trim() || '';
+    if (message.context && text.includes('[Page ')) {
+        text = withPageTitles(text, message.context.filter((part) => part.kind === 'context'));
+    }
     if (!text) {
         for (const part of message.context ?? []) {
             if (part.kind === 'instruction') continue;

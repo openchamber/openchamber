@@ -7,14 +7,19 @@ import { MessageChannel, Worker, receiveMessageOnPort, workerData } from "node:w
 // imports in the worker for the whole first visit, then release its heap.
 async function serve({ port, setup, config }) {
   const require = createRequire(new URL("../../packages/web/package.json", import.meta.url))
-  const { default: react } = await import(pathToFileURL(require.resolve("@vitejs/plugin-react")).href)
-  const babel = react({ babel: setup }).flat().find(plugin => plugin.name === "vite:react-babel")
-  await babel.configResolved({ ...config, plugins: [] })
+  const { reactCompilerPreset } = await import(pathToFileURL(require.resolve("@vitejs/plugin-react")).href)
+  const { default: compiler } = await import(pathToFileURL(require.resolve("@rolldown/plugin-babel")).href)
+  const babel = await compiler({ presets: [reactCompilerPreset(setup)] })
+  babel.configResolved({ ...config, plugins: [] })
+  // The compiler runs only for browser modules, so this is the one environment that reaches the hook.
+  const environment = { name: "client", config: { consumer: "client" } }
+  babel.applyToEnvironment(environment)
+  const context = { environment, error(error) { throw error } }
   let tail = Promise.resolve()
-  port.on("message", ({ code, id, ssr }) => {
+  port.on("message", ({ code, id }) => {
     tail = tail.then(async () => {
       try {
-        port.postMessage(await babel.transform.handler(code, id, { ssr }))
+        port.postMessage(await babel.transform.handler.call(context, code, id))
       } catch {
         // The original hook reproduces the error with Vite's context and stack.
         port.postMessage(null)
@@ -79,7 +84,7 @@ export function coldReactBabel() {
               clearTimeout(idle)
               const job = Promise.withResolvers()
               pending.push(job.resolve)
-              port.postMessage({ code, id, ssr: flags?.ssr === true })
+              port.postMessage({ code, id })
               const result = await job.promise
               if (result) return result
             }

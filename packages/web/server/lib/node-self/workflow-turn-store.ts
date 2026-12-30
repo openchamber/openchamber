@@ -7,6 +7,7 @@ const turnSchema = z.object({
   sessionId: z.string().optional(),
   afterIdleId: z.string().nullable().optional(),
   admitted: z.boolean().optional(),
+  delivered: z.boolean().optional(),
   answer: z.object({ value: z.unknown() }).optional(),
 });
 type SavedTurn = z.infer<typeof turnSchema>;

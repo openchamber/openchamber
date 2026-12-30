@@ -36,7 +36,7 @@ import org.json.JSONObject;
  */
 public class SealedPushMessagingService extends MessagingService {
 
-    private static final String CHANNEL_ID = "openchamber_sealed_push";
+    static final String CHANNEL_ID = "openchamber_sealed_push";
     // A notification's tag is its collapse key, which the relay cuts to 64 characters.
     private static final int MAX_TAG_LENGTH = 64;
     static final String NOTIFICATION_ID_EXTRA = "openchamber.nid";
@@ -195,13 +195,16 @@ public class SealedPushMessagingService extends MessagingService {
         }
         NotificationManager manager = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
         if (manager == null || covered.isEmpty()) return;
-        for (StatusBarNotification shown : manager.getActiveNotifications()) {
-            String tag = shown.getTag();
-            if (tag == null || !covered.containsKey(tag)) continue;
-            Long upTo = covered.get(tag);
-            Long shownId = parseId(shown.getNotification().extras.getString(NOTIFICATION_ID_EXTRA));
-            if (upTo == null || shownId == null || shownId <= upTo) {
-                manager.cancel(tag, shown.getId());
+        // The system can still list the push a newer one just replaced; see SeenBanners.
+        synchronized (SeenBanners.LOCK) {
+            for (StatusBarNotification shown : manager.getActiveNotifications()) {
+                String tag = shown.getTag();
+                if (tag == null || !covered.containsKey(tag)) continue;
+                Long upTo = covered.get(tag);
+                Long latestId = parseId(SeenBanners.latestNid(tag, shown.getId(), shown.getNotification().extras.getString(NOTIFICATION_ID_EXTRA)));
+                if (upTo == null || latestId == null || latestId <= upTo) {
+                    manager.cancel(tag, shown.getId());
+                }
             }
         }
     }

@@ -2,7 +2,11 @@ import type { DispatchEntry, DispatchOutcome } from './runtime.js';
 import type { FollowedTurn } from './turns.js';
 
 const ANSWER_CHAR_LIMIT = 50_000;
+const LAST_REPLY_LIMIT = 2000;
+export const lastReplyExcerpt = (text: string) => text.length > LAST_REPLY_LIMIT
+  ? `${text.slice(0, LAST_REPLY_LIMIT - 1).replace(/[\ud800-\udbff]$/u, '').trimEnd()}…` : text;
 export const WAIT_LIMIT_MS = 30 * 60_000;
+export const UNENDED_WAIT_MS = 5 * 60_000;
 const SHOWN_WORK = 5;
 const CUT_NOTE_ROOM = 200;
 const MAX_CUT_BODIES = 50;
@@ -10,6 +14,7 @@ const MAX_CUT_BODIES = 50;
 const HELD_FOR = `Held for ${WAIT_LIMIT_MS / 60_000} minutes`;
 export const NOTHING_LEFT_NOTICE = 'Its background work ended without waking it, and nothing it runs is left to wake it.';
 export const NEXT_TURN_NOTICE = `${HELD_FOR}; it is working on its next turn.`;
+export const ARCHIVED_NOTICE = 'This session was archived and sends nothing more.';
 
 export const stillRunningNotice = (running: readonly string[]) => {
   const more = running.length > SHOWN_WORK ? [`- ${running.length - SHOWN_WORK} more`] : [];

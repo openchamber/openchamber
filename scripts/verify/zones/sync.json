@@ -475,9 +475,9 @@
       "id": "row-actions",
       "name": "A row's hover buttons",
       "sources": ["packages/ui/src/components/session/sidebar/sessions/SessionRowActions.tsx", "packages/ui/src/components/session/sidebar/sessions/QuickSessionAction.tsx", "packages/ui/src/components/session/sidebar/sessions/sessionRowLayout.ts", "packages/ui/src/components/session/sidebar/sessions/useSessionRowWork.ts", "packages/ui/src/components/session/sidebar/sessions/sessionWorkToggle.ts", "packages/ui/src/components/session/sidebar/shell/ConfirmDialogs.tsx", "packages/ui/src/components/session/sidebar/pages/SidebarPageRow.tsx", "packages/ui/src/components/views/ArchiveView.tsx"],
-      "what": "Pointing at a row shows its buttons: Track as in work for a session that is not in work, and Archive, which turns into Delete while Shift is held and then deletes without asking.",
+      "what": "Pointing at a row shows its buttons: Track as in work for a session that is not in work, and Archive, which turns into Delete while Shift is held and then deletes without asking, after a 5-second Undo.",
       "reach": "Point at a session row in the sidebar.",
-      "proof": "Track puts the session under In work; with Shift held the button reads Delete, and its click removes the session with no dialog, for good.",
+      "proof": "Track puts the session under In work; with Shift held the button reads Delete, and its click removes the session with no dialog, for good once the Undo toast is gone; Undo on that toast brings the session back and keeps it.",
       "scenarios": [
         {
           "id": "track",
@@ -496,7 +496,7 @@
         {
           "id": "shift-delete",
           "kind": "path",
-          "title": "With Shift held Archive becomes Delete and deletes at once, not to the Archive",
+          "title": "With Shift held Archive becomes Delete and deletes without a dialog, not to the Archive",
           "steps": [
             {"do": "session.create", "as": "a", "title": "Actions delete me"},
             {"do": "session.create", "as": "c", "title": "Actions archive me"},
@@ -520,6 +520,26 @@
             {"do": "click", "on": "sidebar.page", "text": "Archive", "exact": true},
             {"do": "see", "on": "archive.page", "text": "Actions archive me"},
             {"do": "see", "on": "archive.page", "text": "Actions delete me", "count": 0, "timeout": 1}
+          ]
+        },
+        {
+          "id": "shift-delete-undo",
+          "kind": "path",
+          "title": "Undo on the delete toast brings the session back, and it is never deleted",
+          "steps": [
+            {"do": "session.create", "as": "a", "title": "Actions undo me"},
+            {"do": "session.create", "as": "b", "title": "Actions survivor"},
+            {"do": "open", "session": "b"},
+            {"do": "hover", "on": "sidebar.row", "session": "a"},
+            {"do": "hover", "on": "sidebar.row", "session": "a", "mods": ["shift"]},
+            {"do": "click", "on": "sidebar.rowDelete", "session": "a", "mods": ["shift"]},
+            {"do": "gone", "on": "sidebar.row", "session": "a"},
+            {"do": "click", "on": "toast.action", "text": "Undo"},
+            {"do": "see", "on": "sidebar.row", "session": "a"},
+            {"do": "steady", "on": "sidebar.row", "session": "a", "count": 1, "ms": 6000},
+            {"do": "gone", "on": "sidebar.listBusy"},
+            {"do": "reload"},
+            {"do": "see", "on": "sidebar.row", "session": "a"}
           ]
         }
       ]

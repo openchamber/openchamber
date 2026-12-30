@@ -14,7 +14,36 @@ every wait of the calling session, and
 A stopped wait whose type asked to hear about stops tells its service once,
 after the removal is saved (`/waits/stop`).
 
-It also owns the one source that is not an extension's: the built-in `timer`
+The server also provides `alarm`, `timer` and `script`. `wait.list` shows
+alarm conditions first so a lead can choose without reading script examples.
+`wait.start {source:"alarm",args:{note:"Review the proof",when:[{all:["ses_a","ses_b"]},{task:"squad_abc/proof"},{waitingMinutes:30}]}}`
+wakes on the first match. `when` takes one condition or up to 32 alternatives:
+
+- `{session:id}`, `{all:[ids]}` or `{any:[ids]}` watches up to 100 direct
+  children per condition. A current done or failed report counts. An idle
+  turn, missing data and an answer from before a new assignment do not.
+  `all` remembers observed results across restarts and reassignment.
+- `{task:"squad_…/key"}` watches the owner's task for `done`, including a
+  task in a closed squad.
+- `{waitingMinutes:30}` measures the current wait. `{silentMinutes:30}`
+  measures time without progress, including command output. Both cover
+  working or waiting children and running squad workers. Add `sessionId` to
+  narrow either to one session.
+- `{at:"2027-01-02T10:00:00+02:00"}` sets an absolute deadline with a zone.
+
+`alarm.ts` uses the same durable queue, scheduler, stop and wake delivery
+as scripts. It reads the owner's team and squad data directly, without
+building the board, invoking a model or requiring OpenCode automations.
+Checks share a read per owner and source within a pass. They run every
+minute or at the next deadline, whichever comes first. A time-only alarm
+sleeps until its deadline. An unavailable source leaves other conditions
+eligible. After 7 days a pending alarm ends with a notice. Every alarm
+requires a note of 1 to 1,000 characters, repeated on firing and expiry.
+A result includes up to 4,000 characters of answers and a pointer to
+`session.messages` or `squad.result`. The stored `args.when` is JSON text
+so existing clients can keep reading scalar wait arguments.
+
+The built-in `timer`
 (`wait.start` with `source: "timer"`, `args: { minutes }`). The host keeps it
 and fires it on the clock, with no extension, no service and no approval
 behind it, and delivers its wake like any other.
@@ -26,7 +55,7 @@ session), reconciled on every extension activation and deactivation
 (`onExtensionWaitsChanged` in `server-frame/feature-routes-runtime.js`), stopped
 by `server-frame/shutdown-runtime.js` in the same tick as guest admission closes.
 
-It owns a second built-in source, `script` (`wait.start` with `source:
+The built-in `script` (`wait.start` with `source:
 "script"`, `args: { code, minutes, hours? }`, in `builtin-waits.ts` and
 `script-wait.ts`): the agent's Code Mode script runs every `minutes` without a
 model, for up to `hours` (24 by default, at most 168), and the session wakes
@@ -122,10 +151,17 @@ request, and each wait request carries that same idle stop.
   envelope that names the extension and says the words are its own; `<` and
   `>` are removed from the summary, the label and the title, and the SDK caps
   the summary at `WAIT_SUMMARY_MAX`.
-- Delivery follows `../pr-watch`: a wake is sent as soon as it fires, into a
+- Delivery follows `../pr-watch` (implemented in `wake-delivery.ts`): a wake is sent as soon as it fires, into a
   running turn too (see pr-watch's decision), one wake at a time per session,
-  the message id minted and persisted before the first attempt, OpenCode's 409
-  counts as delivered, 404 ends the wait, eight failed attempts give up. A
+  the message id minted and persisted before the first attempt. A valid retry
+  under the same id receives HTTP 200 from OpenCode's `SessionInbox.reconcile`
+  without duplicating the message. An HTTP 409 is never treated as delivered:
+  `../opencode/synthetic-conflict.ts` retries the same id once to reconcile
+  OpenCode's concurrent promotion race (which then answers 200), and if 409
+  persists, atomically persists at most one fresh message id and retries with
+  metadata-only conflict warnings. A 404 logs a metadata-only drop warning and
+  ends the wait; eight failed attempts (including unresolved 409s) log a
+  metadata-only failure warning and give up. A
   wake that comes due while an attempt is in flight is tried at that
   attempt's end. A failed wake keeps its own retry delay: another wake of the
   session or an idle event goes ahead without bringing that retry forward. An unknown archive state counts as
@@ -292,6 +328,10 @@ invite a restart. The service chooses completion itself; a wait the service can
 no longer follow still wakes, as above. A completed wait disappears as a stop
 does, so `wait.list` and the composer row show it gone at once.
 
+### Why HTTP 409 reconciles and rotates instead of counting as delivered
+
+OpenCode 2.x (`SessionInbox.reconcile`) answers HTTP 200 with the stored item on a valid idempotent retry of the same `sessionID` and `synthetic` type, and reserves HTTP 409 `ConflictError` for an incompatible durable record (another session or record type) or a narrow concurrent inbox-to-message promotion race. Counting 409 as delivered silently dropped wakes whenever an ID collided with another record. Re-sending the same ID once settles the promotion race authoritatively with 200, and rotating to one freshly persisted ID on a second consecutive 409 recovers from genuine ID collisions without duplicating an admitted wake.
+
 ### Why the delivery is a copy of pr-watch's for now
 
 `../dispatch-results`, `../pr-watch` and this module share the same delivery
@@ -365,13 +405,7 @@ its watch, would end a wait the agent still counts on without a wake.
 
 ### Why the guidance limits when to start another wait
 
-A background subagent or an `ownWork` session with result delivery wakes its
-parent with its result. Telling the parent to wait again after every wake led
-it to arm redundant timers. The `wait.start` description, timer reply and
-fired-wake footer say to start another wait only for something still pending
-that will not wake the session itself, and the shared session guidance names
-background subagents and `ownWork` sessions at the wait instruction itself. The
-timer reply arrives when the timer already runs, so it names the new wait's
-`waitId` for `wait.stop` in case the timer only watches such a child; without
-the id the agent would stop every wait of the session. A child report leaves
-running timers in place; they may be waiting on an independent event.
+An agent can already have a wake arranged at handoff. Telling it to wait
+again after every wake led to redundant timers. The timer reply names the
+new `waitId` so `wait.stop` can cancel just that timer. A child report
+leaves independent timers in place.

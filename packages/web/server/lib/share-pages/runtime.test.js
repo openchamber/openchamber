@@ -71,9 +71,9 @@ const createHarness = async ({ dataDir, relayFake = createFakeRelay(), available
   const diskStore = createSharePageStore({ fsPromises: fs, path, dataDir: directory });
   const store = {
     ...diskStore,
-    save: async (group) => {
+    save: async (group, archive) => {
       if (await failSaves(group)) throw new Error('disk full');
-      return diskStore.save(group);
+      return diskStore.save(group, archive);
     },
   };
   const broadcast = vi.fn();
@@ -293,7 +293,7 @@ describe('share pages runtime', () => {
     expect((await runtime.getGroup('ses_1', 'call_3')).recipients[0].status).toBe('answered');
   });
 
-  it.each([404, 409])('keeps an answer pending across a restart and a %s refusal until OpenCode accepts it', async (status) => {
+  it('keeps an answer pending across a restart and a 404 refusal until OpenCode accepts it', async () => {
     const failing = vi.fn(async () => { throw Object.assign(new Error('down'), { status: 503 }); });
     const first = await createHarness({ postSynthetic: failing });
     await first.runtime.createGroup({ sessionId: 'ses_1', callId: 'call_4', title: 'T', share: share({ recipients: ['Yulia'] }) });
@@ -305,7 +305,7 @@ describe('share pages runtime', () => {
     expect(failing).toHaveBeenCalledTimes(4);
     const messageId = failing.mock.calls[0][1].id;
 
-    const postSynthetic = vi.fn().mockRejectedValueOnce(Object.assign(new Error('refused'), { status })).mockResolvedValue(undefined);
+    const postSynthetic = vi.fn().mockRejectedValueOnce(Object.assign(new Error('refused'), { status: 404 })).mockResolvedValue(undefined);
     const second = await createHarness({ dataDir: first.directory, relayFake: first.relayFake, postSynthetic });
     await second.runtime.start();
     expect(postSynthetic).toHaveBeenCalledTimes(1);
@@ -318,6 +318,30 @@ describe('share pages runtime', () => {
     const group = await second.store.get(id);
     expect(group.recipients[0]).toMatchObject({ delivery: { delivered: true }, relayClosed: true });
     expect(await second.runtime.hasPendingAnswer('ses_1')).toBe(false);
+  });
+
+  it('reconciles a transient 409 on the same ID and rotates once on a genuine 409 conflict', async () => {
+    const failing = vi.fn(async () => { throw Object.assign(new Error('down'), { status: 503 }); });
+    const first = await createHarness({ postSynthetic: failing });
+    await first.runtime.createGroup({ sessionId: 'ses_1', callId: 'call_409', title: 'T', share: share({ recipients: ['Yulia'] }) });
+    const { recipients } = await first.runtime.uploadDocument('ses_1', 'call_409', { html: '<p>A</p>' });
+    await first.relayFake.answer(recipients[0].link, recipients[0].pin, { data: null, summary: 'ok' });
+    await first.runtime.poll();
+    const conflictingId = failing.mock.calls[0][1].id;
+
+    const posted = [];
+    const postSynthetic = vi.fn(async (_sessionId, body) => {
+      posted.push(body.id);
+      if (body.id === conflictingId) throw Object.assign(new Error('conflict'), { status: 409 });
+    });
+    const second = await createHarness({ dataDir: first.directory, relayFake: first.relayFake, postSynthetic });
+    await second.runtime.start();
+    const id = shareGroupId(crypto, 'ses_1', 'call_409');
+    expect(posted).toHaveLength(3);
+    expect(posted.slice(0, 2)).toEqual([conflictingId, conflictingId]);
+    expect(posted[2]).not.toBe(conflictingId);
+    expect((await second.store.get(id)).recipients[0]).toMatchObject({ delivery: { delivered: true, messageId: posted[2] }, relayClosed: true });
+    expect(second.onAnswerDelivered).toHaveBeenCalledTimes(1);
   });
 
   it('refuses to share while unavailable, and does not reach a relay it may not use', async () => {
@@ -456,12 +480,15 @@ describe('share pages runtime review fixes', () => {
   it('lists everyone still to answer across sessions, until they answer, are cancelled or dismissed', async () => {
     const { runtime, relayFake, advance } = await createHarness();
     await runtime.createGroup({ sessionId: 's1', callId: 'a', title: 'Schema', share: share() });
+    advance(5_000);
     const a = await runtime.uploadDocument('s1', 'a', { html: '<p>A</p>' });
+    expect(a.recipients[0].sentAt).toBe(a.createdAt + 5_000);
     advance(60_000);
     await runtime.createGroup({ sessionId: 's2', callId: 'b', title: 'Budget', share: share({ recipients: ['Olena'] }) });
     const b = await runtime.uploadDocument('s2', 'b', { html: '<p>B</p>' });
     await runtime.createGroup({ sessionId: 's2', callId: 'read', title: 'FYI', share: share({ recipients: ['Olena'], expectAnswer: false }) });
     await runtime.uploadDocument('s2', 'read', { html: '<p>C</p>' });
+    await runtime.setArchived('s1', 'a', true);
 
     const first = await runtime.listWaiting();
     expect(first.pages.map(({ title, recipients }) => [title, recipients.map(({ label }) => label)])).toEqual([
@@ -485,6 +512,19 @@ describe('share pages runtime review fixes', () => {
     const dismissed = await runtime.dismissRecipient('s2', 'b', 'r1');
     expect(dismissed.recipients[0].status).toBe('expired');
     expect((await runtime.listWaiting()).pages).toEqual([]);
+    await runtime.createGroup({ sessionId: 's2', callId: 'draft', title: 'Draft', share: share({ message: 'Unsent' }) });
+    const { pages } = await runtime.listSent();
+    expect(pages.map(({ title }) => title)).toEqual(['Draft', 'Budget', 'FYI', 'Schema']);
+    expect(pages[0].recipients[0]).toMatchObject({ status: 'draft', sentAt: null });
+    expect(JSON.stringify(pages)).not.toContain('Unsent');
+    expect(pages[1].recipients[0].status).toBe('expired');
+    expect(pages[2].expectAnswer).toBe(false);
+    expect(pages[3]).toMatchObject({ archivedAt: expect.any(Number), recipients: [
+      { status: 'answered', delivered: true, answeredAt: 2000, openedAt: 1000 }, { status: 'cancelled' },
+    ] });
+    expect(JSON.stringify(pages)).not.toContain('yes');
+    const detail = await runtime.getGroup('s1', 'a');
+    expect(detail.recipients[0].answer).toEqual({ summary: 'yes', data: 1, submittedAt: 5 });
   });
 
   it('resends a new link and PIN with a fresh lifetime, withdrawing the old one unless it was answered', async () => {
@@ -516,7 +556,10 @@ describe('share pages runtime review fixes', () => {
     await runtime.uploadDocument('s', 'ent', { html: '<p>A</p>' });
     for (const flip of [() => { available = false; }, () => { available = true; allowed = false; }]) {
       flip();
+      if (available) expect(await runtime.listSent()).toEqual({ pages: [] });
+      else await expect(runtime.listSent()).rejects.toMatchObject({ statusCode: 403 });
       for (const call of [
+        () => runtime.setArchived('s', 'ent', true),
         () => runtime.getGroup('s', 'ent'),
         () => runtime.preview('s', 'ent'),
         () => runtime.cancelRecipient('s', 'ent', 'r1'),

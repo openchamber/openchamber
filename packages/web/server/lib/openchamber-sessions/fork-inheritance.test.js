@@ -1,9 +1,11 @@
+import { shortenSleep } from '../../../test/short-deadlines.js';
 import { describe, expect, it, vi } from 'vitest';
 import { ClientError } from '@opencode/client';
 import { applyForkInheritance, dropInheritedReportRule, inheritedFromParentPatch, listForkMessages, sourceOwnedLinksPatch } from './fork-inheritance.js';
 
 describe('listForkMessages', () => {
   it('reads the fork transcript after a temporary OpenCode outage', async () => {
+    shortenSleep(() => 1);
     const list = vi.fn()
       .mockRejectedValueOnce(new ClientError('UnexpectedStatus', { detail: '503' }))
       .mockResolvedValueOnce({ data: [{ id: 'copy', type: 'user', time: { created: 10 } }] });
@@ -86,6 +88,8 @@ describe('sourceOwnedLinksPatch', () => {
     expect(sourceOwnedLinksPatch({ openchamber: { kind: 'review', originalSessionID: 'p' } })).toBeNull();
     // A fork of a scheduled run is the user's own work again.
     expect(sourceOwnedLinksPatch({ openchamber: { kind: 'scheduled' } })).toEqual({ kind: null });
+    // The sign belongs to a reply the fork may not have.
+    expect(sourceOwnedLinksPatch({ openchamber: { turnSigns: { forMessageID: 'm', at: 1, waits_reader: true } } })).toEqual({ turnSigns: null });
     expect(sourceOwnedLinksPatch(undefined)).toBeNull();
   });
 });

@@ -74,7 +74,7 @@ const createOpenCode = () => {
   const admissions = eventLog();
   // `automations` holds the script waits' automations by id; `automationRefusal` set: creating one answers it.
   // `deleteFailures` counts the next deletes that answer 503; `hold` delays the next automation create until released.
-  const state = { active: {}, sessions: {}, admitted: admissions.events, seen: new Set(), automations: new Map(), created: [], automationRefusal: null, version: '2.4.1', deleteFailures: 0, hold: null };
+  const state = { active: {}, sessions: {}, admitted: admissions.events, seen: new Map(), automations: new Map(), created: [], automationRefusal: null, version: '2.4.1', deleteFailures: 0, hold: null };
   const fetchImpl = vi.fn(async (url, init = {}) => {
     const { pathname } = new URL(url);
     if (pathname === '/api/info') return json({ version: state.version });
@@ -109,10 +109,17 @@ const createOpenCode = () => {
     const match = pathname.match(/^\/api\/session\/([^/]+)\/synthetic$/);
     if (!match) return json({ error: 'not found' }, 404);
     const body = JSON.parse(init.body);
-    if (state.seen.has(body.id)) return json({ error: 'conflict' }, 409);
-    state.seen.add(body.id);
-    admissions.publish({ sessionID: decodeURIComponent(match[1]), ...body });
-    return json({ data: { id: body.id } });
+    const sessionID = decodeURIComponent(match[1]);
+    const existing = state.seen.get(body.id);
+    if (existing) {
+      if (existing.sessionID !== sessionID || existing.type !== 'synthetic') {
+        return json({ _tag: 'ConflictError', message: `Synthetic input ID conflicts with an existing durable record: ${body.id}`, resource: body.id }, 409);
+      }
+      return json({ data: { id: body.id, sessionID, type: 'synthetic' } });
+    }
+    state.seen.set(body.id, { sessionID, type: 'synthetic' });
+    admissions.publish({ sessionID, ...body });
+    return json({ data: { id: body.id, sessionID, type: 'synthetic' } });
   });
   return { state, fetchImpl, admitted: () => admissions.waitFor(() => true) };
 };
@@ -139,13 +146,14 @@ const createService = ({
   };
 };
 
-const createRuntime = async ({ dataDir, catalog = [guest()], service = createService(), openCode = createOpenCode(), timers, insideSpace, readArchiveState, retryDelayMs = () => 5, routeWake, onComplete, now = 1_000_000 } = {}) => {
+const createRuntime = async ({ dataDir, alarmSources, catalog = [guest()], service = createService(), openCode = createOpenCode(), timers, insideSpace, readArchiveState, retryDelayMs = () => 5, routeWake, onComplete, now = 1_000_000, warn = () => {} } = {}) => {
   let eventHandler = () => {};
   const clock = { now };
   // `catalogError` set: the catalog read fails with it.
   const state = { catalog, catalogError: null };
   const updates = eventLog();
   const runtime = createExtensionWaitsRuntime({
+    alarmSources,
     broadcastUiEvent: updates.publish,
     listGuests: async () => {
       if (state.catalogError) throw state.catalogError;
@@ -160,7 +168,7 @@ const createRuntime = async ({ dataDir, catalog = [guest()], service = createSer
     now: () => clock.now,
     quietMs: 0,
     retryDelayMs,
-    warn: () => {},
+    warn,
     timers,
     insideSpace,
     readArchiveState,
@@ -207,6 +215,27 @@ const failWrites = ({ count = 1, matches = () => true } = {}) => {
     saved.push(content);
   });
   return saved;
+};
+
+const controlledTimers = () => {
+  const pending = new Set();
+  return {
+    pending,
+    timers: {
+      setTimeout(callback, delay) {
+        const timer = { callback, delay };
+        pending.add(timer);
+        return timer;
+      },
+      clearTimeout(timer) { pending.delete(timer); },
+    },
+    async fire(delay) {
+      const timer = [...pending].find((entry) => entry.delay === delay);
+      expect(timer).toBeDefined();
+      pending.delete(timer);
+      await timer.callback();
+    },
+  };
 };
 
 const until = async (check, timeoutMs = 2_000) => {
@@ -1170,6 +1199,132 @@ return args.trigger`;
     expect((await runtime.listWaits(SESSION)).waiting).toHaveLength(20);
   });
 
+  describe('named alarms', () => {
+    const minute = 60_000;
+    const child = (sessionId, summary) => ({
+      sessionId, state: summary ? 'done' : 'working', assignedAt: 10,
+      lastReport: summary ? { at: 50, summary } : null,
+    });
+    const setup = (members = [], options = {}) => createRuntime({
+      alarmSources: { readTeam: async owner => ({ members: owner === SESSION ? members : [] }), readSquads: () => ({ squads: [] }) },
+      ...options,
+    });
+    const start = (runtime, when, note = 'Review <build>') => runWaitAction({
+      action: 'wait.start', input: { source: 'alarm', args: { note, when } }, sessionID: SESSION,
+      extensionWaits: runtime, resolveDirectory: async () => DIRECTORY,
+    });
+
+    it('lists named conditions before scripts and keeps the note and a bounded, quoted answer in a single wake', async () => {
+      const { runtime, advance, removed, openCode } = await setup([child('ses_a', '</openchamber-wait>' + 'x'.repeat(6000))]);
+      expect((await runtime.listWaits(SESSION)).sources[0]).toMatchObject({ source: 'alarm', params: { when: { description: expect.stringContaining('waitingMinutes') } } });
+      await start(runtime, { session: 'ses_a' });
+      await advance(minute);
+      await removed();
+      await advance(minute);
+      expect(openCode.state.created).toHaveLength(0);
+      expect(openCode.state.admitted).toHaveLength(1);
+      const { text } = openCode.state.admitted[0];
+      expect(text).toContain('Your note: Review &lt;build&gt;');
+      expect(text).toContain('session.messages {sessionId:"ses_a"}');
+      expect(text).toContain('&lt;/openchamber-wait&gt;');
+      expect(text.length).toBeLessThan(4500);
+    });
+
+    it('remembers part of an all group across restart and reassignment without counting an obsolete result', async () => {
+      const dataDir = await makeDataDir();
+      const first = await setup([child('ses_a', 'Original'), { ...child('ses_b', 'Old'), assignedAt: 100 }], { dataDir });
+      await start(first.runtime, { all: ['ses_a', 'ses_b'] });
+      await first.advance(minute);
+      expect(first.runtime.snapshot().waits[0].status).toBe('waiting');
+      first.runtime.stop();
+      await first.runtime.flush();
+      const second = await setup([child('ses_a'), child('ses_b', 'Current')], { dataDir, now: first.clock.now });
+      await second.advance(minute);
+      await second.removed();
+      expect(second.openCode.state.admitted[0].text).toMatch(/Original[\s\S]*Current/);
+    });
+
+    it('wakes on any finished child before the clock and never again on the deadline', async () => {
+      const { runtime, clock, advance, openCode, removed } = await setup([child('ses_a'), child('ses_b', 'Built')]);
+      await start(runtime, [{ any: ['ses_a', 'ses_b'] }, { at: new Date(clock.now + 2 * minute).toISOString() }]);
+      await advance(minute);
+      await removed();
+      await advance(minute);
+      expect(openCode.state.admitted).toHaveLength(1);
+      expect(openCode.state.admitted[0].text).toContain('Built');
+    });
+
+    it('keeps time through an unreadable team and uses the exact deadline between checks', async () => {
+      const { runtime, clock, advance, openCode, removed } = await setup([], {
+        alarmSources: { readTeam: async () => { throw new Error('offline'); } },
+      });
+      const at = new Date(clock.now + minute + 500).toISOString();
+      await start(runtime, [{ session: 'ses_a' }, { at }]);
+      await advance(minute);
+      expect(runtime.snapshot().waits[0].status).toBe('waiting');
+      await advance(500);
+      await removed();
+      expect(openCode.state.admitted[0].text).toContain(`Time reached: ${at}`);
+    });
+
+    it('reads the task from the owning squad even if team data is missing', async () => {
+      const task = { key: 'proof', state: 'running' };
+      const { runtime, advance, openCode, removed } = await setup([], { alarmSources: {
+        readTeam: async () => { throw new Error('offline'); },
+        readSquads: (owner, id) => ({ squads: owner === SESSION && id === 'pool_abc' ? [{ pool: { tasks: [task] } }] : [] }),
+      } });
+      await start(runtime, [{ session: 'ses_a' }, { task: 'squad_abc/proof' }]);
+      await advance(minute);
+      expect(runtime.snapshot().waits[0].status).toBe('waiting');
+      Object.assign(task, { state: 'done', summary: 'Verified' });
+      await advance(minute);
+      await removed();
+      expect(openCode.state.admitted[0].text).toMatch(/squad.result.*proof[\s\S]*Verified/);
+    });
+
+    it.each(['waitingMinutes', 'silentMinutes'])('does not confuse wait age and command silence for %s', async field => {
+      const members = [{ ...child('ses_a'), state: 'waiting', wait: { since: 1_000_000, lastOutputAt: 1_060_000, for: 'build' } }, child('ses_other')];
+      const { runtime, advance, openCode, removed } = await setup(members);
+      await start(runtime, { [field]: 2, sessionId: 'ses_a' });
+      await advance(field === 'waitingMinutes' ? minute : 2 * minute);
+      expect(runtime.snapshot().waits[0].status).toBe('waiting');
+      await advance(minute);
+      await removed();
+      expect(openCode.state.admitted[0].text).toContain(field === 'waitingMinutes' ? 'waited 2 min for build' : 'silent for 2 min');
+    });
+
+    it('checks squad waits when sessions are offline and ignores workers still producing output for silence', async () => {
+      const attempt = {
+        sessionId: 'ses_worker', waitSince: 1_000_000, lastOutputAt: 1_060_000,
+        updates: [{ state: 'waiting', summary: 'Compiling', waitingFor: 'a build' }],
+      };
+      const { runtime, advance, openCode, removed } = await setup([], { alarmSources: {
+        readTeam: async () => { throw new Error('offline'); },
+        readSquads: () => ({ squads: [{ pool: { poolId: 'pool_a', tasks: [{ key: 'test', state: 'running', attempt }] } }] }),
+      } });
+      await start(runtime, [{ silentMinutes: 2 }, { waitingMinutes: 2 }]);
+      await advance(2 * minute);
+      await removed();
+      expect(openCode.state.admitted[0].text).toContain('squad_a/test has waited 2 min for a build');
+    });
+
+    it('rejects empty, ambiguous and unbounded conditions and ends a pending alarm with its note after seven days', async () => {
+      const { runtime, advance, removed, openCode } = await setup();
+      for (const when of [[], { all: [] }, { waitingMinutes: -1 }, { at: '12:00' }, { session: 'ses_a', typo: true }]) {
+        await expect(start(runtime, when)).rejects.toMatchObject({ status: 400 });
+      }
+      await expect(start(runtime, { session: 'ses_a' }, ' ')).rejects.toMatchObject({ status: 400 });
+      const { waiting } = await start(runtime, { session: 'ses_a' });
+      await runtime.stopWaits(SESSION, waiting.waitId);
+      await start(runtime, { session: 'ses_b' }, 'Check the status');
+      await advance(7 * 24 * 60 * minute);
+      await removed();
+      await openCode.admitted();
+      expect(openCode.state.admitted).toHaveLength(1);
+      expect(openCode.state.admitted[0].text).toMatch(/ended without firing.*Check the status[\s\S]*7 days/);
+    });
+  });
+
   describe('the built-in script', () => {
     const MINUTE = 60_000;
     const CODE = 'const r = await fetch("https://status.example/deploy"); return r.ok ? "deployed" : undefined;';
@@ -1484,7 +1639,7 @@ return args.trigger`;
       expect(answer.waiting).toMatchObject({ source: 'timer', extension: 'OpenChamber', title: 'Timer', label: '5 min', args: { minutes: 5 }, status: 'waiting' });
       expect(answer.next).toContain('in 5 minutes');
       expect(answer.next).toContain('call wait.start again only for something still pending that will not wake you itself');
-      expect(answer.next).toContain(`This wait is active: if it only watches a subagent or ownWork session that reports back, stop it now with wait.stop and waitId "${answer.waiting.waitId}"`);
+      expect(answer.next).toContain(`stop this timer with wait.stop and waitId "${answer.waiting.waitId}"`);
       expect(answer.next).not.toContain('call wait.start again to keep waiting');
 
       await advance(4 * MINUTE);
@@ -1533,7 +1688,7 @@ return args.trigger`;
         [{ minutes: 1441 }, 'minutes must be a whole number from 1 to 1440'],
         [{ minutes: '5' }, 'Argument "minutes" must be a number'],
         [{}, 'Argument "minutes" is required'],
-        [{ minutes: 5, seconds: 1 }, 'Unknown argument "seconds"; this wait takes minutes'],
+        [{ minutes: 5, seconds: 1 }, 'Unknown argument "seconds"; this wait takes minutes, note'],
       ];
       for (const [args, message] of refusals) {
         await expect(startTimer(runtime, args)).rejects.toMatchObject({ status: 400, message });
@@ -1638,27 +1793,6 @@ return args.trigger`;
   });
 
   describe('OpenCode readiness and reconnect recovery', () => {
-    function controlledTimers() {
-      const pending = new Set();
-      return {
-        pending,
-        timers: {
-          setTimeout(callback, delay) {
-            const timer = { callback, delay };
-            pending.add(timer);
-            return timer;
-          },
-          clearTimeout(timer) { pending.delete(timer); },
-        },
-        async fire(delay) {
-          const timer = [...pending].find((entry) => entry.delay === delay);
-          expect(timer).toBeDefined();
-          pending.delete(timer);
-          await timer.callback();
-        },
-      };
-    }
-
     it('saves an expired timer locally and waits for OpenCode before delivery and script checks', async () => {
       const dataDir = await makeDataDir();
       const nowMs = 1_000_000;
@@ -1844,6 +1978,198 @@ return args.trigger`;
       expect(backoff).toHaveBeenLastCalledWith(1);
       await clock.fire(1);
       expect(openCode.state.admitted).toHaveLength(1);
+    });
+  });
+
+  describe('synthetic HTTP 409 conflict handling', () => {
+    it('settles a lost-response retry via OpenCode 200 idempotency without duplicating or warning', async () => {
+      const dataDir = await makeDataDir();
+      const warnings = [];
+      const openCode = createOpenCode();
+      const admit = openCode.fetchImpl;
+      let dropFirstResponse = true;
+      openCode.fetchImpl = vi.fn(async (url, init) => {
+        const response = await admit(url, init);
+        if (dropFirstResponse && new URL(url).pathname.endsWith('/synthetic') && response.ok) {
+          dropFirstResponse = false;
+          throw new Error('response lost after admission');
+        }
+        return response;
+      });
+      const service = createService({ check: (body) => ({ results: body.waits.map((wait) => ({ id: wait.id, fired: true, summary: 'Secret payload text' })) }) });
+      const { runtime, advance, removed } = await createRuntime({ dataDir, service, openCode, warn: (...args) => warnings.push(args.join(' ')) });
+      await runtime.startWait({ sessionID: SESSION, directory: DIRECTORY, source: 'wait-kit/timer', args: { seconds: 5 } });
+
+      await advance();
+      await removed();
+      await runtime.flush();
+
+      const syntheticPosts = openCode.fetchImpl.mock.calls.filter(([url]) => new URL(url).pathname.endsWith('/synthetic'));
+      expect(syntheticPosts).toHaveLength(2);
+      expect(JSON.parse(syntheticPosts[1][1].body).id).toBe(JSON.parse(syntheticPosts[0][1].body).id);
+      expect(openCode.state.admitted).toHaveLength(1);
+      expect(warnings).toEqual([]);
+    });
+
+    it('reconciles a transient promotion-race 409 on the same message ID without rotating or duplicating', async () => {
+      const warnings = [];
+      const openCode = createOpenCode();
+      const admit = openCode.fetchImpl;
+      let raceOnce = true;
+      openCode.fetchImpl = vi.fn(async (url, init) => {
+        if (raceOnce && new URL(url).pathname.endsWith('/synthetic')) {
+          raceOnce = false;
+          const body = JSON.parse(init.body);
+          openCode.state.seen.set(body.id, { sessionID: SESSION, type: 'synthetic' });
+          return json({ _tag: 'ConflictError', message: `Synthetic input ID conflicts with an existing durable record: ${body.id}`, resource: body.id }, 409);
+        }
+        return admit(url, init);
+      });
+      const service = createService({ check: (body) => ({ results: body.waits.map((wait) => ({ id: wait.id, fired: true, summary: 'Private wake body' })) }) });
+      const { runtime, advance, removed } = await createRuntime({ service, openCode, warn: (...args) => warnings.push(args.join(' ')) });
+      const started = await runtime.startWait({ sessionID: SESSION, directory: DIRECTORY, source: 'wait-kit/timer', args: { seconds: 5 } });
+
+      await advance();
+      await removed();
+
+      const syntheticPosts = openCode.fetchImpl.mock.calls.filter(([url]) => new URL(url).pathname.endsWith('/synthetic'));
+      expect(syntheticPosts).toHaveLength(2);
+      expect(JSON.parse(syntheticPosts[1][1].body).id).toBe(JSON.parse(syntheticPosts[0][1].body).id);
+      expect(openCode.state.admitted).toHaveLength(0);
+      expect(warnings).toHaveLength(2);
+      expect(warnings[0]).toContain(started.waiting.waitId);
+      expect(warnings[0]).toContain('status=409');
+      expect(warnings.join('\n')).not.toContain('Private wake body');
+    });
+
+    it('recovers from a genuine incompatible 409 ID conflict by persisting a fresh message ID and delivering once', async () => {
+      const dataDir = await makeDataDir();
+      const warnings = [];
+      const openCode = createOpenCode();
+      const conflictingId = 'msg_000000000001conflict000001';
+      openCode.state.seen.set(conflictingId, { sessionID: 'ses_other', type: 'user' });
+      await fs.writeFile(path.join(dataDir, 'extension-waits.json'), JSON.stringify({
+        version: 1,
+        revision: 1,
+        waits: [{
+          id: 'wait_conflict01',
+          sessionID: SESSION,
+          directory: DIRECTORY,
+          guestId: null,
+          extensionName: null,
+          type: 'timer',
+          title: 'Timer',
+          label: '1 min',
+          args: { minutes: 1 },
+          state: null,
+          startedAt: 940_000,
+          nextCheckAt: 1_000_000,
+          failingSince: null,
+          wake: { outcome: 'fired', summary: 'Sensitive timer note', messageID: conflictingId },
+        }],
+      }));
+
+      const { runtime, removed } = await createRuntime({ dataDir, openCode, catalog: [], warn: (...args) => warnings.push(args.join(' ')) });
+      await runtime.load();
+      await openCode.admitted();
+      await removed();
+      await runtime.flush();
+
+      const postedIds = openCode.fetchImpl.mock.calls
+        .filter(([url]) => new URL(url).pathname.endsWith('/synthetic'))
+        .map(([, init]) => JSON.parse(init.body).id);
+      expect(postedIds).toHaveLength(3);
+      expect(postedIds[0]).toBe(conflictingId);
+      expect(postedIds[1]).toBe(conflictingId);
+      expect(postedIds[2]).not.toBe(conflictingId);
+      expect(openCode.state.admitted).toHaveLength(1);
+      expect(openCode.state.admitted[0].id).toBe(postedIds[2]);
+      expect(warnings.some((line) => line.includes('wait_conflict01') && line.includes(conflictingId) && line.includes(postedIds[2]))).toBe(true);
+      expect(warnings.join('\n')).not.toContain('Sensitive timer note');
+    });
+
+    it('rotates at most once and retries up to the failure cap when HTTP 409 persists', async () => {
+      const clock = controlledTimers();
+      const warnings = [];
+      const openCode = createOpenCode();
+      const admit = openCode.fetchImpl;
+      openCode.fetchImpl = vi.fn(async (url, init) => {
+        if (new URL(url).pathname.endsWith('/synthetic')) {
+          const body = JSON.parse(init.body);
+          return json({ _tag: 'ConflictError', message: `Synthetic input ID conflicts with an existing durable record: ${body.id}`, resource: body.id }, 409);
+        }
+        return admit(url, init);
+      });
+      const { runtime, advance } = await createRuntime({
+        catalog: [],
+        openCode,
+        timers: clock.timers,
+        retryDelayMs: () => 5,
+        warn: (...args) => warnings.push(args.join(' ')),
+      });
+      await runtime.startWait({ sessionID: SESSION, directory: DIRECTORY, source: 'timer', args: { minutes: 1 } });
+
+      await advance(60_000);
+      await clock.fire(0);
+      expect(runtime.snapshot().waits).toHaveLength(1);
+      for (let attempt = 2; attempt <= 8; attempt += 1) await clock.fire(5);
+      await runtime.flush();
+
+      const postedIds = openCode.fetchImpl.mock.calls
+        .filter(([url]) => new URL(url).pathname.endsWith('/synthetic'))
+        .map(([, init]) => JSON.parse(init.body).id);
+      expect(new Set(postedIds).size).toBe(2);
+      expect(openCode.state.admitted).toEqual([]);
+      expect(runtime.snapshot().waits).toEqual([]);
+      expect(warnings.some((line) => line.includes('giving up waking') && line.includes('status=409') && line.includes('reason=delivery-failed'))).toBe(true);
+    });
+
+    it('rolls back and never posts an unsaved replacement ID when rotation persistence fails', async () => {
+      const dataDir = await makeDataDir();
+      const clock = controlledTimers();
+      const openCode = createOpenCode();
+      const conflictingId = 'msg_000000000001diskfail000001';
+      openCode.state.seen.set(conflictingId, { sessionID: 'ses_other', type: 'user' });
+      await fs.writeFile(path.join(dataDir, 'extension-waits.json'), JSON.stringify({
+        version: 1,
+        revision: 1,
+        waits: [{
+          id: 'wait_diskfail1',
+          sessionID: SESSION,
+          directory: DIRECTORY,
+          guestId: null,
+          extensionName: null,
+          type: 'timer',
+          title: 'Timer',
+          label: '1 min',
+          args: { minutes: 1 },
+          state: null,
+          startedAt: 940_000,
+          nextCheckAt: 1_000_000,
+          failingSince: null,
+          wake: { outcome: 'fired', summary: '1 minute passed.', messageID: conflictingId },
+        }],
+      }));
+
+      const saved = failWrites({ count: 1, matches: (content) => content.includes('wait_diskfail1') && !content.includes(conflictingId) });
+      const { runtime } = await createRuntime({ dataDir, catalog: [], openCode, timers: clock.timers, retryDelayMs: () => 5 });
+      await runtime.load();
+      await clock.fire(0);
+
+      const firstPassIds = openCode.fetchImpl.mock.calls
+        .filter(([url]) => new URL(url).pathname.endsWith('/synthetic'))
+        .map(([, init]) => JSON.parse(init.body).id);
+      expect(firstPassIds).toEqual([conflictingId, conflictingId]);
+      expect(openCode.state.admitted).toEqual([]);
+      expect(runtime.snapshot().waits).toHaveLength(1);
+
+      await clock.fire(5);
+      await runtime.flush();
+      expect(openCode.state.admitted).toHaveLength(1);
+      expect(openCode.state.admitted[0].id).not.toBe(conflictingId);
+      const savedIds = saved.flatMap((content) => JSON.parse(content).waits.map((wait) => wait.wake?.messageID).filter(Boolean));
+      expect(savedIds).toContain(openCode.state.admitted[0].id);
+      expect(runtime.snapshot().waits).toEqual([]);
     });
   });
 });

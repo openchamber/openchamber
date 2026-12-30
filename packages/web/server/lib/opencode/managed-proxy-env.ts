@@ -1,4 +1,5 @@
 import { BRACKETED_IPV6_LOOPBACK, resolveOutboundProxyEnv } from '../outbound-proxy.js';
+import { stripUiPasswordEnv } from '../ui-auth/password-env.js';
 import type { ProcessEnvironment } from '../environment/variables.js';
 
 export type ManagedOpenCodeProxy =
@@ -54,6 +55,7 @@ type SpawnLaunch = (ManagedOpenCodeRuntime & { args?: string[]; env?: ProcessEnv
 
 export const managedOpenCodeSpawnEnv = (processEnv: ProcessEnvironment | undefined, launch: SpawnLaunch) => {
   const base: ProcessEnvironment = { ...processEnv, ...launch?.env };
+  stripUiPasswordEnv(base);
   const { env, proxy } = managedOpenCodeProxyEnv(base, { wrapperType: launch?.wrapperType, nodeVersion: launch?.nodeVersion });
   if (proxy.state === 'unsupported-node') {
     console.warn(`[OpenCode] HTTP_PROXY/HTTPS_PROXY is set, but OpenCode runs on Node ${proxy.nodeVersion ?? '(unknown version)'}, which cannot send requests through a proxy (Node 22.21+ or 24.5+ can). Model calls, web fetches and remote MCP servers will go direct.`);

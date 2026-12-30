@@ -3,7 +3,7 @@ import type { Agent } from '@/lib/opencode/model';
 import { opencodeClient } from '@/lib/opencode/client';
 import { useConfigStore } from './useConfigStore';
 import { useProjectsStore } from './useProjectsStore';
-import { invalidateAgentsLoadCache, selectAgentsForDirectory, useAgentsStore } from './useAgentsStore';
+import { invalidateAgentsLoadCache, selectAgentsForDirectory, selectKnownAgentsForDirectory, useAgentsStore } from './useAgentsStore';
 import { refreshStoresForCatalogKind } from './catalogRefresh';
 
 const AMBIENT = '/workspace/ambient';
@@ -103,5 +103,31 @@ describe('agent catalog refresh', () => {
     response.resolve([agent('obsolete')]);
     expect(await stale).toBe(false);
     expect(fetch.mock.calls).toHaveLength(callsBefore);
+  });
+
+  test('a refresh that only renames an agent reaches the list', async () => {
+    let displayName = 'Race Engineer';
+    opencodeClient.listAgents = async () => [{ ...agent('build'), displayName }];
+    await useAgentsStore.getState().loadAgents(DIRECTORY);
+    displayName = 'Chief Mechanic';
+    await refreshStoresForCatalogKind('agent', [DIRECTORY]);
+    expect(selectAgentsForDirectory(useAgentsStore.getState(), DIRECTORY)[0]?.displayName).toBe('Chief Mechanic');
+  });
+
+  test('an agent that leaves the list stays known in its own directory until the runtime changes', async () => {
+    let listed = [{ ...agent('build'), displayName: 'Race Engineer' }, agent('plan')];
+    opencodeClient.listAgents = async (directory) => directory === DIRECTORY ? listed : [agent('plan')];
+    await useAgentsStore.getState().loadAgents(AMBIENT);
+    await useAgentsStore.getState().loadAgents(DIRECTORY);
+    listed = [agent('plan')];
+    await refreshStoresForCatalogKind('agent', [DIRECTORY]);
+    await refreshStoresForCatalogKind('agent', [DIRECTORY]);
+
+    const known = (directory: string) => selectKnownAgentsForDirectory(useAgentsStore.getState(), directory).map((entry) => entry.displayName);
+    expect(selectAgentsForDirectory(useAgentsStore.getState(), DIRECTORY).map((entry) => entry.name)).toEqual(['plan']);
+    expect(known(DIRECTORY)).toEqual(['plan', 'Race Engineer']);
+    expect(known(AMBIENT)).toEqual(['plan']);
+    useAgentsStore.getState().resetForRuntimeSwitch();
+    expect(known(DIRECTORY)).toEqual([]);
   });
 });

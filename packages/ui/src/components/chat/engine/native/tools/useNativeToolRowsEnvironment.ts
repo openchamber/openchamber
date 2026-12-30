@@ -5,7 +5,8 @@ import { useOptionalThemeSystem } from '@/contexts/useThemeSystem';
 import { ClockPausedContext } from '@/hooks/clockPausedContext';
 import { useGuestsHere } from '@/lib/guests/machine-scope-context';
 import { matchGuestToolRule, rulesForCatalog } from '@/lib/guests/tool-presentation';
-import { useSkillsStore } from '@/stores/useSkillsStore';
+import { useGuestToolAccents } from '@/lib/guests/useGuestToolAccents';
+import { selectSkillsForDirectory, useSkillsStore } from '@/stores/useSkillsStore';
 import { useSessionPermissions } from '@/sync/sync-context';
 import { useOpenChatLink } from '../../../useOpenChatLink';
 import { useOpenSubtask } from '../../../message/parts/toolRow/useOpenSubtask';
@@ -19,19 +20,21 @@ export function useNativeToolRowsEnvironment(sessionId: string, directory: strin
     const callsAwaitingPermission = React.useMemo(() => new Set(permissions.flatMap(({ source }) => source?.type === 'tool' ? [source.id] : [])), [permissions]);
     const openChatLink = useOpenChatLink(directory ?? '');
     const openSubtask = useOpenSubtask();
-    const skills = useSkillsStore((state) => state.skills);
-    const skillsByName = React.useMemo(() => new Map(skills.map((skill) => [skill.name, skill])), [skills]);
-    const rules = rulesForCatalog(useGuestsHere());
+    const skills = useSkillsStore((state) => selectSkillsForDirectory(state, directory));
+    const rules = rulesForCatalog(useGuestsHere()).tools;
+    const resolvePresentation = React.useCallback((name: string) => matchGuestToolRule(rules, name), [rules]);
+    const resolveAccent = useGuestToolAccents(directory);
     const themeVariant = useOptionalThemeSystem()?.currentTheme.metadata.variant === 'light' ? 'light' : 'dark';
     return React.useMemo<NonNullable<NativeContext['toolRows']>>(() => ({
         runtime,
         mobileActions,
         openChatLink,
         openSubtask,
-        skillsByName,
+        skills,
         themeVariant,
-        resolvePresentation: (name) => matchGuestToolRule(rules, name),
+        resolvePresentation,
+        resolveAccent,
         clockPaused,
         callsAwaitingPermission,
-    }), [runtime, mobileActions, openChatLink, openSubtask, skillsByName, themeVariant, rules, clockPaused, callsAwaitingPermission]);
+    }), [runtime, mobileActions, openChatLink, openSubtask, skills, themeVariant, resolvePresentation, resolveAccent, clockPaused, callsAwaitingPermission]);
 }

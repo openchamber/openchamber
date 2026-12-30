@@ -12,10 +12,12 @@ import { useMessageSelectionKeys, useMessageSelecting } from '@/stores/useMessag
 import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
 import { useSkillsStore } from '@/stores/useSkillsStore';
 import { findLiveSession } from '@/sync/live-aggregate';
+import { getKnownSession } from '@/sync/known-session';
 import { useSyncRuntime } from '@/sync/sync-context';
 import { useChatColumnActions, useChatSessionSelection, useComposerTarget } from '../../../chatColumnSession';
 import { useChatQuoteHighlightApi } from '../../../hooks/chatQuoteHighlightStore';
 import { useOpenAttachment } from '../../../message/useOpenAttachment';
+import { useOpenReceivedPage } from '../../../sharePages/received/openReceivedPage';
 import { useChatSurfaceMode } from '../../../useChatSurfaceMode';
 import { useChatGuestScope } from '@/lib/guests/machine-scope-context';
 
@@ -45,6 +47,7 @@ export function useNativeUserEnvironment(directory: string | undefined) {
     const descriptorOf = useSourceControlDescriptorOf();
     const trackerUrls = useTrackerUrlMatcher();
     const openAttachment = useOpenAttachment(undefined);
+    const openReceivedPage = useOpenReceivedPage();
     const commentSource = useOpenCommentSource(directory ?? null);
     const quoteHighlights = useChatQuoteHighlightApi();
     const theme = useOptionalThemeSystem()?.currentTheme;
@@ -59,17 +62,23 @@ export function useNativeUserEnvironment(directory: string | undefined) {
     const watchOriginTitle = React.useCallback((id: string, publish: (title: string | undefined) => void) => {
         const read = () => {
             const states = Array.from(childStores.children.values(), (store) => store.getState());
-            publish(findLiveSession(states, id)?.title?.trim() || undefined);
+            publish((findLiveSession(states, id) ?? getKnownSession(id))?.title?.trim() || undefined);
         };
-        const stop = childStores.subscribeAllSelected((state) => state.session, read);
+        const stopLive = childStores.subscribeAllSelected((state) => state.session, read);
+        const stopGlobal = useGlobalSessionsStore.subscribe((state, previous) => {
+            if (state.entityById.get(id) !== previous.entityById.get(id)) read();
+        });
         read();
-        return stop;
+        return () => {
+            stopLive();
+            stopGlobal();
+        };
     }, [childStores]);
     return React.useMemo(() => ({
-        surface, sessionId, selecting, selectedKeys, skillPaths, urls, descriptorOf, trackerUrls, openAttachment,
+        surface, sessionId, selecting, selectedKeys, skillPaths, urls, descriptorOf, trackerUrls, openAttachment, openReceivedPage,
         commentSource, quoteHighlights, theme, themeVariant, guestLinks, guestActions, chatScope, focusInput, composerTarget, watchOriginTitle, isPinned, watchPin,
     }), [
-        surface, sessionId, selecting, selectedKeys, skillPaths, urls, descriptorOf, trackerUrls, openAttachment,
+        surface, sessionId, selecting, selectedKeys, skillPaths, urls, descriptorOf, trackerUrls, openAttachment, openReceivedPage,
         commentSource, quoteHighlights, theme, themeVariant, guestLinks, guestActions, chatScope, focusInput, composerTarget, watchOriginTitle,
     ]);
 }

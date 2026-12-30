@@ -17,7 +17,7 @@ const setup = (...connected) => {
   return { clients, written, events };
 };
 
-const request = (action) => ({ requestId: 'req-1', action, parameters: {}, context: { directory: null, sessionId: null } });
+const request = (action) => ({ requestId: 'req-1', action, parameters: {}, context: { directory: null, sessionId: null }, timeoutMs: 20_000 });
 
 describe('browser control events to clients', () => {
   it('offers a new page to every window, and the rest only to windows that can drive a page', () => {
@@ -26,6 +26,14 @@ describe('browser control events to clients', () => {
     expect(events.emitRequest(request('browser.open'))).toBe(2);
     expect(events.emitRequest(request('browser.click'))).toBe(1);
     expect(written.map((entry) => entry.to)).toEqual(['desktop', 'web-tab', 'desktop']);
+  });
+
+  it('sends how long the server waits for the answer, so a window can drop an action that is too late', () => {
+    const { written, events } = setup(client('desktop', true));
+
+    events.emitRequest({ ...request('browser.click'), timeoutMs: 7_000 });
+
+    expect(written[0].properties.timeoutMs).toBe(7_000);
   });
 
   it('reports how many clients are connected', () => {

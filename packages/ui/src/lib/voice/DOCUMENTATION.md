@@ -9,6 +9,7 @@
 - Language preferences are device-local, separate for Local and macOS Say, and persist across changes to the default voice. Message playback and conversation send only the active provider's choices with automatic matching. Explicit previews omit preferences so the selected speaker always plays. Removing a language restores automatic selection.
 
 - Conversation capture starts with a user gesture. Switching from dictation hands off the pending audio and, on the web, the active microphone stream. Browser visibility loss releases the microphone. A native conversation uses the `VoiceConversation` plugin, which owns audio focus and the lock screen exit.
+- Mute replaces microphone frames with silence before anything reads them. The capture, the agent's voice and the conversation stay up, and what was said before the mute is sent once the detector hears its usual quiet. It survives Pause and moving the conversation to another session, so only the user turns the microphone back on. Pause releases the microphone and stops the voice.
 - The worker reads 32 ms frames. Show listening after the first processed frame and successful audio startup. Keep two seconds of lead-in for the first turn after starting capture and 448 ms thereafter, require three consecutive speech frames, and wait for three seconds of quiet after the last speech frame. Speech cancels playback and any prepared sentence without aborting agent work. The echo check compares the transcript to the interrupted or recently played sentence.
 - Each uninterrupted capture has its own generation. Pause and teardown invalidate it. Explicit End stops playback and the mic, drains the detector including the last partial frame, and routes unsent transcripts to the original draft. End during recognition keeps that request alive. A failed transcription keeps the audio for retry or explicit discard. Neither End nor retry submits a prompt.
 - After 30 seconds of speech the detector passes audio to the same dictation stream in roughly one-second chunks. The sender keeps the chunks for retry. A chunk boundary never submits a turn. At four outstanding turns capture stops and the remaining transcripts go to the draft.
@@ -19,6 +20,7 @@
 - In Capacitor mobile, automatic readings require a visible document and a confirmed active app. Replies skipped in the background are consumed locally without taking a cross-window claim. Web, desktop, VS Code, and hosted mobile allow automatic readings in the background.
 - A native mobile background transition invalidates a pending automatic start even if the user returns before preparation completes. Session changes, replacement, and disabling automation also invalidate pending starts on every runtime.
 - Providers call `beforePlayback` after asynchronous preparation and before scheduling audible audio. Once the first chunk starts, foreground changes do not prevent subsequent chunks.
+- A failed server reading shows its error only while it is current. An automatic reading that became ineligible before playback started ends without an error; once it has started, a failure is shown.
 - Manual readings do not require foreground eligibility. A replaced reading must never begin late.
 - On desktop Linux, browser speech rejects an empty voice list after voice discovery, before taking playback ownership. Callers finish the reading on rejection so a missing speech-dispatcher backend cannot leave it marked as playing. Other platforms, Android included, go on to speak with the default voice, because an empty list there does not prove synthesis is unavailable.
 - Android WebViews can report a Linux platform. Desktop Linux detection excludes Android so its empty voice list does not prevent default-voice playback.
@@ -47,6 +49,8 @@ Recognition starts synchronously in the user gesture path to preserve mobile Saf
 ### Why audio unlock uses a gesture and not a playback retry
 
 Audio context resume and explicit unlock run from a user gesture to satisfy browser autoplay restrictions. Unlock plays silent audio and speaks a silent mobile utterance so later synthesis can proceed; synthesis also leaves 50 ms after context resume for audio readiness.
+
+Local Preview and manual Read Aloud resume the shared context and schedule a silent buffer during the tap. Summarization and synthesis can outlast that gesture. Audible playback still waits for the playback guard and audio focus.
 
 ### Why sanitization preserves inline words and not code blocks
 

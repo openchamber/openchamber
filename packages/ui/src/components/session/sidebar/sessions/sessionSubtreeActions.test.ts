@@ -1,9 +1,12 @@
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, jest, test } from 'bun:test';
+import type { Action } from 'sonner';
 import type { Session } from '@/lib/opencode/model';
 import type { I18nKey } from '@/lib/i18n';
 import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
 import { getRuntimeKey } from '@/lib/runtime-switch';
 import { useSessionUIStore } from '@/sync/session-ui-store';
+import { usePendingSessionRemovalStore } from '@/sync/session-optimistic-edits';
+import { toast } from '@/components/ui';
 import {
   buildActiveSessionTreeFromCache,
   collectParentIdDescendantIds,
@@ -42,6 +45,7 @@ const resetGlobalSessions = () => {
       activeSessionIds: [],
       activeRootIds: [],
       activeChildrenByParentId: new Map(),
+      allChildrenByParentId: new Map(),
       activeIdsByDirectory: new Map(),
     },
     hasLoaded: false,
@@ -64,10 +68,6 @@ const createStore = (failing: string[] = []) => {
         archivedIds: ids.filter((id) => !failing.includes(id)),
         failedIds: ids.filter((id) => failing.includes(id)),
       };
-    },
-    deleteSession: async (id) => {
-      calls.push({ method: 'deleteSession', ids: [id] });
-      return !failing.includes(id);
     },
     deleteSessions: async (ids) => {
       calls.push({ method: 'deleteSessions', ids });
@@ -114,31 +114,96 @@ describe('runSessionSubtreeAction', () => {
 
     expect(outcome).toEqual({ succeededIds: ['root', 'child'], failedIds: ['grandchild'] });
   });
+});
 
-  test('deletes a childless session through the single-session action', async () => {
-    const { calls, store } = createStore();
+describe('runSessionSubtreeAction delete', () => {
+  const original = useSessionUIStore.getState();
+  const opened: Array<string | null> = [];
+  const hidden = () => [...usePendingSessionRemovalStore.getState().ids];
+  const pressUndo = () => {
+    const undo = toast.getToasts()
+      .map((entry) => ('action' in entry ? entry.action : undefined))
+      .reverse()
+      .find((action): action is Action => Boolean(action instanceof Object && 'label' in action && action.label === 'sessions.sidebar.session.delete.undo'));
+    if (!undo) throw new Error('no toast offers Undo');
+    // SAFETY: the delete toast's Undo reads nothing from the click event.
+    undo.onClick({} as never);
+  };
 
-    const outcome = await runSessionSubtreeAction('delete', session('root'), [], store, t);
+  const frame = Object.getOwnPropertyDescriptor(globalThis, 'requestAnimationFrame');
 
-    expect(calls).toEqual([{ method: 'deleteSession', ids: ['root'] }]);
-    expect(outcome).toEqual({ succeededIds: ['root'], failedIds: [] });
+  beforeEach(() => {
+    jest.useFakeTimers();
+    // Sonner announces a dismissed toast on the next animation frame.
+    Object.assign(globalThis, { requestAnimationFrame: (run: FrameRequestCallback) => { run(0); return 0; } });
+    opened.length = 0;
+    useGlobalSessionsStore.getState().upsertSessions([session('root')]);
+    useSessionUIStore.setState({
+      currentSessionId: 'root',
+      setCurrentSession: (id) => {
+        opened.push(id);
+        useSessionUIStore.setState({ currentSessionId: id });
+      },
+    });
   });
 
-  test('deletes the root together with every descendant in one batch', async () => {
-    const { calls, store } = createStore();
-
-    const outcome = await runSessionSubtreeAction('delete', session('root'), ['child', 'grandchild'], store, t);
-
-    expect(calls).toEqual([{ method: 'deleteSessions', ids: ['root', 'child', 'grandchild'] }]);
-    expect(outcome).toEqual({ succeededIds: ['root', 'child', 'grandchild'], failedIds: [] });
+  afterEach(() => {
+    jest.useRealTimers();
+    if (frame) Object.defineProperty(globalThis, 'requestAnimationFrame', frame);
+    else Reflect.deleteProperty(globalThis, 'requestAnimationFrame');
+    useSessionUIStore.setState({ currentSessionId: original.currentSessionId, setCurrentSession: original.setCurrentSession });
   });
 
-  test('reports the descendant a subtree delete could not remove', async () => {
-    const { store } = createStore(['grandchild']);
+  test('hides the subtree and closes it at once, and sends the delete only when the undo window ends', async () => {
+    const { calls, store } = createStore();
 
-    const outcome = await runSessionSubtreeAction('delete', session('root'), ['child', 'grandchild'], store, t);
+    const outcome = runSessionSubtreeAction('delete', session('root'), ['child'], store, t);
 
-    expect(outcome).toEqual({ succeededIds: ['root', 'child'], failedIds: ['grandchild'] });
+    expect(calls).toEqual([]);
+    expect(hidden()).toEqual(['root', 'child']);
+    expect(opened).toEqual([null]);
+    jest.advanceTimersByTime(5000);
+    expect(await outcome).toEqual({ succeededIds: ['root', 'child'], failedIds: [] });
+    expect(calls).toEqual([{ method: 'deleteSessions', ids: ['root', 'child'] }]);
+    expect(hidden()).toEqual([]);
+  });
+
+  test('Undo inside the window sends nothing, shows the sessions again and reopens the open one', async () => {
+    const { calls, store } = createStore();
+
+    const outcome = runSessionSubtreeAction('delete', session('root'), ['child'], store, t);
+    pressUndo();
+
+    expect(await outcome).toEqual({ succeededIds: [], failedIds: [] });
+    jest.advanceTimersByTime(5000);
+    expect(calls).toEqual([]);
+    expect(hidden()).toEqual([]);
+    expect(opened).toEqual([null, 'root']);
+  });
+
+  test('a second request for a waiting session starts no window that its Undo cannot stop', async () => {
+    const { calls, store } = createStore();
+
+    const first = runSessionSubtreeAction('delete', session('root'), [], store, t);
+    const repeat = runSessionSubtreeAction('delete', session('root'), [], store, t);
+    pressUndo();
+    jest.advanceTimersByTime(5000);
+
+    expect(await first).toEqual({ succeededIds: [], failedIds: [] });
+    expect(await repeat).toEqual({ succeededIds: [], failedIds: [] });
+    expect(calls).toEqual([]);
+    expect(hidden()).toEqual([]);
+  });
+
+  test('a refused delete shows the session again and reopens it', async () => {
+    const { store } = createStore(['root']);
+
+    const outcome = runSessionSubtreeAction('delete', session('root'), ['child'], store, t);
+    jest.advanceTimersByTime(5000);
+
+    expect(await outcome).toEqual({ succeededIds: ['child'], failedIds: ['root'] });
+    expect(hidden()).toEqual([]);
+    expect(opened).toEqual([null, 'root']);
   });
 });
 

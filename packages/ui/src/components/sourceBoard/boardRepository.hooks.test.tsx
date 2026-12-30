@@ -261,6 +261,54 @@ test('a board without a pinned link can retry discovery while listing the root',
   expect(host.textContent).not.toContain('Could not scan for Git repositories');
 });
 
+test('changing project keeps the kind picked after entering the repository side from a tracker', async () => {
+  const { MobileSourceBoard } = await import('./SourceBoardView');
+  const { I18nProvider } = await import('@/lib/i18n');
+  const { ThemeSystemProvider } = await import('@/contexts/ThemeSystemContext');
+  const { useProjectsStore } = await import('@/stores/useProjectsStore');
+  const { useSourceBoardStore } = await import('@/stores/useSourceBoardStore');
+  const { useTrackerAuthStore } = await import('@/stores/useTrackerAuthStore');
+  const { useTrackerRegistry } = await import('@/lib/trackers/registry');
+  const { linearLikeTrackerDescriptor } = await import('@/lib/trackers/descriptor.fixture');
+  const jira = linearLikeTrackerDescriptor({ id: 'ext-jira', name: 'Jira' });
+  useTrackerRegistry.setState({ ordered: [jira], byId: new Map([[jira.id, jira]]), status: 'ready', holdsList: true });
+  useTrackerAuthStore.getState().setStatus('ext-jira', { connected: true, account: { id: 'mona', name: 'Mona', current: true } });
+  useProjectsStore.setState({ projects: [{ id: 'project', path: ROOT }, { id: 'second', path: CHILD }], activeProjectId: 'project' });
+  useSourceBoardStore.getState().clearRepositoryFocus();
+  useSourceBoardStore.getState().update({ projectId: 'project', tab: 'tracker:ext-jira', repositoryByProject: { project: ROOT } });
+  const runtime: RuntimeAPIs = { ...apis, sourceControl: { ...apis.sourceControl,
+    repositoryBinding: async (directory) => binding(directory),
+    references: async () => ({
+      connected: true, repo: { owner: 'acme', repo: 'root', source: 'origin', url: 'https://github.com/acme/root' },
+      items: [], cursor: null, hasMore: false, total: 0,
+    }),
+  } };
+  const settle = () => new Promise<void>((resolve) => { setTimeout(resolve, 0); });
+  const activeKind = () => host.querySelector('[role="tab"][aria-selected="true"]')?.closest('[data-sortable-tab-id]')?.getAttribute('data-sortable-tab-id');
+  const pick = async (kind: string) => {
+    const tab = host.querySelector<HTMLElement>(`[data-sortable-tab-id="${kind}"] [role="tab"]`);
+    if (!tab) throw new Error(`Expected the ${kind} tab`);
+    await act(async () => { tab.click(); await settle(); });
+  };
+  await act(async () => {
+    renderer.render(<I18nProvider><ThemeSystemProvider><RuntimeAPIContext.Provider value={runtime}>
+      <MobileSourceBoard onLeave={() => {}} onClose={() => {}} />
+    </RuntimeAPIContext.Provider></ThemeSystemProvider></I18nProvider>);
+    await settle();
+  });
+  expect(activeKind()).toBe('tracker:ext-jira');
+  await pick('pull');
+  expect(activeKind()).toBe('pull');
+  await pick('issue');
+  expect(activeKind()).toBe('issue');
+  await act(async () => {
+    useSourceBoardStore.getState().update({ projectId: 'second', tab: 'repository' });
+    await settle();
+  });
+  await act(async () => { await settle(); });
+  expect(activeKind()).toBe('issue');
+});
+
 test('a link pasted in a folder of repositories is read through the repository it names', async () => {
   const { useReadReferenceLink, useReferenceScope } = await import('@/components/references/useAttachReferences');
   const MULTI = '/multi';

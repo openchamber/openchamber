@@ -193,7 +193,7 @@ export const registerScheduledTaskRoutes = (app: Application, dependencies: Sche
     }
 
     try {
-      return res.json({ ok: true, ...await scheduledTaskService.run(projectID, taskID) });
+      return res.json({ ok: true, ...await scheduledTaskService.run(projectID, taskID, { restoreArchived: true }) });
     } catch (error) {
       const fields = controlErrorFields(error);
       if (isStatusCode(fields?.statusCode)) {
@@ -266,7 +266,7 @@ export const registerScheduledTaskRoutes = (app: Application, dependencies: Sche
       void 0;
     }
 
-    const heartbeat = setInterval(() => {
+    const stopHeartbeat = startAlignedInterval(() => {
       try {
         writeSseEvent(res, {
           type: 'openchamber:heartbeat',
@@ -275,15 +275,16 @@ export const registerScheduledTaskRoutes = (app: Application, dependencies: Sche
           },
         });
       } catch {
-        clearInterval(heartbeat);
+        stopHeartbeat();
         clients.delete(res);
       }
     }, resolveControlStreamHeartbeatIntervalMs(asNonEmptyString(req.query?.heartbeat)));
 
     req.on('close', () => {
-      clearInterval(heartbeat);
+      stopHeartbeat();
       clients.delete(res);
     });
   });
 };
 import { createScheduledTaskService } from './service.js';
+import { startAlignedInterval } from '../event-stream/aligned-interval.js';

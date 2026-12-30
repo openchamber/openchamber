@@ -1,7 +1,10 @@
 import { digestMutationInput } from '../source-control/mutation-executor.js';
 import { changeRequestNetworkTarget } from '../source-control/repository-network.js';
 import { reviewCommentPosition } from '../source-control/review-position.js';
-import { cancelWaitingMerge, enableMergeWhenReady, readWaitingMerge } from './merge-when-ready.js';
+import { mergePullRequest } from './merge-pull-request.js';
+import type { MergeMethod } from './merge-pull-request.js';
+import { failureFields, graphqlRejection, mutationError, providerRejection, statusOf } from './mutation-errors.js';
+import { cancelWaitingMerge, readWaitingMerge } from './merge-when-ready.js';
 import { baseReconciled, normalizeChangeRequestWrite, performChangeRequestWrite, reconcileUpdateBranch } from './mutations-change-request.js';
 import { CONVERSATION_COMMENT_KINDS, DISCUSSION_CLOSE_REASONS, DISCUSSION_KINDS, ISSUE_KINDS, operationOf, recordKind, REVIEW_DRAFT_OPERATIONS, REVIEW_EVENTS } from './record-kinds.js';
 import {
@@ -29,7 +32,6 @@ import type { PullInput } from './mappers.js';
 
 type MutationTarget = SourceControlMutationTarget;
 type Project = Pick<MutationTarget['project'], 'owner' | 'name'>;
-type MergeMethod = 'merge' | 'squash' | 'rebase';
 type Credential = { accountId: string; credentialRevision: number };
 type Rest = RestEndpointMethodTypes;
 type ReviewPosition = ReturnType<typeof reviewCommentPosition>;
@@ -44,7 +46,7 @@ interface GitHubMutationOptions {
 }
 export interface GitHubMutationInput {
   title?: string | undefined; body?: string | undefined; draft?: boolean | undefined; remote?: string | undefined;
-  headRemote?: string | undefined; head?: string | undefined; base?: string | undefined; method?: MergeMethod; cancel?: boolean;
+  headRemote?: string | undefined; head?: string | undefined; base?: string | undefined; method?: MergeMethod; cancel?: boolean; bypassRules?: boolean;
   labels?: string[]; addLabels?: string[]; removeLabels?: string[]; reviewers?: string[]; assignees?: string[]; replyTo?: string | undefined; state?: ItemState; reason?: SourceControlJson | undefined;
   commentId?: number | string; answer?: boolean; threadId?: string; resolved?: boolean; verdict?: SourceControlJson | undefined;
   path?: string; side?: ReviewPosition['side']; line?: number; startLine?: number; expectedHeadSha?: string;
@@ -74,16 +76,6 @@ export interface MutationResolution {
 export interface NormalizedGitHubMutation { input: GitHubMutationInput; digest(target: MutationTarget): string }
 export interface GitHubMutationErrorBody { error: unknown; code: string; current?: unknown }
 interface LabelVariables { owner: string; name: string; [label: `l${number}`]: string }
-interface MutationFailure {
-  response?: unknown; status?: unknown; code?: unknown; message?: unknown; errors?: unknown; data?: unknown;
-  current?: unknown; name?: unknown;
-}
-const hasFailureFields = (value: unknown): value is MutationFailure => value != null;
-const failureFields = (cause: unknown) => hasFailureFields(cause) ? cause : undefined;
-const statusOf = (cause: unknown) => {
-  const error = failureFields(cause);
-  return failureFields(error?.response)?.status ?? error?.status;
-};
 const isArray = (value: unknown): value is unknown[] => Array.isArray(value);
 const isMergeMethod = (value: unknown): value is MergeMethod => value === 'merge' || value === 'squash' || value === 'rebase';
 const isJsonBoolean = (value: SourceControlJson | undefined): value is boolean =>
@@ -101,7 +93,6 @@ const isNameList = (value: unknown): value is string[] => isArray(value)
 const isDiscussionLabelList = (values: unknown): values is Discussion['labels'] => isArray(values)
   && !values.some((label) => !isProviderString(fieldAt(label, 'id')) || !isProviderString(fieldAt(label, 'name')));
 
-const mutationError = (message: string, code = 'INVALID_SOURCE_CONTROL_MUTATION_CONTEXT', status = 400) => Object.assign(new Error(message), { code, status });
 const definiteFailure = (code: string): MutationCompletion => ({ state: 'failed', result: { failureStatus: 409, failureCode: code } });
 const unknownOutcome = (): MutationCompletion => ({ state: 'outcome-unknown' });
 
@@ -113,23 +104,6 @@ const targetMatches = (expected: Pick<MutationTarget, 'number' | 'head' | 'base'
   && (expected.head === undefined || pr.head.ref === expected.head)
   && (expected.base === undefined || pr.base.ref === expected.base)
   && (expected.headSha === undefined || pr.head.sha === expected.headSha);
-
-const providerRejection = (cause: unknown) => {
-  const status = statusOf(cause);
-  if (status !== 403 && status !== 404 && status !== 405 && status !== 409 && status !== 422) return cause;
-  const data = failureFields(failureFields(failureFields(cause)?.response)?.data);
-  const first = isArray(data?.errors) ? data.errors[0] : undefined;
-  const detail = [first, failureFields(first)?.message, data?.message].find((value): value is string => isProviderString(value) && Boolean(value.trim()));
-  return mutationError(detail ?? 'GitHub refused the change', 'SOURCE_CONTROL_MUTATION_REJECTED', status);
-};
-
-// external: https://docs.github.com/en/graphql/overview/resource-limitations GraphQL can report a refused write in errors with HTTP 200.
-const graphqlRejection = (cause: unknown) => {
-  const errors = failureFields(cause)?.errors;
-  const matching = isArray(errors) ? errors.find((entry) => isProviderString(failureFields(entry)?.message)) : undefined;
-  const message = failureFields(matching)?.message;
-  return isProviderString(message) && message ? mutationError(message, 'SOURCE_CONTROL_MUTATION_REJECTED', 422) : providerRejection(cause);
-};
 
 const rejected = async <Result>(operation: () => Promise<Result>) => {
   try {
@@ -214,6 +188,12 @@ function normalizeOperation(operation: string, body: SourceControlJsonObject, co
     const method = requiredText(body.method, 'method');
     if (!isMergeMethod(method)) throw mutationError('merge method is invalid');
     if (body.cancel !== undefined && body.cancel !== true && body.cancel !== false) throw mutationError('cancel is invalid');
+    if (body.bypassRules !== undefined && body.bypassRules !== true && body.bypassRules !== false) throw mutationError('bypassRules is invalid');
+    if (body.bypassRules === true) {
+      if (body.cancel === true) throw mutationError('A cancelled merge cannot bypass rules');
+      requiredText(context.target.headSha, 'target headSha');
+      return { input: { method, bypassRules: true }, digest: (target) => digestOf({ target, method, bypassRules: true }) };
+    }
     return body.cancel === true
       ? { input: { method, cancel: true }, digest: (target) => digestOf({ target, method, cancel: true }) }
       : { input: { method }, digest: (target) => digestOf({ target, method }) };
@@ -382,87 +362,6 @@ export function createGitHubMutations({ descriptor, octokitOf, resolveRepo, reso
     if (!isArray(stacks)) return undefined;
     if (stacks.some((stack) => isPlainObject(stack) && Number.isSafeInteger(fieldAt(stack, 'number')))) return true;
     return stackOnParent(octokit, project, number, base, defaultBranch);
-  };
-
-  const MERGE_ASYNC_POLL_MS = 1000;
-  const MERGE_ASYNC_WAIT_MS = 20_000;
-  const isMergeAsyncStatus = (value: unknown): value is 'pending' | 'merged' | 'enqueued' | 'failed' =>
-    value === 'pending' || value === 'merged' || value === 'enqueued' || value === 'failed';
-  const isMergeAsyncAnswer = (data: unknown): data is { status: 'pending' | 'merged' | 'enqueued' | 'failed'; details?: unknown } =>
-    isPlainObject(data) && isMergeAsyncStatus(fieldAt(data, 'status'));
-  const mergeAsyncAnswer = (data: GitHubEnvelope['data']) => {
-    if (!isMergeAsyncAnswer(data)) throw invalidProviderPayload('GitHub returned an invalid merge result');
-    const details = isPlainObject(data.details) ? data.details : {};
-    const uuid = fieldAt(details, 'uuid');
-    const message = fieldAt(details, 'message');
-    return {
-      status: data.status,
-      uuid: isProviderString(uuid) ? uuid : null,
-      message: isProviderString(message) ? message : null,
-    };
-  };
-  type MergeTarget = Parameters<typeof readWaitingMerge>[2];
-  const mergeClassic = async (octokit: Octokit, project: Project, target: MergeTarget, method: MergeMethod) => {
-    const merged = await octokit.rest.pulls.merge({
-      owner: project.owner, repo: project.name, pull_number: target.number, merge_method: method, sha: target.headSha,
-    });
-    const data = merged?.data;
-    if (!isPlainObject(data) || Object.prototype.toString.call(data.merged) !== '[object Boolean]'
-      || (data.message !== undefined && !isProviderString(data.message))) {
-      throw invalidProviderPayload('GitHub returned an invalid merge result');
-    }
-    return { merged: data.merged };
-  };
-  const mergePullRequest = async (octokit: Octokit, project: Project, target: MergeTarget, method: MergeMethod): Promise<MutationResult> => {
-    const whenReady = async () => {
-      try { return await enableMergeWhenReady(octokit, project, target, method); }
-      catch (error) { throw graphqlRejection(error); }
-    };
-    const route = { owner: project.owner, repo: project.name, pull_number: target.number };
-    let answer;
-    try {
-      const response = await octokit.request('PUT /repos/{owner}/{repo}/pulls/{pull_number}/merge-async', {
-        ...route, merge_method: method, sha: target.headSha, bypass_rules: true,
-      });
-      answer = mergeAsyncAnswer(response?.data);
-    } catch (error) {
-      const status = statusOf(error);
-      if (status === 404) {
-        try { return await mergeClassic(octokit, project, target, method); }
-        catch (classicError) {
-          const classicStatus = statusOf(classicError);
-          if (classicStatus === 403 || classicStatus === 405 || classicStatus === 422) {
-            const waiting = await whenReady();
-            if (waiting) return waiting;
-          }
-          throw providerRejection(classicError);
-        }
-      }
-      if (status === 400 || status === 403 || status === 405 || status === 422) {
-        const waiting = await whenReady();
-        if (waiting) return waiting;
-      }
-      const data = failureFields(failureFields(error)?.response)?.data;
-      if (status !== 409 || !isMergeAsyncAnswer(data)) throw providerRejection(error);
-      answer = mergeAsyncAnswer(data);
-    }
-    const deadline = Date.now() + MERGE_ASYNC_WAIT_MS;
-    while (answer.status === 'pending' && answer.uuid && Date.now() < deadline) {
-      await new Promise((resolve) => setTimeout(resolve, MERGE_ASYNC_POLL_MS));
-      try {
-        const response = await octokit.request('GET /repos/{owner}/{repo}/pulls/{pull_number}/merge-async/{uuid}', { ...route, uuid: answer.uuid });
-        answer = mergeAsyncAnswer(response?.data);
-      } catch {
-        return { merged: false, outcome: 'merging' };
-      }
-    }
-    if (answer.status === 'failed') {
-      const waiting = await whenReady();
-      if (waiting) return waiting;
-      throw mutationError(answer.message ?? 'GitHub could not merge the pull request', 'SOURCE_CONTROL_MUTATION_REJECTED', 422);
-    }
-    if (answer.status === 'merged') return { merged: true };
-    return { merged: false, outcome: answer.status === 'enqueued' ? 'queued' : 'merging' };
   };
 
   const postComment = async (octokit: Octokit, project: Project, number: number, body: string) => {
@@ -874,6 +773,7 @@ export function createGitHubMutations({ descriptor, octokitOf, resolveRepo, reso
     const pr = requireMutationPullRequest(current?.data, 'GitHub returned an invalid pull request', octokit);
     if (operation === 'merge') {
       if (pr.merged === true || isProviderString(pr.merged_at)) return { state: 'succeeded', result: { merged: true } };
+      if (input.bypassRules) return unknownOutcome();
       const { pull } = await readWaitingMerge(octokit, project, target);
       if (input.cancel) return !pull.isInMergeQueue && !pull.autoMergeRequest
         ? { state: 'succeeded', result: { merged: false, outcome: 'cancelled' } } : unknownOutcome();
@@ -1052,7 +952,7 @@ export function createGitHubMutations({ descriptor, octokitOf, resolveRepo, reso
           try { return await cancelWaitingMerge(octokit, project, target); }
           catch (error) { throw graphqlRejection(error); }
         }
-        return mergePullRequest(octokit, project, target, requireField(input.method, 'method'));
+        return mergePullRequest({ octokit, project, target, method: requireField(input.method, 'method'), bypassRules: input.bypassRules === true });
       case 'base':
       case 'update-branch':
       case 'rebase':

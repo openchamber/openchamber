@@ -5,6 +5,7 @@ import path from 'node:path';
 import { z } from 'zod';
 
 import { runGitCommand } from '../git/service.js';
+import { readWaitingSign } from '../session-work/state.js';
 import { IntakeError, MAX_CARRIED_FILE_BYTES, MAX_CARRIED_TOTAL_BYTES } from './intake.js';
 
 export const exportedSchema = z.object({
@@ -14,6 +15,7 @@ export const exportedSchema = z.object({
 export const exportAnswerSchema = z.object({ data: exportedSchema });
 const fileUriSourceSchema = z.object({ source: z.object({ type: z.literal('uri'), uri: z.string() }) });
 const ownMetadataSchema = z.object({ openchamber: z.record(z.string(), z.json()) }).catchall(z.json());
+const turnTimesSchema = z.object({ idle: z.number().optional().catch(undefined), busy: z.number().optional().catch(undefined) });
 
 const ID_CHARS = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz';
 let lastTimestamp = 0;
@@ -44,14 +46,28 @@ const rewritePrefix = (value: string, moves: readonly [string, string][]) => {
   return value;
 };
 
+const FILE_SCHEME = 'file://';
+
+const splitFileUri = (uri: string) => {
+  const rest = uri.slice(FILE_SCHEME.length);
+  const cut = rest.search(/[?#]/);
+  const raw = cut === -1 ? rest : rest.slice(0, cut);
+  const suffix = cut === -1 ? '' : rest.slice(cut);
+  try {
+    return { local: decodeURIComponent(raw), suffix, encode: (value: string) => value.split('/').map(encodeURIComponent).join('/') };
+  } catch {
+    return { local: raw, suffix, encode: (value: string) => value };
+  }
+};
+
 export const rewriteSessionPaths = (value: Json, moves: readonly [string, string][]): Json => {
   const sorted = [...moves].sort((left, right) => right[0].length - left[0].length);
   const walk = (node: Json): Json => {
     if (isJsonText(node)) {
-      if (node.startsWith('file://')) {
-        const local = decodeURIComponent(node.slice('file://'.length));
+      if (node.startsWith(FILE_SCHEME)) {
+        const { local, suffix, encode } = splitFileUri(node);
         const moved = rewritePrefix(local, sorted);
-        return moved === local ? node : `file://${encodeURI(moved)}`;
+        return moved === local ? node : `${FILE_SCHEME}${encode(moved)}${suffix}`;
       }
       return rewritePrefix(node, sorted);
     }
@@ -70,8 +86,8 @@ export const inlineOutsideSources = (messages: Record<string, Json>[], insideRoo
     ...message,
     files: files.map((file) => {
       const uri = fileUriSourceSchema.safeParse(file).data?.source.uri;
-      if (!uri?.startsWith('file://') || !isJsonObject(file)) return file;
-      const local = decodeURIComponent(uri.slice('file://'.length));
+      if (!uri?.startsWith(FILE_SCHEME) || !isJsonObject(file)) return file;
+      const { local } = splitFileUri(uri);
       return insideRoots.some((root) => local === root || local.startsWith(`${root}/`)) ? file : { ...file, source: { type: 'inline' } };
     }),
   };
@@ -120,6 +136,9 @@ export const readCheckoutState = async (directory: string): Promise<z.infer<type
 export function rewriteExport(exported: z.infer<typeof exportedSchema>, moves: readonly [string, string][], movedId: string, movedFrom: Json) {
   const { metadata: storedMetadata = {}, ...rest } = exported.info;
   const { movedTo: _earlier, ...openchamber } = ownMetadataSchema.safeParse(storedMetadata).data?.openchamber ?? {};
+  const times = turnTimesSchema.safeParse(rest.time).data;
+  const sign = readWaitingSign(storedMetadata);
+  if (sign && sign.at < Math.max(times?.idle ?? 0, times?.busy ?? 0)) delete openchamber.turnSigns;
   const info = rewriteSessionPaths(z.json().parse({ ...rest, id: movedId, metadata: { ...storedMetadata, openchamber } }), moves);
   if (!isJsonObject(info)) throw new IntakeError('export_failed', 'The session could not be read whole', 500);
   const metadata = isJsonObject(info.metadata) ? info.metadata : {};

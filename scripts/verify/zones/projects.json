@@ -122,7 +122,7 @@
             {"do":"click","on":"settings.close"},
             {"do":"reload"},
             {"do":"click","on":"sidebar.newSession"},
-            {"do":"click","on":"composer.projectPicker","text":"Choose project"},
+            {"do":"click","on":"composer.projectPicker","text":"No project"},
             {"do":"click","on":"composer.projectOption","text":"relay-desk"},
             {"do":"see","on":"composer.control","text":"Plan","exact":true}
           ]

@@ -7,7 +7,9 @@ import { Icon } from '@/components/icon/Icon';
 import { ProviderLogo } from '@/components/ui/ProviderLogo';
 import type { TurnGroupingContext } from '../../lib/turns/types';
 import { useI18n } from '@/lib/i18n';
-import { builtinAgentLabel } from '@/lib/agentLabel';
+import { agentLabelById } from '@/lib/agentLabel';
+import { useChatTranscriptDirectory } from '@/components/chat/chatColumnSession';
+import { selectConfigAgentsForDirectory, useConfigStore } from '@/stores/useConfigStore';
 import { AgentModelIcon } from './AgentModelIcon';
 import { MESSAGE_FOOTER_CONTAINER_STYLE } from './messageBodyStyles';
 import { TurnChangedFilePills } from './TurnChangedFilePills';
@@ -50,7 +52,10 @@ export const AssistantTurnFooter = ({
     turnGroupingContext: TurnGroupingContext | undefined;
     footerSheetActions: FooterSheetAction[];
 }) => {
-    const { t, locale } = useI18n();
+    const { t } = useI18n();
+    const directory = useChatTranscriptDirectory();
+    const agents = useConfigStore((state) => selectConfigAgentsForDirectory(state, directory));
+    const footerAgentLabel = footerAgentName ? agentLabelById(agents, footerAgentName, t) : undefined;
     const facts = <>
         {footerModelName ? (
             <span className="flex min-w-0 shrink items-center gap-1.5">
@@ -66,13 +71,13 @@ export const AssistantTurnFooter = ({
                     <AgentModelIcon agentName={footerAgentName} />
                 )}
                 <span data-fact-model className="truncate">{footerModelName}</span>
-                {footerEffortLabel ? <span data-fact-priority="0" className="-ms-0.5 shrink-0 opacity-60">/ {footerEffortLabel}</span> : null}
+                {footerEffortLabel ? <span data-fact-priority="0" className="-ms-0.5 shrink-0">/ {footerEffortLabel}</span> : null}
             </span>
         ) : null}
-        {footerAgentName ? (
+        {footerAgentLabel ? (
             <span data-fact-priority="1" className="message-footer__fact">
                 <span className="opacity-60" aria-hidden>·</span>
-                {(locale !== 'en' && builtinAgentLabel(footerAgentName, t)) || footerAgentName}
+                {footerAgentLabel}
             </span>
         ) : null}
         {turnDurationText ? (
@@ -93,7 +98,7 @@ export const AssistantTurnFooter = ({
             type="button"
             variant="ghost"
             size="icon"
-            className="h-7 w-7 shrink-0 text-muted-foreground bg-transparent hover:text-foreground hover:!bg-transparent active:!bg-transparent focus-visible:!bg-transparent focus-visible:ring-2 focus-visible:ring-ring"
+            className="h-7 w-7 shrink-0"
             aria-label={t('chat.messageBody.actions.moreActions')}
             onPointerDown={(event) => event.stopPropagation()}
             onClick={(event) => {

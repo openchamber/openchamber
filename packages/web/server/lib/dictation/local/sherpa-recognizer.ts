@@ -6,7 +6,7 @@ import path from 'path';
 import { loadSherpaOnnxNode } from './sherpa-loader.js';
 import type { SherpaNodeModule } from './sherpa-loader.js';
 import { resolveModelLanguage } from './model-language.js';
-import { pcm16lePeakAbs, pcm16leToFloat32 } from '../audio.js';
+import { appendPcmChunk, pcm16lePeakAbs, pcm16leToFloat32 } from '../audio.js';
 
 interface OfflineStream {
   acceptWaveform(request: { samples: Float32Array; sampleRate: number }): void;
@@ -253,8 +253,7 @@ export class SherpaSegmentTranscriptionSession extends EventEmitter {
   connected: boolean;
   currentSegmentId: string | null;
   previousSegmentId: string | null;
-  pcm16: Buffer;
-
+  private chunks: Buffer[] = [];
   private readonly vocabulary: string | undefined;
 
   constructor({ engine, vocabulary }: { engine: Pick<SherpaOfflineRecognizerEngine, 'sampleRate' | 'decodePcm16'>; vocabulary?: string | undefined }) {
@@ -265,7 +264,6 @@ export class SherpaSegmentTranscriptionSession extends EventEmitter {
     this.connected = false;
     this.currentSegmentId = null;
     this.previousSegmentId = null;
-    this.pcm16 = Buffer.alloc(0);
   }
 
   async connect() {
@@ -281,7 +279,7 @@ export class SherpaSegmentTranscriptionSession extends EventEmitter {
       this.emit('error', new Error('Sherpa transcription session not connected'));
       return;
     }
-    this.pcm16 = this.pcm16.length === 0 ? chunk : Buffer.concat([this.pcm16, chunk]);
+    appendPcmChunk(this.chunks, chunk);
   }
 
   takePendingSegment(): PendingSegment | null {
@@ -291,11 +289,12 @@ export class SherpaSegmentTranscriptionSession extends EventEmitter {
     }
     const segmentId = this.currentSegmentId;
     const previousSegmentId = this.previousSegmentId;
-    const pcm16 = this.pcm16;
+    const [first] = this.chunks;
+    const pcm16 = first && this.chunks.length === 1 ? first : Buffer.concat(this.chunks);
 
     this.previousSegmentId = segmentId;
     this.currentSegmentId = randomUUID();
-    this.pcm16 = Buffer.alloc(0);
+    this.chunks = [];
 
     this.emit('committed', { segmentId, previousSegmentId });
 
@@ -327,13 +326,13 @@ export class SherpaSegmentTranscriptionSession extends EventEmitter {
     if (!this.connected) {
       return;
     }
-    this.pcm16 = Buffer.alloc(0);
+    this.chunks = [];
     this.currentSegmentId = randomUUID();
   }
 
   close() {
     this.connected = false;
     this.currentSegmentId = null;
-    this.pcm16 = Buffer.alloc(0);
+    this.chunks = [];
   }
 }

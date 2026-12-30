@@ -2,7 +2,7 @@ import React from 'react';
 
 import { Icon } from '@/components/icon/Icon';
 import { machineRequestErrorText } from '@/components/sections/machines/machine-error';
-import { Button } from '@/components/ui/button';
+import { Button, ButtonFeedback } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Radio } from '@/components/ui/radio';
@@ -179,12 +179,12 @@ export function UseProjectOnMachineDialog({ directory, label, machineId = null, 
               {loaded.checkouts.length > 0 && <p className="typography-meta text-muted-foreground">{t('machineWork.send.exists', { machine: machine.name })}</p>}
               {loaded.kept ? <p className="typography-meta text-muted-foreground">{t('machineWork.send.alreadyKept', { machine: machine.name })}</p> : (
                 <>
-                  <label htmlFor={switchId} className="flex items-center justify-between gap-2 typography-ui-label">
-                    {t('machineWork.send.keep')}
+                  <label htmlFor={switchId} className="flex items-center gap-2 typography-ui-label">
                     <Switch id={switchId} checked={keep} onCheckedChange={(on) => {
                       if (on && target === 'clone' && loaded.checkouts.length > 0) setPicked(new Set());
                       setKeep(on);
                     }} disabled={busy} />
+                    {t('machineWork.send.keep')}
                   </label>
                   <p className="typography-meta text-muted-foreground">{t('machineWork.send.keepHint')}</p>
                 </>
@@ -235,20 +235,19 @@ export function UseProjectOnMachineDialog({ directory, label, machineId = null, 
         <DialogFooter>
           {satellite || readyKey ? (
             <>
-              <Button variant="outline" onClick={onClose}>{t('machineWork.close')}</Button>
+              <Button variant="ghost" onClick={onClose}>{t('machineWork.close')}</Button>
               {readyKey && machine && <Button onClick={() => continueThere(machine.id, readyKey, true)}>
                 {next?.kind === 'move' ? t('machineWork.move.submit') : t('machineWork.send.openThere')}
               </Button>}
             </>
           ) : (
             <>
-              <Button variant="outline" disabled={busy} onClick={() => (machine ? setMachine(null) : onClose())}>
+              <Button variant="ghost" disabled={busy} onClick={() => (machine ? setMachine(null) : onClose())}>
                 {machine ? t('machineWork.back') : t('machineWork.close')}
               </Button>
               {machine && (
-                <Button onClick={() => void submit()} disabled={busy || !loaded || machine.reach !== 'online'}>
-                  {busy ? <Spinner aria-hidden /> : null}
-                  {t('machineWork.send.submit', { machine: machine.name })}
+                <Button onClick={() => void submit()} disabled={busy || !loaded || machine.reach !== 'online'} aria-busy={busy || undefined}>
+                  <ButtonFeedback state={busy ? 'pending' : null}>{t('machineWork.send.submit', { machine: machine.name })}</ButtonFeedback>
                 </Button>
               )}
             </>

@@ -404,7 +404,7 @@ describe('buildSessionSidebarRowModel', () => {
     ];
     const factsOf = (): SidebarWorkFacts => ({
       kind: 'session', inWorktree: false, projectId: null, folderId: null, pins: [], inWork: false, done: false, running: true, needsAnswer: false,
-      unread: false, failed: false, looksDone: false, hasPr: false, hasIssue: false, hasTrackerItem: false, hasPlan: false, planKnown: false, hasGoal: false, lastActivityAt: 0, texts: [], lead: false, scheduled: false,
+      unread: false, failed: false, looksDone: false, waitingOnYou: false, hasPr: false, hasIssue: false, hasTrackerItem: false, hasPlan: false, planKnown: false, hasGoal: false, lastActivityAt: 0, texts: [], lead: false, scheduled: false,
     });
     const membership = resolveComputersMembership({
       sections: hubVisible,
@@ -429,11 +429,11 @@ describe('buildSessionSidebarRowModel', () => {
     const blocks = buildSidebarBlocks({
       sections: hubVisible,
       computers,
-      membership,
-      entriesById,
+      membership, chatGroups: new Map(), entriesById,
       pages: [],
       focusPending: undefined,
-      names: { hub: 'desk', machine: 'unnamed', pinned: 'Pinned', work: 'In work', projects: 'Projects' },
+      noProjects: false,
+      names: { hub: 'desk', machine: 'unnamed', chats: 'Chats', pinned: 'Pinned', work: 'In work', projects: 'Projects' },
     });
     const input = args([project([group([node('hub-project')])]), projectFirst, projectSecond]);
     input.blocks = blocks;
@@ -522,6 +522,16 @@ describe('buildSessionSidebarRowModel', () => {
     const model = buildSessionSidebarRowModel(input);
 
     expect(model.folderOwnerKeyBySessionId.get('chat')).toBe('/home/.config/openchamber/chats');
+  });
+
+  test('a machine chat in Chats carries its machine mark', () => {
+    const chat = node('machine-chat');
+    chat.session.directory = '/nodes/abcdef012345/home/studio/.config/openchamber/chats/2026-10-26/session-chat';
+    const input = args([]);
+    input.chatGroup = group([chat], { id: 'managed-chats', draftTarget: 'chat' });
+    input.machineNodes = new Map([['abcdef012345', { reach: 'online', serverId: 'server-studio', name: 'studio' }]]);
+    const row = buildSessionSidebarRowModel(input).rows.find((entry) => entry.kind === 'session');
+    expect(row).toMatchObject({ secondaryMeta: { branchLabel: null, machineName: 'studio', place: 'machine' } });
   });
 
   test('does not give an outside child the managed Chat parent owner', () => {
@@ -800,6 +810,41 @@ describe('buildSessionSidebarRowModel', () => {
     ));
 
     expect(guidesOf()).toEqual(['root:', 'parent:1│', 'child:1│ 2└', 'last:1└']);
+  });
+
+  test('Show more inside an open session keeps the worktree guide line running', () => {
+    const children = Array.from({ length: 16 }, (_, index) => node(`child-${index}`));
+    const worktree = group([node('parent', children), node('next')], { id: 'wt', label: 'wt', isMain: false, directory: '/wt' });
+    const input = args([project([group([node('root')]), worktree])]);
+    input.expandedParents = new Set(['project:active:parent']);
+    input.sessionOrderIndex = new Map([['root', 0], ['parent', 1], ['next', 2]]);
+    const guideRows = buildSessionSidebarRowModel(input).rows.flatMap((row) => {
+      const guides = (row.treeGuides ?? []).map(({ level, end }) => `${level}${end ? '└' : '│'}`).join(' ');
+      if (row.kind === 'session') return [`${row.node.session.id}:${guides}`];
+      if (row.kind === 'show-control') return [`show:${guides}`];
+      return [];
+    });
+
+    expect(guideRows).toEqual([
+      'root:', 'parent:1│',
+      ...children.slice(0, 7).map((child) => `${child.session.id}:1│ 2│`),
+      'show:1│ 2└', 'next:1└',
+    ]);
+  });
+
+  test('a worktree status row receives the end of its frame instead of breaking it', () => {
+    const worktree = group([node('parent'), node('next')], { id: 'wt', label: 'wt', isMain: false, directory: '/wt' });
+    const input = args([project([group([node('root')]), worktree])]);
+    input.sessionOrderIndex = new Map([['root', 0], ['parent', 1], ['next', 2]]);
+    input.groupStatusByKey = new Map([['project-a:wt', { state: 'load-failed', directory: '/wt', canGrantAccess: false }]]);
+    const guideRows = buildSessionSidebarRowModel(input).rows.flatMap((row) => {
+      const guides = (row.treeGuides ?? []).map(({ level, end }) => `${level}${end ? '└' : '│'}`).join(' ');
+      if (row.kind === 'session') return [`${row.node.session.id}:${guides}`];
+      if (row.kind === 'status') return [`status:${guides}`];
+      return [];
+    });
+
+    expect(guideRows).toEqual(['root:', 'parent:1│', 'next:1│', 'status:1└']);
   });
 
   test('an expanded session lists its subagents but not its workflow agents or what they started', () => {
@@ -1411,6 +1456,25 @@ describe('buildSessionSidebarRowModel', () => {
       ]);
     });
 
+    test('keeps done sessions visible inside a worktree group moved out of projects into In work', () => {
+      const doneNode = {
+        ...node('wt-done'),
+        session: { ...session('wt-done'), directory: '/wt', metadata: { openchamber: { work: { state: 'done' } } } },
+      };
+      const activeNode = {
+        ...node('wt-active'),
+        session: { ...session('wt-active'), directory: '/wt', metadata: { openchamber: { work: { state: 'open' } } } },
+      };
+      const work = worktree([activeNode, doneNode]);
+      const input = args([project([group([node('other')]), work])]);
+      input.workEntries = [{ kind: 'group', groupKey: 'project-a:worktree:/wt', projectId: 'project-a', group: work }];
+      input.movedGroupKeys = new Set(['project-a:worktree:/wt']);
+
+      expect(listedOf(buildSessionSidebarRowModel(input).rows)).toEqual([
+        'zone:work', 'work:worktree:/wt@0:mixed', 'project:wt-active@1', 'project:wt-done@1', 'project:project-a', 'project:other@0',
+      ]);
+    });
+
     test('Done hides only finished roots in In work and Track brings them back', () => {
       const task = (id: string, state: 'open' | 'done', children: SessionNode[] = []) => ({
         ...node(id, children), session: { ...session(id), directory: '/wt', metadata: { openchamber: { work: { state } } } },
@@ -1470,6 +1534,12 @@ describe('buildSessionSidebarRowModel', () => {
 
       input.collapsedActivities = new Set(['timeline']);
       expect(listedOf(buildSessionSidebarRowModel(input).rows).slice(-1)).toEqual(['zone:timeline']);
+    });
+
+    test('the list by time keeps its heading for a project without sessions', () => {
+      const input = args([project([group([])])]);
+      input.timeEntries = [];
+      expect(listedOf(buildSessionSidebarRowModel(input).rows)).toEqual(['zone:timeline']);
     });
 
     test('the list by time shows one line while sessions load and one per failed directory', () => {
@@ -1717,6 +1787,113 @@ describe('buildSessionSidebarRowModel', () => {
 
     expect(buildSessionSidebarRowModel(input).sessionById.get('hidden')?.id).toBe('hidden');
   });
+
+  test('detailed project groups do not stamp the group branch onto children in another worktree or repository', () => {
+    const wt = { path: '/repo/.wt/feat', projectDirectory: '/repo', branch: 'feature/billing', label: 'feature/billing' };
+    const sameCheckoutChild: SessionNode = { session: { ...session('same-child'), parentID: 'lead', directory: '/repo/sub' }, children: [], worktree: null };
+    const worktreeChild: SessionNode = { session: { ...session('wt-child'), parentID: 'lead', directory: '/repo/.wt/feat' }, children: [], worktree: wt };
+    const otherRepoChild: SessionNode = { session: { ...session('other-child'), parentID: 'lead', directory: '/other-repo' }, children: [], worktree: null };
+    const leadNode: SessionNode = { session: { ...session('lead'), directory: '/repo' }, children: [sameCheckoutChild, worktreeChild, otherRepoChild], worktree: null };
+
+    const wtRootWorktree = { path: '/wt/alpha', projectDirectory: '/repo', branch: 'alpha', label: 'alpha' };
+    const wtSiblingWorktree = { path: '/wt/beta', projectDirectory: '/repo', branch: 'beta', label: 'beta' };
+    const wtChildInBeta: SessionNode = { session: { ...session('beta-child'), parentID: 'alpha-lead', directory: '/wt/beta' }, children: [], worktree: wtSiblingWorktree };
+    const alphaLead: SessionNode = { session: { ...session('alpha-lead'), directory: '/wt/alpha' }, children: [wtChildInBeta], worktree: wtRootWorktree };
+
+    const input = args([project([
+      group([leadNode], { branch: 'main', directory: '/repo', isMain: true }),
+      group([alphaLead], { id: 'worktree:/wt/alpha', branch: 'alpha', directory: '/wt/alpha', folderScopeKey: '/wt/alpha', isMain: false, worktree: wtRootWorktree }),
+    ])]);
+    input.detailedZoneRows = true;
+    input.sessionRows = true;
+    input.expandedParents = new Set(['project:active:lead', 'project:active:alpha-lead']);
+
+    const rows = buildSessionSidebarRowModel(input).rows;
+    const metaOf = (id: string) => {
+      const row = rows.find((candidate) => candidate.kind === 'session' && candidate.node.session.id === id);
+      return row?.kind === 'session' ? row.secondaryMeta : undefined;
+    };
+
+    expect(metaOf('lead')).toEqual({ branchLabel: 'main' });
+    expect(metaOf('same-child')).toEqual({ branchLabel: 'main' });
+    expect(metaOf('wt-child')).toBeNull();
+    expect(metaOf('other-child')).toBeNull();
+    expect(metaOf('alpha-lead')).toEqual({ branchLabel: 'alpha' });
+    expect(metaOf('beta-child')).toBeNull();
+  });
+
+  test('detailed project groups leave the branch to children that own a checkout or share the lead one', () => {
+    const child = (id: string, parentID: string, directory: string, worktree: SessionNode['worktree'] = null): SessionNode => ({ session: { ...session(id, parentID), directory }, children: [], worktree });
+    const wt = { path: '/wt/alpha', projectDirectory: '/repo', branch: 'alpha', label: 'alpha' };
+    const lead: SessionNode = { session: session('lead'), children: [
+      child('tools-worker', 'lead', '/repo/tools'),
+      child('tools-sub-worker', 'lead', '/repo/tools/src'),
+      child('own-sub', 'lead', '/repo/src'),
+      child('own-root', 'lead', '/repo'),
+    ], worktree: null };
+    const alphaLead: SessionNode = { session: { ...session('alpha-lead'), directory: '/wt/alpha' }, children: [child('alpha-child', 'alpha-lead', '/wt/alpha', wt)], worktree: wt };
+    const repo = { projectId: 'project-a', projectRoot: '/repo', scopeDirectory: '/repo', kind: 'project' as const };
+    const tools = { projectId: 'project-tools', projectRoot: '/repo/tools', scopeDirectory: '/repo/tools', kind: 'project' as const };
+    const metasFor = (branch: string) => {
+      const input = args([project([
+        group([lead], { branch, directory: '/repo', isMain: true }),
+        group([alphaLead], { id: 'worktree:/wt/alpha', branch: 'alpha', directory: '/wt/alpha', folderScopeKey: '/wt/alpha', isMain: false, worktree: wt }),
+      ])]);
+      input.detailedZoneRows = true;
+      input.sessionRows = true;
+      input.expandedParents = new Set(['project:active:lead', 'project:active:alpha-lead']);
+      input.sessionOwnerById = new Map([['lead', repo], ['own-sub', repo], ['own-root', repo], ['tools-worker', tools], ['tools-sub-worker', tools]]);
+      return Object.fromEntries(buildSessionSidebarRowModel(input).rows.flatMap((row) => (row.kind === 'session' ? [[row.node.session.id, row.secondaryMeta]] : [])));
+    };
+
+    expect(metasFor('main')).toEqual({
+      lead: { branchLabel: 'main' },
+      'tools-worker': null,
+      'tools-sub-worker': null,
+      'own-sub': { branchLabel: 'main' },
+      'own-root': null,
+      'alpha-lead': { branchLabel: 'alpha' },
+      'alpha-child': null,
+    });
+    expect(metasFor('HEAD')['own-sub']).toBeNull();
+  });
+
+  test('a zone multi-run resolves each expanded lane child through its own secondary meta', () => {
+    const laneMeta = (id: string): Session => ({
+      ...session(id),
+      metadata: withMultiRunMembership({}, {
+        version: 1, sessionID: id, group: { kind: 'id', id: '9f512893-6e63-4e49-a534-5de733ca103e' },
+        groupSlug: 'fix-auth', role: 'run', providerID: 'anthropic', modelID: 'claude', title: 'Fix auth',
+      }),
+    });
+    const lane1 = laneMeta('lane-1');
+    const lane2 = laneMeta('lane-2');
+    const child = { ...session('lane-1-child'), parentID: 'lane-1', directory: '/wt/feat' };
+    const metaBySession = new Map<string, SessionSidebarActivityItem['secondaryMeta']>([
+      ['lane-1', { projectLabel: 'repo', branchLabel: 'main' }],
+      ['lane-2', { projectLabel: 'repo', branchLabel: 'main' }],
+      ['lane-1-child', { projectLabel: 'docs', branchLabel: 'docs/api' }],
+    ]);
+    const input = args([]);
+    input.detailedZoneRows = true;
+    input.runIndex = buildMultiRunIndex([lane1, lane2], () => '/repo');
+    const runKey = [...input.runIndex.runs.keys()][0] ?? '';
+    input.workEntries = sessionWorks([
+      timelineItem('lane-1', {
+        node: { session: lane1, children: [{ session: child, children: [], worktree: null }], worktree: null },
+        getSecondaryMeta: (id) => metaBySession.get(id) ?? null,
+      }),
+      timelineItem('lane-2', {
+        node: { session: lane2, children: [], worktree: null },
+        getSecondaryMeta: (id) => metaBySession.get(id) ?? null,
+      }),
+    ]);
+    input.expandedParents = new Set([runExpansionKey('timeline-mixed', runKey), 'mixed-compact:active:lane-1']);
+
+    const rows = buildSessionSidebarRowModel(input).rows;
+    const childRow = rows.find((row) => row.kind === 'session' && row.node.session.id === 'lane-1-child');
+    expect(childRow?.kind === 'session' ? childRow.secondaryMeta : null).toEqual({ projectLabel: 'docs', branchLabel: 'docs/api' });
+  });
 });
 
 const originalHomeInfo = opencodeClient.getFilesystemHomeInfo;
@@ -1763,6 +1940,15 @@ describe('the Pages section', () => {
     input.blocks = [{ kind: 'pages', pages }, { kind: 'projects' }];
     const rows = buildSessionSidebarRowModel(input).rows;
     expect(rows.at(-1)).toMatchObject({ kind: 'empty', emptyKind: 'sidebar' });
+  });
+
+  test('with no projects, the way to add one stays below Chats', () => {
+    const input = { ...args([]), chatGroup: group([node('chat')]) };
+    input.blocks = [{ kind: 'pages', pages }, { kind: 'chats' }, { kind: 'no-projects' }];
+    const rows = buildSessionSidebarRowModel(input).rows;
+    expect(rows.some((row) => row.kind === 'activity-header' && row.activityKey === 'chats')).toBe(true);
+    expect(rows.filter((row) => row.kind === 'empty')).toMatchObject([{ emptyKind: 'sidebar' }]);
+    expect(rows.at(-1)).toMatchObject({ kind: 'empty' });
   });
 
   test('a search lists matches only, without the pages', () => {

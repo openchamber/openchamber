@@ -1,4 +1,4 @@
-import { fuzzyMatch } from '@/lib/utils';
+import { matchesFuzzyQuery } from '@/lib/search/fuzzySearch';
 import { rankByQuery } from '@/lib/search/fuzzySearch';
 
 interface SkillAutocompleteSearchItem {
@@ -12,7 +12,7 @@ export function rankSkillAutocompleteItems<T extends SkillAutocompleteSearchItem
 ): T[] {
   const normalizedQuery = query.trim();
   const matches = normalizedQuery
-    ? skills.filter((skill) => fuzzyMatch(skill.name, normalizedQuery))
+    ? skills.filter((skill) => matchesFuzzyQuery(skill.name, normalizedQuery))
     : [...skills];
   matches.sort((a, b) => a.name.localeCompare(b.name));
 

@@ -1,6 +1,10 @@
 import { describe, expect, test } from 'bun:test';
 import type { Agent } from '@/lib/opencode/model';
-import { getCycledPrimaryAgentName, getEffortTone } from './mobileControlsUtils';
+import { dict as en } from '@/lib/i18n/messages/en';
+import type { I18nKey } from '@/lib/i18n';
+import { getAgentDisplayName, getCycledPrimaryAgentName, getEffortTone } from './mobileControlsUtils';
+
+const t = (key: I18nKey) => en[key];
 
 const agent = (name: string, mode: Agent['mode'] = 'primary'): Pick<Agent, 'name' | 'mode'> => ({ name, mode });
 const agents = [agent('build'), agent('plan'), agent('incident'), agent('review'), agent('helper', 'subagent')];
@@ -28,6 +32,31 @@ describe('getCycledPrimaryAgentName', () => {
     expect(getCycledPrimaryAgentName(agents, 'plan', 1, ['plan'])).toBeNull();
     expect(getCycledPrimaryAgentName(agents, 'build', 1, ['plan'])).toBe('plan');
     expect(getCycledPrimaryAgentName(agents, 'build', 1, ['gone', 'helper'])).toBe('plan');
+  });
+});
+
+describe('getAgentDisplayName', () => {
+  const base = { hidden: false, request: { settings: {}, headers: {}, body: {} }, permissions: [] };
+  const catalog: Agent[] = [
+    { ...base, id: 'build', name: 'build', displayName: 'Race Engineer', mode: 'primary', native: true },
+    { ...base, id: 'reviewer', name: 'reviewer', displayName: 'Code Reviewer', mode: 'primary' },
+    { ...base, id: 'helper', name: 'helper', displayName: '', mode: 'subagent' },
+  ];
+
+  test('shows the catalog display name, not the runtime id', () => {
+    expect(getAgentDisplayName(catalog, 'build', t)).toBe('Race Engineer');
+    expect(getAgentDisplayName(catalog, 'reviewer', t)).toBe('Code Reviewer');
+  });
+
+  test('keeps an id the catalog does not hold, and capitalizes a blank display name', () => {
+    expect(getAgentDisplayName(catalog, 'incident', t)).toBe('incident');
+    expect(getAgentDisplayName(catalog, 'helper', t)).toBe('Helper');
+  });
+
+  test('defaults to the primary agent, then to the first agent', () => {
+    expect(getAgentDisplayName(catalog, undefined, t)).toBe('Race Engineer');
+    expect(getAgentDisplayName([catalog[2]], undefined, t)).toBe('Helper');
+    expect(getAgentDisplayName([], undefined, t)).toBe('Select agent');
   });
 });
 

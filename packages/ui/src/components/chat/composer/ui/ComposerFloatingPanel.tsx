@@ -1,7 +1,8 @@
 import React from 'react';
 import { cn } from '@/lib/utils';
 import { GlassPopupMotion } from './GlassPopupMotion';
-import { publishFloatingPanelClearance, readFloatingPanelTailReserve, withdrawFloatingPanelClearance } from '../state/composerInsetReaders';
+import { ActivityDisclosure } from './activityDisclosure';
+import { usePanelClearance } from '@/hooks/usePanelClearance';
 
 interface ComposerFloatingPanelProps {
     header: React.ReactNode;
@@ -13,41 +14,18 @@ interface ComposerFloatingPanelProps {
     holdReserve?: boolean;
 }
 
-const mountedPanels = new WeakMap<HTMLElement, number>();
-
 export function ComposerFloatingPanel({ header, children, compact = false, role, ariaLabel, maxHeight, holdReserve = false }: ComposerFloatingPanelProps) {
     const panelRef = React.useRef<HTMLDivElement | null>(null);
-    const holdReserveRef = React.useRef(holdReserve);
-    holdReserveRef.current = holdReserve;
-
-    React.useLayoutEffect(() => {
-        const panel = panelRef.current;
-        const column = panel?.closest<HTMLElement>('[data-composer-bound]');
-        if (!panel || !column) return;
-        mountedPanels.set(column, (mountedPanels.get(column) ?? 0) + 1);
-        column.setAttribute('data-floating-panel', 'true');
-        let reserve = holdReserveRef.current ? readFloatingPanelTailReserve(column) : 0;
-        const update = () => {
-            const gap = Number.parseFloat(getComputedStyle(panel).marginBottom) || 0;
-            const clearance = Math.ceil(panel.getBoundingClientRect().height + gap);
-            reserve = holdReserveRef.current ? Math.max(reserve, clearance) : clearance;
-            publishFloatingPanelClearance(column, { clearance, tailReserve: reserve });
-        };
-        update();
-        const observer = globalThis.ResizeObserver ? new ResizeObserver(update) : null;
-        observer?.observe(panel, { box: 'border-box' });
-        return () => {
-            observer?.disconnect();
-            const remaining = (mountedPanels.get(column) ?? 1) - 1;
-            if (remaining <= 0) {
-                withdrawFloatingPanelClearance(column);
-                mountedPanels.delete(column);
-                column.removeAttribute('data-floating-panel');
-            } else {
-                mountedPanels.set(column, remaining);
-            }
-        };
-    }, []);
+    const disclosure = React.useContext(ActivityDisclosure);
+    usePanelClearance(panelRef, holdReserve);
+    if (disclosure) return (
+        <div role={role} aria-label={ariaLabel}>
+            <div className="flex min-h-8 items-center gap-2 px-2">{header}</div>
+            <div className="oc-activity-fold" data-open={disclosure.expanded} inert={!disclosure.expanded}>
+                <div className="min-h-0 overflow-hidden">{children}</div>
+            </div>
+        </div>
+    );
 
     return (
         <div ref={panelRef} data-floating-panel-root="true" className="chat-input-column absolute bottom-full inset-s-0 inset-e-0 z-30 mb-3" role={role} aria-label={ariaLabel}>

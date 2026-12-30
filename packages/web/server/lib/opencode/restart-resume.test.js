@@ -135,11 +135,11 @@ describe('restart auto-resume fallback', () => {
     warn.mockRestore();
   });
 
-  it.each([404, 409])('stops transport retries after status %s', async (status) => {
+  it('stops transport retries after status 404', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const fetchImpl = vi.fn(async () => {
-      return jsonResponse(status);
+      return jsonResponse(404);
     });
     const runtime = createRuntime(fetchImpl);
 
@@ -150,6 +150,42 @@ describe('restart auto-resume fallback', () => {
 
     expect(fetchImpl).toHaveBeenCalledOnce();
     expect(warn).not.toHaveBeenCalled();
+    warn.mockRestore();
+  });
+
+  it('reconciles a transient 409 on the same id and rotates once on a genuine 409 conflict', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const bodies = [];
+    const responses = [409, 409, 200];
+    const fetchImpl = vi.fn(async (_url, init) => {
+      bodies.push(JSON.parse(init.body));
+      return jsonResponse(responses.shift() ?? 200);
+    });
+    const runtime = createRuntime(fetchImpl);
+
+    markBusy(runtime, 'session-1');
+    runtime.interruptBusySessionsAfterRestart();
+
+    await vi.advanceTimersByTimeAsync(RESTART_RESUME_GRACE_MS);
+
+    expect(bodies).toHaveLength(3);
+    expect(bodies[1].id).toBe(bodies[0].id);
+    expect(bodies[2].id).not.toBe(bodies[0].id);
+    expect(warn).toHaveBeenCalled();
+
+    const stuckBodies = [];
+    const stuckFetch = vi.fn(async (_url, init) => {
+      stuckBodies.push(JSON.parse(init.body));
+      return jsonResponse(409);
+    });
+    const stuckRuntime = createRuntime(stuckFetch);
+    markBusy(stuckRuntime, 'session-2');
+    stuckRuntime.interruptBusySessionsAfterRestart();
+
+    await vi.advanceTimersByTimeAsync(RESTART_RESUME_GRACE_MS + RETRY_MS * ATTEMPTS);
+    expect(new Set(stuckBodies.map((body) => body.id)).size).toBe(2);
+    expect(warn.mock.calls.some((args) => String(args[0]).includes('could not resume interrupted session session-2'))).toBe(true);
     warn.mockRestore();
   });
 

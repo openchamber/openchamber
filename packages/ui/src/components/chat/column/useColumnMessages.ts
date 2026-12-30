@@ -23,11 +23,13 @@ const selectPublished = (session?: Session) => session ? leadPublications(sessio
 
 export const useColumnMessages = ({
     active,
+    pinned = false,
     currentSessionId,
     currentSessionKey,
     effectiveSessionDirectory,
 }: {
     active: boolean;
+    pinned?: boolean;
     currentSessionId: string | null;
     currentSessionKey: string | null;
     effectiveSessionDirectory: string | undefined;
@@ -52,6 +54,7 @@ export const useColumnMessages = ({
     const suspendedMessageId = isPageWaiting ? null : streamingMessageId;
     const sessionMessageRecords = useSessionMessageRecords(currentSessionId ?? '', effectiveSessionDirectory, {
         enabled: active,
+        readsOnceDisabled: pinned,
         suspendPartUpdates: Boolean(suspendedMessageId),
         suspendPartUpdatesForMessageId: suspendedMessageId,
     });

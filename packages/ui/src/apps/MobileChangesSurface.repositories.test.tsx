@@ -1,3 +1,4 @@
+import { startCountingRenders, stopCountingRenders } from '@/test/componentRenders';
 import React, { act } from 'react';
 import { afterEach, expect, test } from 'bun:test';
 import { plugin } from 'bun';
@@ -510,6 +511,32 @@ test('a link to a file opens it from the repository that holds it, whichever rep
   expect(readsOfTheFile(beforeTheWebLink).every((read) => read === '/web src/index.ts')).toBe(true);
 }, 120_000);
 
+test('a link to a file opens it from the picked repository under a root Git cannot read', async () => {
+  const root = '/phone-unreadable-root';
+  const web = `${root}/web`;
+  const webStatus = status('main', [changed('src/index.ts')]);
+  const unreadable = { error: 'no working tree', code: 'GIT_REPOSITORY_UNREADABLE' };
+  const view = await mountChanges({
+    root, nested: [web], statuses: [[root, status('main')], [web, webStatus]],
+    routes: ({ url, directory, body }) => {
+      if (url.pathname === '/api/git/status' && directory === root) return Response.json(unreadable, { status: 500 });
+      if (url.pathname !== '/api/git/status/batch') return undefined;
+      const lines = [body].flatMap((request) => ('directories' in request && Array.isArray(request.directories) ? request.directories : []))
+        .map((entry) => `${JSON.stringify(entry === web ? { directory: entry, isGitRepository: true, status: webStatus } : { directory: entry, ...unreadable })}\n`);
+      return new Response(lines.join(''), { headers: { 'content-type': 'application/x-ndjson' } });
+    },
+  });
+  await view.until(() => view.container.textContent?.includes('no working tree') === true);
+  const { useGitStore } = await import('@/stores/useGitStore');
+  await act(async () => useGitStore.getState().selectNestedRepo(root, web));
+  await view.until(() => view.buttonIn(web, STAGE) !== undefined || Boolean(view.button(STAGE)));
+
+  await view.openLink('web/src/index.ts');
+  await view.until(() => view.fileReads.includes('/web src/index.ts'));
+  expect(view.fileReads.every((read) => read === '/web src/index.ts')).toBe(true);
+  expect(view.container.querySelector('h2')?.parentElement?.textContent).toBe('index.tsweb/src');
+}, 120_000);
+
 test('a folder whose repositories are never picked automatically lists them and shows nothing bound to the folder until one is active', async () => {
   const root = '/phone-none-active';
   const [one, two] = [`${root}/.one/a`, `${root}/.two/b`];
@@ -578,6 +605,36 @@ test('Commit sends the staged paths and asks for nothing more to be staged, so a
     { message: 'change the index', addAll: false, files: ['src/index.ts'], stageFiles: [] },
   ]);
 }, 120_000);
+
+test('typing a commit message renders neither the Changes pane nor the rows of its changed files', async () => {
+  const root = '/phone-commit-typing';
+  const paths = Array.from({ length: 30 }, (_, index) => `src/area-${index % 3}/file-${index}.ts`);
+  const counted = ['MobileChangesPane', 'ChangeRow'];
+  startCountingRenders();
+  cleanups.push(() => { stopCountingRenders(); });
+  // The diffs stay unanswered, so only the typing renders while renders are counted.
+  const view = await mountChanges({
+    root, hold: ['/api/git/file-diff'],
+    statuses: [[root, status('main', paths.map((path, index) => (index % 10 === 0 ? staged(path) : changed(path))))]],
+  });
+  await view.until(() => paths.every((path) => Boolean(view.container.querySelector(`button[aria-label$=" ${path}"]`)))
+    && Boolean(view.messageField()) && view.held('/api/git/file-diff') > 0);
+  const mounted = stopCountingRenders();
+  // Each counted name rendered while the pane mounted, so a zero below is not a renamed component.
+  expect(counted.filter((name) => !mounted.has(name))).toEqual([]);
+
+  const message = 'fix: typo';
+  startCountingRenders();
+  for (let length = 1; length <= message.length; length += 1) await view.writeDraft(message.slice(0, length));
+  const renders = stopCountingRenders();
+
+  expect(view.draft()).toBe(message);
+  // The commit form renders on each key, so the counter saw the typing and the zeros below are real.
+  expect(renders.size).toBeGreaterThan(0);
+  expect(counted.map((name) => [name, renders.get(name) ?? 0])).toEqual([
+    ['MobileChangesPane', 0], ['ChangeRow', 0],
+  ]);
+}, 60_000);
 
 test('a comment on a file of the one repository inside a folder is kept under its path from the folder', async () => {
   const root = '/phone-folder-label';

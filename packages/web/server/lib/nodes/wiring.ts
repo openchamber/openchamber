@@ -1,5 +1,5 @@
 import os from 'node:os';
-import { isMachineSignInRoute, isProviderToggle } from './policy.js';
+import { marksHubRoute } from './policy.js';
 import path from 'node:path';
 import type { IncomingMessage } from 'node:http';
 import type { Duplex } from 'node:stream';
@@ -15,7 +15,6 @@ import { getRemotes, getWorktrees, resolveWorktreeTopLevel, runGitCommand } from
 import type { SettingsReadOptions } from '../settings/settings-runtime.js';
 import type { UpdateSettingsFromDisk } from '../settings/settings-write-queue.js';
 import { createDispatchOutboxStore, DISPATCH_OUTBOX_HINT } from '../node-self/outbox.js';
-import type { OutboxEntry } from '../node-self/outbox.js';
 import { createNodeProjectsReader } from '../node-self/projects.js';
 import type { NodeProject } from '../node-self/projects.js';
 import { nodeSidebarOf } from '../node-self/sidebar.js';
@@ -24,6 +23,7 @@ import type { NodeWorkflowAgentsOptions } from '../node-self/workflow-agents.js'
 import { registerHubAgentGate, registerNodeSelfRoutes } from '../node-self/routes.js';
 import type { HubCaller } from '../node-self/routes.js';
 import { createSlotReservations } from '../node-self/slots.js';
+import { machineIcon, seedMachineIcon, type SaveMachineIcon } from '../node-self/machine-icon.js';
 import { OpenChamberControlError } from '../openchamber-control/error.js';
 import type { MachineWork } from '../openchamber-control/remote-children.js';
 import { repositoryIdentityOfRemotes } from '../projects/repository-identity.js';
@@ -64,7 +64,7 @@ import { createDomainPreviews } from './preview-domain.js';
 import { composeSocketAdmission, createNodeSockets } from './sockets.js';
 import { createTerminalAdmission } from '../terminal/socket-upgrade.js';
 import type { TerminalAdmissionOptions } from '../terminal/socket-upgrade.js';
-import { TURN_END_EVENT, admissionPatch, admittedSessionOf, createTurnPushGate, createViaRecorder, deliverOnRemote, deliverOnce, pushNow, viaOf } from './push-rule.js';
+import { TURN_END_EVENT, admissionPatch, createTurnPushGate, createViaRecorder, deliverOnRemote, deliverOnce, pushNow, viaOf } from './push-rule.js';
 import type { TurnKind, ViaPatch } from './push-rule.js';
 import { createClaimsStore } from './claims-store.js';
 import { trackFinalWrite } from './final-writes.js';
@@ -101,6 +101,7 @@ export const closeMachinesRuntimes = () => {
 };
 
 const machineSettingsSchema = z.object({
+  nodeIcon: machineIcon.optional().catch(undefined),
   nodeAgentSlots: z.number().int().min(1).max(64).optional().catch(undefined),
   autoIncludesLocal: z.boolean().optional().catch(undefined),
   projects: z.array(z.object({ id: z.string().optional(), path: z.string().min(1), label: z.string().optional(), icon: z.string().optional().catch(undefined), color: z.string().optional().catch(undefined) }).passthrough().nullable().catch(null)).optional().catch(undefined),
@@ -109,7 +110,7 @@ const machineSettingsSchema = z.object({
 
 const readMachineSettings = async <Settings,>(readSettings: () => Promise<Settings>) => {
   const parsed = machineSettingsSchema.safeParse(await readSettings());
-  return parsed.success ? parsed.data : { nodeAgentSlots: undefined, autoIncludesLocal: undefined, projects: undefined, hiddenModels: undefined };
+  return parsed.success ? parsed.data : { nodeIcon: undefined, nodeAgentSlots: undefined, autoIncludesLocal: undefined, projects: undefined, hiddenModels: undefined };
 };
 
 const projectEntries = (projects: z.infer<typeof machineSettingsSchema>['projects']) => (projects ?? []).flatMap((entry) => (
@@ -177,11 +178,6 @@ export const gateMachinePush = async <Stamp,>(sessionId: string, remoteKey: stri
 export const identifyHubCaller = (req: IncomingMessage) => active?.hubCallerOf(req) ?? Promise.resolve(null);
 export const identifyHubStanding = (req: IncomingMessage): Promise<HubStanding> => active?.hubStandingOf(req) ?? Promise.resolve('revoked');
 export const machineOutbox = () => active?.outbox ?? null;
-export const writeOutboxEntry = (entry: OutboxEntry) => {
-  const outbox = machineOutbox();
-  return outbox ? outbox.write(entry) : Promise.reject(new Error('The outbox for other machines is not ready yet'));
-};
-
 let workflowAgentResults: WorkflowAgentResults | null = null;
 export const setWorkflowAgentResultHandler = (handler: WorkflowAgentResults | null) => { workflowAgentResults = handler; };
 
@@ -229,6 +225,7 @@ export interface MachinesHubAccess {
   knownNodes: NodesHost['known'];
   liveOfNode: NodesHost['liveOf'];
   demandNodeStatus: NodesHost['demandStatus'];
+  rereadNodeProjects: NodesHost['rereadProjects'];
   prepareMachineFileSeal: PrepareMachineFileSeal;
   getRelayIdentity: () => Promise<RelayIdentity>;
   openMachineFilePayload: (sealed: string, purpose: string) => ReturnType<typeof openMachineFilePayload>;
@@ -248,7 +245,8 @@ export interface MachinesExtension {
   hiddenSources?: readonly string[];
 }
 
-export function createMachinesRuntime<Settings>({ dataDir, pendingWorkflowNodes, watchReports, onSessionReport, version, readSettings, readSessionStates, openCodeClient, getServerId, getRelayIdentity, authenticateClientToken, agentsOff, readSessionMetadata, updateSessionMetadata, globalEventHub, broadcastUiEvent, publishedStatus, seedPendingRequests = () => undefined, isSpaceSessionId = () => false, buildOpenCodeUrl, getOpenCodeAuthHeaders, isSessionArchived = () => false, writeSlotSetting = async () => { throw new Error('This server cannot change its agent slots'); }, updateSettings = async () => { throw new Error('This server cannot register projects'); }, desktopForward = null, subscribeSettingsChanges = () => () => undefined, extend }: {
+export function createMachinesRuntime<Settings>({ dataDir, pendingWorkflowNodes, watchReports, onSessionReport, version, readSettings, readSessionStates, openCodeClient, getServerId, getRelayIdentity, authenticateClientToken, agentsOff, readSessionMetadata, updateSessionMetadata, globalEventHub, broadcastUiEvent, publishedStatus, seedPendingRequests = () => undefined, isSpaceSessionId = () => false, buildOpenCodeUrl, getOpenCodeAuthHeaders, isSessionArchived = () => false, writeSlotSetting = async () => { throw new Error('This server cannot change its agent slots'); }, updateSettings = async () => { throw new Error('This server cannot register projects'); }, desktopForward = null, subscribeSettingsChanges = () => () => undefined, saveMachineIcon, chatsRoots = () => [], extend }: {
+  saveMachineIcon: SaveMachineIcon;
   watchReports?: Parameters<typeof createResultDelivery>[0]['watchReports'];
   onSessionReport?: Parameters<typeof createResultDelivery>[0]['onSessionReport'];
   pendingWorkflowNodes?: () => Promise<Set<string>>;
@@ -256,6 +254,7 @@ export function createMachinesRuntime<Settings>({ dataDir, pendingWorkflowNodes,
   desktopForward?: DesktopForward | null;
   subscribeSettingsChanges?: (listener: (change: { changedKeys: readonly string[] }) => void) => () => void;
   isSpaceSessionId?: (sessionId: string) => boolean;
+  chatsRoots?: () => readonly string[];
   extend?: (hub: MachinesHubAccess) => MachinesExtension;
   buildOpenCodeUrl: (route: string, query: string) => string | URL;
   getOpenCodeAuthHeaders: () => Record<string, string>;
@@ -300,7 +299,10 @@ export function createMachinesRuntime<Settings>({ dataDir, pendingWorkflowNodes,
   });
 
   const reservations = createSlotReservations();
+  const readIcon = () => readMachineSettings(readSettings).then(settings => settings.nodeIcon).catch(() => undefined);
+  let currentIcon = readIcon();
   const status = createNodeStatusReader({
+    readIcon: () => currentIcon,
     reservations,
     readServerId: getServerId,
     readName: readServerLabel,
@@ -333,6 +335,10 @@ export function createMachinesRuntime<Settings>({ dataDir, pendingWorkflowNodes,
     },
   });
   const unsubscribeSettings = subscribeSettingsChanges((change) => {
+    if (change.changedKeys.includes('nodeIcon')) {
+      currentIcon = readIcon();
+      publisher.notify();
+    }
     if (!change.changedKeys.includes('projects')) return;
     hubProjects.projectsSaved().catch((error: Error) => { console.warn(`[nodes] the hub's projects could not be read: ${error.message}`); });
   });
@@ -364,11 +370,15 @@ export function createMachinesRuntime<Settings>({ dataDir, pendingWorkflowNodes,
         close: () => undefined,
       },
     },
-    sessions: { holderOf: sessions.holderOf, confirmHolder: sessions.confirmHolder, findHolder: sessions.findHolder, isConflicting: (sessionId) => sessions.holderOf(sessionId) !== null && isSpaceSessionId(sessionId) },
+    sessions: { index: sessions.index, holderOf: sessions.holderOf, confirmHolder: sessions.confirmHolder, findHolder: sessions.findHolder, isConflicting: (sessionId) => sessions.holderOf(sessionId) !== null && isSpaceSessionId(sessionId) },
   });
+  const isHubSession = async (sessionId: string) => isSpaceSessionId(sessionId) || await hubHolds(sessionId, AbortSignal.timeout(METADATA_TIMEOUT_MS)) === true;
   const delegation = createDelegation({
     host,
     delegations,
+    holderOf: sessions.holderOf,
+    isHubSession,
+    drain: (nodeId) => { void outboxReader.drain(nodeId); },
     readIdentity: async (projectDirectory) => repositoryIdentityOfRemotes(await getRemotes(projectDirectory)),
   });
   const outboxReader = createOutboxReader({
@@ -376,7 +386,7 @@ export function createMachinesRuntime<Settings>({ dataDir, pendingWorkflowNodes,
     host,
     delegations,
     callJson: delegation.callJson,
-    deliver: createResultDelivery({ buildOpenCodeUrl, getOpenCodeAuthHeaders, isSessionArchived, watchReports, onSessionReport, workflowAgents: () => workflowAgentResults }),
+    deliver: createResultDelivery({ delegations, buildOpenCodeUrl, getOpenCodeAuthHeaders, isSessionArchived, watchReports, onSessionReport, workflowAgents: () => workflowAgentResults }),
   });
   let onPending: ((node: string) => void) | undefined;
   const events = createNodeEventSources({
@@ -429,7 +439,8 @@ export function createMachinesRuntime<Settings>({ dataDir, pendingWorkflowNodes,
     host,
     delegation,
     delegations,
-    holderOf: sessions.findHolder,
+    holderOf: async (sessionId) => (await sessions.findHolder(sessionId) === null || isSpaceSessionId(sessionId) ? null : sessions.confirmHolder(sessionId)),
+    isHubSession,
     autoSources: agentSources,
     reserveLocalSlot: reserveSlot,
     localName: readServerLabel,
@@ -451,6 +462,8 @@ export function createMachinesRuntime<Settings>({ dataDir, pendingWorkflowNodes,
   };
 
   const publisher = createNodeStatusPublisher({ readStatus: status.read, publish: (event) => broadcastUiEvent({ type: event.type, properties: JSON.parse(JSON.stringify(event.properties)) }, { remote: false }) });
+  void currentIcon.then(icon => icon || !saveMachineIcon ? undefined : seedMachineIcon(saveMachineIcon))
+    .catch(() => console.warn('[nodes] Could not save the initial machine icon'));
   const prepareMachineFileSeal = createMachineFileSealing({ registry, request: host.request });
   const satelliteRuntime = createSatelliteRuntime({ dataDir, readSettings, updateSettings, readOwnProjects: projects, known: registry.list, update: registry.update, liveOf: host.liveOf, prepareMachineFileSeal, getRelayIdentity, request: host.request, want: host.want, hubOf: hubCallerOf, onChange: () => publisher.notify() });
   const unsubscribeSatellite = host.onChange((nodeId) => {
@@ -525,12 +538,7 @@ export function createMachinesRuntime<Settings>({ dataDir, pendingWorkflowNodes,
       const issued = urlTokenClientOf(req);
       return issued?.client?.clientKind === HUB_CLIENT_KIND ? { hubServerId: issued.hubServerId ?? null } : null;
     },
-    marksHub: (method, pathname) => admittedSessionOf(method, pathname) !== null || isMachineSignInRoute(method, pathname) || isProviderToggle(method, pathname)
-      || /^\/api\/(?:browser-control\/|openchamber\/secret\/)/i.test(pathname)
-      || /^\/api\/routing(?:\/|$)/i.test(pathname)
-      || /^\/api\/quota\/(?:credentials(?:\/|$)|[^/]+\/(?:gift-reset|limit-resets?)(?:\/|$))/i.test(pathname)
-      || /^\/api\/config\/plugins(?:\/|$)/i.test(pathname)
-      || /^\/api\/(?:provider\/[^/]+\/source|config(?:\/mcp(?:\/[^/]+)?)?)\/?$/i.test(pathname),
+    marksHub: marksHubRoute,
   });
 
   setHubIdentifier(noTransit.identify);
@@ -542,6 +550,7 @@ export function createMachinesRuntime<Settings>({ dataDir, pendingWorkflowNodes,
     knownNodes: host.known,
     liveOfNode: host.liveOf,
     demandNodeStatus: host.demandStatus,
+    rereadNodeProjects: host.rereadProjects,
     prepareMachineFileSeal,
     getRelayIdentity,
     openMachineFilePayload: async (sealed, purpose) => openMachineFilePayload(await getRelayIdentity(), sealed, purpose),
@@ -585,11 +594,16 @@ export function createMachinesRuntime<Settings>({ dataDir, pendingWorkflowNodes,
   };
 
   let workflowAgents: ReturnType<typeof registerNodeWorkflowAgents> | undefined;
-  const registerRoutes = (app: Application, express: ExpressFactory, tunnelScope: { classifyRequestScope: (req: Request) => string }, workflow: Pick<NodeWorkflowAgentsOptions, 'sessions' | 'schemaEnabled' | 'holdAnswer' | 'poolMailbox'>) => {
+  const registerRoutes = (app: Application, express: ExpressFactory, tunnelScope: { classifyRequestScope: (req: Request) => string }, workflow: Pick<NodeWorkflowAgentsOptions, 'sessions' | 'schemaEnabled' | 'holdAnswer' | 'poolMailbox' | 'syncTeam'>) => {
     const agentsOffFor = async (req: Request) => (await clientOf(req))?.client?.agentsOff;
     registerHubAgentGate(app, agentsOffFor, express);
     workflowAgents = registerNodeWorkflowAgents(app, { ...workflow, dataDir, hubOf: hubCallerOf, agentsOff: agentsOffFor, outbox: () => outbox, reserveSlot });
-    registerNodeSelfRoutes(app, { readStatus: status.read, readProjects: projects, readSidebar: async () => nodeSidebarOf(await readSettings({ surface: process.env.OPENCHAMBER_RUNTIME === 'desktop' ? 'desktop' : 'web' })), isActiveClientToken: async (token, req) => Boolean(await authenticateClientToken(token, req)), hubOf: hubCallerOf, agentsOff: agentsOffFor, outbox, writeSlotSetting });
+    registerNodeSelfRoutes(app, {
+      chatsRoots,
+      readStatus: status.read, readProjects: projects, readSidebar: async () => nodeSidebarOf(await readSettings({ surface: process.env.OPENCHAMBER_RUNTIME === 'desktop' ? 'desktop' : 'web' })),
+      isActiveClientToken: async (token, req) => Boolean(await authenticateClientToken(token, req)), hubOf: hubCallerOf, agentsOff: agentsOffFor, outbox, writeSlotSetting,
+      writeIcon: async icon => { await saveMachineIcon(() => ({ nodeIcon: icon })); },
+    });
     registerNodesRoutes(app, {
       express,
       getHost: () => (areRemoteMachinesBlocked() ? null : host),
@@ -598,6 +612,11 @@ export function createMachinesRuntime<Settings>({ dataDir, pendingWorkflowNodes,
       domainPreviews,
       isHubCaller: async (req) => urlTokenClientOf(req)?.client?.clientKind === HUB_CLIENT_KIND || Boolean(await noTransit.identify(req)),
       setSlots: async (nodeId, total) => { await delegation.callJson(nodeId, { method: 'PUT', path: '/api/openchamber/node/slots', body: { total }, timeoutMs: METADATA_TIMEOUT_MS }); },
+      setIcon: async (nodeId, icon) => {
+        const answer = await delegation.callJson(nodeId, { method: 'PUT', path: '/api/openchamber/node/icon', body: { icon }, timeoutMs: METADATA_TIMEOUT_MS });
+        z.object({ icon: z.literal(icon) }).parse(answer);
+        host.acceptIcon(nodeId, icon);
+      },
       chooseAuto,
       localName: readServerLabel,
       renewAccountNode: extension?.renewAccountNode,
@@ -651,7 +670,7 @@ export function createMachinesRuntime<Settings>({ dataDir, pendingWorkflowNodes,
       return nodeId ? host.nameOf(nodeId) : '';
     },
     gatePush,
-    machineWork: { route: (action, input, contextDirectory, options, here) => machineWorkRouter.route(action, input, { contextSessionId: options.contextSessionId ?? null, contextDirectory: z.string().min(1).safeParse(contextDirectory).data ?? null }, here), reserveSlot },
+    machineWork: { route: (action, input, contextDirectory, options, here) => machineWorkRouter.route(action, input, { bindWake: options.bindWake, contextSessionId: options.contextSessionId ?? null, contextDirectory: z.string().min(1).safeParse(contextDirectory).data ?? null }, here), reserveSlot },
     hubCallerOf,
     hubStandingOf: async (req) => hubStandingOf(await clientOf(req)),
     outbox,
@@ -679,6 +698,7 @@ export function createMachinesRuntime<Settings>({ dataDir, pendingWorkflowNodes,
         isKnown: host.isKnown,
         reachOf: host.reachOf,
         want: host.open,
+        isOnRelay: (nodeId) => host.liveOf(nodeId).route === 'relay',
         openSocket: host.openSocket,
         authorize: composeSocketAdmission(admitTerminal, authorizeOther),
       });

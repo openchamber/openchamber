@@ -196,6 +196,15 @@ describe('message history cursor model', () => {
 });
 
 describe('message history overlays', () => {
+    test('browsing past a page and back retains its local id', () => {
+        const pages = [{ receivedId: 'rp_1', host: 'relay.test', title: 'Plan' }];
+        const page = draft('Read https://relay.test/p/rp_1');
+        const history = [draft('older'), { ...page, pages }];
+        const recalled = stepOlder(createState(history), history, draft(''));
+        const older = stepOlder(recalled.state, history, page);
+        expect(stepNewer(older.state, history, draft('older')).value?.pages).toEqual(pages);
+    });
+
     test('restores edited text for recalled entries and the original draft', () => {
         const state = createState();
 

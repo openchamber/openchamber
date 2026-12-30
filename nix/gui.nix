@@ -47,6 +47,7 @@
   openchamberCore,
   opencodeCli,
   notifier ? null,
+  windowBlur ? null,
   ozonePlatformHint ? "auto",
   extraCommandLineFlags ? [ ],
 }:
@@ -228,6 +229,11 @@ stdenv.mkDerivation {
     # The notification helper the server service runs while no window is
     # open (resources/notifier, like build:notifier stages it).
     install -Dm755 "${notifier}/bin/openchamber-notifier" "$resources/notifier/openchamber-notifier"
+    ''}
+    ${lib.optionalString (windowBlur != null) ''
+    # The helper behind window transparency (resources/window-blur, like
+    # build:notifier stages it).
+    install -Dm755 "${windowBlur}/bin/openchamber-window-blur" "$resources/window-blur/openchamber-window-blur"
     ''}
     cp -a "${self}/packages/electron/resources/icons/icon.png" \
       "${self}/packages/electron/resources/icons/app-icon.png" \

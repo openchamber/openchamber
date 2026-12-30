@@ -3,7 +3,7 @@ Link the issue this PR works on in "What and why" below:
 - `Fixes #N` for a bug report or a whole feature request;
 - `Part of #N` for one piece of a larger feature.
 
-Whether a new feature or behavior change goes in is the maintainer's call. The
+Whether a new feature or behavior change goes in is the team's call. The
 surest way is a feature request first; a PR without one is still reviewed, and
 judged on its merits. See CONTRIBUTING.md, "Before you start".
 
@@ -74,7 +74,7 @@ catalogs, so a small change with many locale files stays small.
      gist and prints the Markdown.
      A UI change with no screenshot here is labeled `needs-visual-evidence`
      and waits. No visible change: one concrete sentence on why the diff
-     cannot affect rendered behavior; the maintainer lifts the label. -->
+     cannot affect rendered behavior; a maintainer lifts the label. -->
 
 ## Known problems
 

@@ -3,6 +3,7 @@ import { useRuntimeAPIs } from '@/hooks/useRuntimeAPIs';
 import type { GitStatus } from '@/lib/api/types';
 import type { DiffFindWordRequest, PierreDiffViewerHandle } from '../PierreDiffViewer';
 import { isFindRevealFor, toWorkingFileEntry } from '../diffView/diffData';
+import type { DiffFileLayout, DiffLayoutFile } from '../diffView/diffLayout';
 import { useDiffViewFind } from '../diffView/useDiffViewFind';
 import { useChangedFileStepping } from '../diffView/useChangedFileStepping';
 import type { ComparisonDiffResult, DiffData, DiffFindReveal, FileEntry } from '../diffView/types';
@@ -27,7 +28,7 @@ export function useWorkingDiffNavigation(options: {
   visible: boolean;
   groups: readonly WorkingChangesGroup[];
   diffStatsOf: (repository: string) => GitStatus['diffStats'];
-  getLayoutForFile: (path: string) => 'inline' | 'side-by-side';
+  getLayoutForFile: (file: DiffLayoutFile) => DiffFileLayout;
   diffHideWhitespace: boolean;
   contentRevisionOf: (repository: string, path: string) => number;
   currentEntry: WorkingEntry | null;
@@ -65,7 +66,6 @@ export function useWorkingDiffNavigation(options: {
 
   const getFileStaged = React.useCallback((key: string) => parseWorkingEntryKey(key)?.section === 'staged', []);
   const directoryOf = React.useCallback((key: string) => parseWorkingEntryKey(key)?.repository, []);
-  const getFindLayout = React.useCallback((file: FileEntry) => getLayoutForFile(file.path), [getLayoutForFile]);
   const revealFile = React.useCallback((key: string) => {
     const entry = parseWorkingEntryKey(key);
     if (entry) expandEntry(entry);
@@ -93,7 +93,7 @@ export function useWorkingDiffNavigation(options: {
     loadFullComparisonDiff: undefined,
     fetchComparisonDiffEntry: noComparisonDiff,
     changedFiles: findFiles,
-    getLayoutForFile: getFindLayout,
+    getLayoutForFile,
     getFileStaged,
     scrollToFile,
     cancelScrollHold,

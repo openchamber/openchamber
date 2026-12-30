@@ -30,7 +30,7 @@ import { isPinnedZoneRowKey, sessionExpansionKey } from '../sessionSidebarRowMod
 import { formatSessionCompactDateLabel, formatSessionDateLabel } from '../utils';
 import { DirectoryActionIndicator } from './DirectoryActionIndicator';
 import { GuestRowMarks } from './GuestRowMarks';
-import { SessionLeadSlot, SessionLeadToggle, SessionTreeChevron } from './SessionRowChevrons';
+import { RowMarkBox, SessionLeadFace, SessionLeadToggle, SessionRowSlot, SessionTreeChevron } from './SessionRowChevrons';
 import { SessionRowActions } from './SessionRowActions';
 import { SessionRowPrBadge } from './SessionRowPrBadge';
 import { SessionRowRename } from './SessionRowRename';
@@ -55,6 +55,7 @@ import { useSessionRowWork } from './useSessionRowWork';
 import { useLiveSessionNode } from './useLiveSessionNode';
 import { useShowsOpenHiddenSession } from './useShowsOpenHiddenSession';
 import { useRowPlaceMark } from './rowPlace';
+import { nodeIdOfLocation } from '@/lib/locations/location';
 
 export type { SessionNodeItemProps } from './sessionNodeItemProps';
 
@@ -149,6 +150,7 @@ function SessionNodeItemComponent(props: SessionNodeItemProps): React.ReactNode 
   const {
     isZombie,
     turnActivity,
+    activitySessionId,
     isStreaming,
     isFailed,
     isAiRenaming,
@@ -245,7 +247,7 @@ function SessionNodeItemComponent(props: SessionNodeItemProps): React.ReactNode 
     openBlockingRequestTarget(target, handleSessionSelect);
   };
   const isHighlighted = isActive || showsOpenHiddenSession;
-  const placeMark = useRowPlaceMark(branchPlace, machineName);
+  const placeMark = useRowPlaceMark(branchPlace, machineName, sessionDirectory);
   const sessionRecapEnabled = useUIStore((state) => state.sessionRecapEnabled);
 
   const sessionTimestamp = getSessionActivityTime(session) || Date.now();
@@ -253,7 +255,12 @@ function SessionNodeItemComponent(props: SessionNodeItemProps): React.ReactNode 
   const sessionCompactUpdatedLabel = formatSessionCompactDateLabel(sessionTimestamp);
   const goalMark = sessionGoal ? <SessionGoalMark goal={sessionGoal} /> : null;
   const leadAvatar = getLeadAvatar(session);
-  const placeBesideLead = placeMark && !isTwoLineRow && (leadAvatar || hasChildren) ? <RowPlaceSlot mark={placeMark} /> : null;
+  const leadFace = leadAvatar ? <SessionLeadFace sessionId={session.id} avatar={leadAvatar} /> : null;
+  const [slotMark = null, ...markRest] = [
+    leadFace ? <RowMarkBox key="lead">{leadFace}</RowMarkBox> : null,
+    placeMark ? <RowPlaceSlot key="place" mark={placeMark} /> : null,
+  ].filter((mark) => mark !== null);
+  const marksAfterSlot = isTwoLineRow || markRest.length === 0 ? null : markRest;
 
   if (isEditing) {
     return (
@@ -267,9 +274,9 @@ function SessionNodeItemComponent(props: SessionNodeItemProps): React.ReactNode 
         timelineProject={timelineProject}
         tooltipProjectLabel={tooltipProjectLabel}
         tooltipBranchLabel={tooltipBranchLabel}
-        branchPlace={branchPlace}
-        machineName={machineName}
-        placeBesideLead={placeBesideLead}
+        placeMark={placeMark}
+        leadingMarks={<>{slotMark ?? <span aria-hidden className="size-3.5 flex-shrink-0" />}{marksAfterSlot}</>}
+        leadFace={leadFace}
         primaryRef={primaryRef}
         moreRefCount={moreRefCount}
         goal={goalMark}
@@ -296,9 +303,7 @@ function SessionNodeItemComponent(props: SessionNodeItemProps): React.ReactNode 
     : null;
   const treeSlot = isTwoLineRow
     ? null
-    : leadAvatar
-      ? <SessionLeadSlot sessionId={session.id} avatar={leadAvatar} chevron={treeChevron} alwaysShowActions={alwaysShowActions} />
-      : treeChevron ?? (placeMark ? <RowPlaceSlot mark={placeMark} /> : <span aria-hidden className="h-3.5 w-3.5 flex-shrink-0" />);
+    : <SessionRowSlot mark={slotMark} chevron={treeChevron} alwaysShowActions={alwaysShowActions} />;
 
   const streamingIndicator = isZombie
     ? <Icon name="error-warning" className="h-4 w-4 text-status-warning" />
@@ -338,8 +343,10 @@ function SessionNodeItemComponent(props: SessionNodeItemProps): React.ReactNode 
       project={timelineProject}
       projectLabel={tooltipProjectLabel}
       title={sessionTitle}
-      titleMark={isTwoLineRow && leadAvatar ? <SessionLeadSlot sessionId={session.id} avatar={leadAvatar} chevron={null} alwaysShowActions={alwaysShowActions} /> : null}
-      titleClassName={isRowSelected || (isHighlighted && !repeat)
+      titleMark={isTwoLineRow ? leadFace : null}
+      titleClassName={isHighlighted && !repeat
+        ? 'font-medium text-interactive-selection-foreground'
+        : isRowSelected
         ? 'text-interactive-selection-foreground'
         : isHighlighted
           ? 'text-foreground'
@@ -355,7 +362,7 @@ function SessionNodeItemComponent(props: SessionNodeItemProps): React.ReactNode 
         {archivedBucket ? null : <FolderGoneMark directory={session.directory} />}
       </>}
       timeSlot={showActivityDuration && !waitingOnUser
-        ? <SessionActivityDuration sessionId={session.id} running={isStreaming} className="typography-micro" />
+        ? <SessionActivityDuration sessionId={activitySessionId} running={isStreaming} className="typography-micro" />
         : null}
       directoryIndicator={!archivedBucket && sessionDirectory && renderContext !== 'project' ? <DirectoryActionIndicator directory={sessionDirectory} /> : null}
       prBadge={timelinePrBadge}
@@ -397,13 +404,14 @@ function SessionNodeItemComponent(props: SessionNodeItemProps): React.ReactNode 
                   isTwoLineRow ? 'py-1.5' : 'py-[5px]',
                   !(isRowSelected || (isHighlighted && !repeat)) && 'hover:bg-interactive-hover/60',
                   (isRowSelected || (isHighlighted && !repeat)) && 'oc-selected text-interactive-selection-foreground',
+                  isHighlighted && !repeat && !isRowSelected && 'session-row-raised',
                   isRowSelected && 'ring-1 ring-inset ring-border',
                 )}
               />
             }
           >
           {treeSlot}
-          {placeBesideLead}
+          {marksAfterSlot}
           <div className="flex min-w-0 flex-1 items-center">
             <Tooltip actionsRef={rowTooltip.actionsRef} onOpenChange={rowTooltip.onOpenChange}>
               <TooltipTrigger asChild closeDelay={0} disabled={isVSCode}>
@@ -431,7 +439,7 @@ function SessionNodeItemComponent(props: SessionNodeItemProps): React.ReactNode 
                     handleSessionDoubleClick(session.id, sessionTitle);
                   }}
                   className={cn(
-                    'flex min-w-0 flex-1 cursor-pointer flex-col gap-0 overflow-hidden text-start focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring text-foreground select-none',
+                    'flex min-w-0 flex-1 cursor-pointer flex-col gap-0 overflow-hidden text-start oc-control-focus outline-none text-foreground select-none',
                     interactions.isTouchPressed && 'bg-interactive-hover/70',
                     isTimelineRow || !alwaysShowActions
                       ? undefined
@@ -448,9 +456,11 @@ function SessionNodeItemComponent(props: SessionNodeItemProps): React.ReactNode 
                     updatedLabel={sessionUpdatedLabel}
                     compactUpdatedLabel={sessionCompactUpdatedLabel}
                     projectLabel={tooltipProjectLabel}
+                    project={timelineProject}
                     branchLabel={tooltipBranchLabel}
                     branchPlace={branchPlace}
                     machineName={machineName}
+                    machineId={nodeIdOfLocation(sessionDirectory)}
                     branchPrIconColor={branchPrIconColor}
                     refLines={refLines}
                     trackerDirectory={trackerDirectory}

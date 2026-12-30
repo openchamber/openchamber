@@ -29,6 +29,13 @@ generic rendering.
   derived from the part ID. Chat previews lease browser URLs while mounted
   and revoke them on cleanup. Restoring a prompt to the composer or replaying
   it to another model encodes only those attachments at the destination.
+- Session media reads check the MIME type supplied by OpenCode before fetching
+  blob bytes. Only raster images and video types can become preview URLs on
+  the app's origin, including when the server runs in an isolated space.
+- A `file://` video has no inline bytes to count. When restoring a prompt,
+  `historyFilesForDraft` combines it with the next saved-copy note only when
+  the note matches its name, disk path and exact byte count. Edit and Fork
+  then restore one disk attachment. An unpaired reference keeps its unknown size.
 - `getToolContentMessage` is reserved for `completeToolContent`, which checks
   that the displayed transcript already holds the message and a shelled result.
   It projects the result into that transcript without changing other readers.
@@ -245,8 +252,12 @@ generic rendering.
   and a regex dot stops at them. Notices during work belong to that step's
   Activity rows.
 - A collapsed tool row retains status, times, input, metadata and error when its
-  result is shelled. Expanded rows fetch the full message. Finished read and
-  skill calls discard result bodies because their rows open the file in the app.
+  result is shelled. Live events and history retain only an integer `exit` from
+  the tool's `native` fields. A shell can finish with a nonzero code and still
+  have status `completed`. The row shows only a nonzero code, and a known failure
+  reason takes its place.
+  Finished read and skill calls discard result bodies. Their file links and
+  failure details use the fields the row already has.
 
 ### Catalogs and tool input
 

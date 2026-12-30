@@ -22,6 +22,11 @@ export const branchWriteAllowed = (detail: CachedValue<RepositoryReferenceDetail
     detail.status === 'error'
     || (detail.status === 'ready' && detail.value !== null && detail.value.branchWriteAccess !== false);
 
+export const pullWriteAccess = (detail: CachedValue<RepositoryReferenceDetail | null>) => ({
+    branchWriteAccess: branchWriteAllowed(detail),
+    mergeBypass: detail.status === 'ready' ? detail.value?.pull?.mergeBypass : undefined,
+});
+
 export const canReplyToReference = (
     reference: RepositoryReference,
     detail: CachedValue<RepositoryReferenceDetail>,

@@ -57,13 +57,15 @@ describe('parseGuestCatalogJson', () => {
     const card = { match: 'recipe_run', output: 'card', card: { title: '{output.title}' } };
     const input = { inputCode: { field: ' script ', language: 'javascript' }, hideInputPreview: true };
     const [valid, invalid] = readGuests(JSON.stringify({ guests: [
-      { ...guest, tools: [{ ...card, ...input }] },
-      { ...guest, id: 'recipe-older-client', tools: [
+      { ...guest, tools: [{ ...card, ...input }], toolAccents: [{ match: 'recipe_run', agent: 'input.agent' }] },
+      { ...guest, id: 'recipe-older-client', toolAccents: [{ match: 'recipe_run', color: 'red' }], tools: [
         { ...card, inputCode: { fields: ['script'], language: 'javascript' }, hideInputPreview: 'yes' },
         { ...card, match: 'recipe_legacy', inputCode: { field: '__proto__', language: 'javascript' }, hideInputPreview: true },
       ] },
     ] })) ?? [];
     expect(valid?.tools).toEqual([{ ...card, ...input }]);
+    expect(valid?.toolAccents).toEqual([{ match: 'recipe_run', agent: 'input.agent' }]);
+    expect(invalid?.toolAccents).toBeUndefined();
     expect(invalid?.tools?.[0]?.inputCode).toBeUndefined();
     expect(invalid?.tools?.[0]?.hideInputPreview).toBeUndefined();
     expect(invalid?.tools?.[0]?.card).toEqual(card.card);
@@ -627,6 +629,39 @@ describe('links on a catalog row', () => {
       const parsed = parseInstalledGuestJson(JSON.stringify(row(broken)));
       expect(parsed?.id).toBe('tasks');
       expect(parsed?.links).toBeUndefined();
+    }
+  });
+});
+
+describe('inline widgets on a catalog row', () => {
+  const widget = {
+    name: 'PrStatus',
+    args: ['url'],
+    urls: { origin: 'https://github.com', identifierPattern: '^\\d{1,16}$', patterns: [{ path: '^/[^/]{1,256}/[^/]{1,256}/pull/(\\d{1,16})(?:/|$)' }] },
+    widget: { parts: [{ icon: 'github' }, { text: '#{id}' }] },
+    content: true,
+  };
+  const row = (inlineWidgets: unknown) => ({ guest: { id: 'prs', name: 'PRs', icon: 'git-pull-request', capabilities: { requested: ['inlineWidgets'], granted: ['inlineWidgets'] }, inlineWidgets } });
+
+  test('reads the compiled widgets the server serves', () => {
+    expect(parseInstalledGuestJson(JSON.stringify(row([widget])))?.inlineWidgets).toEqual([widget]);
+    const plain = { ...widget, urls: null, content: false };
+    expect(parseInstalledGuestJson(JSON.stringify(row([plain])))?.inlineWidgets).toEqual([plain]);
+  });
+
+  test('widgets this build cannot read drop the widgets, never the row', () => {
+    for (const broken of [
+      [{ ...widget, name: 'pr-status' }],
+      [{ ...widget, urls: { ...widget.urls, origin: 'http://github.com' } }],
+      [{ ...widget, urls: { ...widget.urls, patterns: [] } }],
+      [{ ...widget, widget: { parts: [{ text: 'x', onclick: 'y' }] } }],
+      [{ ...widget, widget: null, content: false }],
+      [],
+      'PrStatus',
+    ]) {
+      const parsed = parseInstalledGuestJson(JSON.stringify(row(broken)));
+      expect(parsed?.id).toBe('prs');
+      expect(parsed?.inlineWidgets).toBeUndefined();
     }
   });
 });

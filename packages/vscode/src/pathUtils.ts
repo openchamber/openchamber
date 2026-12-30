@@ -1,4 +1,13 @@
+import * as os from 'node:os';
 import * as path from 'path';
+
+export const expandTildePath = (value: string): string => {
+  if (value === '~') return os.homedir();
+  if (value.startsWith('~/') || value.startsWith('~\\')) {
+    return path.join(os.homedir(), value.slice(2));
+  }
+  return value;
+};
 
 export const normalizeWindowsDriveLetter = (p: string): string =>
   p.replace(/^([a-z]):/, (_, letter: string) => letter.toUpperCase() + ':');

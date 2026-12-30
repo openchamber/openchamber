@@ -172,12 +172,11 @@ describe('takeSnapshot', () => {
 
   // The snapshot runs with the user's normal config for this. Run without the global config, it
   // would carry every file the user keeps out through their global ignore file.
-  it('keeps a file that only the global ignore file names out of the snapshot and out of the list', async () => {
+  it('keeps a file that only the global ignore file names out of the snapshot', async () => {
     const host = createTestHost();
     const { repo, g } = makeBait(host);
     const snapshot = await snapshotOf(host, repo);
     expect(Object.keys(readTree(g, snapshot.start))).not.toContain('secret-by-global-ignore.txt');
-    expect((await host.codeIn().listTravellingFiles(repo)).files.map((file) => file.path)).not.toContain('secret-by-global-ignore.txt');
   });
 
   it('changes nothing in the repository folder, .git included, but new loose objects and its own ref', async () => {
@@ -371,43 +370,6 @@ describe('takeSnapshot', () => {
   });
 });
 
-describe('listTravellingFiles', () => {
-  it('lists exactly what the snapshot adds, and untracked repositories as not travelling', async () => {
-    const host = createTestHost();
-    const { repo, g } = makeBait(host);
-    nestRepository(host, repo, 'nested');
-    nestRepository(host, repo, 'empty-nested', { commit: false });
-    const codeIn = host.codeIn();
-
-    const { files, notTravelling, totalBytes } = await codeIn.listTravellingFiles(repo);
-    const snapshot = await snapshotOf(host, repo);
-    const added = g(['diff-tree', '-r', '-z', '--no-renames', '--name-only', '--diff-filter=A', snapshot.staged, snapshot.start]).split('\0').filter(Boolean);
-    expect(files.map((file) => file.path).sort()).toEqual(added.sort());
-
-    expect(notTravelling).toEqual(expect.arrayContaining([{ path: 'nested', kind: 'repository' }, { path: 'empty-nested', kind: 'repository' }]));
-    expect(notTravelling).toHaveLength(2);
-    expect(files.map((file) => file.path).filter((file) => file.includes('nested'))).toEqual([]);
-    expect(files).toContainEqual({ path: 'untracked plain.txt', kind: 'file', size: Buffer.byteLength('untracked travels\n') });
-    expect(files.map((file) => file.path)).toEqual(expect.not.arrayContaining(['.env', 'secret-by-global-ignore.txt', 'node_modules/x.js']));
-    if (!WIN) expect(files).toContainEqual({ path: 'link-to-readme', kind: 'symlink', size: Buffer.byteLength('README.md') });
-    expect(totalBytes).toBe(files.reduce((sum, file) => sum + (file.size ?? 0), 0));
-  });
-});
-
-describe('readTransferLimits', () => {
-  it('names submodule paths and sees Git LFS', async () => {
-    const host = createTestHost();
-    const { repo, g } = makeBait(host);
-    expect(await host.codeIn().readTransferLimits(repo)).toEqual({ submodules: [], usesLfs: false });
-
-    const head = g(['rev-parse', 'HEAD']).trim();
-    g(['update-index', '--add', '--cacheinfo', `160000,${head},vendor/lib`]);
-    fs.writeFileSync(path.join(repo, '.gitattributes'), 'model.bin filter=lfs diff=lfs merge=lfs -text\n');
-    fs.writeFileSync(path.join(repo, 'model.bin'), 'weights\n');
-    expect(await host.codeIn().readTransferLimits(repo)).toEqual({ submodules: ['vendor/lib'], usesLfs: true });
-  });
-});
-
 describe('buildExtUrl', () => {
   it('writes spaces and percent signs the way git-remote-ext reads them', () => {
     expect(buildExtUrl(['C:\\Program Files\\Docker\\docker.exe', 'exec', '--interactive', '50%', 'a %s b'])).toBe(
@@ -559,19 +521,15 @@ describe('failures keep their codes', () => {
     expect(g(['for-each-ref', 'refs/openchamber/'])).toBe('');
   });
 
-  // An inherited GIT_LITERAL_PATHSPECS would read `:(exclude,literal)<dir>` as a path, and `add` would
-  // fail, and `:(attr:filter=lfs)` would match nothing.
+  // An inherited GIT_LITERAL_PATHSPECS would read `:(exclude,literal)<dir>` as a path, and `add` would fail.
   it('keeps working for a user whose environment sets GIT_LITERAL_PATHSPECS', async () => {
     const host = createTestHost();
     const { repo, g } = makeBait(host);
     nestRepository(host, repo, 'nested');
-    fs.writeFileSync(path.join(repo, '.gitattributes'), 'model.bin filter=lfs diff=lfs merge=lfs -text\n');
-    fs.writeFileSync(path.join(repo, 'model.bin'), 'weights\n');
     const git = createHostGit({ runCommand, environment: { ...host.environment, GIT_LITERAL_PATHSPECS: '1' } });
     const codeIn = createCodeIn({ git, place: null, temporaryDirectory: host.root });
     const snapshot = await codeIn.takeSnapshot({ repository: repo, spaceId: SPACE_ID, mode: 'uncommitted' });
     expect(Object.keys(readTree(g, snapshot.start)).filter((file) => file.startsWith('nested'))).toEqual([]);
-    expect((await codeIn.readTransferLimits(repo)).usesLfs).toBe(true);
   });
 
   it('says a folder that does not exist does not exist', async () => {
@@ -602,7 +560,7 @@ describe('failures keep their codes', () => {
     expect(g(['for-each-ref', 'refs/openchamber/'])).toBe('');
     expect(changedSince(before, repo)).toEqual([]);
     // After a call that worked, the leftover folder does not turn it into a failure.
-    expect(await host.codeIn(null, stuck).listTravellingFiles(repo)).toMatchObject({ files: expect.any(Array) });
+    expect(await host.codeIn(null, stuck).takeSnapshot({ repository: repo, spaceId: SPACE_ID, mode: 'uncommitted' })).toMatchObject({ start: expect.any(String) });
   });
 });
 
@@ -704,20 +662,16 @@ describe.skipIf(WIN)('transfer into a local stand-in for a space', () => {
     const codeIn = host.codeIn(createLocalPlace(host).place);
     const result = await codeIn.bringCodeIn({ repository: repo, spaceId: SPACE_ID, timeoutMs: 60_000 });
     await codeIn.sendHistory({ repository: repo, spaceId: SPACE_ID, spacePath: result.spacePath, base: result.base });
-    await codeIn.listTravellingFiles(repo);
-    await codeIn.readTransferLimits(repo);
     await codeIn.removeSpaceRefs({ repository: repo, spaceId: SPACE_ID });
     expect(fs.readdirSync(markers)).toEqual([]);
     expect(g(['for-each-ref', 'refs/openchamber/'])).toBe('');
   });
 
-  /** A whole code in, the history, both lists and the ref removal, for the tests that watch what it starts. */
+  /** A whole code in, the history and the ref removal, for the tests that watch what it starts. */
   const everything = async (host, repo) => {
     const codeIn = host.codeIn(createLocalPlace(host).place);
     const result = await codeIn.bringCodeIn({ repository: repo, spaceId: SPACE_ID, timeoutMs: 60_000 });
     await codeIn.sendHistory({ repository: repo, spaceId: SPACE_ID, spacePath: result.spacePath, base: result.base });
-    await codeIn.listTravellingFiles(repo);
-    await codeIn.readTransferLimits(repo);
     await codeIn.removeSpaceRefs({ repository: repo, spaceId: SPACE_ID });
   };
 

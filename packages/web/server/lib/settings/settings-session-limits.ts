@@ -10,6 +10,11 @@ export type SessionGoalLimitSettings = {
   sessionGoalAuditTimeoutSeconds?: number;
 };
 
+const fractionalGoalBudget = z.number().positive().lt(1);
+
+export const isStoredFractionalGoalBudget = (key: string, value: SettingsDocument[string]): boolean =>
+  key === 'sessionGoalDefaultBudget' && fractionalGoalBudget.safeParse(value).success;
+
 export const sanitizeSessionLimitSettings = (candidate: SettingsDocument, result: SanitizedSettings) => {
   if (isBoolean(candidate.sessionGoalEnabled)) {
     result.sessionGoalEnabled = candidate.sessionGoalEnabled;
@@ -27,7 +32,7 @@ export const sanitizeSessionLimitSettings = (candidate: SettingsDocument, result
   if (isBoolean(candidate.sessionGoalDefaultBudgetEnabled)) {
     result.sessionGoalDefaultBudgetEnabled = candidate.sessionGoalDefaultBudgetEnabled;
   }
-  const defaultBudget = positiveAmount.safeParse(candidate.sessionGoalDefaultBudget);
+  const defaultBudget = z.number().min(1).safeParse(candidate.sessionGoalDefaultBudget);
   if (defaultBudget.success) result.sessionGoalDefaultBudget = Math.floor(defaultBudget.data);
   if (isBoolean(candidate.sessionCostAlertsEnabled)) {
     result.sessionCostAlertsEnabled = candidate.sessionCostAlertsEnabled;

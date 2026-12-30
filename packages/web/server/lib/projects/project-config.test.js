@@ -1,9 +1,10 @@
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import os from 'os';
 import path from 'path';
 import { mkdtemp, rm, readFile, writeFile } from 'fs/promises';
 import { createProjectConfigRuntime } from './project-config.js';
 import { createProjectIdFromPath } from './project-id.js';
+import { speedUpClock } from '../../../test/short-deadlines.js';
 
 const createRuntime = async () => {
   const tempRoot = await mkdtemp(path.join(os.tmpdir(), 'oc-scheduled-project-config-'));
@@ -1384,6 +1385,8 @@ describe('project-config loop reconciliation', () => {
   });
 
   it('times out when a live lock holder never releases', async () => {
+    const clock = speedUpClock(20);
+    onTestFinished(() => clock.mockRestore());
     const { runtime, cleanup } = await createRuntime();
     const fsPromises = await import('fs/promises');
     try {
@@ -1537,6 +1540,46 @@ describe('project-config loop reconciliation', () => {
         name: 'Renamed after completion',
         state: { lastStatus: 'sent', lastRunAt: 5000 },
       }]);
+    } finally {
+      await cleanup();
+    }
+  });
+
+  it('keeps the active delivery across a stale save and clears its deadline on consumption', async () => {
+    const { runtime, cleanup } = await createRuntime();
+    try {
+      const { task } = await runtime.upsertScheduledTask('project-owner', {
+        name: 'Once', enabled: true, targetSessionId: 'ses_target',
+        schedule: { kind: 'once', date: '2026-01-01', time: '15:00', timezone: 'UTC' },
+        execution: { prompt: 'Run', useDefaults: true },
+      });
+      const due = Date.UTC(2026, 0, 1, 15);
+      const admission = { lastScheduledFor: due, nextRunAt: due + 120_000, sendRetry: { due, attempts: 1 } };
+      await runtime.updateScheduledTaskState('project-owner', task.id, admission);
+      const edited = await runtime.upsertScheduledTask('project-owner', { ...task, name: 'Edited' });
+      expect(edited.task.state).toMatchObject(admission);
+      const consumed = await runtime.upsertScheduledTask('project-owner', { ...edited.task, enabled: false }, { consumedOnce: true });
+      expect(consumed.task.state.nextRunAt).toBeUndefined();
+      expect(consumed.task.state.sendRetry).toBeUndefined();
+    } finally {
+      await cleanup();
+    }
+  });
+
+  it('does not export an enabled task without a device when recovery consumes it before sync starts', async () => {
+    const { runtime, cleanup } = await createRuntime();
+    try {
+      const { task } = await runtime.upsertScheduledTask('project-owner', {
+        name: 'Once', enabled: true,
+        schedule: { kind: 'once', date: '2026-01-01', time: '15:00', timezone: 'UTC' },
+        execution: { prompt: 'Run', useDefaults: true },
+      });
+      await runtime.updateScheduledTaskStateIf('project-owner', task.id, () => true,
+        { lastStatus: 'error' }, { consumeOnce: () => true });
+      const [stored] = await runtime.listScheduledTasks('project-owner');
+      expect(stored.enabled).toBe(false);
+      expect(stored.syncEnabled).toBeUndefined();
+      expect(stored.runsOn).toBeUndefined();
     } finally {
       await cleanup();
     }

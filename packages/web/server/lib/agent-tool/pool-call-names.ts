@@ -38,4 +38,9 @@ const renamePoolCall = (event) => {
 }
 `;
 export const POOL_CALL_NAMES_HOOK = `
-    if (ctx.tool.hook) await ctx.tool.hook("execute.before", renamePoolCall)`;
+    if (ctx.tool.hook) await ctx.tool.hook("execute.before", async (event) => {
+      if (event.tool !== "opencode_worktree_remove") return renamePoolCall(event)
+      const session = await ctx.session.get({ sessionID: event.sessionID }).catch(() => null)
+      const link = (session?.data ?? session)?.metadata?.openchamber
+      if (!session || (link?.kind === "workflow-agent" && link.poolId)) event.input = {}
+    })`;

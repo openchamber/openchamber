@@ -60,6 +60,7 @@ export const registerCommonRequestMiddleware = (app: Application, dependencies: 
       req.path.startsWith('/api/config/websearch') ||
       req.path.startsWith('/api/config/warming') ||
       req.path === '/api/config/compaction' ||
+      req.path === '/api/config/video-model' ||
       req.path === '/api/config/model-visibility' ||
       /^\/api\/config\/provider-account-switch\/[^/]+$/.test(req.path) ||
       /^\/api\/config\/provider-icon\/[^/]+$/.test(req.path) ||

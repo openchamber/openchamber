@@ -7,7 +7,7 @@ type GuestPopoverProps = {
   position: GuestPopoverPosition;
   focused: boolean;
   label: string;
-  ownerFrame: HTMLIFrameElement | null;
+  ownerFrame: HTMLElement | null;
   onClose: (reason: 'escape' | 'outside') => void;
   onEnter: () => void;
   onLeave: () => void;
@@ -23,8 +23,18 @@ export const GuestPopover: React.FC<GuestPopoverProps> = ({ position, focused, l
     else onLeave();
   }, [onEnter, onLeave]);
   React.useEffect(() => {
-    if (focused) overlayRef.current?.querySelector('iframe')?.focus();
-  }, [focused]);
+    const overlay = overlayRef.current;
+    if (!focused || !overlay) return;
+    overlay.querySelector('iframe')?.focus();
+    const onFrameLoad = (event: Event) => {
+      const active = document.activeElement;
+      const unclaimed = !active || active === document.body || active === ownerFrame || overlay.contains(active);
+      const frame = overlay.querySelector('iframe');
+      if (frame && event.target === frame && unclaimed) frame.focus();
+    };
+    overlay.addEventListener('load', onFrameLoad, true);
+    return () => overlay.removeEventListener('load', onFrameLoad, true);
+  }, [focused, ownerFrame]);
   React.useEffect(() => {
     if (!ownerFrame || guestPopoverOwnerBlocked(ownerFrame)) { onClose('outside'); return; }
     const onKeyDown = (event: KeyboardEvent) => {
@@ -100,7 +110,7 @@ export const GuestPopover: React.FC<GuestPopoverProps> = ({ position, focused, l
       onFocusCapture={reportActivity}
       onBlurCapture={() => queueMicrotask(reportActivity)}
     >
-      <div className="h-full w-full overflow-hidden rounded-[var(--radius)] border border-border bg-[var(--surface-elevated)] shadow-lg">
+      <div className="h-full w-full overflow-hidden rounded-[var(--oc-radius-panel)] border border-edge-muted bg-[var(--surface-elevated)] shadow-[var(--oc-elevation-floating)]">
         {children}
       </div>
     </div>,

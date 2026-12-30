@@ -164,6 +164,18 @@ const citationChips = (state: EditorState) => {
 };
 
 describe('composerLanguage — attachment citations', () => {
+    test('typing immediately after a page keeps only the page inside the chip', () => {
+        const url = `https://relay.dev/p/rp_${'a'.repeat(32)}`;
+        let state = stateWith(url, context({
+            sharedPageLinks: [url],
+            referenceLinkChips: new Map([[url, { label: 'Notes', title: 'Notes', iconHref: '#oc-pages' }]]),
+        }));
+        for (const insert of 'поможи відповісти') {
+            state = state.update({ changes: { from: state.doc.length, insert }, userEvent: 'input.type' }).state;
+            expect(citationChips(state)).toEqual([[url, 'Notes']]);
+        }
+    });
+
     test('draws a citation of an attached file as a chip', () => {
         const state = stateWith('see [shot@2x.png] and [notes]', context({ attachmentFilenames: ['shot@2x.png'] }));
         expect(citationChips(state)).toEqual([['[shot@2x.png]', 'shot@2x.png']]);
@@ -207,6 +219,28 @@ describe('composerLanguage — attachment citations', () => {
             ['@docs/README.md', 'README.md'],
             ['#sig', 'sig'],
         ]);
+    });
+
+    test('looks up each reference once per edit for both its highlight and chip', () => {
+        class Registry extends Set<string> {
+            reads = 0;
+            override has(name: string) {
+                this.reads++;
+                return super.has(name);
+            }
+        }
+        const agents = new Registry(['build']);
+        const skills = new Registry(['review']);
+        const snippets = new Registry(['sig']);
+        let state = stateWith('', context({
+            knownAgentNames: agents, knownSkillNames: skills, knownSnippetTriggers: snippets,
+        }));
+        for (const [index, insert] of ['@build $review #sig ', 'x'].entries()) {
+            state = state.update({ changes: { from: state.doc.length, insert }, userEvent: 'input.type' }).state;
+            expect(decoratedText(state)).toEqual(['@build', '$review', '#sig']);
+            expect(citationChips(state)).toEqual([['@build', 'build'], ['$review', 'review'], ['#sig', 'sig']]);
+            expect([agents.reads, skills.reads, snippets.reads]).toEqual([index + 1, index + 1, index + 1]);
+        }
     });
 
     test('a path becomes a chip when a check confirms it, and text again when dismissed', () => {

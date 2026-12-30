@@ -4,6 +4,7 @@ const path = require('node:path');
 const { Arch } = require('electron-builder');
 const { setExecutableUuid } = require('./macos-executable-uuid.cjs');
 const { verifyPackagedAppContents } = require('./packaged-app-contents.cjs');
+const { writeDirectoryUpdateConfig } = require('./directory-update-config.cjs');
 
 module.exports = async (context) => {
   const { appInfo } = context.packager;
@@ -14,6 +15,7 @@ module.exports = async (context) => {
   const { readBinaryArchitecture } = await import('./binary-architecture.mjs');
   verifyPackagedAppContents(resourcesPath, { platform: context.electronPlatformName, arch: Arch[context.arch] }, readBinaryArchitecture);
   if (context.electronPlatformName !== 'darwin') return;
+  writeDirectoryUpdateConfig(context, resourcesPath);
   require('./build-mac-vibrancy.cjs')(resourcesPath, Arch[context.arch]);
 
   const executablePath = path.join(contentsPath, 'MacOS', appInfo.productFilename);

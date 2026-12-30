@@ -9,7 +9,7 @@ type ServiceScope = NonNullable<CapabilityScope['service']>;
 type OptionalScope<T> = T | null | undefined;
 type ScopedContributions = Pick<OpenChamberManifest['contributes'],
   'filesystem' | 'origins' | 'urlSchemes' | 'integration' | 'service' | 'sourceControl' | 'sessionEvents'
-  | 'notifications' | 'tracker' | 'quota' | 'mentions' | 'sessionControl' | 'links' | 'waits'>;
+  | 'notifications' | 'tracker' | 'quota' | 'mentions' | 'sessionControl' | 'links' | 'inlineWidgets' | 'waits'>;
 
 export const guestGrantScope = (guest: ScopedContributions) => {
   const scope: CapabilityScope = {};
@@ -86,6 +86,16 @@ export const guestGrantScope = (guest: ScopedContributions) => {
       urls: sortedUnique(guest.links.urls?.item ?? []),
     };
   }
+  if (Array.isArray(guest.inlineWidgets) && guest.inlineWidgets.length > 0) {
+    scope.inlineWidgets = guest.inlineWidgets.map((widget) => ({
+      name: widget.name,
+      args: [...widget.args],
+      origin: widget.triggers?.urls?.origin ?? null,
+      identifier: widget.triggers?.urls?.identifier ?? null,
+      urls: sortedUnique(widget.triggers?.urls?.item ?? []),
+      content: widget.content !== undefined,
+    })).sort((a, b) => (a.name < b.name ? -1 : 1));
+  }
   if (Array.isArray(guest.waits) && guest.waits.length > 0) {
     scope.wake = sortedUnique(guest.waits.map((wait) => wait.id));
   }
@@ -121,6 +131,14 @@ const sameTracker = (a: ServiceScope['tracker'], b: ServiceScope['tracker']) => 
     && sameList(a.urls, b.urls))
 );
 
+type InlineWidgetScope = NonNullable<CapabilityScope['inlineWidgets']>[number];
+
+const sameInlineWidgets = (a: InlineWidgetScope[], b: InlineWidgetScope[]) => a.length === b.length && a.every((widget, index) => {
+  const other = b[index];
+  return Boolean(other && widget.name === other.name && widget.args.join('\n') === other.args.join('\n') && widget.origin === other.origin
+    && widget.identifier === other.identifier && sameList(widget.urls, other.urls) && widget.content === other.content);
+});
+
 const sameQuota = (a: ServiceScope['quota'], b: ServiceScope['quota']) => (
   (!a && !b) || Boolean(a && b && sameList(a.providers, b.providers))
 );
@@ -143,6 +161,9 @@ export const effectiveGrants = (granted: GuestCapability[], stored: CapabilitySc
     const b = current.links;
     return Boolean(a && b && a.action === b.action && a.origin === b.origin && a.identifier === b.identifier
       && sameList(a.keys, b.keys) && sameList(a.urls, b.urls));
+  }
+  if (capability === 'inlineWidgets') {
+    return !!stored?.inlineWidgets && sameInlineWidgets(stored.inlineWidgets, current.inlineWidgets ?? []);
   }
   if (capability === 'filesystem') {
     return !!stored?.filesystem && sameList(stored.filesystem, current.filesystem ?? []);

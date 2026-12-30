@@ -61,7 +61,7 @@ describe('ExtensionWaitStrip', () => {
     expect(host.textContent).toContain('Waiting on Deploy (running) · Wait Kit');
   });
 
-  test('several waits name one and open all of them above that row, each with its own stop', async () => {
+  test('several waits name one and open all of them below that row, each with its own stop', async () => {
     await act(async () => applyExtensionWaits(1, 'ses_a', [wait('w1', 'Deploy'), wait('w2', 'Review', { status: 'waking' }), wait('w3', 'Reply')]));
     const toggle = host.querySelector<HTMLButtonElement>('button[aria-expanded]');
     expect(toggle?.textContent).toBe('Waiting on Review · Wait Kit · waking the agent · +2');
@@ -77,7 +77,7 @@ describe('ExtensionWaitStrip', () => {
       'Waiting on Reply · Wait Kit',
     ]);
     expect(buttonLabels(list)).toEqual(['Stop waiting', 'Stop waiting', 'Stop waiting']);
-    expect(list && toggle ? list.compareDocumentPosition(toggle) & Node.DOCUMENT_POSITION_FOLLOWING : 0).toBeTruthy();
+    expect(list && toggle ? list.compareDocumentPosition(toggle) & Node.DOCUMENT_POSITION_PRECEDING : 0).toBeTruthy();
   });
 
   test('each stop names its wait, and an ended row keeps its slot until the mouse leaves the list', async () => {

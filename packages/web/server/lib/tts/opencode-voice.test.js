@@ -108,7 +108,7 @@ describe('OpenCode voice models', () => {
     state.generate = (_path, _body, _res, json) => json({ _tag: 'ProviderRequestError', providerID: 'openai', reason: 'rate_limit', message: 'You exceeded your quota' }, 502);
     const response = await speak();
     expect(response.status).toBe(502);
-    expect(response.body.error).toContain('You exceeded your quota');
+    expect(response.body).toEqual({ error: 'openai/gpt-4o-mini-tts: You exceeded your quota' });
     expect(state.requests).toHaveLength(1);
   });
 
@@ -152,5 +152,35 @@ describe('OpenCode voice models', () => {
     expect(Buffer.from(body.audio.data, 'base64').toString('latin1', 0, 4)).toBe('RIFF');
     session.close();
     service.shutdown();
+  });
+
+  it('says the response was unreadable when OpenCode cannot decode a transcription', async () => {
+    state.generate = (_path, _body, _res, json) => json({
+      _tag: 'ProviderRequestError', providerID: 'openrouter', reason: 'provider', message: 'OpenAI Transcription sent an invalid stream event',
+    }, 502);
+    const service = createDictationService({ modelsDir: '/tmp/oc-voice-test-models' });
+    const { session } = await service.createSttSession({ provider: 'opencode', opencode: { model: 'openrouter/openai/whisper-large-v3-turbo' } });
+    const failure = once(session, 'error');
+    session.appendPcm16(Buffer.alloc(3200, 1));
+    session.commit();
+    const [error] = await failure;
+    expect(error).toMatchObject({
+      status: 502,
+      reasonCode: 'provider_response_unreadable',
+      message: 'OpenCode could not read the response from openrouter/openai/whisper-large-v3-turbo. Try again, or pick another model in Settings > Voice.',
+    });
+    expect(state.requests).toHaveLength(1);
+    session.close();
+    service.shutdown();
+  });
+
+  it('answers the same reason when OpenCode cannot decode speech', async () => {
+    state.generate = (_path, _body, _res, json) => json({ _tag: 'ProviderRequestError', providerID: 'openai', reason: 'provider', message: 'OpenAI Speech sent an invalid stream event' }, 502);
+    const response = await speak();
+    expect(response.status).toBe(502);
+    expect(response.body).toEqual({
+      error: 'OpenCode could not read the response from openai/gpt-4o-mini-tts. Try again, or pick another model in Settings > Voice.',
+      reasonCode: 'provider_response_unreadable',
+    });
   });
 });

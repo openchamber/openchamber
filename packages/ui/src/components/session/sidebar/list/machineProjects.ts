@@ -1,4 +1,4 @@
-import type { NodeMark } from '@/lib/locations/nodes-store';
+import { nodeMarkOf, type NodeMark } from '@/lib/locations/nodes-store';
 import { normalizePath } from '@/lib/pathNormalization';
 import { createProjectIdFromPath } from '@/lib/projectId';
 import { DEFAULT_SIDEBAR_SECTIONS, type SidebarSectionEntry } from '@/lib/sidebarSections';
@@ -8,6 +8,7 @@ import type { SessionGroupFolderScope, SidebarMachineWork } from '../types';
 import type { WorktreeMetadata } from '@/types/worktree';
 
 export type MachineProjectEntry = {
+  machineIcon?: NodeMark['icon'];
   id: string;
   path: string;
   label: string;
@@ -28,6 +29,26 @@ const sortedNodes = (nodes: ReadonlyMap<string, NodeMark>): NodeMark[] => (
   Array.from(nodes.values()).sort((left, right) => left.name.localeCompare(right.name) || left.id.localeCompare(right.id))
 );
 
+const machineProjectLabel = (project: NodeMark['projects'][number]): string => project.name || formatDirectoryName(project.path, null) || project.path;
+
+export const machineProjectLabelAt = (nodes: ReadonlyMap<string, NodeMark>, projectDirectory: string | null): string | null => {
+  const key = normalizePath(projectDirectory);
+  const project = key ? nodeMarkOf(nodes, key)?.projects.find((entry) => normalizePath(entry.directory) === key) : undefined;
+  return project ? machineProjectLabel(project) : null;
+};
+
+export const hasUnmatchedMachineProjects = (nodes: ReadonlyMap<string, NodeMark>, hubRoots: ReadonlySet<string>, atLeast: number): boolean => {
+  let count = 0;
+  for (const node of nodes.values()) {
+    for (const project of node.projects) {
+      if (!normalizePath(project.directory) || matchSidebarHubProject(project, hubRoots)) continue;
+      count += 1;
+      if (count >= atLeast) return true;
+    }
+  }
+  return false;
+};
+
 export const unmatchedMachineProjects = (nodes: ReadonlyMap<string, NodeMark>, hubRoots: ReadonlySet<string>): MachineProjectEntry[] => (
   sortedNodes(nodes).flatMap((node) => node.projects.flatMap((project) => {
     const key = normalizePath(project.directory);
@@ -35,8 +56,9 @@ export const unmatchedMachineProjects = (nodes: ReadonlyMap<string, NodeMark>, h
     return [{
       id: createProjectIdFromPath(key),
       path: key,
-      label: project.name || formatDirectoryName(project.path, null) || project.path,
+      label: machineProjectLabel(project),
       online: node.reach === 'online',
+      machineIcon: node.icon,
       icon: project.icon,
       color: project.color,
     }];
@@ -67,7 +89,7 @@ export const machineSidebarsOf = (nodes: ReadonlyMap<string, NodeMark>): Machine
       const key = normalizePath(project.directory);
       if (key) idHere.set(project.projectId ?? createProjectIdFromPath(project.path), createProjectIdFromPath(key));
     }
-    if (idHere.size === 0) return [];
+    if (idHere.size === 0 && node.chatsRoots.length === 0) return [];
     const sections = node.sidebar?.sections ?? DEFAULT_SIDEBAR_SECTIONS;
     const projectIdsHere = (ids: readonly string[]) => ids.map((id) => idHere.get(id) ?? id);
     return [{

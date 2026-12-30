@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import type { Metadata, Session } from '@/lib/opencode/model';
-import { getSessionWork, isDoneSuggested, isReviewSuggested, isSessionInWork, withSessionWorkClosed, withSessionWorkState } from './sessionWorkMetadata';
+import { getSessionWork, isDoneSuggested, isReviewSuggested, isSessionInWork, isWaitingOnYou, withSessionWorkClosed, withSessionWorkState } from './sessionWorkMetadata';
 
 // SAFETY: fixture carries the identity fields and what the work helpers read.
 const session = (metadata: Metadata, idle = 100): Session => ({
@@ -41,6 +41,56 @@ describe('session work metadata', () => {
     expect(isReviewSuggested(session({ openchamber: { reviewOffer: { at: 150 } } }, 300))).toBe(false);
     expect(isReviewSuggested(session({ openchamber: { work: { state: 'done' }, reviewOffer: { at: 150 } } }, 100))).toBe(true);
     expect(isReviewSuggested(session({ openchamber: { work: { state: 'open', suggestDoneAt: 150 }, reviewOffer: { at: 150 } } }, 100))).toBe(false);
+  });
+
+  test('a reply waits for the reader until a turn ends after it or a goal drives the session', () => {
+    const turnSigns = { forMessageID: 'msg_a', at: 150, waits_reader: true };
+    const waiting = (openchamber: Record<string, Metadata[string]> = {}, idle = 100) => session({ openchamber: { turnSigns, ...openchamber } }, idle);
+    expect(isWaitingOnYou(waiting())).toBe(true);
+    expect(isWaitingOnYou(waiting({ work: { state: 'open' } }))).toBe(true);
+    expect(isWaitingOnYou(waiting({}, 300))).toBe(false);
+    expect(isWaitingOnYou({ ...waiting(), revert: { messageID: 'msg_u' } })).toBe(false);
+    const goal = (status: string) => ({ id: 'g', objective: 'o', status, tokensUsed: 0, turnsUsed: 0 });
+    expect(isWaitingOnYou(waiting({ goal: goal('active') }))).toBe(false);
+    expect(isWaitingOnYou(waiting({ goal: goal('blocked') }))).toBe(true);
+    // Unknown and a stored no both read as not waiting.
+    expect(isWaitingOnYou(session({}))).toBe(false);
+    expect(isWaitingOnYou(session({ openchamber: { turnSigns: { ...turnSigns, waits_reader: false } } }))).toBe(false);
+  });
+
+  test('Done hides the sign it came after, and an older Done does not hide a newer one', () => {
+    const done = (doneAt: number) => session({ openchamber: {
+      turnSigns: { forMessageID: 'msg_a', at: 150, waits_reader: true },
+      work: { state: 'done', doneAt },
+    } });
+    expect(isWaitingOnYou(done(140))).toBe(true);
+    expect(isWaitingOnYou(done(150))).toBe(false);
+    expect(isWaitingOnYou(done(160))).toBe(false);
+  });
+
+  test('a sign older than the last execution start does not count: a turn cut by a restart never moves time.idle', () => {
+    const started = (busy?: number): Session => {
+      const record = session({ openchamber: {
+        work: { state: 'open', suggestDoneAt: 150 },
+        turnSigns: { forMessageID: 'msg_a', at: 150, waits_reader: true },
+      } });
+      return { ...record, time: { ...record.time, busy } };
+    };
+    expect(isWaitingOnYou(started(200))).toBe(false);
+    expect(isWaitingOnYou(started(150))).toBe(true);
+    expect(isWaitingOnYou(started())).toBe(true);
+    // The two hints keep their own rule.
+    expect(isDoneSuggested(started(200))).toBe(true);
+  });
+
+  test('Done removes the sign even with a clock behind the server, and Track does not bring it back', () => {
+    const turnSigns = { forMessageID: 'msg_a', at: 150, waits_reader: true };
+    for (const now of [140, 160]) {
+      const closed = withSessionWorkState({ openchamber: { work: { state: 'open' }, turnSigns } }, 'done', now);
+      expect(closed).toEqual({ openchamber: { work: { state: 'done', doneAt: now } } });
+      expect(isWaitingOnYou(session(closed))).toBe(false);
+      expect(isWaitingOnYou(session(withSessionWorkState(closed, 'open', now + 1)))).toBe(false);
+    }
   });
 
   test('the user tracks and closes; closing keeps when and by whom it opened and drops the hint', () => {

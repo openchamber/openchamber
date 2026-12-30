@@ -8,7 +8,7 @@ import { getRuntimeKey } from '@/lib/runtime-switch';
 import { clearGuestPageDirty, setGuestPageDirty, useGuestPageDirtyStore } from '@/lib/guests/page-dirty';
 import { useUIStore } from '@/stores/useUIStore';
 import { useSessionTabsStore } from '@/stores/useSessionTabsStore';
-import { closeSessionTabAndActivateNeighbour } from './sessionTabs';
+import { closeSessionTabAndActivateNeighbour, leaveFinishedSessions } from './sessionTabs';
 
 useProjectsStore.setState({ projects: [{ id: 'p1', path: '/repo' }] });
 
@@ -45,6 +45,37 @@ test('closing the active tab selects its neighbour without prompting when the di
   }
 });
 
+test('archiving the open session moves to a tab still at work, not to an archived one', () => {
+  const tabs = useSessionTabsStore.getState();
+  const archived = { ...session('tab-archived'), time: { created: 1, updated: 1, archived: 2 } };
+  useSessionTabsStore.setState({ tabIds: ['tab-open', archived.id, 'tab-work'], previewTabId: null });
+  useGlobalSessionsStore.getState().applySnapshot([session('tab-open'), session('tab-work')], [archived]);
+  useSessionUIStore.getState().setCurrentSession('tab-open', '/repo');
+  try {
+    leaveFinishedSessions(['tab-open']);
+    expect(useSessionUIStore.getState().currentSessionId).toBe('tab-work');
+  } finally {
+    useGlobalSessionsStore.getState().applySnapshot([], []);
+    useSessionTabsStore.setState(tabs);
+  }
+});
+
+test('closing the last active tab opens a new session draft, not an archived neighbour', () => {
+  const tabs = useSessionTabsStore.getState();
+  const archived = { ...session('tab-archived'), time: { created: 1, updated: 1, archived: 2 } };
+  useSessionTabsStore.setState({ tabIds: ['tab-open', archived.id], previewTabId: null });
+  useGlobalSessionsStore.getState().applySnapshot([session('tab-open')], [archived]);
+  useSessionUIStore.getState().setCurrentSession('tab-open', '/repo');
+  try {
+    closeSessionTabAndActivateNeighbour('tab-open');
+    expect(useSessionUIStore.getState().currentSessionId).toBeNull();
+    expect(useSessionUIStore.getState().newSessionDraft.open).toBe(true);
+  } finally {
+    useGlobalSessionsStore.getState().applySnapshot([], []);
+    useSessionTabsStore.setState(tabs);
+  }
+});
+
 describe('sessionNavigationHistory', () => {
   test('steps back and forward through the visit order', () => {
     useGlobalSessionsStore.setState({ activeSessions: [session('s1'), session('s2'), session('s3')] });
@@ -77,6 +108,26 @@ describe('sessionNavigationHistory', () => {
     // History behind s3 contains s2 (dead) then s1 (alive).
     expect(navigateSessionHistory(-1)).toBe(true);
     expect(useSessionUIStore.getState().currentSessionId).toBe('s1');
+  });
+
+  test('skips archived sessions in both directions', () => {
+    const archived = { ...session('h2'), time: { created: 1, updated: 1, archived: 2 } };
+    useGlobalSessionsStore.getState().applySnapshot([session('h1'), session('h2'), session('h3')], []);
+    for (const id of ['h1', 'h2', 'h3', 'h2', 'h1']) useSessionUIStore.setState({ currentSessionId: id });
+    expect(navigateSessionHistory(-1)).toBe(true);
+    expect(navigateSessionHistory(-1)).toBe(true);
+    expect(useSessionUIStore.getState().currentSessionId).toBe('h3');
+    useGlobalSessionsStore.getState().applySnapshot([session('h1'), session('h3')], [archived]);
+    try {
+      expect(navigateSessionHistory(1)).toBe(true);
+      expect(useSessionUIStore.getState().currentSessionId).toBe('h1');
+      expect(navigateSessionHistory(-1)).toBe(true);
+      expect(useSessionUIStore.getState().currentSessionId).toBe('h3');
+      expect(navigateSessionHistory(-1)).toBe(true);
+      expect(useSessionUIStore.getState().currentSessionId).toBe('h1');
+    } finally {
+      useGlobalSessionsStore.getState().applySnapshot([], []);
+    }
   });
 
   test('moves through history without prompting when the dirty page stays open', () => {

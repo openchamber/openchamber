@@ -11,7 +11,6 @@ import {
     rememberSavedFilter,
     rememberTrackerScope,
     trackerFilterAccountKey,
-    trackerFilterProviderKey,
     withoutMissingSavedFilter,
 } from '@/components/references/trackerFilterMemory';
 import type { TrackerSavedFilter, TrackerDescriptor } from '@/lib/trackers/types';
@@ -40,11 +39,10 @@ export function useTrackerReferenceFilter({
     savedFiltersSettled,
     savedFiltersConnected,
 }: TrackerReferenceFilterScope): TrackerReferenceFilterSelection {
-    const providerKey = trackerFilterProviderKey(provider);
     const accountKey = account ? trackerFilterAccountKey(runtimeKey, provider, account) : null;
     const [chosen, setChosen] = React.useState<{ key: string; filter: TrackerReferenceFilter } | null>(null);
-    const scope = (chosen && chosen.key === providerKey ? chosen.filter : undefined)
-        ?? rememberedTrackerScope(providerKey)
+    const scope = (chosen && chosen.key === provider ? chosen.filter : undefined)
+        ?? rememberedTrackerScope(provider)
         ?? DEFAULT_TRACKER_FILTER;
     const remembered = {
         ...scope,
@@ -58,15 +56,15 @@ export function useTrackerReferenceFilter({
         if (!accountKey || !savedFiltersSettled) return;
         const kept = withoutMissingSavedFilter(accountKey, savedFilters, savedFiltersConnected);
         if (kept === undefined) return;
-        setChosen((state) => (state && state.key === providerKey && state.filter.saved !== kept
-            ? { key: providerKey, filter: { ...state.filter, saved: kept } }
+        setChosen((state) => (state && state.key === provider && state.filter.saved !== kept
+            ? { key: provider, filter: { ...state.filter, saved: kept } }
             : state));
-    }, [accountKey, providerKey, savedFilters, savedFiltersConnected, savedFiltersSettled]);
+    }, [accountKey, provider, savedFilters, savedFiltersConnected, savedFiltersSettled]);
     const select = React.useCallback((patch: Partial<TrackerReferenceFilter>) => {
         const next = { ...filter, ...patch };
-        rememberTrackerScope(providerKey, next);
+        rememberTrackerScope(provider, next);
         if (accountKey) rememberSavedFilter(accountKey, next.saved);
-        setChosen({ key: providerKey, filter: next });
-    }, [filter, providerKey, accountKey]);
+        setChosen({ key: provider, filter: next });
+    }, [filter, provider, accountKey]);
     return { filter, select };
 }

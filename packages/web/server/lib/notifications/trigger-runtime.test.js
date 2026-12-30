@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { HUB_PUSH_DEADLINE_MS, createTurnPushGate } from '../nodes/push-rule.js';
 import { createNotificationTriggerRuntime } from './runtime.js';
@@ -52,6 +52,22 @@ const stepEnded = (sessionID, id) => ({
 const turnEnded = (sessionID) => ({ type: 'session.idle', properties: { sessionID } });
 
 describe('ready notification on v2 step events', () => {
+  it('links to the last published answer even when the lead finishes with a private step', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ data: [] })));
+    try {
+      const { runtime, emitDesktopNotification } = makeRuntime();
+      runtime.rememberPublication('ses_1', 'msg_published_1', 'First');
+      runtime.rememberPublication('ses_1', 'msg_published_2', 'Second');
+      await runtime.maybeSendPushForTrigger(stepEnded('ses_1', 'msg_private'));
+      expect(runtime.peekTurnReply('ses_1')).toBe('msg_published_2');
+      await runtime.maybeSendPushForTrigger(turnEnded('ses_1'));
+      expect(emitDesktopNotification.mock.calls[0][0].messageId).toBe('msg_published_2');
+      await runtime.maybeSendPushForTrigger(stepEnded('ses_1', 'msg_direct'));
+      expect(runtime.peekTurnReply('ses_1')).toBe('msg_direct');
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
   it('still shows the desktop banner in hidden-only mode when an unfocused active desktop silences phones', async () => {
     const { runtime, emitDesktopNotification, sendApnsToAllUiSessions } = makeRuntime({
       settings: { notificationMode: 'hidden-only', suppressMobilePushWhileDesktopActive: true },
@@ -179,6 +195,62 @@ describe('ready notification on v2 step events', () => {
   });
 });
 
+describe('goal notification', () => {
+  const settled = (status, statusReason) => ({ sessionId: 'ses_goal', directory: '/repo', status, goal: { objective: 'Ship it', statusReason } });
+
+  it('announces how a goal ended in the interface language, on the desktop and the phone', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ data: { id: 'ses_goal', title: 'Release' } })));
+    try {
+      const made = makeRuntime({ settings: { locale: 'uk', notificationMode: 'hidden-only' }, isAnyInteractiveClientVisible: () => false });
+      await made.runtime.notifyGoalSettled(settled('complete', 'verified by audit'));
+      await made.runtime.notifyGoalSettled(settled('blocked', 'No access'));
+      expect(made.emitDesktopNotification.mock.calls.map(([payload]) => payload)).toMatchObject([
+        { kind: 'goal', title: 'Ціль завершена', body: 'Ship it', tag: 'goal-ses_goal', requireHidden: true },
+        { kind: 'goal', title: 'Ціль заблокована', body: 'Ship it — No access' },
+      ]);
+      expect(made.sendApnsToAllUiSessions.mock.calls.map(([payload]) => payload.title)).toEqual(['Ціль завершена', 'Ціль заблокована']);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('holds the goal of a session another agent runs to the subagent switch, and of a squad worker to silence', async () => {
+    const ownWork = { kind: 'operator-child', parentID: 'ses_owner' };
+    const squad = { kind: 'workflow-agent', parentID: 'ses_owner', poolId: 'pool_1' };
+    try {
+      for (const [openchamber, notifyOnSubtasks, sent] of [[ownWork, false, 0], [ownWork, true, 1], [squad, true, 0], [undefined, false, 1]]) {
+        vi.stubGlobal('fetch', vi.fn(async () => Response.json({ data: { id: 'ses_goal', metadata: { openchamber } } })));
+        const made = makeRuntime({ settings: { notifyOnSubtasks }, isAnyInteractiveClientVisible: () => false });
+        await made.runtime.notifyGoalSettled(settled('complete'));
+        expect(made.emitDesktopNotification).toHaveBeenCalledTimes(sent);
+        expect(made.sendApnsToAllUiSessions).toHaveBeenCalledTimes(sent);
+      }
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('follows the switches and focus like a finished turn', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ data: {} })));
+    try {
+      for (const [settings, focused, pushes] of [
+        [{ notifyOnCompletion: false }, false, 0],
+        [{ nativeNotificationsEnabled: false }, false, 1],
+        [{ notificationMode: 'hidden-only' }, true, 0],
+      ]) {
+        const made = makeRuntime({ settings, isAnyInteractiveClientVisible: () => false });
+        made.runtime.setGetIsWindowFocused(() => focused);
+        await made.runtime.notifyGoalSettled(settled('complete'));
+        expect(made.emitDesktopNotification).not.toHaveBeenCalled();
+        expect(made.broadcastUiNotification).not.toHaveBeenCalled();
+        expect(made.sendApnsToAllUiSessions).toHaveBeenCalledTimes(pushes);
+      }
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});
+
 describe('error notification on v2 step failures', () => {
   const stepFailed = (sessionID, id, error) => translateWireEvent({
     type: 'session.step.failed',
@@ -246,14 +318,13 @@ describe('subagent error notifications', () => {
     return fetchMock;
   };
 
-  it('announces child errors when on without looking up the parent, even with subagent completions off', async () => {
-    const fetchMock = stubSessionRecord({ id: 'ses_child', parentID: 'ses_parent' });
+  it('announces child errors when on, even with subagent completions off', async () => {
+    stubSessionRecord({ id: 'ses_child', parentID: 'ses_parent' });
     try {
       const { runtime, emitDesktopNotification } = makeRuntime({ settings: { notifyOnSubtasks: false, notifyOnSubagentErrors: true } });
       await runtime.maybeSendPushForTrigger(sessionError('ses_child'));
       expect(emitDesktopNotification).toHaveBeenCalledTimes(1);
       expect(emitDesktopNotification.mock.calls[0][0]).toMatchObject({ kind: 'error', sessionId: 'ses_child' });
-      expect(fetchMock).not.toHaveBeenCalled();
     } finally {
       vi.unstubAllGlobals();
     }
@@ -346,6 +417,81 @@ describe('subagent error notifications', () => {
     } finally {
       vi.unstubAllGlobals();
     }
+  });
+});
+
+describe('sessions agents run for their own work', () => {
+  const quiet = { notifyOnSubtasks: false, notifyOnSubagentErrors: false };
+  const loud = { notifyOnSubtasks: true, notifyOnSubagentErrors: true, notifyOnQuestion: true };
+  const failed = (sessionID) => ({ type: 'session.error', properties: { sessionID, error: { message: 'boom' } } });
+  const stubRecord = (openchamber) => vi.stubGlobal('fetch', vi.fn(async (input) => {
+    const { pathname } = new URL(String(input));
+    if (pathname === '/api/session/ses_worker') return openchamber ? Response.json({ data: { id: 'ses_worker', metadata: { openchamber } } }) : new Response('down', { status: 503 });
+    return Response.json({ data: pathname === '/api/session/active' ? {} : [] });
+  }));
+  const created = (openchamber) => translateWireEvent({
+    type: 'session.created', id: 'evt_created', created: 1, data: { sessionID: 'ses_worker', metadata: { openchamber } },
+  });
+  const sent = ({ emitDesktopNotification, broadcastUiNotification, sendPushToAllUiSessions, sendApnsToAllUiSessions }) => (
+    [emitDesktopNotification, broadcastUiNotification, sendPushToAllUiSessions, sendApnsToAllUiSessions].map((send) => send.mock.calls.length)
+  );
+  const runEverything = async (runtime, options) => {
+    await runtime.maybeSendPushForTrigger(turnEnded('ses_worker'), options);
+    await runtime.maybeSendPushForTrigger(failed('ses_worker'), options);
+    await runtime.maybeSendPushForTrigger({ type: 'permission.asked', properties: { sessionID: 'ses_worker', id: 'per_1', action: 'bash', resources: ['ls'] } }, options);
+    await runtime.maybeSendPushForTrigger({ type: 'form.created', properties: { sessionID: 'ses_worker', form: { id: 'frm_1', title: 'Which one?' } } }, options);
+    await vi.advanceTimersByTimeAsync(600);
+  };
+
+  const squad = { kind: 'workflow-agent', parentID: 'ses_owner', poolId: 'pool_1' };
+  const remoteSquad = { ...squad, parentID: 'pool_1', parentKind: 'run', remoteOwner: { hub: 'hub', hubLabel: 'Mac', sessionId: 'pool_1' } };
+  const ownWork = { kind: 'operator-child', parentID: 'ses_owner' };
+  const remoteOwnWork = { kind: 'operator-child', remoteOwner: { hub: 'hub', hubLabel: 'Mac', sessionId: 'ses_owner' } };
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  });
+
+  it('says nothing about a squad worker anywhere, whatever the switches, read from its record or its creation', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    for (const link of [squad, remoteSquad]) {
+      for (const fromEvent of [true, false]) {
+        vi.useFakeTimers();
+        stubRecord(fromEvent ? null : link);
+        const made = makeRuntime({ settings: loud, isAnyInteractiveClientVisible: () => false });
+        if (fromEvent) for (const event of created(link)) await made.runtime.maybeSendPushForTrigger(event);
+        await vi.advanceTimersByTimeAsync(fromEvent ? 5 * 60_000 : 0);
+        await runEverything(made.runtime);
+        expect(sent(made)).toEqual([0, 0, 0, 0]);
+      }
+    }
+  });
+
+  it('holds a session started with ownWork, here or for another computer, to the subagent switches', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    for (const link of [ownWork, remoteOwnWork]) {
+      for (const fromEvent of [true, false]) {
+        for (const [settings, kinds] of [[quiet, []], [loud, ['ready', 'error']]]) {
+          stubRecord(fromEvent ? null : link);
+          const made = makeRuntime({ settings, isAnyInteractiveClientVisible: () => false });
+          if (fromEvent) for (const event of created(link)) await made.runtime.maybeSendPushForTrigger(event);
+          await made.runtime.maybeSendPushForTrigger(turnEnded('ses_worker'));
+          await made.runtime.maybeSendPushForTrigger(failed('ses_worker'));
+          expect(made.emitDesktopNotification.mock.calls.map(([payload]) => payload.kind)).toEqual(kinds);
+          expect(made.sendApnsToAllUiSessions).toHaveBeenCalledTimes(kinds.length);
+        }
+      }
+    }
+  });
+
+  it('still announces the questions and permissions of a session started with ownWork', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    vi.useFakeTimers();
+    stubRecord(ownWork);
+    const made = makeRuntime({ settings: { ...quiet, notifyOnQuestion: true } });
+    await runEverything(made.runtime);
+    expect(made.emitDesktopNotification.mock.calls.map(([payload]) => payload.kind).sort()).toEqual(['permission', 'question']);
   });
 });
 
@@ -1274,7 +1420,7 @@ describe('notifications for a chat of an isolated space', () => {
 
 describe('clearing a pushed notification once its cause is handled', () => {
   const makeClearRuntime = ({
-    desktopVisible = false,
+    desktopVisible = () => false,
     buildTemplateVariables = async () => ({ session_name: 'Login fix' }),
     openPushTagsStore = null,
     spaceFetchFor,
@@ -1297,7 +1443,7 @@ describe('clearing a pushed notification once its cause is handled', () => {
       sendApnsToAllUiSessions,
       clearApnsNotifications,
       openPushTagsStore,
-      isAnyInteractiveClientVisible: typeof desktopVisible === 'function' ? desktopVisible : () => desktopVisible,
+      isAnyInteractiveClientVisible: desktopVisible,
       getSpacesHost: spaceFetchFor ? () => ({
         openCodeFetchFor: spaceFetchFor,
         index: { claimedBy: spaceIdForSession ?? (() => null) },
@@ -1319,8 +1465,11 @@ describe('clearing a pushed notification once its cause is handled', () => {
     vi.stubGlobal('fetch', vi.fn(async () => Response.json({ data: [] })));
     await runtime.maybeSendPushForTrigger(stepStarted(sessionID, `msg_${sessionID}`));
     await runtime.maybeSendPushForTrigger(turnEnded(sessionID));
-    vi.unstubAllGlobals();
   };
+
+  beforeEach(() => {
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ data: [] })));
+  });
 
   afterEach(() => {
     vi.useRealTimers();
@@ -1428,6 +1577,65 @@ describe('clearing a pushed notification once its cause is handled', () => {
     expect(fetchRecord).toHaveBeenCalledTimes(5);
   });
 
+  it('drops the tag of a session OpenCode says is gone, and keeps one whose lookup failed', async () => {
+    const entry = (id, nid) => [`ready-${id}`, { sessionId: id, cause: null, native: true, nid }];
+    const write = vi.fn(async () => {});
+    const openPushTagsStore = {
+      read: async () => ({ open: [entry('ses_gone', '11'), entry('ses_unavailable', '12'), entry('ses_other', '13')] }),
+      write,
+    };
+    const { runtime, clearApnsNotifications } = makeClearRuntime({ openPushTagsStore });
+    const records = { ses_other: { id: 'ses_other' } };
+    const fetchRecord = vi.fn(async (url) => {
+      const id = new URL(url).pathname.split('/').at(-1);
+      if (id === 'ses_gone') return new Response(null, { status: 404 });
+      if (id === 'ses_unavailable') return new Response(null, { status: 503 });
+      return records[id] ? Response.json({ data: records[id] }) : new Response(null, { status: 404 });
+    });
+    vi.stubGlobal('fetch', fetchRecord);
+    await runtime.clearSessionPushNotifications('ses_parent', { viewed: true });
+    expect(clearApnsNotifications.mock.calls[0][0].tags).toEqual([entryOf('ready-ses_gone')]);
+    const remaining = () => write.mock.lastCall[0].open.map(([tag]) => tag).sort();
+    expect(remaining()).toEqual(['ready-ses_other', 'ready-ses_unavailable']);
+
+    // The gone tag is out of the store, so the next view does not ask for it again.
+    fetchRecord.mockClear();
+    await runtime.clearSessionPushNotifications('ses_parent', { viewed: true });
+    expect(fetchRecord.mock.calls.map(([url]) => new URL(url).pathname.split('/').at(-1))).not.toContain('ses_gone');
+  });
+
+  it('clears only a deleted session\'s own notifications, and a subagent\'s on its own deletion', async () => {
+    const entry = (id, nid) => [`question-${id}`, { sessionId: id, cause: id, native: true, nid }];
+    const write = vi.fn(async () => {});
+    const openPushTagsStore = {
+      read: async () => ({ open: [entry('ses_1', '11'), entry('ses_subagent', '12'), entry('ses_operator', '13')] }),
+      write,
+    };
+    const { runtime, clearApnsNotifications } = makeClearRuntime({ openPushTagsStore });
+    const records = {
+      ses_subagent: { id: 'ses_subagent', parentID: 'ses_1' },
+      ses_operator: { id: 'ses_operator', metadata: { openchamber: { kind: 'operator-child', parentID: 'ses_1' } } },
+    };
+    const fetchRecord = vi.fn(async (url) => {
+      const id = new URL(url).pathname.split('/').at(-1);
+      return records[id] ? Response.json({ data: records[id] }) : new Response(null, { status: 404 });
+    });
+    vi.stubGlobal('fetch', fetchRecord);
+    const deleteSession = async (sessionID) => {
+      for (const event of translated('session.deleted', { sessionID })) await runtime.maybeSendPushForTrigger(event);
+    };
+    const openTags = () => write.mock.lastCall[0].open.map(([tag]) => tag);
+
+    await deleteSession('ses_1');
+    expect(clearApnsNotifications.mock.lastCall[0].tags).toEqual(['question-ses_1@11']);
+    expect(openTags()).toEqual(['question-ses_subagent', 'question-ses_operator']);
+
+    await deleteSession('ses_subagent');
+    expect(clearApnsNotifications.mock.lastCall[0].tags).toEqual(['question-ses_subagent@12']);
+    expect(openTags()).toEqual(['question-ses_operator']);
+    expect(fetchRecord).not.toHaveBeenCalled();
+  });
+
   it('uses the space session records to clear a subagent push', async () => {
     vi.useFakeTimers();
     const host = vi.fn();
@@ -1477,7 +1685,7 @@ describe('clearing a pushed notification once its cause is handled', () => {
     const nextQuestion = Promise.withResolvers();
     const buildTemplateVariables = vi.fn().mockResolvedValueOnce({}).mockReturnValueOnce(nextQuestion.promise);
     const { runtime, sendApnsToAllUiSessions, clearApnsNotifications } = makeClearRuntime({ buildTemplateVariables });
-    vi.stubGlobal('fetch', vi.fn(() => record.promise));
+    vi.stubGlobal('fetch', vi.fn(() => record.promise).mockResolvedValueOnce(Response.json({ data: { id: 'ses_1', parentID: 'ses_parent' } })));
     await runtime.maybeSendPushForTrigger(formCreated('frm_1'));
     await vi.advanceTimersByTimeAsync(600);
     const oldId = sendApnsToAllUiSessions.mock.calls[0][0].data.nid;
@@ -1502,7 +1710,7 @@ describe('clearing a pushed notification once its cause is handled', () => {
     const { runtime, sendApnsToAllUiSessions, sendPushToAllUiSessions, clearApnsNotifications } = makeClearRuntime({
       buildTemplateVariables, desktopVisible: () => desktopVisible,
     });
-    vi.stubGlobal('fetch', vi.fn(() => record.promise));
+    vi.stubGlobal('fetch', vi.fn(() => record.promise).mockResolvedValueOnce(Response.json({ data: { id: 'ses_1', parentID: 'ses_parent' } })));
     await runtime.maybeSendPushForTrigger(formCreated('frm_1'));
     await vi.advanceTimersByTimeAsync(600);
     const oldId = sendApnsToAllUiSessions.mock.calls[0][0].data.nid;
@@ -1531,7 +1739,7 @@ describe('clearing a pushed notification once its cause is handled', () => {
       read: async () => saved,
       write: async (state) => { saved = state; },
     };
-    const { runtime, clearApnsNotifications } = makeClearRuntime({ openPushTagsStore, desktopVisible: true });
+    const { runtime, clearApnsNotifications } = makeClearRuntime({ openPushTagsStore, desktopVisible: () => true });
     vi.stubGlobal('fetch', vi.fn(() => record.promise));
     const viewing = runtime.clearSessionPushNotifications('ses_parent', { viewed: true });
     await vi.advanceTimersByTimeAsync(0);
@@ -1568,7 +1776,7 @@ describe('clearing a pushed notification once its cause is handled', () => {
   });
 
   it('sends no clearing push for a notification the phones never got, but still drops it in browsers', async () => {
-    const { runtime, sendPushToAllUiSessions, clearApnsNotifications } = makeClearRuntime({ desktopVisible: true });
+    const { runtime, sendPushToAllUiSessions, clearApnsNotifications } = makeClearRuntime({ desktopVisible: () => true });
     await readyFor(runtime, 'ses_1');
     await runtime.clearSessionPushNotifications('ses_1');
     expect(clearApnsNotifications).not.toHaveBeenCalled();

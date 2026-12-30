@@ -55,9 +55,7 @@ const applyRelativeParts = (baseParts: string[], relativePath: string): string[]
       continue;
     }
     if (part === '..') {
-      if (stack.length > 0) {
-        stack.pop();
-      }
+      stack.pop();
       continue;
     }
     stack.push(part);
@@ -116,6 +114,13 @@ export const isFilePathWithinDirectory = (filePath: string | null | undefined, d
   }
   const prefix = comparableDirectory.endsWith('/') ? comparableDirectory : `${comparableDirectory}/`;
   return comparablePath === comparableDirectory || comparablePath.startsWith(prefix);
+};
+
+const networkServer = (path: string): string | undefined => /^\/{2,}(?!\/)(?!wsl(?:\$|\.localhost)(?:\/(?![/.])|$))([^/]+)/i.exec(normalizeFilePath(path))?.[1]?.toLowerCase();
+
+export const isForeignNetworkPath = (path: string, directory: string): boolean => {
+  const server = networkServer(path);
+  return server !== undefined && (server === '?' || server === '.' || server !== networkServer(directory));
 };
 
 export const getRelativeFilePath = (filePath: string | null | undefined, directory: string | null | undefined, options?: FilePathOptions): string => {

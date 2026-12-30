@@ -128,6 +128,32 @@ const nativePaste = (target: GhosttyTerminalSurface, text: string, timeStamp?: n
   return paste;
 };
 
+test('a wheel event sends repeated mouse reports in order within the WebSocket frame limit', async () => {
+  const { surface: terminal, mouseData } = await createSurface();
+  terminal.write('\x1b[?1000h\x1b[?1006h');
+  const wheel = (deltaY: number) => {
+    const event = new MouseEvent('wheel', { clientX: 8, clientY: 8, altKey: true });
+    terminal.canvas.dispatchEvent(Object.assign(event, { deltaY, deltaMode: 1 }));
+  };
+  wheel(-1);
+  wheel(1);
+  const [up, down] = mouseData;
+  expect(up.startsWith('\x1b[<72;')).toBe(true);
+  expect(down.startsWith('\x1b[<73;')).toBe(true);
+  mouseData.length = 0;
+  wheel(3);
+  wheel(-4);
+  expect(mouseData).toEqual([down.repeat(3), up.repeat(4)]);
+
+  mouseData.length = 0;
+  wheel(12_000);
+  expect(mouseData.join('')).toBe(down.repeat(12_000));
+  for (const d of mouseData) {
+    const frame = JSON.stringify({ t: 'write', v: 3, s: crypto.randomUUID(), d });
+    expect(1 + new TextEncoder().encode(frame).length).toBeLessThanOrEqual(64 * 1024);
+  }
+});
+
 describe('Linux selection clipboard wiring', () => {
   test('middle-click motion preserves the selection and PRIMARY while still suppressing release paste', async () => {
     const { surface: terminal, pastes, mouseData, primaryWrites } = await createSurface();
@@ -208,24 +234,15 @@ describe('Linux selection clipboard wiring', () => {
 
   test('the bridge swallows the browser middle-click paste, including in a mouse-reporting application', async () => {
     const { surface: terminal, mouseData } = await createSurface();
-    const nativePaste = () => {
-      const data = new DataTransfer();
-      data.setData('text/plain', 'native echo');
-      const paste = new ClipboardEvent('paste', {
-        clipboardData: data, bubbles: true, cancelable: true,
-      });
-      terminal.input.dispatchEvent(paste);
-      return paste;
-    };
 
     middleClick(terminal);
-    expect(nativePaste().defaultPrevented).toBe(true);
+    expect(nativePaste(terminal, 'native echo').defaultPrevented).toBe(true);
     expect(mouseData).toEqual([]);
 
     terminal.write('\x1b[?1000h');
     middleClick(terminal, true);
     const mouseReportCount = mouseData.length;
-    expect(nativePaste().defaultPrevented).toBe(true);
+    expect(nativePaste(terminal, 'native echo').defaultPrevented).toBe(true);
     expect(mouseData).toHaveLength(mouseReportCount);
   });
 
@@ -272,11 +289,7 @@ describe('Linux selection clipboard wiring', () => {
       key: 'Shift', code: 'ShiftLeft', bubbles: true, cancelable: true,
     }));
 
-    const data = new DataTransfer();
-    data.setData('text/plain', 'keyboard paste');
-    terminal.input.dispatchEvent(new ClipboardEvent('paste', {
-      clipboardData: data, bubbles: true, cancelable: true,
-    }));
+    nativePaste(terminal, 'keyboard paste');
 
     expect(mouseData).toEqual(['keyboard paste']);
   });
@@ -285,11 +298,7 @@ describe('Linux selection clipboard wiring', () => {
     const { surface: terminal, mouseData } = await createSurface({ middleClickPaste: false });
     expect(middleClick(terminal).defaultPrevented).toBe(false);
 
-    const data = new DataTransfer();
-    data.setData('text/plain', 'browser paste');
-    terminal.input.dispatchEvent(new ClipboardEvent('paste', {
-      clipboardData: data, bubbles: true, cancelable: true,
-    }));
+    nativePaste(terminal, 'browser paste');
 
     expect(mouseData).toEqual(['browser paste']);
   });
@@ -325,16 +334,9 @@ describe('Linux selection clipboard wiring', () => {
   test('a browser TUI leaves a native middle-click paste alone', async () => {
     const { surface: terminal, mouseData } = await createSurface({ middleClickPaste: false });
     terminal.write('\x1b[?1000h');
-    const nativePaste = (text: string) => {
-      const data = new DataTransfer();
-      data.setData('text/plain', text);
-      terminal.input.dispatchEvent(new ClipboardEvent('paste', {
-        clipboardData: data, bubbles: true, cancelable: true,
-      }));
-    };
 
     middleClick(terminal);
-    nativePaste('tui paste');
+    nativePaste(terminal, 'tui paste');
     expect(mouseData.at(-1)).toBe('tui paste');
   });
 
@@ -345,11 +347,7 @@ describe('Linux selection clipboard wiring', () => {
       middleClick(terminal);
       const mouseReportCount = mouseData.length;
 
-      const data = new DataTransfer();
-      data.setData('text/plain', 'native paste');
-      terminal.input.dispatchEvent(new ClipboardEvent('paste', {
-        clipboardData: data, bubbles: true, cancelable: true,
-      }));
+      nativePaste(terminal, 'native paste');
 
       expect(mouseData).toHaveLength(mouseReportCount + 1);
       expect(mouseData.at(-1)).toBe('native paste');

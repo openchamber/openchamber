@@ -4,7 +4,7 @@ import { tones, uiBlockLibrary } from './catalog';
 export const UI_BLOCK_EXAMPLES = [
   [
     'root = Stack([chart])',
-    'chart = LineChart(["Jan","Feb"], [Series("Sales",[3,5])])',
+    'chart = LineChart(["Jan","Feb"], [Series("Plan \\"A\\"",[3,5])])',
   ].join('\n'),
   [
     'root = Stack([a])',

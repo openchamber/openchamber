@@ -9,6 +9,7 @@ import { isWaitingPageRevealPending, releaseWaitingPageRevealOutside, revealWait
 import { KeepAlive } from '@/components/ui/KeepAlive';
 import { readSessionScrollPosition, rememberSessionScrollPosition } from '@/components/chat/lib/scroll/sessionScrollMemory';
 import type { MessageViewportAnchor } from '@/components/chat/lib/scroll/messageViewportAnchor';
+import { markShownPlace } from '@/components/chat/lib/scroll/placeOnEntry';
 import { holdLayoutAnimation } from '@/lib/layoutAnimation';
 
 let root: Root;
@@ -27,6 +28,7 @@ let loadLinkedHistory: NonNullable<Parameters<typeof useChatTimelineScroll>[0]['
 let contentLength: number;
 let lastRowBottom: number | null;
 let working: boolean;
+let unread: boolean;
 let dom: Window;
 let alignAnchor: (anchor: MessageViewportAnchor) => 'aligned' | 'moved' | 'missing';
 const descriptors = new Map<string, PropertyDescriptor | undefined>();
@@ -34,7 +36,7 @@ const descriptors = new Map<string, PropertyDescriptor | undefined>();
 function Harness() {
     scroll = useChatTimelineScroll({
         currentSessionId: sessionId, currentSessionKey: `runtime\n/repo\n${sessionId}`, composerOverlayHeight: 0,
-        messageListRef: { current: { alignViewportAnchor: (anchor) => alignAnchor(anchor) } }, sessionIsWorking: working,
+        messageListRef: { current: { alignViewportAnchor: (anchor) => alignAnchor(anchor), unreadReplyStart: () => (unread ? { anchor: { messageId: 'reply' }, index: 0 } : null) } }, sessionIsWorking: working,
         checkLinkedMessage,
         loadHistoryUntilMessage: (messageId, options) => {
             loads += 1;
@@ -77,7 +79,7 @@ const frame = async () => {
 
 beforeEach(() => {
     dom = new Window({ url: 'https://app.test' });
-    frames = new Map(); subscribers = new Set(); writes = 0; listOffsets = []; loads = 0; missing = 0; offeredHidden = []; sessionId = 'session'; checkLinkedMessage = undefined; contentLength = 2000; lastRowBottom = null; working = true; alignAnchor = () => 'missing';
+    frames = new Map(); subscribers = new Set(); writes = 0; listOffsets = []; loads = 0; missing = 0; offeredHidden = []; sessionId = 'session'; checkLinkedMessage = undefined; contentLength = 2000; lastRowBottom = null; working = true; unread = false; alignAnchor = () => 'missing';
     loadLinkedHistory = async () => false;
     let nextFrame = 0;
     const request = (callback: FrameRequestCallback) => { frames.set(++nextFrame, callback); return nextFrame; };
@@ -685,6 +687,36 @@ test('a chat opened after one the reader had scrolled up in is held at its end',
     expect([scroll.isPinned, scroll.userOwnsScroll]).toEqual([true, false]);
 });
 
+test('a reply that ends right after a press leaves the chat at the end it was shown at; a later entry opens the reply at its start', async () => {
+    const aligned: string[] = [];
+    alignAnchor = ({ messageId }) => { aligned.push(messageId); return 'aligned'; };
+    working = false; unread = true; lastRowBottom = 2000;
+    node.scrollTop = 1500;
+    markShownPlace(node);
+    await render('visible'); await frame();
+    act(() => scroll.onTimelineDataChange());
+    expect({ aligned, scrollTop: node.scrollTop }).toEqual({ aligned: [], scrollTop: 1500 });
+
+    sessionId = 'another';
+    await render('visible'); await frame();
+    expect(aligned).toContain('reply');
+});
+
+test('a reply that ends right after a press leaves the reader on the message the chat was shown at', async () => {
+    const aligned: string[] = [];
+    alignAnchor = ({ messageId }) => { aligned.push(messageId); return 'aligned'; };
+    working = false; unread = true; lastRowBottom = 2000;
+    const message = document.createElement('div');
+    message.dataset.messageId = 'reading';
+    message.getBoundingClientRect = () => new dom.DOMRect(0, 10, 100, 400);
+    node.append(message);
+    node.scrollTop = 600;
+    markShownPlace(node);
+    await render('visible'); await frame();
+    act(() => scroll.onTimelineDataChange());
+    expect([...new Set(aligned)]).toEqual(['reading']);
+});
+
 test('a released reader who scrolls to the end is followed again', async () => {
     await render('visible'); await frame();
     node.scrollTop = 1300;
@@ -726,6 +758,24 @@ const stubObservers = () => {
         grew();
     };
 };
+
+test('a chat the closing sidebar re-wrapped before its animation began stays on its end', async () => {
+    working = false;
+    const grow = stubObservers();
+    node.append(document.createElement('div'));
+    Object.defineProperty(node, 'scrollHeight', { get: () => contentLength });
+    await render('visible'); await frame();
+    act(grow);
+    expect(node.scrollTop).toBe(1800);
+    let release = () => {};
+    contentLength += 46;
+    act(() => { release = holdLayoutAnimation(); });
+    act(grow);
+    expect(node.scrollTop).toBe(contentLength - 500);
+    act(release);
+    await frame();
+    expect(node.scrollTop).toBe(contentLength - 500);
+});
 
 const streamTallReply = async () => {
     const content = document.createElement('div');

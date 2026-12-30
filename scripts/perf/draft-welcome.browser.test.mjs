@@ -10,6 +10,8 @@ import { createFixtureDir, serveFixture } from './fixture-page.mjs';
 const LEAD_TEMPLATE = 'What will this lead take on in {project}?';
 const PLAIN_TEMPLATE = 'What are we building in {project} today?';
 const COMMA_TEMPLATE = 'Noch etwas in {project}, bevor das Jahr endet?';
+// DraftWelcome keeps its own heading in the page, hidden, while the composer's heading is shown inside it.
+const VISIBLE_HEADING = "[...document.querySelectorAll('h1')].find((node) => node.getClientRects().length > 0)";
 
 async function createDraftFixture() {
   const fixture = createFixtureDir('draft-welcome');
@@ -18,24 +20,60 @@ async function createDraftFixture() {
     import React from 'react';
     import { createRoot } from 'react-dom/client';
     import { DraftWelcome } from '@/components/chat/column/DraftWelcome';
-    import { renderDraftTitle } from '@/components/chat/composer/input/ComposerDraftTitle';
+    import { DraftTitleProvider } from '@/components/chat/column/DraftTitleProvider';
+    import { useComposerDraftTarget } from '@/components/chat/composer/input/useComposerDraftTarget';
+    import { ComposerDraftTargets } from '@/components/chat/composer/ui/ComposerDraftTargets';
+    import { TooltipProvider } from '@/components/ui/tooltip';
+    import { RuntimeAPIContext } from '@/contexts/runtimeAPIContext';
     import { I18nProvider } from '@/lib/i18n';
     import { useProjectsStore } from '@/stores/useProjectsStore';
     import { useUIStore } from '@/stores/useUIStore';
     import { useSessionUIStore } from '@/sync/session-ui-store';
+    import { themes } from '@/lib/theme/themes';
     import '@/index.css';
 
     const params = new URLSearchParams(location.search);
     const labels = [params.get('project'), 'Notes'];
     const projects = labels.map((label, i) => ({ id: String(i), label, path: '/project-' + i, addedAt: 1, lastOpenedAt: 1 }));
     useUIStore.getState().setDraftStartersVisible(false);
-    useUIStore.setState({ isMobile: params.get('mobile') === '1' });
+    useUIStore.setState({ isMobile: params.get('view') === 'phone' });
     useProjectsStore.setState({ projects, activeProjectId: projects[0].id });
     useSessionUIStore.getState().openNewSessionDraft({ selectedProjectId: projects[0].id, lead: params.get('lead') === '1' });
     window.chooseProject = (i) => useSessionUIStore.getState().setNewSessionDraftTarget({ projectId: projects[i].id, directoryOverride: projects[i].path });
-    // The desktop heading above the composer renders the same name through renderDraftTitle.
-    const desktopHeading = <h1 className="text-3xl">{renderDraftTitle('Where do we start in {project}?', labels[0])}</h1>;
-    createRoot(document.getElementById('root')).render(<I18nProvider>{params.get('view') === 'desktop' ? desktopHeading : <DraftWelcome />}</I18nProvider>);
+    const view = params.get('view');
+    const isMobile = view === 'phone';
+    const noop = () => {};
+    // The composer owns the heading with the project picker in it: above the editor on
+    // desktop, moved into DraftWelcome on a phone. VS Code has no picker and keeps DraftWelcome's own line.
+    function ComposerHeading() {
+      const newSessionDraft = useSessionUIStore((state) => state.newSessionDraft);
+      const setNewSessionDraftTarget = useSessionUIStore((state) => state.setNewSessionDraftTarget);
+      const target = useComposerDraftTarget({
+        sessionScope: { newSessionDraftOpen: newSessionDraft.open, newSessionDraft, setNewSessionDraftTarget },
+        runtime: { isVSCode: false }, mobilePanels: { setMobileDraftPicker: noop }, preferences: { isMobile },
+        expansion: { isDesktopExpanded: false }, props: {},
+      });
+      return <ComposerDraftTargets
+        heading={target.draftHeading} desktopTitle={target.showDesktopDraftPresentation}
+        isVSCode={false} isMobile={isMobile} showSelectors={target.showDraftTargetSelectors} exiting={false}
+        presentationClassName={target.draftPresentationClassName} onOpenPicker={noop}
+        projects={target.draftProjects} selectedProject={target.selectedDraftProject}
+        selectedMachineId={target.selectedMachineId} machineOptions={target.machineOptions} onMachineChange={target.handleDraftMachineChange}
+        selectedDirectory={target.selectedDraftDirectory} selectedBranchLabel={target.selectedDraftBranchLabel}
+        selectedBranchIsKnown={target.selectedDraftBranchIsKnown} hasUncommittedChanges={target.selectedDraftDirectoryHasUncommittedChanges}
+        projectRootBranchOption={target.projectRootBranchOption} worktreeBranchOptions={target.worktreeBranchOptions}
+        spaceBranchOptions={target.spaceBranchOptions} machineBranchOptions={target.machineBranchOptions}
+        machineWorktreeOptions={target.machineWorktreeOptions} branchItems={target.draftBranchItems}
+        showBranchSelector={target.shouldShowDraftBranchSelector} onProjectChange={target.handleDraftProjectChange}
+        onDirectoryChange={target.handleDraftDirectoryChange} theme={themes[0]}
+      />;
+    }
+    const views = {
+      vscode: <DraftWelcome />,
+      phone: <><DraftWelcome /><div className="chat-input-column"><ComposerHeading /></div></>,
+      desktop: <div className="grid min-h-0 flex-1 grid-cols-1 grid-rows-[1fr_auto_1fr] overflow-y-auto py-3"><div data-heading-column className="chat-input-column self-end"><ComposerHeading /></div></div>,
+    };
+    createRoot(document.getElementById('root')).render(<RuntimeAPIContext.Provider value={{}}><I18nProvider><TooltipProvider><DraftTitleProvider>{views[view]}</DraftTitleProvider></TooltipProvider></I18nProvider></RuntimeAPIContext.Provider>);
   `);
   // The plain draft heading picks a random line; pin it to one that ends in words.
   writeFileSync(path.join(fixture, 'easter-egg-copy.ts'), `
@@ -47,7 +85,7 @@ async function createDraftFixture() {
   return { fixture, ...await serveFixture({ root: fixture, aliases: [{ find: '@/lib/easter-eggs/easterEggCopy', replacement: path.join(fixture, 'easter-egg-copy.ts') }] }) };
 }
 
-async function assertHeadingFits(client, url, project, { lead = true, template = lead ? LEAD_TEMPLATE : PLAIN_TEMPLATE, switchProjects = false, widthChars } = {}) {
+async function assertHeadingFits(client, url, view, project, { lead = true, template = lead ? LEAD_TEMPLATE : PLAIN_TEMPLATE, switchProjects = false, widthChars } = {}) {
   const headingFor = (name) => template.replace('{project}', name);
   const suffix = template.slice(template.indexOf('{project}') + '{project}'.length);
   const evaluate = async (expression) => {
@@ -56,23 +94,25 @@ async function assertHeadingFits(client, url, project, { lead = true, template =
     return result.result.value;
   };
   const loaded = client.once('Page.loadEventFired');
-  await client.send('Page.navigate', { url: `${url}?project=${encodeURIComponent(project)}&lead=${lead ? 1 : 0}&template=${encodeURIComponent(template)}` });
+  await client.send('Page.navigate', { url: `${url}?project=${encodeURIComponent(project)}&lead=${lead ? 1 : 0}&view=${view}&template=${encodeURIComponent(template)}` });
   await loaded;
   const deadline = Date.now() + 10_000;
-  while (Date.now() < deadline && !(await evaluate('Boolean(document.querySelector("h1"))'))) await wait(50);
+  while (Date.now() < deadline && !(await evaluate(`Boolean(${VISIBLE_HEADING})`))) await wait(50);
+  assert.ok(await evaluate(`Boolean(${VISIBLE_HEADING})`), `the ${view} heading must render`);
   if (widthChars) {
     // Exactly two lines of the unspaced name fit. Without a no-break tail the question mark gets a third line.
     await evaluate(`(() => {
-      const heading = document.querySelector('h1');
+      const heading = ${VISIBLE_HEADING};
       heading.style.fontFamily = 'monospace';
       heading.style.letterSpacing = '0';
-      heading.parentElement.style.inlineSize = 'calc(${widthChars}ch + 2 * ' + getComputedStyle(heading.parentElement).paddingLeft + ')';
-      heading.parentElement.style.font = getComputedStyle(heading).font;
+      const column = heading.closest('.oc-draft-center, [data-heading-column]');
+      column.style.font = getComputedStyle(heading).font;
+      column.style.inlineSize = 'calc(${widthChars}ch + 2 * ' + getComputedStyle(column).paddingLeft + ')';
     })()`);
   }
   const measureHeading = `document.fonts.ready.then(() => {
-    const heading = document.querySelector('h1');
-    const column = heading.parentElement;
+    const heading = ${VISIBLE_HEADING};
+    const column = heading.closest('.oc-draft-center, [data-heading-column]');
     const padded = column.getBoundingClientRect();
     const { paddingLeft, paddingRight } = getComputedStyle(column);
     const range = document.createRange();
@@ -119,7 +159,7 @@ async function assertHeadingFits(client, url, project, { lead = true, template =
   if (!switchProjects) return;
 
   const motion = await evaluate(`(async () => {
-    const heading = document.querySelector('h1');
+    const heading = ${VISIBLE_HEADING};
     const height = () => heading.getBoundingClientRect().height;
     const frame = () => new Promise(requestAnimationFrame);
     const frameLimit = 120;
@@ -194,9 +234,9 @@ async function assertNameTailsVisible(client, url, { view, switchProjects = fals
   await client.send('Page.navigate', { url: `${url}?project=mpv-lazy&lead=0&view=${view}&template=${encodeURIComponent(PLAIN_TEMPLATE)}` });
   await loaded;
   const deadline = Date.now() + 10_000;
-  while (Date.now() < deadline && !(await evaluate('Boolean(document.querySelector("h1 span"))'))) await wait(50);
+  while (Date.now() < deadline && !(await evaluate(`Boolean(${VISIBLE_HEADING}?.querySelector('span'))`))) await wait(50);
   const result = await evaluate(`document.fonts.ready.then(async () => {
-    const heading = document.querySelector('h1');
+    const heading = ${VISIBLE_HEADING};
     heading.style.lineHeight = '1';
     const frame = () => new Promise(requestAnimationFrame);
     // Pixels of the name's glyphs cut off by a box that clips vertically; 0 when every tail shows.
@@ -237,6 +277,15 @@ async function assertNameTailsVisible(client, url, { view, switchProjects = fals
   if (switchProjects) assert.ok(result.morphFrames > 0, 'the name width animates on a project switch');
 }
 
+async function assertHeadingLayouts(client, url, view) {
+  const longName = 'EPUB File Reader with Markdown Annotations';
+  await assertHeadingFits(client, url, view, longName, { switchProjects: true });
+  await assertHeadingFits(client, url, view, 'A'.repeat(34), { widthChars: 17 });
+  await assertHeadingFits(client, url, view, longName, { lead: false, switchProjects: true });
+  await assertHeadingFits(client, url, view, 'A'.repeat(34), { lead: false, template: COMMA_TEMPLATE, widthChars: 17 });
+  await assertHeadingFits(client, url, view, longName, { lead: false, template: COMMA_TEMPLATE, switchProjects: true });
+}
+
 let chrome;
 try {
   chrome = resolveChrome(process.env.OPENCHAMBER_TEST_CHROME);
@@ -244,7 +293,7 @@ try {
   if (process.env.OPENCHAMBER_TEST_CHROME) throw error;
 }
 
-test('a new-session heading shows a long project name and the text after it inside the phone column, with every letter tail', {
+test('a new-session heading shows a long project name and the text after it inside its column, with every letter tail, on a phone, on desktop and in VS Code', {
   skip: !chrome && 'Set OPENCHAMBER_TEST_CHROME to run the browser regression', timeout: 120_000,
 }, async () => {
   const fixture = await createDraftFixture();
@@ -257,19 +306,20 @@ test('a new-session heading shows a long project name and the text after it insi
     client = new CdpClient(target.webSocketDebuggerUrl);
     await client.connect();
     await client.send('Page.enable');
-    await client.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+    const phone = { width: 390, height: 844, deviceScaleFactor: 1, mobile: true };
     await client.send('Emulation.setTouchEmulationEnabled', { enabled: true });
-    await assertHeadingFits(client, fixture.url, 'EPUB File Reader with Markdown Annotations', { switchProjects: true });
-    await assertHeadingFits(client, fixture.url, 'A'.repeat(34), { widthChars: 17 });
-    await assertHeadingFits(client, fixture.url, 'EPUB File Reader with Markdown Annotations', { lead: false, switchProjects: true });
-    await assertHeadingFits(client, fixture.url, 'A'.repeat(34), { lead: false, template: COMMA_TEMPLATE, widthChars: 17 });
-    await assertHeadingFits(client, fixture.url, 'EPUB File Reader with Markdown Annotations', { lead: false, template: COMMA_TEMPLATE, switchProjects: true });
-    // A short draft area, such as a phone in landscape: a tall heading must stay reachable.
-    await client.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 300, deviceScaleFactor: 1, mobile: true });
-    await assertHeadingFits(client, fixture.url, 'project-'.repeat(32), { lead: false });
-    await assertNameTailsVisible(client, fixture.url, { view: 'compact', switchProjects: true });
+    for (const view of ['vscode', 'phone']) {
+      await client.send('Emulation.setDeviceMetricsOverride', phone);
+      await assertHeadingLayouts(client, fixture.url, view);
+      // A short draft area, such as a phone in landscape: a tall heading must stay reachable.
+      await client.send('Emulation.setDeviceMetricsOverride', { ...phone, height: 300 });
+      await assertHeadingFits(client, fixture.url, view, 'project-'.repeat(32), { lead: false });
+      await assertNameTailsVisible(client, fixture.url, { view, switchProjects: true });
+    }
+    await client.send('Emulation.setTouchEmulationEnabled', { enabled: false });
     await client.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
-    await assertNameTailsVisible(client, fixture.url, { view: 'desktop' });
+    await assertHeadingLayouts(client, fixture.url, 'desktop');
+    await assertNameTailsVisible(client, fixture.url, { view: 'desktop', switchProjects: true });
   } finally {
     client?.close();
     if (browser && browser.exitCode === null) {

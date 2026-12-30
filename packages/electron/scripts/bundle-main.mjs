@@ -20,6 +20,7 @@ const buildOptions = {
     'zod',
     './main.mjs',
     './early-startup.mjs',
+    './linux-window-blur-start.mjs',
     './service.mjs',
   ],
   minify: false,
@@ -37,6 +38,7 @@ const builds = await Promise.all([
       path.join(root, 'entry.mjs'),
       path.join(root, 'main.mjs'),
       path.join(root, 'early-startup.mjs'),
+      path.join(root, 'linux-window-blur-start.mjs'),
       path.join(root, 'server-service', 'agent.mjs'),
     ],
   }),
@@ -57,7 +59,7 @@ for (const output of result.outputs) {
   if (oneByte) await fs.writeFile(output.path, oneByte.code);
 }
 
-console.log(`[electron] main process bundled -> dist-bundle/{entry,main,early-startup,service}.mjs (updater E2E=${updaterE2eBuild})`);
+console.log(`[electron] main process bundled -> dist-bundle/{entry,main,early-startup,linux-window-blur-start,service}.mjs (updater E2E=${updaterE2eBuild})`);
 
 const { serverBuildHash } = await import('./server-build-hash.mjs');
 const { unbundledServerView } = await import('./server-build-view.mjs');
@@ -65,13 +67,13 @@ const webServer = path.resolve(root, '../web/build/server');
 const sdkDist = path.resolve(root, '../sdk/dist');
 const server = await serverBuildHash({
   roots: [webServer, sdkDist, path.join(root, 'resources', 'opencode-server')],
-  files: [path.resolve(root, '../../bun.lock'), path.join(root, 'scripts', 'bundle-web-server.mjs')],
+  files: [path.resolve(root, '../../bun.lock'), path.resolve(root, '../web/scripts/bundle-server-runtime.mjs')],
   view: (relative, content, hashedRoot) => (hashedRoot === webServer ? unbundledServerView(relative, content) : content),
 });
 
 if (process.argv.includes('--bundle-web-server')) {
-  const { bundleWebServer } = await import('./bundle-web-server.mjs');
-  await bundleWebServer(
+  const { bundleServerRuntime } = await import('../../web/scripts/bundle-server-runtime.mjs');
+  await bundleServerRuntime(
     webServer,
     await Promise.all(result.outputs.map((output) => output.text())),
   );

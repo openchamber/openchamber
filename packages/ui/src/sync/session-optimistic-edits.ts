@@ -127,6 +127,17 @@ const EMPTY_IDS: ReadonlySet<string> = new Set()
 
 export const usePendingSessionRemovalStore = create<{ ids: ReadonlySet<string> }>(() => ({ ids: EMPTY_IDS }))
 
+export const useSessionsAwaitingDeleteStore = create<{ ids: ReadonlySet<string> }>(() => ({ ids: EMPTY_IDS }))
+
+export function holdSessionsForDelete(ids: readonly string[]): () => void {
+  const releaseRows = hideSessionsUntilSettled(ids)
+  useSessionsAwaitingDeleteStore.setState((state) => ({ ids: new Set([...state.ids, ...ids]) }))
+  return () => {
+    useSessionsAwaitingDeleteStore.setState((state) => ({ ids: new Set([...state.ids].filter((id) => !ids.includes(id))) }))
+    releaseRows()
+  }
+}
+
 const removalHolds = new Map<string, number>()
 
 const publishRemovals = (): void => {

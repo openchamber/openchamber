@@ -6,7 +6,9 @@ This module owns received-link parsing and the received-page API contract. The s
 
 ## Invariants
 
-- Only configured relay bases admit links, and the server checks them again. Every share-key fragment is removed from sent, queued and saved text even on an unaccepted host, preventing a restored draft or alternate send path from leaking a key.
+- List and detail include `archivedAt` when a page is archived. `setReceivedPageArchived` writes to the same owner as the detail read. A phone copy stays authoritative when a server also has the share. An archive change never sends a relay request.
+
+- Only configured relay bases admit links, and the server checks them again. Every share-key fragment and accompanying labelled six-digit PIN is removed from sent, queued and saved text even on an unaccepted host. A plain number in prose is never used as a PIN. Only the PIN field accepts a bare code.
 - The client hands a link to the server once and thereafter addresses only its received ID. Keys and PINs do not enter persistent drafts, and enterprise mode disables every operation except capability discovery.
 - Malformed list rows drop independently, failed reads throw, and unknown statuses require no action. A rejected PIN is an explicit answer with attempts remaining, distinct from transport failure; answers remain one-shot and server-sealed.
 - A page sent to the account carries `via: account` and its `sender` (label and key-change status). Sources may be `message` or `plan` with steps.

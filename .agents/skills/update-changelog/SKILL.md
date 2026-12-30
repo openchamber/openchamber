@@ -1,15 +1,13 @@
 ---
 name: update-changelog
-description: Use only when the maintainer explicitly asks to update the changelog — then write `changelog/unreleased.md` (main app and VS Code extension) summarizing changes since the latest git tag.
+description: Draft or revise requested release notes in `changelog/unreleased.md` for the app and VS Code extension, including title, illustration and credit.
 license: MIT
 compatibility: opencode
 ---
 
 ## Gate
 
-Proceed only when the current message asks to update the changelog.
-
-Write `changelog/unreleased.md` and nothing else. Never run `oc-dev create-release` or edit what it generates; `changelog/README.md` has the format. `bun run changelog:check` validates and writes nothing.
+Requested release notes live in `changelog/unreleased.md`. Routine fixes ship without an entry. Release creation needs separate authorization: `oc-dev create-release` changes release state and overwrites generated files. See `changelog/README.md` for the format.
 
 `unreleased.md` opens with a `title:` front matter line (see The title) and holds two sections:
 
@@ -50,7 +48,8 @@ The maintainer's calls on the borderline cases:
 
 - A rework of something that already existed (multi-run moved into the composer) is an **Improvement**, however large.
 - Something that made the app hang or stutter (tooltips or menus jolting the whole window) is a **Fix**, named by that symptom.
-- Minor polish (a dialog laid out in two columns, quieter metadata text) gets no bullet at all.
+- A higher limit, another option on an existing screen or a shortcut to something that already worked is an **Improvement**.
+- Our own minor polish (a dialog laid out in two columns, quieter metadata text) gets no bullet at all. A contributor's visible change gets one even when it is small, because its author looks for it in the notes.
 
 The generator orders the groups and drops empty ones; version and date are its concern.
 
@@ -58,11 +57,11 @@ The generator orders the groups and drops empty ones; version and date are its c
 
 Every release carries a one-line `title:` in its front matter. The website lists it beside the version and uses it as the heading of the release page, so it is the one line most people read. It answers "what would a user remember this release for":
 
-- **Two to six words** naming the change most users will notice. For a fix-only patch, name what works again: `Terminal works again on Windows`, `Faster session switching`.
+- Aim for two to six words naming the change most users will notice. For a fix-only patch, name what works again: `Terminal works again on Windows`, `Faster session switching`.
 - **Plain words, sentence case**; product names keep their casing. No area prefix with a colon, no trailing period, no version number, no credit.
 - **Never a category alone** (`Fixes`, `Stability`, `Improvements`, `Polish`) and **never a bare area** (`Git`, `Chat`): the title has to teach the reader something.
 - Two headliners at most, joined with `and`, and only when the release really has two.
-- **A small joke that still names the change** is the tradition: `Warm sessions, cold diffs`, `Tea time for git`, `Our monthly sidebar redesign`. Self-irony about our own habits lands best. Offer the maintainer a few, with a recommendation.
+- **A small joke that still names the change** is the tradition: `Warm sessions, cold diffs`, `Tea time for git`, `Our monthly sidebar redesign`. Self-irony about our own habits lands best. When offering options, recommend one.
 
 In `unreleased.md` it sits at the top:
 
@@ -76,27 +75,21 @@ title: Comments on code in VS Code
 
 ## The bullet
 
-The reader is a user of the app. They never opened the code, they will not open the PR, and they give a bullet about five seconds. Write for that reader:
+Write for someone who uses the app and will never open the PR.
 
-- **One sentence, two at most.** A bold highlight may take three. Under about 200 characters for a regular bullet.
+- Keep regular bullets around 200 characters, usually one or two sentences. A bold highlight can take three.
 - **Name what they see or do.** The screen, the button, the gesture, the outcome. When a fix removed a symptom, name the symptom in plain words ("froze the page", "sent the comment by accident", "stopped at the first page").
-- **Plain words only.** Anything a user would have to look up is out: store, cache, route, payload, reconcile, authoritative, lifecycle, runtime, listing, revision, PTY, bridge. Internal component names are out unless the user sees them on screen.
+- **Plain words.** Use the names readers see in the app or the SDK. Explain technical terms when they matter to the action.
 - **Area prefix, then the fact.** `Chat:`, `Settings/Providers:`, `Git:`, `Mobile:`, `Server:`, `CLI:`, `VS Code:` in the main file. A highlight bolds its prefix: `- **Project actions:** ...`.
 - **Details stay in the PR.** No commit hashes, file paths, numbers that do not change what the user does, or mechanism. One concrete number is fine when it is the whole point ("more than 200 sessions").
 
-Worked example, same change:
+Example: *Project actions: every device shows an action as running only while its command runs. The sidebar marks active projects.*
 
-> Weak: *a saved action counts as running exactly while its command runs. When the command exits, the stop icon goes away even if the terminal tab stays open, and a second client can start the action again. Every client shows the same run, and the sidebar marks a directory that has one. Sessions in a linked worktree can use the parent project's actions; they run in the worktree by default.*
->
-> Good: *the running state of a saved action is reliable now. It shows as running only while the command is really running, every device sees the same state, and the sidebar shows which project has something running. Worktrees can use the parent project's actions.*
-
-The weak version is accurate and lost the reader at the first comma. The good version keeps the three things a user notices and drops the mechanics that explain them.
-
-Load `.agents/skills/communication-style/SKILL.md` and run its pattern scan over the finished sections; its rules on em dashes, hedging, and puffery apply here unchanged.
+Use `communication-style` for the prose.
 
 ## Gather
 
-Determine the base and read everything through `HEAD`:
+Cover the changes through `HEAD`. For an update to an existing draft, reuse verified entries and check what changed:
 
 ```bash
 BASE=$(git describe --tags --match 'v*' --abbrev=0 2>/dev/null || git rev-list --max-parents=0 HEAD)
@@ -114,7 +107,7 @@ done
 
 On a release branch, writing a hotfix's own notes, the range is `BASE..HEAD` of that branch: only the picked changes.
 
-A squashed merge (subject ending in `(#123)`) or a `Merge pull request #123` commit hides the real change behind a terse subject. Read the PR: `gh pr view <number> --json number,title,body,author,mergedAt`. Distill its intent into the bullet shape above; the body's own wording is reviewer-facing and stays there. When `gh` cannot fetch it, use the commit and diff and say what remains uncertain.
+When a merge hides intent or credit, check the diff and `gh pr view <number> --json number,title,body,author,mergedAt`. Flag unresolved uncertainty.
 
 **Follow-ups fold in.** A maintainer commit that completes or reworks a merged PR (a "complete ... follow-ups" commit, a reshaping merge) has no bullet of its own; its user-visible effect goes into the bullet of the PR it finished, written as one behaviour. Changes that affect neither app users nor extension authors (tooling, CI, tests, docs, dead-code removal, internal guards) get no bullet.
 
@@ -127,9 +120,25 @@ Gathering is complete when every user-visible or SDK change has evidence, a know
 - A change that is both a feature and a fix (a reworked area) gets one bullet in the group that describes what the user gains most; a second bullet only when the two halves are things a user would look for separately.
 - Rank each changelog on its own; a main-app highlight is not automatically a VS Code highlight.
 
+## App illustration and icons
+
+Use the [approved drawings](references/examples.mjs) for size and detail. The draft preview includes all four.
+
+Choose one subject from the headline. In a transparent 220 × 112 viewBox, centre one warm shape around (112, 50), about 50 to 65 units tall, with a few quiet supporting strokes. The app supplies the fading isometric grid. Keep the edges quiet for the title and close button. Use the cube only when it carries meaning, as the lead among agents in Squads. Voice gets a microphone. Check the silhouette at actual size.
+
+Add a single `presentation:` line after `title:` inside the front matter. Its value is compact JSON. For example, a search release with two highlights:
+
+```text
+presentation: {"icons":["search","history"],"paths":[{"d":"M124 60l19 19","width":3},{"d":"M87 46a21 21 0 1 0 42 0a21 21 0 1 0-42 0","fill":"tint","width":1.6},{"d":"M98 42h20m-20 8h12","stroke":"muted","width":1.2}]}
+```
+
+- Assign a specific icon to each bold App bullet in New, Improvements, Fixes, SDK, Misc order. Choose by action, so two Chat changes can have different icons. See the exact palette and icon list in [the validator](../../../packages/ui/src/components/update/presentation.ts). Keep the first sentence of each highlight short. The dialog shows it with the rest of that bullet, including credit. Give the intro its own point.
+- Use only path data and the fields in the examples. The default is an accent stroke of 1.4 and no fill. Use `paper` to knock out the grid behind an object and `tint` for a translucent-looking accent fill. Leave the canvas transparent. Keep the drawing under 64 paths and the JSON under 12,000 characters. To author with loops, use a scratch script and paste `JSON.stringify({ icons, paths })` into the one line.
+- To check contrast, `bun .agents/skills/update-changelog/references/preview.tsx changelog/unreleased.md` from the repo root renders the preview. Inspecting the HTML at 220 × 112 in both themes reveals strokes lost against one background. A draft can go out for feedback with contrast still unverified. Keep scratch files outside the release change.
+
 ## VS Code section
 
-An entry belongs here only when the extension actually mounts the surface. Read the surface map in `packages/vscode/src/DOCUMENTATION.md`. Server-side changes have no entry here; the extension runs no OpenChamber server. Prefixes drop the `VS Code:` part. Bullets are written separately from the App section rather than tagged, so reachability is a decision made per bullet. When reachability is uncertain, leave the entry out; a false entry becomes a bug report.
+Include changes the extension actually exposes. Check uncertain cases against the map in `packages/vscode/src/DOCUMENTATION.md` and the extension entrypoint. The extension runs no OpenChamber server. Write its entries separately and drop the `VS Code:` prefix. Omit unverified claims; a false entry becomes a bug report.
 
 ## Credit
 
@@ -137,13 +146,4 @@ End the bullet with `(thanks to @username)` using the GitHub login from the PR o
 
 ## Done when
 
-Read each finished section top to bottom and check every bullet:
-
-- A user could point at it in the app within five seconds of reading it; an SDK entry tells an extension author which API to use and why.
-- It is one or two sentences (three for a highlight) in plain words, with no mechanism and no contrast against the old behaviour.
-- It sits in the group its wording claims (a Fix names a symptom, a New names a capability) and no higher than the bullets above it in impact.
-- Empty groups are absent.
-- It appears only in the section whose runtime receives it.
-- Its contributor is credited.
-- The `title:` line names the release's headline change in two to six plain words.
-- `bun run changelog:check` passes; nothing else in the repo changed.
+Readers can find each change on the named platform or identify the SDK API to use. Confirm credit and App icon order after regrouping. `bun run changelog:check` checks the release format without writing files.

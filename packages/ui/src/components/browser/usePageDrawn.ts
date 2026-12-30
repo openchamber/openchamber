@@ -8,9 +8,10 @@ export function usePageDrawn(
   webviewRef: React.RefObject<HTMLElement | null>,
   revealStage: (stage: HTMLElement | null, purpose: 'input') => () => void,
   waitForTwoFrames: () => Promise<boolean>,
+  actionDeadline: () => number,
 ) {
   return React.useCallback(async <T,>(run: (expiresAt: number) => Promise<T>): Promise<T> => {
-    const expiresAt = Date.now() + INPUT_TIMEOUT_MS;
+    const expiresAt = Math.min(Date.now() + INPUT_TIMEOUT_MS, actionDeadline());
     const restoreStage = revealStage(stageRef.current, 'input');
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
@@ -38,5 +39,5 @@ export function usePageDrawn(
       clearTimeout(timer);
       restoreStage();
     }
-  }, [stageRef, webviewRef, revealStage, waitForTwoFrames]);
+  }, [stageRef, webviewRef, revealStage, waitForTwoFrames, actionDeadline]);
 }

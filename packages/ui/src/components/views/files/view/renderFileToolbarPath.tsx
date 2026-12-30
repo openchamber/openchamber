@@ -24,7 +24,7 @@ export function renderFileToolbarPath({ clipboard, fileKinds, copyPathLabel, pat
           type="button"
           onClick={() => void copyPath(false)}
           aria-label={copyPathLabel}
-          className="group/path flex min-w-0 flex-1 items-center text-start typography-meta text-muted-foreground transition-colors hover:text-foreground focus-visible:text-foreground focus-visible:outline-none"
+          className="group/path flex min-w-0 flex-1 items-center text-start typography-meta text-muted-foreground transition-colors hover:text-foreground focus-visible:text-foreground oc-control-focus outline-none"
         >
           <FilePathLabel
             path={displaySelectedPath}

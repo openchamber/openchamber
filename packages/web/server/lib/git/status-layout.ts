@@ -8,7 +8,7 @@ const STATUS_GIT_PATHS = ['MERGE_HEAD', 'MERGE_MSG', 'rebase-merge', 'rebase-app
 const STATUS_GIT_PATH_ARGS = STATUS_GIT_PATHS.flatMap((name) => ['--git-path', name]);
 const STATUS_LAYOUT_ARGS = ['--path-format=absolute', ...STATUS_GIT_PATH_ARGS, '--verify', '--quiet', 'HEAD'];
 
-export type StatusLayout = { gitPaths: string[]; unborn: boolean };
+export type StatusLayout = { gitPaths: string[]; unborn: boolean; headCommit: string | null };
 
 const readStatusLayout = (result: GitCommandResult): StatusLayout | null => {
   if (result.exitCode !== 0 && result.exitCode !== 1) return null;
@@ -17,7 +17,7 @@ const readStatusLayout = (result: GitCommandResult): StatusLayout | null => {
   if (lines.length !== 2 + STATUS_GIT_PATHS.length + (result.exitCode === 0 ? 1 : 0)) return null;
   const gitPaths = lines.slice(2, 2 + STATUS_GIT_PATHS.length).map((line) => normalizeGitOutputPath(line.trim()));
   if (!gitPaths.every((gitPath) => path.isAbsolute(gitPath))) return null;
-  return { gitPaths: gitPaths.map((gitPath) => path.resolve(gitPath)), unborn: result.exitCode === 1 };
+  return { gitPaths: gitPaths.map((gitPath) => path.resolve(gitPath)), unborn: result.exitCode === 1, headCommit: result.exitCode === 0 ? lines.at(-1)?.trim() || null : null };
 };
 
 export const runRepositoryProbe = async (run: (args: string[]) => Promise<GitCommandResult>, withStatusLayout: boolean) => {
@@ -39,7 +39,7 @@ export const readStatusLayoutSeparately = async (repoRoot: string, git: SimpleGi
       )))
       .catch(() => []),
   ]);
-  return { gitPaths, unborn: headProbe.exitCode === 1 };
+  return { gitPaths, unborn: headProbe.exitCode === 1, headCommit: headProbe.stdout.trim() || null };
 };
 
 const CONFLICT_CODES = new Set(['DD', 'AU', 'UD', 'UA', 'DU', 'AA', 'UU']);
@@ -60,4 +60,18 @@ export const readPorcelainStatus = async (git: SimpleGit, args: string[] = []) =
   const count = (pattern: RegExp) => Number(pattern.exec(branchLine)?.[1] ?? 0);
   const conflicted = files.filter((file) => CONFLICT_CODES.has(file.index + file.working_dir)).map((file) => file.path);
   return { current, tracking, ahead: count(/ahead (\d+)/), behind: count(/behind (\d+)/), files, conflicted };
+};
+
+export class NoWorkTreeError extends Error {
+  readonly code = 'GIT_REPOSITORY_UNREADABLE';
+
+  constructor() {
+    super('This folder is a bare repository or a .git folder, so it has no working tree and no changes to show. Open one of its worktrees, or the folder that contains the repository.');
+  }
+}
+
+export const rejectNoWorkTree = async (runGit: (args: string[]) => Promise<GitCommandResult>, error: Error): Promise<never> => {
+  const probe = await runGit(['rev-parse', '--is-inside-work-tree']);
+  if (probe.success && probe.stdout.trim() === 'false') throw new NoWorkTreeError();
+  throw error;
 };

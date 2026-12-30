@@ -1,0 +1,99 @@
+--- a/src/win/conpty.cc
++++ b/src/win/conpty.cc
+@@ -73,41 +73,74 @@
+ 
+ struct ExitEvent {
+   int exit_code = 0;
++  HPCON hpc = nullptr;
++  HMODULE library = nullptr;
++  PFNCLOSEPSEUDOCONSOLE close = nullptr;
+ };
+ 
+-void SetupExitCallback(Napi::Env env, Napi::Function cb, pty_baton* baton) {
++static void PublishExit(Napi::Env env, Napi::Function cb, ExitEvent* event, void*) {
++  if (env == nullptr || cb.IsEmpty()) return;
++  // A terminating Worker can still dispatch with a non-null env. A throwing
++  // Napi::Function::Call would try to rethrow into the stopped isolate.
++  napi_value receiver, code, result;
++  if (napi_get_undefined(env, &receiver) == napi_ok &&
++      napi_create_int32(env, event->exit_code, &code) == napi_ok) {
++    napi_call_function(env, receiver, cb, 1, &code, &result);
++  }
++}
++
++void SetupExitCallback(Napi::Env env, Napi::Function cb, pty_baton* baton, HMODULE library, PFNCLOSEPSEUDOCONSOLE close) {
+   std::thread *th = new std::thread;
++  auto event = new ExitEvent{0, nullptr, library, close};
+   // Don't use Napi::AsyncWorker which is limited by UV_THREADPOOL_SIZE.
+-  auto tsfn = Napi::ThreadSafeFunction::New(
++  auto tsfn = Napi::TypedThreadSafeFunction<ExitEvent, void, PublishExit>::New(
+       env,
+       cb,                           // JavaScript function called asynchronously
+       "SetupExitCallback_resource", // Name
+       0,                            // Unlimited queue
+       1,                            // Only one thread will use this initially
+-      [th](Napi::Env) {   // Finalizer used to clean threads up
++      event,
++      [th](Napi::Env, void*, ExitEvent* event) {
+         th->join();
+         delete th;
++        // Finalization follows JS delivery and also runs when a Worker shuts
++        // down without delivering the exit code. Close may await a paused
++        // reader, so keep it off the event loop and the shared libuv pool.
++        if (event->hpc && event->close) {
++          static std::once_flag pinned;
++          std::call_once(pinned, [] {
++            HMODULE module;
++            if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_PIN | GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS,
++                                    reinterpret_cast<LPCWSTR>(&SetupExitCallback), &module))
++              Napi::Error::Fatal("SetupExitCallback", "Cannot pin ConPTY addon");
++          });
++          std::thread([event] {
++            event->close(event->hpc);
++            FreeLibrary(event->library);
++            delete event;
++          }).detach();
++        } else {
++          if (event->library) FreeLibrary(event->library);
++          delete event;
++        }
+       });
+-  *th = std::thread([tsfn = std::move(tsfn), baton] {
+-    auto callback = [](Napi::Env env, Napi::Function cb, ExitEvent *exit_event) {
+-      cb.Call({Napi::Number::New(env, exit_event->exit_code)});
+-      delete exit_event;
+-    };
+-
+-    ExitEvent *exit_event = new ExitEvent;
++  *th = std::thread([tsfn = std::move(tsfn), baton, exit_event = event] {
+     // Wait for process to complete.
+     WaitForSingleObject(baton->hShell, INFINITE);
+     {
+       std::lock_guard<std::mutex> lock(g_ptyHandlesMutex);
+       GetExitCodeProcess(baton->hShell, (LPDWORD)(&exit_event->exit_code));
+       CloseHandle(baton->hShell);
++      // PtyKill clears hpc under the same lock when it owns the close.
++      exit_event->hpc = baton->hpc;
++      baton->hpc = nullptr;
+       const int id = baton->id;
+       std::erase_if(ptyHandles, [id](const auto& ptyHandle) {
+         return ptyHandle->id == id;
+       });
+     }
+ 
+-    auto status = tsfn.BlockingCall(exit_event, callback); // In main thread
++    auto status = tsfn.BlockingCall();
+     switch (status) {
+       case napi_closing:
+         break;
+@@ -471,7 +504,9 @@
+   // Close the input read and output write handle of the pseudoconsole
+   closePipeHandles();
+ 
+-  SetupExitCallback(env, exitCallback, handle);
++  const auto close = hLibrary ? reinterpret_cast<PFNCLOSEPSEUDOCONSOLE>(GetProcAddress(
++    (HMODULE)hLibrary, useConptyDll ? "ConptyClosePseudoConsole" : "ClosePseudoConsole")) : nullptr;
++  SetupExitCallback(env, exitCallback, handle, (HMODULE)hLibrary, close);
+ 
+   // Return
+   auto marshal = Napi::Object::New(env);

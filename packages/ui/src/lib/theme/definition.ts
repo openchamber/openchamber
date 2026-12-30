@@ -48,8 +48,6 @@ const pattern = z.object({ kind: z.enum(['grid', 'dots']), color, size: between(
 const fill = (part: string) => z.object({ background: lenient(color, `parts.${part}.background`) });
 const rowLook = (name: string) => z.object({ background: lenient(color, `parts.sessionRow.${name}.background`), foreground: lenient(color, `parts.sessionRow.${name}.foreground`) });
 const parts = z.object({
-  header: lenient(fill('header'), 'parts.header'),
-  sidebar: lenient(z.object({ background: lenient(color, 'parts.sidebar.background') }), 'parts.sidebar'),
   chat: lenient(fill('chat'), 'parts.chat'),
   contextPanel: lenient(fill('contextPanel'), 'parts.contextPanel'),
   workStatus: lenient(fill('workStatus'), 'parts.workStatus'),

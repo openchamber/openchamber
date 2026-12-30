@@ -523,6 +523,30 @@ test('content-only hits outside admitted directories are dropped, and paging sti
   }
 });
 
+test('a message hit in a session waiting on its delete is dropped, on later pages too, until it is kept', async () => {
+  const f = await setup();
+  const { hideSessionsUntilSettled } = await import('@/sync/session-optimistic-edits');
+  let release = () => {};
+  try {
+    await f.render({ metadataItems: NO_ITEMS });
+    await f.fireTimers(DEBOUNCE_MS);
+    await f.respond(f.contentRequests[0], page([hit('ses_going'), hit('ses_ok')], { next: 'cursor-1' }));
+    expect(ids(f.state().results)).toEqual(['ses_going', 'ses_ok']);
+
+    await act(async () => { release = hideSessionsUntilSettled(['ses_going', 'ses_going_2']); });
+    expect(ids(f.state().results)).toEqual(['ses_ok']);
+    await f.loadMore();
+    await f.respond(f.contentRequests[1], page([hit('ses_going_2'), hit('ses_more')]));
+    expect(ids(f.state().results)).toEqual(['ses_ok', 'ses_more']);
+
+    await act(async () => release());
+    expect(ids(f.state().results)).toEqual(['ses_going', 'ses_ok', 'ses_going_2', 'ses_more']);
+  } finally {
+    release();
+    await f.dispose();
+  }
+});
+
 test('disabled search does no work and returns no results', async () => {
   const f = await setup();
   try {

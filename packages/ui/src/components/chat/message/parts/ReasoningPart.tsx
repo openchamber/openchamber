@@ -25,6 +25,7 @@ type ReasoningTimelineBlockProps = {
     time?: { start?: number; end?: number };
     isStreaming?: boolean;
     actions?: React.ReactNode;
+    body?: React.ReactNode;
     defaultExpanded?: boolean;
     expandWhileStreaming?: boolean;
     revealRequest?: number;
@@ -52,6 +53,7 @@ export const ReasoningTimelineBlock: React.FC<ReasoningTimelineBlockProps> = ({
     time,
     isStreaming = false,
     actions,
+    body,
     defaultExpanded,
     expandWhileStreaming = true,
     revealRequest = 0,
@@ -205,7 +207,7 @@ export const ReasoningTimelineBlock: React.FC<ReasoningTimelineBlockProps> = ({
             {shouldRenderExpandedContent ? (
                 <ReasoningBody contentId={contentId} blockId={blockId} text={text} expanded={isExpanded} streaming={isStreaming}
                     onToggle={handleToggle} variant={presentation?.markdownVariant} maxHeightClassName={presentation?.maxHeightClassName}
-                    actions={actions} />
+                    actions={actions} body={body} />
             ) : null}
         </div>
     );

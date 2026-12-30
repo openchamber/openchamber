@@ -20,6 +20,8 @@ import { openGuestSurface } from '@/lib/guests/open-surface';
 import { guestPanelOpensHere } from '@/lib/guests/phone';
 import { composerReferenceKey, withComposerReferences, type ComposerReference } from '../../composer/composerReferences';
 import { referencesLinkedIn, referenceTextLink } from '../../composer/referenceLinks';
+import { useOpenReceivedPage } from '../../sharePages/received/openReceivedPage';
+import { sharedPageReady } from '../../sharePages/received/takeShareLink';
 import { usePendingComposerReferences, resolveComposerReferenceHandoffTargets, type ComposerReferenceHandoff } from '../../composer/pendingComposerReferences';
 import { useChatColumnIdentity } from '@/components/chat/chatColumnSession';
 import { trackerPresentation } from '@/lib/trackers/presentation';
@@ -155,11 +157,17 @@ export function useComposerReferenceActions({
     }, [linkedReferences, openSharedPageKey]);
 
     const openAttachmentTarget = useOpenAttachment(handleShowAttachmentPreview);
+    const previewPage = useOpenReceivedPage();
 
     chipOpenRef.current = (target: ComposerChipTarget) => {
         if (target.kind === 'link') {
             const reference = linkedReferences.find((entry) => referenceTextLink(entry) === target.url);
             if (reference?.kind === 'shared-page') {
+                if (reference.receivedId && sharedPageReady(reference)) {
+                    setOpenSharedPageKey(null);
+                    previewPage(reference.receivedId, reference.title || t('chat.sharedPage.untitled'));
+                    return;
+                }
                 setOpenSharedPageKey(composerReferenceKey(reference));
                 return;
             }
@@ -174,7 +182,10 @@ export function useComposerReferenceActions({
             openAttachmentTarget({ kind: 'file', path: target.path });
             return;
         }
-        const files = sanitizeAttachmentsForSend(attachedFiles).map((file) => ({ filename: file.filename, mime: file.mimeType, url: file.dataUrl }));
+        const files = sanitizeAttachmentsForSend(attachedFiles).map(file => ({
+            filename: file.filename, mime: file.mimeType, url: file.dataUrl, file: file.file, size: file.size,
+            localPath: file.source === 'local' && file.serverPath === file.agentPath ? file.agentPath : undefined,
+        }));
         const opened = resolveAttachmentOpenTarget(findAttachmentPart(target.filename, files), files);
         if (opened) openAttachmentTarget(opened);
     };
@@ -186,6 +197,7 @@ export function useComposerReferenceActions({
     React.useEffect(() => {
         const draftKey = chatDraftIdentityKey ?? '';
         const items = new Map(linkedReferences.map((reference) => [composerReferenceKey(reference), reference]));
+        if (openSharedPageKey && !items.has(openSharedPageKey)) setOpenSharedPageKey(null);
         const seen = seenReferencesRef.current;
         seenReferencesRef.current = { draftKey, items };
         if (!seen || seen.draftKey !== draftKey) return;
@@ -196,8 +208,10 @@ export function useComposerReferenceActions({
         if (fresh.length === 0) return;
         const text = composerRef.current?.getValue() ?? composerText.get();
         const missing = fresh.filter((reference) => referencesLinkedIn(text, [reference]).length === 0);
-        if (missing.length > 0) insertCitationAtSelection(missing.map(referenceTextLink).join(' '), '');
-    }, [chatDraftIdentityKey, composerText, insertCitationAtSelection, linkedReferences, composerRef]);
+        if (missing.length > 0) {
+            insertCitationAtSelection(missing.map(referenceTextLink).join(' '), '', { spaceAtEnd: missing.at(-1)?.kind !== 'shared-page' });
+        }
+    }, [chatDraftIdentityKey, composerText, insertCitationAtSelection, linkedReferences, composerRef, openSharedPageKey, setOpenSharedPageKey]);
 
     const guestIssueTarget = columnPinned ? currentSessionId : null;
 

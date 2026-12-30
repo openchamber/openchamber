@@ -1,5 +1,6 @@
 import { defineConfig } from 'vite';
-import react from '@vitejs/plugin-react';
+import babel from '@rolldown/plugin-babel';
+import react, { reactCompilerPreset } from '@vitejs/plugin-react';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -21,7 +22,19 @@ const themeDirectory = path.resolve(__dirname, '../ui/src/lib/theme/themes');
 const accountApiUrl = resolveAccountApiUrl(process.env);
 const accountRelayUrl = accountApiUrl && resolveAccountRelayUrl(accountApiUrl, process.env);
 
-const reactBabel = { plugins: ['babel-plugin-react-compiler'] };
+const reactCompiler = {};
+const GB = 2 ** 30;
+const buildWorkers = () => Math.max(1, Math.min(4, Math.floor(os.availableParallelism() / 2), Math.floor(os.totalmem() / (8 * GB))));
+const babelWorkers = (command: 'build' | 'serve') => Number(process.env.OPENCHAMBER_BABEL_WORKERS) || (command === 'build' ? buildWorkers() : 0);
+const reactCompilerPlugin = (command: 'build' | 'serve') => cacheReactBabel(
+  babel({ presets: [reactCompilerPreset(reactCompiler)], parallel: babelWorkers(command) || undefined }),
+  {
+    directory: process.env.OPENCHAMBER_BABEL_CACHE_DIR || path.join(os.homedir(), '.cache', 'openchamber', 'react-babel'),
+    root: realpathSync(path.resolve(__dirname, '../..')),
+    setup: reactCompiler,
+  },
+);
+const browserTarget = ['chrome107', 'edge107', 'firefox104', 'safari16'];
 
 const aliases = [
   { find: '@openchamber/sdk/schemas', replacement: path.resolve(__dirname, '../sdk/src/schemas.ts') },
@@ -51,15 +64,12 @@ const themeJsonHmrPlugin = () => ({
   },
 });
 
-export default defineConfig({
+export default defineConfig(({ command }) => ({
   root: path.resolve(__dirname, '.'),
   cacheDir: process.env.OPENCHAMBER_VITE_CACHE_DIR || undefined,
   plugins: [
-    ...cacheReactBabel(react({ babel: reactBabel }), {
-      directory: path.join(os.homedir(), '.cache', 'openchamber', 'react-babel'),
-      root: realpathSync(path.resolve(__dirname, '../..')),
-      setup: reactBabel,
-    }),
+    react(),
+    reactCompilerPlugin(command),
     {
       name: 'inject-react-scan-script',
       transformIndexHtml() {
@@ -92,7 +102,8 @@ export default defineConfig({
     shareDocumentPlugin({
       uiSource: path.resolve(__dirname, '../ui/src'),
       aliases,
-      react: () => react({ babel: reactBabel }),
+      react: () => [react(), reactCompilerPlugin(command)],
+      target: browserTarget,
     }),
     VitePWA({
       strategies: 'injectManifest',
@@ -156,6 +167,7 @@ export default defineConfig({
     outDir: path.resolve(__dirname, 'dist'),
     emptyOutDir: true,
     chunkSizeWarningLimit: 500,
+    target: browserTarget,
     rollupOptions: {
       input: {
         main: path.resolve(__dirname, 'index.html'),
@@ -203,4 +215,4 @@ export default defineConfig({
       },
     },
   },
-});
+}));

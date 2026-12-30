@@ -1,3 +1,4 @@
+import { isAndroidApp } from '@/lib/platform';
 import type { SettingsSearchItem } from './search';
 
 export const NOTIFICATION_SEARCH_ITEMS: readonly SettingsSearchItem[] = [
@@ -35,6 +36,13 @@ export const NOTIFICATION_SEARCH_ITEMS: readonly SettingsSearchItem[] = [
     descriptionKey: 'settings.notifications.desktopActive.info',
     keywords: ['mobile push', 'phone', 'desktop idle'],
     isAvailable: (ctx) => !ctx.isVSCode,
+  },
+  {
+    id: 'notifications.androidSettings',
+    page: 'notifications',
+    titleKey: 'settings.notifications.androidSettings.label',
+    keywords: ['vibrate', 'vibration', 'sound', 'phone', 'push'],
+    isAvailable: () => isAndroidApp(),
   },
   {
     id: 'notifications.events',

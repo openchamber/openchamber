@@ -13,4 +13,11 @@ describe('terminal input translation', () => {
     expect(applyTerminalModifier('b', 'alt')).toBe('\u001bb');
     expect(applyTerminalModifier('\u001b[1;3C', 'alt')).toBe('\u001b[1;3C');
   });
+
+  test('leaves multi-character input unchanged for every modifier', () => {
+    expect(applyTerminalModifier('pasted text', 'ctrl')).toBe('pasted text');
+    expect(applyTerminalModifier('pasted text', 'alt')).toBe('pasted text');
+    expect(applyTerminalModifier('ab', 'ctrl')).toBe('ab');
+    expect(applyTerminalModifier('\u001b[1;5C', 'ctrl')).toBe('\u001b[1;5C');
+  });
 });

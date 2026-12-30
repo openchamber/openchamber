@@ -1,6 +1,5 @@
 import type { Message, Session } from "@/lib/opencode/model"
 import { ConversationRevertRefused, changeConversationRevert, isConversationRevert } from "@/lib/opencode/conversation-revert"
-import { findMessagePageItem } from "@/lib/opencode/messagePaging"
 import { opencodeClient } from "@/lib/opencode/client"
 import { CONVERSATION_ONLY_REWIND_CAPABILITY, serverCapabilities } from "@/lib/opencode/server-capabilities"
 import { readSubagentRun } from "@/lib/opencode/subagent-run"
@@ -8,6 +7,7 @@ import { upstreamKeyOf, type UpstreamKey } from "@/lib/locations/location"
 import { runtimeFetch } from "@/lib/runtime-fetch"
 import { z } from "zod"
 import type { DescendantSession } from "./session-descendants"
+import { getKnownSession } from "./known-session"
 
 type StagedRevert = NonNullable<Session["revert"]>
 export type RevertTurn = { since: number; until: number | null }
@@ -27,18 +27,11 @@ function firstUserMessageAtOrAfter(messages: Message[], cutoff: number): Message
   return target
 }
 
-async function planDescendantReverts(descendants: DescendantSession[], cutoff: number, assertRuntime: () => void, isBusy: (id: string) => boolean, conversationOnly: boolean): Promise<DescendantRevert[]> {
+async function planDescendantReverts(descendants: DescendantSession[], cutoff: number, assertRuntime: () => void, isBusy: (id: string) => boolean): Promise<DescendantRevert[]> {
   const plans: DescendantRevert[] = []
   for (const { session, directory } of descendants) {
     try {
       assertRuntime()
-      if (conversationOnly) {
-        const found = await findMessagePageItem(session.id, ({ info }) => info.role === "user" && info.time.created >= cutoff,
-          { order: "asc", requireComplete: true }, directory)
-        assertRuntime()
-        if (found) plans.push({ sessionId: session.id, directory, messageId: found.info.id, turns: [] })
-        continue
-      }
       await abortDescendantIfBusy(session.id, directory, isBusy)
       assertRuntime()
       const page = await opencodeClient.getSessionMessages(session.id, undefined, directory)
@@ -48,7 +41,6 @@ async function planDescendantReverts(descendants: DescendantSession[], cutoff: n
       if (target) plans.push({ sessionId: session.id, directory, messageId: target.id, turns: revertTurns(messages, target.time.created) })
     } catch (error) {
       assertRuntime()
-      if (conversationOnly) throw error
       console.error(`[session-actions] Failed to plan revert for descendant ${session.id}:`, error)
     }
   }
@@ -73,7 +65,7 @@ export async function clearDescendantReverts(descendants: DescendantSession[], a
 
 export function descendantRevertCutoff(state: { session: readonly Session[] }, target: Message): number {
   const run = readSubagentRun(target)
-  const child = run ? state.session.find((session) => session.id === run.childSessionID) : undefined
+  const child = run ? (state.session.find((session) => session.id === run.childSessionID) ?? getKnownSession(run.childSessionID)) : undefined
   return child ? Math.min(child.time.created, target.time.created) : target.time.created
 }
 
@@ -100,13 +92,6 @@ type RevertRestore = {
   sessionId: string
   messageId: string | null
   directory: string | null | undefined
-}
-
-function assertConversationRevertSafe(restores: readonly RevertRestore[]) {
-  if (new Set(restores.map(({ directory }) => upstreamKeyOf(directory))).size !== 1) {
-    throw new ConversationRevertRefused("unsupported")
-  }
-  if (restores.length > 1) throw new ConversationRevertRefused("cascade")
 }
 
 export async function assertRevertRestoresSafe(restores: readonly RevertRestore[], assertRuntime: () => void): Promise<void> {
@@ -148,15 +133,12 @@ export async function planRevertTree(
   root: RevertRestore, descendants: DescendantSession[], cutoff: number,
   assertRuntime: () => void, isBusy: (id: string) => boolean, files?: boolean,
 ): Promise<DescendantRevert[]> {
-  const conversationOnly = files === false
-  const plans = await planDescendantReverts(descendants, cutoff, assertRuntime, isBusy, conversationOnly)
-  const restores = [root, ...plans]
-  if (conversationOnly) {
-    assertConversationRevertSafe(restores)
-    if (restores.some(({ sessionId }) => isBusy(sessionId))) throw new Error("Cannot rewind while a session is active")
-  } else {
-    await assertRevertRestoresSafe(restores, assertRuntime)
+  if (files === false) {
+    if (isBusy(root.sessionId)) throw new Error("Cannot rewind while a session is active")
+    return []
   }
+  const plans = await planDescendantReverts(descendants, cutoff, assertRuntime, isBusy)
+  await assertRevertRestoresSafe([root, ...plans], assertRuntime)
   return plans
 }
 

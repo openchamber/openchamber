@@ -18,7 +18,7 @@ import { useRepositoryUrlMatcher } from '@/lib/source-control/repositoryUrlMatch
 import { useTrackerUrlMatcher } from '@/lib/trackers/matchTrackerUrl';
 import { isTrackerInstanceDisconnected, lostSiteLessTrackerProviders, useTrackerAuthStore, watchTrackerDisconnects } from '@/stores/useTrackerAuthStore';
 import { type ComposerReference } from '../../composer/composerReferences';
-import { findReferenceLinks, findWebLinks, referenceLinkChip, referenceLinksInText, referenceTextLinks, withoutReferenceSourceLinks } from '../../composer/referenceLinks';
+import { findReferenceLinks, findWebLinks, referenceLinkChip, referenceLinksInText, referenceTextLinks, sharedPageLinks, withoutReferenceSourceLinks } from '../../composer/referenceLinks';
 import { loadSessionLinkReference, sessionReferenceKey, sessionReferencesInText, sessionTargetsToRead, type SessionReference } from '../../composer/sessionReferences';
 import { PastedSessionIds, sessionLinkOverPastedId, type PastedSessionIdRange } from '../../composer/pastedSessionIds';
 import { findSessionLinks, sessionLinkKey, type SessionLinkTarget } from '@/lib/sessionLinks';
@@ -424,7 +424,8 @@ export function useComposerLanguage({
         sessionLinkChips,
         sessionLinkOrigins,
         referenceLinkChips,
-    }), [attachmentFilenames, confirmedMentionsRevision, currentTheme.metadata.variant, inputMode, knownAgentNames, knownSkillNames, knownSlashNamesWithGuests, knownSnippetTriggers, mentionDismissal, missingAttachmentNames, openChip, referenceLinkChips, sessionLinkChips, sessionLinkOrigins, t, confirmedMentionsRef, pendingPastedAttachmentFilenamesRef]);
+        sharedPageLinks: sharedPageLinks(linkedReferences),
+    }), [attachmentFilenames, confirmedMentionsRevision, currentTheme.metadata.variant, inputMode, knownAgentNames, knownSkillNames, knownSlashNamesWithGuests, knownSnippetTriggers, mentionDismissal, missingAttachmentNames, openChip, referenceLinkChips, linkedReferences, sessionLinkChips, sessionLinkOrigins, t, confirmedMentionsRef, pendingPastedAttachmentFilenamesRef]);
 
     return {
         knownAgentNamesRef, setConfirmedMentionsRevision, guestCommands, readSessionMentionsBeforeSend,

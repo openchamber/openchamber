@@ -229,9 +229,11 @@ jobs:
           # names. `gh pr diff` is refused past 20,000 diff lines, and inside
           # this pipeline that failure read as "no sensitive files". Here a
           # failed listing fails the step.
+          # Agents read guidance and config at any depth; GitHub reads `.github/`
+          # only at the repository root.
           changed_files="$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}/files" --paginate \
             --jq '.[] | .filename, (.previous_filename // empty)')"
-          changed_sensitive_files="$(printf '%s\n' "$changed_files" | grep -E '^(AGENTS\.md|CONTRIBUTING\.md|\.agents/skills/|\.github/PULL_REQUEST_TEMPLATE\.md$|\.github/workflows/|\.opencode/agent/|\.opencode/opencode\.json$)' || true)"
+          changed_sensitive_files="$(printf '%s\n' "$changed_files" | grep -E '^(.*/)?(AGENTS\.md|CONTRIBUTING\.md|\.opencode/opencode\.json)$|^(.*/)?(\.agents/skills/|\.opencode/agent/)|^\.github/(PULL_REQUEST_TEMPLATE\.md$|workflows/|scripts/|actions/)' || true)"
 
           if [ -n "$changed_sensitive_files" ]; then
             {

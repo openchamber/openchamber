@@ -5,6 +5,7 @@ import type { CliOptions } from './cli-args.js';
 import type { JsonValue } from '../../server/lib/shared/json-values.js';
 
 export interface JsonRequestOptions extends Pick<Partial<CliOptions>, 'explicitUiPassword' | 'uiPassword'> {
+  host?: JsonValue | undefined;
   timeoutMs?: number;
   method?: string;
   headers?: JsonRequestHeaders;
@@ -26,7 +27,6 @@ export interface HealthWaitOptions {
 interface CookieHeaders {
   get?: (name: string) => string | null;
   getSetCookie?: () => string[];
-  raw?: () => { 'set-cookie'?: unknown };
 }
 
 interface ContentTypeHeader {
@@ -61,10 +61,6 @@ function extractUiSessionCookie(response: { headers: CookieHeaders }) {
       values.push(...setCookies.filter((value) => isHttpText(value) && value.length > 0));
     }
   }
-  const raw = response?.headers?.raw?.();
-  if (Array.isArray(raw?.['set-cookie'])) {
-    values.push(...raw['set-cookie'].filter((value) => isHttpText(value) && value.length > 0));
-  }
 
   for (const setCookie of values) {
     const match = setCookie.match(UI_SESSION_COOKIE_PATTERN);
@@ -86,14 +82,14 @@ async function resolveUiPasswordForPort(port: number, options: JsonRequestOption
     : null;
 }
 
-async function createUiSessionCookie(port: number, password: string | null, timeoutMs: number) {
+async function createUiSessionCookie(port: number, password: string | null, timeoutMs: number, host?: JsonValue) {
   if (password === null || password.length === 0) {
     return null;
   }
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const response = await fetch(buildLocalUrl(port, '/auth/session'), {
+    const response = await fetch(buildLocalUrl(port, '/auth/session', host), {
       method: 'POST',
       headers: {
         Accept: 'application/json',
@@ -154,7 +150,7 @@ async function requestJson(port: number, endpoint: string, options: JsonRequestO
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const requestUrl = buildLocalUrl(port, endpoint);
+    const requestUrl = buildLocalUrl(port, endpoint, options.host);
     const contentTypeHeader: ContentTypeHeader = {};
     if (requestBody) contentTypeHeader['Content-Type'] = 'application/json';
     const requestHeaders: JsonRequestHeaders = {
@@ -174,7 +170,7 @@ async function requestJson(port: number, endpoint: string, options: JsonRequestO
     const body = await response.json().catch(() => null);
     if (response.status === 401 && body?.error === 'UI authentication required') {
       const uiPassword = await resolveUiPasswordForPort(port, options);
-      const cookie = await createUiSessionCookie(port, uiPassword, timeoutMs);
+      const cookie = await createUiSessionCookie(port, uiPassword, timeoutMs, options.host);
       if (cookie) {
         const retryResponse = await fetch(requestUrl, {
           ...fetchOptions,

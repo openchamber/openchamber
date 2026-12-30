@@ -19,7 +19,7 @@ export const ProjectSetupUnavailable: React.FC<{ setupState: ProjectSetupState }
     return (
       <div className="flex flex-wrap items-center gap-3">
         <p className="typography-meta text-[var(--status-error)]">{t('settings.projects.setup.loadFailed')}</p>
-        <Button type="button" size="xs" variant="outline" onClick={() => void setupState.reload()}>
+        <Button type="button" size="sm" variant="outline" onClick={() => void setupState.reload()}>
           {t('settings.projects.setup.retry')}
         </Button>
       </div>

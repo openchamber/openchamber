@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createDispatchOutboxStore } from '../node-self/outbox.js';
 import { translateWireEvent } from '../event-stream/translate-v2.js';
 import { createSessionMetadataStore } from '../openchamber-sessions/session-metadata-store.js';
+import { ARCHIVED_NOTICE } from './result-text.js';
 import { createDispatchResultsRuntime } from './runtime.js';
 
 const HUB = 'hub-server-id-0123456789';
@@ -66,7 +67,7 @@ const seed = async (dataDir, entry = {}) => {
   }] }));
 };
 
-const startRuntime = ({ dataDir, openCode, outbox }) => {
+const startRuntime = ({ dataDir, openCode, outbox, ...options }) => {
   let eventListener;
   const runtime = createDispatchResultsRuntime({
     globalEventHub: { subscribeEvent: (listener) => { eventListener = listener; return () => {}; }, subscribeStatus: () => () => {} },
@@ -79,6 +80,7 @@ const startRuntime = ({ dataDir, openCode, outbox }) => {
     settleRecheckMs: 5,
     outbox: () => outbox,
     machineLabel: () => 'Box',
+    ...options,
   });
   runtimes.push(runtime);
   runtime.start();
@@ -162,6 +164,45 @@ describe('a session another machine runs', () => {
     await vi.waitFor(async () => expect(await storedEntry(dataDir)).toMatchObject({ afterIdleId: 'msg_i30' }));
   });
 
+  it('writes nothing to the outbox for a compaction OpenCode ran on the idle child', async () => {
+    const dataDir = await makeDataDir();
+    await seed(dataDir);
+    const outbox = createDispatchOutboxStore({ dataDir });
+    const openCode = createOpenCode();
+    const runtime = startRuntime({ dataDir, openCode, outbox, waitGraceMs: 0 });
+    await vi.waitFor(async () => expect(await storedEntry(dataDir)).toMatchObject({ afterIdleId: 'msg_i30' }));
+    expect(await outbox.list(HUB)).toHaveLength(1);
+
+    openCode.state.records.push({ type: 'compaction', id: 'msg_c40', status: 'completed', reason: 'manual', time: { created: 40 } }, { type: 'idle', id: 'msg_i41', outcome: 'succeeded', time: { created: 41 } });
+    const messageReads = () => openCode.fetchImpl.mock.calls.filter(([url]) => new URL(url).pathname === '/api/session/ses_child/message').length;
+    // Ticks of one session never overlap, so a second read means the tick behind the first one is over.
+    const finishTick = async () => {
+      for (let round = 0; round < 2; round += 1) {
+        const before = messageReads();
+        runtime.processPayload({ type: 'session.status', properties: { sessionID: 'ses_child', status: { type: 'idle' } } });
+        await vi.waitFor(() => expect(messageReads()).toBeGreaterThan(before));
+      }
+      await runtime.flush();
+    };
+    await finishTick();
+    expect(await outbox.list(HUB)).toHaveLength(1);
+    expect(openCode.state.synthetic).toEqual([]);
+
+    openCode.state.session.metadata.openchamber.report = { state: 'done', summary: 'Fixed again', at: 50, afterIdleId: 'msg_i41' };
+    openCode.state.records.push(
+      { type: 'user', id: 'msg_u45', text: 'once more', time: { created: 45 } },
+      { type: 'assistant', id: 'msg_a50', content: [{ type: 'text', text: 'Second answer' }], time: { created: 50, completed: 51 } },
+      { type: 'idle', id: 'msg_i55', outcome: 'succeeded', time: { created: 55 } },
+    );
+    await finishTick();
+    await vi.waitFor(async () => expect(await storedEntry(dataDir)).toMatchObject({ afterIdleId: 'msg_i55' }));
+    await finishTick();
+    const results = await outbox.list(HUB);
+    expect(results).toHaveLength(2);
+    expect(results.filter(({ text }) => text.includes('Second answer'))).toHaveLength(1);
+    expect(openCode.state.synthetic).toEqual([]);
+  });
+
   it.each([
     ['before', false],
     ['after', true],
@@ -213,6 +254,67 @@ describe('a session another machine runs', () => {
 
     await vi.waitFor(() => expect(runtime.pending()).toEqual([]));
     expect(await outbox.list(HUB)).toEqual([]);
+  });
+
+  it('sends the hub the answer of a turn that ran at archiving, without closing the delegation', async () => {
+    const dataDir = await makeDataDir();
+    await seed(dataDir, { afterIdleId: 'msg_i30' });
+    const outbox = createDispatchOutboxStore({ dataDir });
+    const openCode = createOpenCode(remoteChild({ time: { archived: 50 } }));
+    openCode.state.active = { ses_child: { type: 'running' } };
+    const runtime = startRuntime({ dataDir, openCode, outbox });
+    await vi.waitFor(() => expect(openCode.fetchImpl.mock.calls.some(([url]) => new URL(url).pathname === '/api/session/ses_child')).toBe(true));
+    await runtime.flush();
+    expect(await outbox.list(HUB)).toEqual([]);
+
+    openCode.state.active = {};
+    openCode.state.records.push(
+      { type: 'assistant', id: 'msg_a40', content: [{ type: 'text', text: 'Menu fixed' }], time: { created: 40, completed: 41 } },
+      { type: 'idle', id: 'msg_i50', outcome: 'succeeded', time: { created: 50 } },
+    );
+    runtime.processPayload({ type: 'session.status', properties: { sessionID: 'ses_child', status: { type: 'idle' } } });
+    await vi.waitFor(() => expect(runtime.pending()).toEqual([]));
+    const entries = await outbox.list(HUB);
+    expect(entries).toEqual([expect.objectContaining({ wake: true, text: expect.stringContaining('Menu fixed'), metadata: expect.objectContaining({ status: 'done' }) })]);
+    expect(entries[0].text).toContain('Status: done');
+    expect(entries[0].text).toContain(ARCHIVED_NOTICE);
+    expect(entries[0].final).toBeUndefined();
+  });
+
+  it.each([
+    ['while its turn runs', true],
+    ['while its last turn has no end record', false],
+  ])('tells the hub once that the user took over an archived child %s', async (_, running) => {
+    const dataDir = await makeDataDir();
+    await seed(dataDir, { afterIdleId: 'msg_i30' });
+    const outbox = createDispatchOutboxStore({ dataDir });
+    const openCode = createOpenCode(remoteChild({ time: { archived: 50 } }));
+    if (running) openCode.state.active = { ses_child: { type: 'running' } };
+    openCode.state.records.push({ type: 'user', id: 'msg_u40', text: 'go on', time: { created: 40 } });
+    const runtime = startRuntime({ dataDir, openCode, outbox });
+    await vi.waitFor(() => expect(openCode.fetchImpl.mock.calls.some(([url]) => new URL(url).pathname === '/api/session/ses_child')).toBe(true));
+    await runtime.flush();
+    expect(runtime.pending()).toHaveLength(1);
+    expect(await outbox.list(HUB)).toEqual([]);
+
+    openCode.state.session.metadata = { openchamber: { workState: 'open' } };
+    runtime.emit({ type: 'session.metadata.updated', data: { sessionID: 'ses_child', metadata: openCode.state.session.metadata } });
+    await vi.waitFor(() => expect(runtime.pending()).toEqual([]));
+    const entries = await outbox.list(HUB);
+    expect(entries).toEqual([expect.objectContaining({ final: true, text: expect.stringContaining('Taken over on Box'), metadata: expect.objectContaining({ state: 'cancelled' }) })]);
+  });
+
+  it('tells the hub when a child is archived in an open wait, without closing the delegation', async () => {
+    const dataDir = await makeDataDir();
+    await seed(dataDir, { afterIdleId: 'msg_i30', waiting: { since: 0, at: 0, minutes: 1, waitingFor: 'make', summary: 'Building', checkIns: 0 } });
+    const outbox = createDispatchOutboxStore({ dataDir });
+    const runtime = startRuntime({ dataDir, openCode: createOpenCode(remoteChild({ time: { archived: 50 } })), outbox });
+    await runtime.load();
+
+    await vi.waitFor(() => expect(runtime.pending()).toEqual([]));
+    const entries = await outbox.list(HUB);
+    expect(entries).toEqual([expect.objectContaining({ wake: true, text: expect.stringContaining(`It was waiting for: make.\n${ARCHIVED_NOTICE}`) })]);
+    expect(entries[0].final).toBeUndefined();
   });
 
   it('keeps following when a local session with the hub parent\'s id is deleted', async () => {

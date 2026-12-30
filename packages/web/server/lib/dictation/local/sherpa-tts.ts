@@ -45,9 +45,7 @@ interface OfflineTts {
 }
 
 type OfflineTtsConstructor = new (config: {
-  model: ReturnType<typeof buildModelConfig>;
-  numThreads: number;
-  provider: string;
+  model: ReturnType<typeof buildModelConfig> & { numThreads: number; provider: string };
   maxNumSentences: number;
 }) => OfflineTts;
 
@@ -134,9 +132,7 @@ export class SherpaTtsEngine<LexiconRole extends string> {
     }
 
     this.tts = new sherpa.OfflineTts({
-      model,
-      numThreads: config.numThreads ?? 2,
-      provider: 'cpu',
+      model: { ...model, numThreads: config.numThreads ?? 2, provider: 'cpu' },
       maxNumSentences: 1,
     });
 

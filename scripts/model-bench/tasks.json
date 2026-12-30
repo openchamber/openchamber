@@ -118,5 +118,148 @@
     "commit": "60e9617eba",
     "fixCommit": "e0f32771e7",
     "prompt": "Review the change in REVIEW.diff, the last commit in this folder (its message is at the top of the file). Report correctness bugs it introduces: for each, the file and line, what goes wrong for the user, and why. Leave out style remarks. Do not edit any file."
+  },
+  {
+    "id": "linear-names",
+    "type": "server-logic",
+    "level": 1,
+    "commit": "f6530e9d43",
+    "prompt": "Bug: the Linear panel shows assignees, comment authors and my own account by a short handle such as `ada`. Linear itself shows the full name, so teammates do not recognise each other. In Linear's API `name` is the full name and `displayName` is the handle. Show the full name everywhere, and the handle only when there is no name. Update the tests.",
+    "hiddenTests": [
+      "packages/web/server/lib/linear/tracker.test.js",
+      "packages/web/src/api/trackers.test.ts"
+    ],
+    "testCommands": [
+      { "cwd": "packages/web", "cmd": "npx vitest run server/lib/linear/tracker.test.js" },
+      { "cwd": "packages/web", "cmd": "bun test src/api/trackers.test.ts" }
+    ]
+  },
+  {
+    "id": "turn-gap-line",
+    "type": "ui-logic",
+    "level": 2,
+    "commit": "5268556e2c",
+    "prompt": "Bug: in the chat, a turn that ends in a one-line row ('Ran 1 command') has no gap before a notice that follows it, so the lines sit together. When the next message is a prompt another session sent, it is drawn as the same kind of line ('From session ...'), but there is still an 8 px gap above it and it stands apart. It should sit together with the lines around it. A prompt the user typed keeps its gap. Fix it with a test.",
+    "hiddenTests": ["packages/ui/src/components/chat/lib/turns/timelineRows.test.ts"],
+    "testCommands": [
+      { "cwd": "packages/ui", "cmd": "bun test src/components/chat/lib/turns/timelineRows.test.ts" }
+    ]
+  },
+  {
+    "id": "mobile-model-pick",
+    "type": "ui-logic",
+    "level": 2,
+    "commit": "d9067f2ca9",
+    "prompt": "Bug: on the phone I pick another model in the model sheet, leave the session and come back, and the session is on the old model again. On desktop the pick stays. Fix it with a test.",
+    "hiddenTests": ["packages/ui/src/components/chat/ModelControls.variant.behavior.test.tsx"],
+    "testCommands": [
+      { "cwd": "packages/ui", "cmd": "bun test src/components/chat/ModelControls.variant.behavior.test.tsx -t \"a model pick is saved for the session's agent\"" }
+    ]
+  },
+  {
+    "id": "answer-review-button",
+    "type": "ui-logic",
+    "level": 2,
+    "commit": "3c0ebf5ec9",
+    "prompt": "Bug: a shared page has a form with one comment field and the author's own Approve button. I write a comment and press Approve, and the review shown before sending lists only the comment. It must also show which action I pressed, the way it does for a form with two buttons. A form that has only the generated Send button keeps showing just the fields, and the data that gets signed must not change. Fix it with a test.",
+    "hiddenTests": ["packages/ui/src/components/chat/sharePages/received/answerReview.test.ts"],
+    "testCommands": [
+      { "cwd": "packages/ui", "cmd": "bun test src/components/chat/sharePages/received/answerReview.test.ts" }
+    ]
+  },
+  {
+    "id": "surface-relay-auth",
+    "type": "server-logic",
+    "level": 2,
+    "commit": "bd0c03ff29",
+    "prompt": "Security bug: on a server without a UI password, a WebSocket to an extension surface (`/api/guests/<id>/surface/ws`) that arrives through the Private Relay opens without a device token. Other sockets, such as the terminal, refuse it. A relay request without a valid device token must get 401; a local one still needs nothing. Fix it with tests.",
+    "hiddenTests": ["packages/web/server/lib/guests/surface.test.js"],
+    "testCommands": [
+      { "cwd": "packages/web", "cmd": "npx vitest run server/lib/guests/surface.test.js" }
+    ]
+  },
+  {
+    "id": "merge-queue-checks",
+    "type": "server-logic",
+    "level": 3,
+    "commit": "c41e98081c",
+    "prompt": "Bug: in a repository with a GitHub merge queue I press Merge while the checks are still running, and it fails with 'Repository rule violations found'. Without a merge queue the same press turns on auto-merge and the pull request merges when the checks pass. It should work the same with a queue: turn on auto-merge and let GitHub queue the pull request when it is ready, also when it is behind its base or its checks passed in the meantime. A pull request that is in the queue already, or enters it right away, is reported as queued. One with conflicts, a moved head or a closed state is still refused. Fix it with tests.",
+    "hiddenTests": [
+      "packages/web/server/lib/github/merge-when-ready.test.js",
+      "packages/web/server/lib/source-control/provider-routes.github.mutations.test.js"
+    ],
+    "testCommands": [
+      { "cwd": "packages/web", "cmd": "npx vitest run server/lib/github/merge-when-ready.test.js" },
+      { "cwd": "packages/web", "cmd": "npx vitest run server/lib/source-control/provider-routes.github.mutations.test.js -t 'enables auto-merge after a rule-blocked'" }
+    ]
+  },
+  {
+    "id": "archive-batch-order",
+    "type": "server-logic",
+    "level": 3,
+    "commit": "3fbca212a4",
+    "prompt": "Bug: I restored a long list of archived sessions at once. Right after that a cleanup asked the server to delete one of them if it was still archived (`POST /api/openchamber/sessions/:id/delete-if-archived`), and a session I had just restored was deleted. It happens only when the list is longer than a handful of sessions. Work that arrives after a batch must see that batch's result for every session in it. The number of simultaneous OpenCode calls must stay limited as now. Fix it with a test.",
+    "hiddenTests": ["packages/web/server/lib/openchamber-sessions/session-archive.test.js"],
+    "testCommands": [
+      { "cwd": "packages/web", "cmd": "npx vitest run server/lib/openchamber-sessions/session-archive.test.js" }
+    ]
+  },
+  {
+    "id": "go-usage-account",
+    "type": "server-logic",
+    "level": 3,
+    "commit": "cd3b645db8",
+    "testsAdvisory": "The prompt asks for the fallback key's own error, while an older test in the same files expects the Console error when an expired fallback follows a refused sign-in. Every attempt fails that one test. Grade by the judge.",
+    "prompt": "Bug: I have a key on the OpenCode card (integration `opencode`) and another on the OpenCode Go card (`opencode-go`). OpenCode sends Go requests with the `opencode` key whenever that workspace has Go, so that account is billed, but our usage card shows the meters of the `opencode-go` key. Show the usage of the account that is billed. Use the `opencode-go` key only when the `opencode` credential is refused (no Go subscription, expired, rejected), and then show that key's own result or error. A temporary failure, such as HTTP 503, is reported for the billed key and must not switch accounts. The web server and the VS Code extension each have a copy of this code. Fix it with tests.",
+    "hiddenTests": [
+      "packages/web/server/lib/quota/providers/opencode-go.test.js",
+      "packages/vscode/src/quotaProviders.test.ts"
+    ],
+    "testCommands": [
+      { "cwd": "packages/web", "cmd": "npx vitest run server/lib/quota/providers/opencode-go.test.js" },
+      { "cwd": "packages/vscode", "cmd": "bun test src/quotaProviders.test.ts" }
+    ]
+  },
+  {
+    "id": "report-after-restart",
+    "type": "server-logic",
+    "level": 3,
+    "commit": "221b23e37f",
+    "prompt": "Bug: after a restart OpenCode wakes its sessions before the OpenChamber server listens. A child session that sends its report (`openchamber_report`) at that moment gets 'fetch failed', and its parent hears nothing until a reminder comes much later. The report must reach the server once it is up, a minute at most. Other tools must not be sent twice, since an action that may have run must not run again. Fix it with a test.",
+    "hiddenTests": ["packages/web/server/lib/agent-tool/runtime.test.js"],
+    "testCommands": [
+      { "cwd": "packages/web", "cmd": "npx vitest run server/lib/agent-tool/runtime.test.js -t 'keeps sending a report until the server takes it'" }
+    ]
+  },
+  {
+    "id": "machine-bad-route",
+    "type": "server-logic",
+    "level": 3,
+    "commit": "e7a3dd9345",
+    "prompt": "Two bugs with remote machines. 1: with `NO_PROXY=fe80::1%en0,...` (an IPv6 address with a zone) every connection to the relay fails, although the other entries are fine; an entry that cannot be read should be skipped. 2: one of a machine's saved addresses became invalid (a relay URL with a `#fragment`), and the whole machine disappeared from the list. It should stay with its other addresses and leave one warning in the log, and an address like that must be refused with a 'not valid' error when a machine is added or updated. Fix both with tests.",
+    "hiddenTests": [
+      "packages/web/server/lib/nodes/registry.test.js",
+      "packages/web/server/lib/relay/host-client.test.js"
+    ],
+    "testCommands": [
+      { "cwd": "packages/web", "cmd": "npx vitest run server/lib/nodes/registry.test.js" },
+      { "cwd": "packages/web", "cmd": "npx vitest run server/lib/relay/host-client.test.js -t relayDialBypassesProxy" }
+    ]
+  },
+  {
+    "id": "review-hub-revoke",
+    "type": "review",
+    "level": 3,
+    "commit": "5a908ee8b5",
+    "fixCommit": "6c9fcb723f",
+    "prompt": "Review the change in REVIEW.diff, the last commit in this folder (its message is at the top of the file). Report correctness bugs it introduces or leaves in the behaviour it claims to deliver: for each, the file and line, what goes wrong for the user, and why. Leave out style remarks. Do not edit any file."
+  },
+  {
+    "id": "review-publish-reminder",
+    "type": "review",
+    "level": 3,
+    "commit": "40e295faac",
+    "fixCommit": "0d0508347c",
+    "prompt": "Review the change in REVIEW.diff, the last commit in this folder (its message is at the top of the file). Report correctness bugs it introduces or leaves in the behaviour it claims to deliver: for each, the file and line, what goes wrong for the user, and why. Leave out style remarks. Do not edit any file."
   }
 ]

@@ -9,6 +9,7 @@ import {
     SelectValue,
 } from '@/components/ui/select';
 import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
 import { Icon } from "@/components/icon/Icon";
 import {
     SettingsCheckboxRow,
@@ -28,12 +29,14 @@ import { runtimeFetch } from '@/lib/runtime-fetch';
 import { useI18n } from '@/lib/i18n';
 import { useCustomServerAddress } from '@/hooks/useCustomServerAddress';
 import { localSpeechControls, useLocalTTS } from '@/hooks/useLocalTTS';
+import { reportReadingFailed } from '@/hooks/useMessageTTS';
 import { disposePreviewAudio } from './voicePreviewAudio';
 import { TranscriptionPromptField } from './TranscriptionPromptField';
 import { TranscriptCorrectionRow } from './TranscriptCorrectionRow';
-import { CompatibleVoiceField, VOICE_TEXT_INPUT_CLASS } from './CompatibleVoiceField';
+import { CompatibleVoiceField } from './CompatibleVoiceField';
 import { CompatibleKeyProviderField, SttKeyProviderField } from './KeyProviderField';
 import { VoiceApiKeyField } from './VoiceApiKeyField';
+import { OpenAIPlaybackFields } from './OpenAIPlaybackFields';
 import { LocalSttFields } from './LocalSttFields';
 import { useLocalSttModels } from '@/hooks/useLocalSttModels';
 import { OpenCodeModelField, OpenCodeVoiceField } from './OpenCodeVoiceFields';
@@ -99,7 +102,7 @@ export const VoiceSettings: React.FC = () => {
     const ttsFollowTextLanguage = useConfigStore((state) => state.ttsFollowTextLanguage);
     const setTtsFollowTextLanguage = useConfigStore((state) => state.setTtsFollowTextLanguage);
     const setLocalTtsVoiceId = useConfigStore((state) => state.setLocalTtsVoiceId);
-    const { speak: speakLocalTts, stop: stopLocalTts, isPlaying: isLocalTtsPlaying, error: localTtsError } = useLocalTTS();
+    const { speak: speakLocalTts, stop: stopLocalTts, unlockAudio: unlockLocalAudio, isPlaying: isLocalTtsPlaying, error: localTtsError } = useLocalTTS();
     const previewRef = useRef<ReturnType<typeof startFocusedReading> | null>(null);
     const beginPreview = useCallback((stopPlayback: () => void) => {
         const preview = startFocusedReading('voice-settings-preview', () => {
@@ -113,10 +116,7 @@ export const VoiceSettings: React.FC = () => {
 
     const [previewLanguage, setPreviewLanguage] = useState('');
     const previewLocalVoice = useCallback((option = selectedVoice, language = '') => {
-        if (isLocalTtsPlaying && previewLanguage === language) {
-            previewRef.current?.stop();
-            return;
-        }
+        if (isLocalTtsPlaying && previewLanguage === language) return previewRef.current?.stop();
         const preview = beginPreview(stopLocalTts);
         setPreviewLanguage(language);
         const model = option?.modelId ?? localTtsModelId;
@@ -125,6 +125,7 @@ export const VoiceSettings: React.FC = () => {
         const sample = model === 'holos-uk-v1'
             ? holosPreview(speakerId)
             : previews.get(language) ?? option?.sample ?? t('settings.voice.page.preview.voiceLine', { voiceName });
+        unlockLocalAudio();
         void speakLocalTts(sample, {
             model, speakerId,
             ...localSpeechControls(useConfigStore.getState()),
@@ -132,7 +133,7 @@ export const VoiceSettings: React.FC = () => {
             onEnd: preview.finish,
             onError: preview.finish,
         });
-    }, [isLocalTtsPlaying, previewLanguage, localTtsModelId, localTtsVoiceId, selectedVoice, speakLocalTts, stopLocalTts, beginPreview, t]);
+    }, [isLocalTtsPlaying, previewLanguage, localTtsModelId, localTtsVoiceId, selectedVoice, speakLocalTts, stopLocalTts, unlockLocalAudio, beginPreview, t]);
     const browserVoice = useConfigStore((state) => state.browserVoice);
     const setBrowserVoice = useConfigStore((state) => state.setBrowserVoice);
     const opencodeTtsModel = useConfigStore((state) => state.opencodeTtsModel);
@@ -337,8 +338,8 @@ export const VoiceSettings: React.FC = () => {
                 signal: controller.signal,
             });
             if (!response.ok) {
-                const failure = z.object({ error: z.string() }).safeParse(await response.json().catch(() => null));
-                throw new Error(failure.data?.error ?? 'Preview failed');
+                const { data } = z.object({ error: z.string(), reasonCode: z.string().optional() }).safeParse(await response.json().catch(() => null));
+                throw new Error(data?.reasonCode === 'provider_response_unreadable' ? t('settings.voice.opencode.unreadableResponse', { model: String(body.model) }) : data?.error ?? 'Preview failed');
             }
             const blob = await response.blob();
             if (controller.signal.aborted) return;
@@ -369,7 +370,7 @@ export const VoiceSettings: React.FC = () => {
             finish();
             if (current) onFailed?.(error instanceof Error ? error.message : String(error));
         }
-    }, [beginPreview]);
+    }, [beginPreview, t]);
 
     const previewVoice = useCallback((voice = sayVoice, language = '') => {
         if (isPreviewPlaying && previewLanguage === language) {
@@ -393,7 +394,7 @@ export const VoiceSettings: React.FC = () => {
             text: t('settings.voice.page.preview.voiceLine', { voiceName: openaiVoice }),
             voice: openaiVoice,
             speed: speechRate,
-        }, setIsOpenAIPreviewPlaying);
+        }, setIsOpenAIPreviewPlaying, reportReadingFailed);
     }, [isOpenAIPreviewPlaying, playAudioPreview, openaiVoice, speechRate, t]);
 
     const previewCompatibleVoice = useCallback(() => {
@@ -411,7 +412,7 @@ export const VoiceSettings: React.FC = () => {
             baseURL: openaiCompatibleUrl,
             endpointPath: openaiCompatibleTtsEndpointPath || undefined,
             keyProvider: openaiCompatibleKeyProvider,
-        }, setIsCompatiblePreviewPlaying);
+        }, setIsCompatiblePreviewPlaying, reportReadingFailed);
     }, [isCompatiblePreviewPlaying, playAudioPreview, openaiCompatibleUrl, openaiCompatibleVoice, openaiCompatibleTtsModel, openaiCompatibleTtsEndpointPath, openaiCompatibleKeyProvider, approveAddress, speechRate, t]);
 
     const previewIcon = (playing: boolean) => (playing ? <Icon name="stop" className="w-3.5 h-3.5" /> : <Icon name="play" className="w-3.5 h-3.5" />);
@@ -435,12 +436,10 @@ export const VoiceSettings: React.FC = () => {
             info={t('settings.voice.page.field.sttLanguageHint')}
             controlClassName="max-w-[8rem]"
         >
-            <input
-                type="text"
+            <Input
                 value={sttLanguage}
                 onChange={(e) => setSttLanguage(e.target.value)}
                 placeholder="auto"
-                className={VOICE_TEXT_INPUT_CLASS}
             />
         </SettingsStackedField>
     );
@@ -548,6 +547,7 @@ export const VoiceSettings: React.FC = () => {
             )}
         </>
     );
+    const localPreviewError = voiceProvider === 'local' && localTtsError && <p className="typography-meta text-[var(--status-error)]">{localTtsError}</p>;
     const heading = tab === 'recognition' ? t('settings.voice.page.section.speechRecognition') : t('settings.voice.page.assistant');
     return (
         <div className="@container">
@@ -578,7 +578,7 @@ export const VoiceSettings: React.FC = () => {
                         <VoiceCard icon="volume-up" settingsItem="voice.preferences" title={t('settings.voice.page.assistant')}
                             provider={outputProvider} open={() => setTab('speech')}>
                             {voiceField}
-                            {voiceProvider === 'local' && localTtsError && <p className="typography-meta text-[var(--status-error)]">{localTtsError}</p>}
+                            {localPreviewError}
                             <div className="grid grid-cols-[minmax(0,max-content)_minmax(3rem,1fr)_3rem]">
                                 <SpeechControl label={t('settings.voice.page.field.speechRate')} value={speechRate} setValue={setSpeechRate} suffix="×" />
                                 <SpeechControl label={t('settings.voice.page.field.speechPitch')} value={speechPitch} setValue={setSpeechPitch} />
@@ -606,7 +606,7 @@ export const VoiceSettings: React.FC = () => {
                 </div>
             ) : !isMobile && (
                 <div className="mb-6 flex flex-wrap items-center gap-2">
-                    <button type="button" onClick={() => setTab('voice')} className="typography-ui-label flex items-center gap-1 text-muted-foreground hover:text-foreground">
+                    <button type="button" onClick={() => setTab('voice')} className="oc-control-focus typography-ui-label flex rounded-[calc(5px*var(--oc-corners,1))] outline-none items-center gap-1 text-muted-foreground hover:text-foreground">
                         <Icon name="arrow-left" className="size-4 rtl:rotate-180" />{t('settings.page.voice.title')}
                     </button>
                     <span className="text-muted-foreground">/</span>
@@ -666,25 +666,26 @@ export const VoiceSettings: React.FC = () => {
                                 info={t('settings.voice.page.field.sttServerUrlHint')}
                             >
                                 <div className="relative w-full">
-                                    <input
+                                    <Input
                                         ref={sttUrlInputRef}
-                                        type="text"
                                         value={sttServerUrl}
                                         onChange={(e) => setSttServerUrl(e.target.value)}
                                         onBlur={(e) => { if (document.activeElement !== e.currentTarget) setCommittedSttUrl(sttServerUrl); }}
                                         onKeyDown={(e) => { if (e.key === 'Enter') setCommittedSttUrl(sttServerUrl); }}
                                         placeholder="http://localhost:8001/v1"
-                                        className={VOICE_TEXT_INPUT_CLASS}
+                                        className="pe-9"
                                     />
                                     {sttServerUrl && (
-                                        <button
-                                            type="button"
+                                        <Button
+                                            variant="ghost"
+                                            size="icon"
+                                            aria-label={t('settings.common.actions.clear')}
                                             onMouseDown={(e) => e.preventDefault()}
                                             onClick={() => { setSttServerUrl(''); setCommittedSttUrl(''); }}
-                                            className="absolute inset-e-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+                                            className="absolute inset-y-0.5 inset-e-0.5 size-7"
                                         >
-                                            <Icon name="close" className="w-3.5 h-3.5" />
-                                        </button>
+                                            <Icon name="close" className="size-3.5" />
+                                        </Button>
                                     )}
                                 </div>
                             </SettingsStackedField>
@@ -696,12 +697,10 @@ export const VoiceSettings: React.FC = () => {
                             </SettingsStackedField>
                             <SttKeyProviderField serverUrl={sttServerUrl} committedUrl={committedSttUrl} />
                             <SettingsStackedField label={t('settings.voice.page.field.model')}>
-                                <input
-                                    type="text"
+                                <Input
                                     value={sttModel}
                                     onChange={(e) => setSttModel(e.target.value)}
                                     placeholder="deepdml/faster-whisper-large-v3-turbo-ct2"
-                                    className={VOICE_TEXT_INPUT_CLASS}
                                 />
                             </SettingsStackedField>
                             <SettingsStackedField
@@ -709,14 +708,12 @@ export const VoiceSettings: React.FC = () => {
                                 label={t('settings.voice.page.field.endpointPath')}
                                 info={t('settings.voice.page.field.endpointPathHint')}
                             >
-                                <input
-                                    type="text"
+                                <Input
                                     value={sttEndpointPath}
                                     aria-label={t('settings.voice.page.field.endpointPath')}
                                     dir="ltr"
                                     onChange={(e) => setSttEndpointPath(e.target.value)}
                                     placeholder="/audio/transcriptions"
-                                    className={VOICE_TEXT_INPUT_CLASS}
                                 />
                             </SettingsStackedField>
                             {sttLanguageField}
@@ -772,22 +769,7 @@ export const VoiceSettings: React.FC = () => {
                         <p className={SETTINGS_HELPER_CLASS}>{t('settings.voice.page.enterpriseMode')}</p>
                     )}
 
-                    {voiceProvider === 'openai' && (
-                        <SettingsStackedField
-                            label={(
-                                <span className={cn(!isOpenAIAvailable && 'text-[var(--status-error)]')}>
-                                    {t('settings.voice.page.field.apiKey')}
-                                </span>
-                            )}
-                            description={isOpenAIAvailable && !hasOpenaiApiKey
-                                ? t('settings.voice.page.field.apiKeyHintUsingConfig')
-                                : !isOpenAIAvailable
-                                    ? t('settings.voice.page.field.apiKeyHintRequired')
-                                    : t('settings.voice.page.field.apiKeyHintProvide')}
-                        >
-                            <VoiceApiKeyField kind="openai" />
-                        </SettingsStackedField>
-                    )}
+                    {voiceProvider === 'openai' && <OpenAIPlaybackFields isAvailable={isOpenAIAvailable} hasKey={hasOpenaiApiKey} />}
 
                     {voiceProvider === 'openai-compatible' && (
                         <div className="space-y-3">
@@ -800,24 +782,25 @@ export const VoiceSettings: React.FC = () => {
                                 info={t('settings.voice.page.field.serverUrlHint')}
                             >
                                 <div className="relative w-full">
-                                    <input
-                                        type="text"
+                                    <Input
                                         value={openaiCompatibleUrl}
                                         onChange={(e) => setOpenaiCompatibleUrl(e.target.value)}
                                         onBlur={(e) => { if (document.activeElement !== e.currentTarget) setCommittedCompatibleUrl(openaiCompatibleUrl); }}
                                         onKeyDown={(e) => { if (e.key === 'Enter') setCommittedCompatibleUrl(openaiCompatibleUrl); }}
                                         placeholder="http://localhost:8880/v1"
-                                        className={VOICE_TEXT_INPUT_CLASS}
+                                        className="pe-9"
                                     />
                                     {openaiCompatibleUrl && (
-                                        <button
-                                            type="button"
+                                        <Button
+                                            variant="ghost"
+                                            size="icon"
+                                            aria-label={t('settings.common.actions.clear')}
                                             onMouseDown={(e) => e.preventDefault()}
                                             onClick={() => { setOpenaiCompatibleUrl(''); setCommittedCompatibleUrl(''); }}
-                                            className="absolute inset-e-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+                                            className="absolute inset-y-0.5 inset-e-0.5 size-7"
                                         >
-                                            <Icon name="close" className="w-3.5 h-3.5" />
-                                        </button>
+                                            <Icon name="close" className="size-3.5" />
+                                        </Button>
                                     )}
                                 </div>
                             </SettingsStackedField>
@@ -829,12 +812,10 @@ export const VoiceSettings: React.FC = () => {
                             </SettingsStackedField>
                             <CompatibleKeyProviderField serverUrl={openaiCompatibleUrl} committedUrl={committedCompatibleUrl} />
                             <SettingsStackedField label={t('settings.voice.page.field.model')}>
-                                <input
-                                    type="text"
+                                <Input
                                     value={openaiCompatibleTtsModel}
                                     onChange={(e) => setOpenaiCompatibleTtsModel(e.target.value)}
                                     placeholder="speaches-ai/Kokoro-82M-v1.0-ONNX"
-                                    className={VOICE_TEXT_INPUT_CLASS}
                                 />
                             </SettingsStackedField>
                             <SettingsStackedField
@@ -842,14 +823,12 @@ export const VoiceSettings: React.FC = () => {
                                 label={t('settings.voice.page.field.endpointPath')}
                                 info={t('settings.voice.page.field.endpointPathHint')}
                             >
-                                <input
-                                    type="text"
+                                <Input
                                     value={openaiCompatibleTtsEndpointPath}
                                     aria-label={t('settings.voice.page.field.endpointPath')}
                                     dir="ltr"
                                     onChange={(e) => setOpenaiCompatibleTtsEndpointPath(e.target.value)}
                                     placeholder="/audio/speech"
-                                    className={VOICE_TEXT_INPUT_CLASS}
                                 />
                             </SettingsStackedField>
                     </div>
@@ -874,6 +853,7 @@ export const VoiceSettings: React.FC = () => {
                     {voiceProvider === 'opencode' || voiceProvider === 'openai-compatible' ? voiceField : (
                         <SettingsFieldRow label={t('settings.voice.page.field.voice')}>{voiceField}</SettingsFieldRow>
                     )}
+                    {localPreviewError}
                     <SettingsFieldRow label={t('settings.voice.page.field.ttsInputMode')}>
                         <SettingsChipGroup
                             value={ttsInputMode}

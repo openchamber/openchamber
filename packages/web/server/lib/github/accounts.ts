@@ -222,6 +222,7 @@ export function createGitHubAccounts({ createOctokit, events, fetch: fetchImpl, 
         cliUser = await userSummary(await clientFor(ghToken, '', GITHUB_COM));
       } catch (error) {
         cliRejected = statusOf(error) === 401;
+        if (cliActive && hostStatusUnsettled(statusOf(error), isGitHubRateLimitError(error))) throw hostUnanswered();
       }
     }
     if (cliActive && (ghToken === null || cliDisabled || cliRejected)) await setGhCliActiveForHost(GITHUB_COM, false);
@@ -257,6 +258,8 @@ export function createGitHubAccounts({ createOctokit, events, fetch: fetchImpl, 
         if (!cliCurrent && ownToken) await invalidateStored(GITHUB_COM, hasAuth(auth).accountId);
         return statusBody(GITHUB_COM, { accounts: await getGitHubAuthAccountsForHost(GITHUB_COM), cli: cli() });
       }
+      const storedUser = cliCurrent ? null : auth?.user;
+      if (!storedUser && hostStatusUnsettled(statusOf(error), isGitHubRateLimitError(error))) throw hostUnanswered();
     }
     const merged = user || (ownToken ? hasAuth(auth).user : null);
     return statusBody(GITHUB_COM, {

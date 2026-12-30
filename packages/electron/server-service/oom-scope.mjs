@@ -12,8 +12,8 @@ const passesLiteralsInScope = (scopeArgs, env, signal) => new Promise((resolve) 
   probe.once('exit', (code) => resolve(code === 0));
 });
 
-const findScopeArgs = async (env) => {
-  const deadline = AbortSignal.timeout(PROBE_TIMEOUT_MS);
+const findScopeArgs = async (env, timeoutMs) => {
+  const deadline = AbortSignal.timeout(timeoutMs);
   for (const scopeArgs of [LITERAL_SCOPE_ARGS, SCOPE_ARGS]) {
     if (await passesLiteralsInScope(scopeArgs, env, deadline)) return scopeArgs;
     if (deadline.aborted) return null;
@@ -21,8 +21,8 @@ const findScopeArgs = async (env) => {
   return null;
 };
 
-export const wrapInOwnScope = async ({ command, args, env }, platform = process.platform) => {
-  const scopeArgs = platform === 'linux' ? await findScopeArgs(env) : null;
+export const wrapInOwnScope = async ({ command, args, env }, platform = process.platform, probeTimeoutMs = PROBE_TIMEOUT_MS) => {
+  const scopeArgs = platform === 'linux' ? await findScopeArgs(env, probeTimeoutMs) : null;
   if (!scopeArgs) return { command, args };
   return { command: SYSTEMD_RUN, args: [...scopeArgs, '--description=OpenChamber server', '--', command, ...args] };
 };

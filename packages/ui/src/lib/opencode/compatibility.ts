@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { runtimeFetch } from '@/lib/runtime-fetch';
+import { captureRuntimeInstance } from '@/lib/runtime-switch';
 
 const openCodeCompatibilitySchema = z.object({
   state: z.enum(['compatible', 'incompatible', 'unavailable']),
@@ -23,10 +24,11 @@ export const recoverOpenCode = async (action: 'install-v2' | 'reconnect' = 'reco
     if (!response.ok) throw new Error('OpenCode v2 installation failed');
     return { state: 'recovered' };
   }
+  const isCurrentVisit = captureRuntimeInstance();
   const compatibility = await fetchOpenCodeCompatibility();
   if (compatibility.state === 'incompatible') return { state: 'incompatible', compatibility };
   if (compatibility.state === 'unavailable') throw new Error('Could not determine OpenCode compatibility');
-  const response = await runtimeFetch('/api/config/reload', { method: 'POST' });
+  const response = await runtimeFetch('/api/config/reload', { method: 'POST', isCurrentVisit });
   if (!response.ok) throw new Error('OpenCode recovery failed');
   return { state: 'recovered' };
 };

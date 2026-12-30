@@ -29,7 +29,7 @@ interface RefreshRemoteRefDeps {
   runGitCommand: (
     cwd: string,
     args: string[],
-    options?: { timeoutMs?: number },
+    options?: { network?: boolean; timeoutMs?: number },
   ) => Promise<{ success: boolean }>;
 }
 
@@ -112,7 +112,7 @@ export function createRemoteRefRefresher({ createRepositoryGitContext, runGitCom
               remoteRef.remote,
               refspec,
             ],
-            { timeoutMs: REMOTE_REF_REFRESH_TIMEOUT_MS },
+            { network: true, timeoutMs: REMOTE_REF_REFRESH_TIMEOUT_MS },
           );
           succeeded = result.success;
         }

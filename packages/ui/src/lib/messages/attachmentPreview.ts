@@ -1,9 +1,10 @@
-import { getLanguageFromExtension } from '@/lib/toolHelpers';
+import { getLanguageFromExtension, isVideoFile } from '@/lib/toolHelpers';
 import { attachmentBasename } from '@/lib/attachmentIdentity';
-import { findAttachmentCitationRanges } from '@/components/chat/attachmentCitations';
+import { findAttachmentCitationRanges, findLocalFileLinks } from '@/components/chat/attachmentCitations';
+import { isPathNoteDataUrl, withRestoredPathNoteMarker } from '@/sync/attachment-files';
 import { isVSCodeRuntime } from '@/lib/desktop';
 import { normalizeDroppedPath } from '@/components/chat/composer/attachments/filePaths';
-import type { ToolPopupContent } from '@/components/chat/message/types';
+import type { PopupVideoSource, ToolPopupContent } from '@/components/chat/message/types';
 
 const TEXT_LIKE_MIME_PREFIXES = ['text/', 'application/json'];
 const DIRECTORY_MIME = 'application/x-directory';
@@ -77,9 +78,35 @@ const attachmentDisplayName = (filename: string | undefined): string => {
     return attachmentBasename(filename);
 };
 
-type AttachmentFile = { mime?: string; url?: string; filename?: string; inlineImage?: Blob };
+type AttachmentFile = { mime?: string; url?: string; filename?: string; inlineImage?: Blob; file?: File; size?: number; localPath?: string };
 
 const isFileUrl = (url: string): boolean => url.toLowerCase().startsWith('file://');
+
+export function attachmentVideoSource({ mime, url, filename, file, localPath }: AttachmentFile): PopupVideoSource | null {
+    const video = mime?.startsWith('video/');
+    if (video && file instanceof File && file.size) return { file };
+    if (!url) return null;
+    if (video && /^(?:data:video\/[\w.+-]+[;,]|blob:)/i.test(url)) return { url };
+    if (!filename || !isVideoFile(filename)) return null;
+    let path: string | undefined;
+    let diskNote = false;
+    if (isFileUrl(url)) {
+        path = normalizeDroppedPath(url);
+    } else if (mime === 'text/plain' && url.length < 65536 && isPathNoteDataUrl(withRestoredPathNoteMarker(url))) {
+        const note = decodeDataUrlText(url);
+        if (note?.startsWith('File saved on disk: [')) {
+            const link = findLocalFileLinks(note)[0];
+            if (link?.start === 'File saved on disk: '.length && link.name === attachmentBasename(filename)) path = link.path;
+        } else {
+            path = note?.match(/^File on disk: (.+?) (?:\([^()\n]*\) *)+\. Its content is not in this message\./)?.[1];
+            diskNote = true;
+        }
+    }
+    if (!path || !/^(?:\/(?!\/)|[a-z]:[\\/])/i.test(path) || !isVideoFile(path)) return null;
+    if (/(?:^|[\\/])\.\.?(?:[\\/]|$)|[\r\n\0]/.test(path)) return null;
+    if (!diskNote) return { path };
+    return { path, reference: file instanceof File && file.size > 0 && localPath === path ? 'desktop' : 'disk' };
+}
 
 export type AttachmentOpenTarget =
     | { kind: 'external'; url: string }
@@ -104,7 +131,13 @@ export const resolveAttachmentOpenTarget = (
     file: AttachmentFile | undefined,
     files: readonly AttachmentFile[],
 ): AttachmentOpenTarget | null => {
-    if (!file?.url) return null;
+    if (!file) return null;
+    const video = attachmentVideoSource(file);
+    if (video) return { kind: 'popup', popup: {
+        open: true, title: attachmentDisplayName(file.filename), content: '', video,
+        videoSize: 'file' in video ? video.file.size : file.size,
+    } };
+    if (!file.url) return null;
     if (getIssueLinkKind(file) !== null) return { kind: 'external', url: file.url };
 
     if (isFileUrl(file.url)) {
@@ -159,6 +192,19 @@ export const resolveAttachmentOpenTarget = (
 };
 
 const filenameKey = (filename: string): string => attachmentBasename(filename).trim().toLowerCase();
+
+export function onlyAttachmentCitations(texts: readonly string[], files: readonly AttachmentFile[]): boolean {
+    if (!texts.length || !files.length) return false;
+    const names = files.flatMap(file => file.filename && (file.url || file.mime) ? [attachmentBasename(file.filename)] : []);
+    return texts.every(text => {
+        let cursor = 0;
+        for (const { start, end } of findAttachmentCitationRanges(text, names)) {
+            if (text.slice(cursor, start).trim()) return false;
+            cursor = end;
+        }
+        return cursor > 0 && !text.slice(cursor).trim();
+    });
+}
 
 export const findAttachmentPart = <T extends AttachmentFile>(
     filename: string | null | undefined,

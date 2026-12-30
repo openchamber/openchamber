@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import { createEnvironmentStore, EnvironmentPatchError, EnvironmentStoreError } from './store.js';
+import { createEnvironmentStore, EnvironmentPatchError, EnvironmentStoreError, SecretExistsError } from './store.js';
 
 describe('environment store', () => {
   let directory;
@@ -54,6 +54,19 @@ describe('environment store', () => {
     stop();
   });
 
+  it('syncs a secret saved before the card had limits, with its same-name variable, as before', async () => {
+    const store = createEnvironmentStore({ filePath });
+    const longName = `A${'B'.repeat(64)}`;
+    const longValue = 'v'.repeat(16_001);
+    await store.importVariable(null, longName, () => ({ result: null, next: { variable: 'plain', secret: longValue } }));
+    await store.importVariable('path_abc', 'API_TOKEN', () => ({ result: null, next: { variable: 'plain', secret: longValue } }));
+    expect(store.userVariables()).toEqual({ [longName]: 'plain' });
+    expect(store.userSecrets()).toEqual({ [longName]: longValue });
+    expect(store.projectSecrets('path_abc')).toEqual({ API_TOKEN: longValue });
+    await store.updateUser({ secrets: { [longName]: null } });
+    expect(store.userSecrets()).toEqual({});
+  });
+
   it('stores a project command and variables and drops an emptied project', async () => {
     const store = createEnvironmentStore({ filePath });
     expect(await store.updateProject('path_abc', { variables: { GOFLAGS: '-mod=mod' }, command: '  direnv export json ' }))
@@ -84,6 +97,20 @@ describe('environment store', () => {
     expect(store.hasProjectEntries()).toBe(false);
     await store.updateProject('path_abc', { secrets: { API_TOKEN: null } });
     expect(store.hasProjectEntries()).toBe(false);
+  });
+
+  it('lets one of two adds of the same secret through when both are made at once, at both levels', async () => {
+    // Two checkouts of one repository share the project's entry.
+    const store = createEnvironmentStore({ filePath, storageIdOf: () => 'git_shared' });
+    const add = (value) => ({ secrets: { API_TOKEN: value }, onlyNewSecrets: true });
+    const user = await Promise.allSettled([store.updateUser(add('first')), store.updateUser(add('second'))]);
+    const project = await Promise.allSettled([store.updateProject('path_a', add('first')), store.updateProject('path_b', add('second'))]);
+    for (const [first, second] of [user, project]) {
+      expect(first.status).toBe('fulfilled');
+      expect(second.reason).toBeInstanceOf(SecretExistsError);
+    }
+    expect(store.userSecrets()).toEqual({ API_TOKEN: 'first' });
+    expect(store.projectSecrets('path_a')).toEqual({ API_TOKEN: 'first' });
   });
 
   it('keeps secrets saved for all projects apart from the user variables', async () => {
@@ -120,8 +147,9 @@ describe('environment store', () => {
     await store.updateUser({ variables: { KEEP: 'x' } });
     await expect(store.updateUser({ variables: { 'NOT-A-NAME': 'x' } })).rejects.toBeInstanceOf(EnvironmentPatchError);
     // A request body parses `__proto__` as an own key, as JSON.parse does
-    // here; it never reaches the store.
-    await store.updateUser(JSON.parse('{"variables":{"__proto__":"x"}}'));
+    // here; it is refused rather than dropped, so nothing answers as saved.
+    await expect(store.updateUser(JSON.parse('{"variables":{"__proto__":"x"}}'))).rejects.toBeInstanceOf(EnvironmentPatchError);
+    await expect(store.updateProject('path_abc', JSON.parse('{"secrets":{"__proto__":"x"}}'))).rejects.toBeInstanceOf(EnvironmentPatchError);
     expect(Object.hasOwn(store.userVariables(), '__proto__')).toBe(false);
     await expect(store.updateUser({ variables: { A: 5 } })).rejects.toBeInstanceOf(EnvironmentPatchError);
     await expect(store.updateUser({ other: true })).rejects.toBeInstanceOf(EnvironmentPatchError);

@@ -1,3 +1,4 @@
+import { mapLimited } from '../shared/map-limited.js';
 import express from 'express';
 import { z } from 'zod';
 import { asNonEmptyString } from '../shared/guards.js';
@@ -7,27 +8,11 @@ import { hasMessage, hasTag } from './contracts.js';
 import type { createArchiveStore } from './archive-store.js';
 import type { SessionClient } from './opencode-client-contract.js';
 import { createArchivedSessionShellStop } from './archived-session-shells.js';
+import { createKeyedSerializer } from '../shared/keyed-serializer.js';
 
 const CONCURRENCY = 6;
 
 const isArchiveTimestamp = (value: unknown): value is number => typeof value === 'number';
-
-const mapLimited = async <Item, Result>(items: Item[], limit: number, work: (item: Item) => Promise<Result>) => {
-  const results = new Array<Result>(items.length);
-  const values = items.values();
-  let next = 0;
-  const lane = async () => {
-    while (next < items.length) {
-      const index = next;
-      next += 1;
-      const item = values.next();
-      if (item.done) return;
-      results[index] = await work(item.value);
-    }
-  };
-  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, lane));
-  return results;
-};
 
 const createLimiter = (limit: number) => {
   let running = 0;
@@ -89,17 +74,7 @@ interface SessionArchiveOptions {
 }
 
 export const createSessionArchive = ({ store, openCode, announce = () => {} }: SessionArchiveOptions) => {
-  const sessionChains = new Map<string, Promise<void>>();
-  const runForSession = <Result>(id: string, work: () => Promise<Result>) => {
-    const previous = sessionChains.get(id) ?? Promise.resolve();
-    const next = previous.then(work, work);
-    const settled = next.then(() => undefined, () => undefined);
-    sessionChains.set(id, settled);
-    void settled.then(() => {
-      if (sessionChains.get(id) === settled) sessionChains.delete(id);
-    });
-    return next;
-  };
+  const runForSession = createKeyedSerializer();
 
   const pushToOpenCode = async (id: string, archived: boolean) => {
     try {
@@ -152,6 +127,16 @@ export const createSessionArchive = ({ store, openCode, announce = () => {} }: S
     }
   };
 
+  const unarchiveIf = (id: string, mayRestore: () => Promise<boolean>) => runForSession(id, async () => {
+    if (!await mayRestore()) return 'refused';
+    try {
+      return await apply(id, null) ? 'restored' : 'failed';
+    } catch (error) {
+      console.warn(`[openchamber-sessions] could not unarchive ${id}:`, (hasMessage(error) ? error.message : undefined) ?? error);
+      return 'failed';
+    }
+  });
+
   const deleteIfArchivedBefore = (id: string, cutoff: number, directory: string | undefined) => runForSession(id, async () => {
     const overlay = await store.getAll({ requireComplete: true });
     const entry = Object.hasOwn(overlay, id) ? overlay[id] : undefined;
@@ -173,7 +158,7 @@ export const createSessionArchive = ({ store, openCode, announce = () => {} }: S
   const migrateLegacy = async () => {
     const pending = Object.keys(await store.getAll());
     if (pending.length === 0) return 0;
-    await mapLimited(pending, CONCURRENCY, migrateEntry);
+    await mapLimited(pending, CONCURRENCY, async (id) => { if (id !== undefined) await migrateEntry(id); });
     return Object.keys(await store.getAll()).length;
   };
 
@@ -186,6 +171,7 @@ export const createSessionArchive = ({ store, openCode, announce = () => {} }: S
       const { applied, failedIds } = await applyBatch(ids, null);
       return { restored: applied.map((id) => ({ id, archivedAt: null })), failedIds };
     },
+    unarchiveIf,
     archivedAt,
     deleteIfArchivedBefore,
     runForSession,

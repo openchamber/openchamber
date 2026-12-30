@@ -67,8 +67,6 @@ test('PluginPane gates pageDirtyGuard to surface="page", preserves across rerend
     reloadCustomThemes: async () => {},
     importTheme: async () => theme,
     deleteImportedTheme: async () => {},
-    isSystemPreference: false,
-    setSystemPreference: () => {},
     themeMode: theme.metadata.variant === 'dark' ? 'dark' : 'light',
     setThemeMode: () => {},
     lightThemeId: lightTheme.metadata.id,

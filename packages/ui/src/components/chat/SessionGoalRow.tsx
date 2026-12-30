@@ -1,5 +1,6 @@
 import React from 'react';
 import { Icon } from '@/components/icon/Icon';
+import { ActivityItem } from './composer/ui/SessionActivity';
 import { useSessionStatus } from '@/sync/sync-context';
 import { hasActiveSubagent, useGlobalSessionStatusStore } from '@/sync/global-session-status';
 import { useGoalObjectiveContent, useSessionGoal } from '@/hooks/useSessionGoal';
@@ -11,6 +12,7 @@ import { Button } from '@/components/ui/button';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useI18n } from '@/lib/i18n';
 import { Spinner } from '@/components/ui/spinner';
+import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
 
 interface SessionGoalRowProps {
   sessionId: string | null;
@@ -22,8 +24,9 @@ export const SessionGoalRow: React.FC<SessionGoalRowProps> = React.memo(({ sessi
   const { goal, enabled } = useSessionGoal(sessionId ?? '', directory);
   const objectiveContent = useGoalObjectiveContent(sessionId ?? '', goal);
   const sessionStatus = useSessionStatus(sessionId ?? '', directory);
+  const archived = useGlobalSessionsStore((state) => Boolean(sessionId && state.entityById.get(sessionId)?.time?.archived !== undefined));
   const [busy, setBusy] = React.useState(false);
-  const evaluating = Boolean(sessionId && enabled && goal?.status === 'active' && (!sessionStatus || sessionStatus.type === 'idle'));
+  const evaluating = Boolean(sessionId && !archived && enabled && goal?.status === 'active' && (!sessionStatus || sessionStatus.type === 'idle'));
   const waitingForSubagents = useGlobalSessionStatusStore((state) => evaluating && hasActiveSubagent(sessionId ?? '', state.activeSessionIds));
 
   const handleToggleStatus = React.useCallback(async (nextStatus: 'active' | 'paused') => {
@@ -58,14 +61,26 @@ export const SessionGoalRow: React.FC<SessionGoalRowProps> = React.memo(({ sessi
       ? { icon: 'play' as const, labelKey: 'chat.goal.action.resume' as const, tooltipKey: 'contextTooltips.chat.goalResume' as const, next: 'active' as const }
       : null);
 
+  const action = pauseResume ? (
+    <Button type="button" variant="ghost" size="sm" disabled={busy}
+      onClick={() => void handleToggleStatus(pauseResume.next)}
+      onMouseDown={event => event.preventDefault()} aria-label={t(pauseResume.labelKey)}
+      title={t(pauseResume.tooltipKey)}>
+      <Icon name={pauseResume.icon} className="size-3.5" />
+    </Button>
+  ) : null;
+  const blocked = goal.status === 'blocked' || goal.status === 'budgetLimited';
   return (
+    <ActivityItem kind="goal" icon="target" title={t('chat.goal.dialog.titleManage')}
+      label={evaluating ? waitingLabel : goal.status === 'active' && objectiveContent ? objectiveContent : t(sessionGoalStatusLabelKey[goal.status])}
+      color={sessionGoalStatusColor[goal.status]} quick={action} attention={blocked ? goal.status : undefined}>
     <div
       role="group"
       className="@container flex oc-composer-row min-w-0 items-center gap-2 border-b border-edge ps-3 pe-1.5"
       aria-label={t('chat.goal.row.aria')}
     >
       <Icon name="target" className="size-3.5 flex-shrink-0" style={{ color: sessionGoalStatusColor[goal.status] }} aria-hidden="true" />
-      <span dir="auto" className={`${paused || evaluating ? 'min-w-6' : 'min-w-0'} flex-1 truncate oc-ui-start-align text-sm text-foreground`} title={objectiveContent ?? undefined}>
+      <span dir="auto" className={`${paused || evaluating ? 'min-w-6' : 'min-w-0'} flex-1 truncate oc-ui-start-align typography-meta text-foreground`} title={objectiveContent ?? undefined}>
         {objectiveContent || t('chat.goal.dialog.titleManage')}
       </span>
       {evaluating ? (
@@ -98,7 +113,7 @@ export const SessionGoalRow: React.FC<SessionGoalRowProps> = React.memo(({ sessi
                 onClick={() => void handleToggleStatus(pauseResume.next)}
                 onMouseDown={(event) => event.preventDefault()}
                 disabled={busy}
-                className="shrink-0 text-muted-foreground hover:bg-transparent hover:text-foreground"
+                className="typography-meta shrink-0"
               >
                 <Icon name={pauseResume.icon} className="size-3" aria-hidden="true" />
                 {t(pauseResume.labelKey)}
@@ -109,6 +124,7 @@ export const SessionGoalRow: React.FC<SessionGoalRowProps> = React.memo(({ sessi
         </Tooltip>
       ) : null}
     </div>
+    </ActivityItem>
   );
 });
 

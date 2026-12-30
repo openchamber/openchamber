@@ -76,3 +76,11 @@ export const buildShareAnswerText = (group: ShareGroup, recipient: ShareRecipien
   const { summary, data } = recipient.answer;
   return [...headerOf(group, recipient), ...bodyOf(group, summary, data), '</openchamber-share-answer>'].join('\n');
 };
+
+export const buildShareAnswerMessage = (group: ShareGroup, recipient: ShareRecipient, source: string) => ({
+  text: buildShareAnswerText(group, recipient),
+  description: `Answer from ${recipient.label}`,
+  metadata: { source, callId: group.callId, recipientId: recipient.recipientId, label: recipient.label, title: group.title },
+  delivery: 'steer' as const,
+  resume: true,
+});

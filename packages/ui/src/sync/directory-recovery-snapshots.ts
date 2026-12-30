@@ -43,24 +43,6 @@ async function withRecoveryObserver<T>(
   }
 }
 
-export function watchDirectoryPermissionReplies(source: DirectoryRecoverySource) {
-  const replied = new Map<string, Set<string>>()
-  const stop = observeDirectoryRecoveryEvents(source, (event) => {
-    if (event.type === "permission.replied") {
-      const { sessionID, requestID } = event.properties
-      const requests = replied.get(sessionID) ?? new Set<string>()
-      requests.add(requestID)
-      replied.set(sessionID, requests)
-    } else if (event.type === "permission.asked") {
-      replied.get(event.properties.sessionID)?.delete(event.properties.id)
-    }
-  })
-  return {
-    has: (permission: PermissionRequest) => replied.get(permission.sessionID)?.has(permission.id) ?? false,
-    stop,
-  }
-}
-
 function removedSessionID(event: SyncEvent): string | undefined {
   if (event.type === "session.deleted") return event.properties.sessionID
   if (event.type === "session.patched" && event.properties.patch.time?.archived) return event.properties.sessionID
@@ -111,54 +93,78 @@ const indexRequests = <T extends BlockingRequest>(groups: Record<string, T[]>) =
   new Map(Object.values(groups).flatMap((requests) => requests.map((request) => [blockingRequestKey(request.sessionID, request.id), request] as const)))
 )
 
-function readBlockingSnapshot<T extends BlockingRequest>(
+function watchBlockingSnapshot<T extends BlockingRequest>(
   source: DirectoryRecoverySource,
   currentGroups: () => Record<string, T[]>,
-  read: () => Promise<T[]>,
   mutation: (event: SyncEvent) => BlockingMutation<T> | undefined,
-): Promise<Record<string, T[]>> {
+) {
   const before = indexRequests(currentGroups())
   const changes = new Map<string, T | null>()
   const removedSessions = new Set<string>()
-  return withRecoveryObserver(source, (event) => {
+  const stop = observeDirectoryRecoveryEvents(source, (event) => {
     const change = mutation(event)
     if (change) changes.set(blockingRequestKey(change.sessionID, change.id), change.request)
     const removed = removedSessionID(event)
     if (removed) removedSessions.add(removed)
-  }, async () => {
-    const fetched = await read()
-    const snapshot = new Map(fetched.filter((request) => request.id && request.sessionID)
-      .map((request) => [blockingRequestKey(request.sessionID, request.id), request]))
-    const current = indexRequests(currentGroups())
-    for (const id of before.keys()) if (!current.has(id)) snapshot.delete(id)
-    for (const [id, request] of current) if (before.get(id) !== request) snapshot.set(id, request)
-    for (const [id, request] of changes) {
-      if (request) snapshot.set(id, request)
-      else snapshot.delete(id)
-    }
-    const groups: Record<string, T[]> = {}
-    for (const request of snapshot.values()) {
-      if (removedSessions.has(request.sessionID)) continue
-      const group = groups[request.sessionID] ?? (groups[request.sessionID] = [])
-      group.push(request)
-    }
-    for (const group of Object.values(groups)) group.sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
-    return groups
   })
+  return {
+    answered: (request: T) => changes.get(blockingRequestKey(request.sessionID, request.id)) === null,
+    reconcile: (fetched: readonly T[], isRemoved?: (request: T) => boolean) => {
+      const snapshot = new Map(fetched.filter((request) => request.id && request.sessionID)
+        .map((request) => [blockingRequestKey(request.sessionID, request.id), request]))
+      const current = indexRequests(currentGroups())
+      for (const id of before.keys()) if (!current.has(id)) snapshot.delete(id)
+      for (const [id, request] of current) if (before.get(id) !== request) snapshot.set(id, request)
+      for (const [id, request] of changes) {
+        if (request) snapshot.set(id, request)
+        else snapshot.delete(id)
+      }
+      const groups: Record<string, T[]> = {}
+      for (const request of snapshot.values()) {
+        if (removedSessions.has(request.sessionID) || isRemoved?.(request)) continue
+        const group = groups[request.sessionID] ?? (groups[request.sessionID] = [])
+        group.push(request)
+      }
+      for (const group of Object.values(groups)) group.sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
+      return groups
+    },
+    stop,
+  }
 }
 
+async function readBlockingSnapshot<T extends BlockingRequest>(
+  watch: ReturnType<typeof watchBlockingSnapshot<T>>,
+  read: () => Promise<T[]>,
+): Promise<Record<string, T[]>> {
+  try {
+    return watch.reconcile(await read())
+  } finally {
+    watch.stop()
+  }
+}
+
+const permissionMutation = (event: SyncEvent): BlockingMutation<PermissionRequest> | undefined => {
+  if (event.type === "permission.asked") return { id: event.properties.id, sessionID: event.properties.sessionID, request: event.properties }
+  if (event.type === "permission.replied") return { id: event.properties.requestID, sessionID: event.properties.sessionID, request: null }
+}
+
+const formMutation = (event: SyncEvent): BlockingMutation<FormRequest> | undefined => {
+  if (event.type === "form.created") return { id: event.properties.form.id, sessionID: event.properties.form.sessionID, request: event.properties.form }
+  if (event.type === "form.settled") return { id: event.properties.formID, sessionID: event.properties.sessionID, request: null }
+}
+
+export const watchDirectoryPermissionSnapshot = (source: DirectoryRecoverySource) => (
+  watchBlockingSnapshot(source, () => source.getState().permission, permissionMutation)
+)
+
+export const watchDirectoryFormSnapshot = (source: DirectoryRecoverySource) => (
+  watchBlockingSnapshot(source, () => source.getState().form, formMutation)
+)
+
 export const readDirectoryPermissionSnapshot = (source: DirectoryRecoverySource, read: () => Promise<PermissionRequest[]>) => (
-  readBlockingSnapshot(source, () => source.getState().permission, read, (event) => {
-    if (event.type === "permission.asked") return { id: event.properties.id, sessionID: event.properties.sessionID, request: event.properties }
-    if (event.type === "permission.replied") return { id: event.properties.requestID, sessionID: event.properties.sessionID, request: null }
-  })
+  readBlockingSnapshot(watchDirectoryPermissionSnapshot(source), read)
 )
 
 export const readDirectoryFormSnapshot = (source: DirectoryRecoverySource, read: () => Promise<FormRequest[]>) => (
-  readBlockingSnapshot(source, () => source.getState().form, read, (event) => {
-    if (event.type === "form.created") return { id: event.properties.form.id, sessionID: event.properties.form.sessionID, request: event.properties.form }
-    if (event.type === "form.settled") {
-      return { id: event.properties.formID, sessionID: event.properties.sessionID, request: null }
-    }
-  })
+  readBlockingSnapshot(watchDirectoryFormSnapshot(source), read)
 )

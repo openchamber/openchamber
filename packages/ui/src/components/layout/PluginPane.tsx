@@ -113,7 +113,7 @@ type PluginPaneProps = {
   onDismiss?: () => void;
   onAttach?: (issue: AttachIssueRequest) => void;
   onSessionStarted?: () => void;
-  block?: { call: GuestBlockCall; entry: string; answer: (text: string) => Promise<void> };
+  block?: { call: GuestBlockCall; entry: string; answer?: (text: string) => Promise<void> };
   onResize?: (height: number) => void;
   onStatusControls?: (binding: GuestStatusControlBinding | null) => void;
   onStatusSummary?: GuestStatusSummaryHandler;
@@ -884,9 +884,9 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
           setActivePopover(next);
         },
         closePopover: (id, reason) => {
-          if (childPopover || popover) {
-            const context = childPopover?.context ?? popover;
-            if (id !== context?.id) throw new HostRequestError('HOST_REJECTED', 'A popover may close only itself.');
+          const ownId = (childPopover?.context ?? popover)?.id ?? (blockRef.current?.call.placement === 'popover' ? blockRef.current.call.name : undefined);
+          if (ownId !== undefined) {
+            if (id !== ownId) throw new HostRequestError('HOST_REJECTED', 'A popover may close only itself.');
             onPopoverClosedRef.current?.({ id, reason: reason ?? 'closed' });
             return;
           }

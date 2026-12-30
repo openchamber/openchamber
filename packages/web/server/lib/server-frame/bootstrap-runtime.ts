@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import type { Server } from 'node:http';
 import { directoryGate } from '../directory-reachability/gate.js';
+import { createForeignServerRefusal, knownFoldersReader } from '../fs/foreign-server.js';
 import { registerNotificationEmitRoutes } from '../notifications/emit-route.js';
 import { registerFreePortRoute } from './free-port-route.js';
 import { publishDockerHealthTarget } from './docker-health-target.js';
@@ -20,6 +21,7 @@ import type { createAgentToolRuntime } from '../agent-tool/runtime.js';
 import type { createLimitFailoverRuntime } from '../limit-failover/runtime.js';
 import type { registerNotificationRoutes } from '../notifications/routes.js';
 import type { OpenChamberRouteDependencies, registerOpenChamberRoutes } from '../self-update/openchamber-routes.js';
+import { readUpdateShells, type UpdateShellSource } from '../self-update/shells.js';
 import type { SayTtsCapability } from '../tts/capability-runtime.js';
 import type { createUiAuth } from '../ui-auth/ui-auth.js';
 import { registerAccountLoginRoutes } from '../ui-auth/account-login.js';
@@ -50,10 +52,12 @@ type BaseRoutesOptions =
   & Pick<AuthAndAccessDependencies, 'clientRevoker' | 'verifyAccountGrant'>
   & Required<Omit<CommonRequestDependencies, 'express' | 'authenticateBearerToken'>>
   & Required<Omit<Notifications, 'uiAuthController' | keyof SessionSnapshots>>
-  & Required<Omit<OpenChamberRouteDependencies, 'desktopUpdater'>>
+  & Required<Omit<OpenChamberRouteDependencies, 'desktopUpdater' | 'readUpdateShells'>>
+  & { updateShellSource: UpdateShellSource }
   & { desktopUpdater: OpenChamberRouteDependencies['desktopUpdater'] }
   & SayTtsDependencies
   & {
+    normalizeDirectoryPath: (value: string) => string;
     uiPassword: string | null;
     accountLogin?: AccountLogin | null;
     sessionRuntime: Required<SessionSnapshots>;
@@ -114,6 +118,7 @@ export const createBootstrapRuntime = (dependencies: BootstrapDependencies) => {
       getServerLabel,
       refusesClientKind,
       readSettingsFromDiskMigrated,
+      normalizeDirectoryPath,
       normalizeTunnelSessionTtlMs,
       sayTTSCapability,
       ensurePushInitialized,
@@ -143,7 +148,6 @@ export const createBootstrapRuntime = (dependencies: BootstrapDependencies) => {
       modelsDevApiUrl,
       modelsMetadataCacheTtl,
       fetchFreeZenModels,
-      getCachedZenModels,
       isLocalOnlyPushRequest,
       agentToolRuntime,
       limitFailoverRuntime,
@@ -161,6 +165,7 @@ export const createBootstrapRuntime = (dependencies: BootstrapDependencies) => {
       readSettingsFromDiskMigrated,
       clientAuthController: remoteClientAuthRuntime,
       accountLogin,
+      getServerId,
     });
     if (uiAuthController.enabled) {
       console.log('UI password protection enabled for browser sessions');
@@ -243,7 +248,7 @@ export const createBootstrapRuntime = (dependencies: BootstrapDependencies) => {
     }
     registerAgentsOffRoute(app, { express, runWithClientManagementAuth, remoteClientAuthRuntime });
     registerHubExchangeRoute(app, { express, uiAuthController, remoteClientAuthRuntime, refusesClientKind });
-    app.use('/api', directoryGate);
+    app.use('/api', createForeignServerRefusal({ normalizeDirectoryPath, readKnownFolders: knownFoldersReader(process.env, readSettingsFromDiskMigrated) }), directoryGate);
 
     notificationEmitRoutes.registerApiRoute(requireApiAuth);
 
@@ -280,18 +285,18 @@ export const createBootstrapRuntime = (dependencies: BootstrapDependencies) => {
     });
 
     registerOpenChamberRoutes(app, {
+      readUpdateShells: () => readUpdateShells(options.updateShellSource),
       fs,
       os,
       path,
       process,
       server,
       cliEntry,
+      openchamberVersion,
       openchamberDataDir,
       modelsDevApiUrl,
       modelsMetadataCacheTtl,
-      readSettingsFromDiskMigrated,
       fetchFreeZenModels,
-      getCachedZenModels,
       desktopUpdater,
       getOpenCodeCompatibility,
       gracefulShutdown,

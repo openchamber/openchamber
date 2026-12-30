@@ -437,7 +437,8 @@ test('the queued row Send that fails puts the message back in the composer with 
       await act(async () => useMessageQueueStore.setState({ queuedMessages: { [getMessageQueueKey(identity)]: [queued] } }));
       await clickQueuedSend(container);
       expect(send.mock.calls.length).toBe(1);
-      expect(view.state.doc.toString()).toBe('queued follow up [notes.txt] https://example.test/issues/12');
+      await act(async () => view.dispatch(view.state.replaceSelection('please review')));
+      expect(view.state.doc.toString()).toBe('queued follow up [notes.txt] https://example.test/issues/12 please review');
       expect(attachmentInput.useInputStore.getState().attachedFiles.map(({ filename }) => filename)).toEqual(['notes.txt']);
       expect(readLinkedReferences(identity).map((reference) => reference.kind === 'repository-issue' && reference.number)).toEqual([12]);
       expect(useSessionGoalArmStore.getState().armed).toBe(true);
@@ -696,7 +697,12 @@ test('a Send click before the editor read the last committed character sends it 
   }
 });
 
-const withPhoneComposer = async (run: (composer: Composer) => Promise<void>) => {
+const expandPhoneComposer = async (container: HTMLElement) => {
+  await act(async () => container.querySelector<HTMLButtonElement>('[data-composer-morph-prompt]')!.click());
+  await settle();
+};
+
+const withPhoneComposer = async (run: (composer: Composer) => Promise<void>, { expanded = true } = {}) => {
   // SAFETY: the shell reads window.Capacitor to tell the native app from a browser page, as the iOS shell provides it.
   const host = window as typeof window & { Capacitor?: unknown };
   const isMobile = useUIStore.getState().isMobile;
@@ -710,8 +716,7 @@ const withPhoneComposer = async (run: (composer: Composer) => Promise<void>) => 
       observeNativeKeyboardHeight(336);
       document.documentElement.classList.add('oc-keyboard-open');
       await settle();
-      await act(async () => container.querySelector<HTMLButtonElement>('[data-composer-morph-prompt]')!.click());
-      await settle();
+      if (expanded) await expandPhoneComposer(container);
       await run(composer);
     });
   } finally {
@@ -791,6 +796,122 @@ test('on a phone, a Send tap that queues a follow-up while an input method commi
     add.mockRestore();
   }
 });
+
+const finishTurnWithCommandRunning = async (sessionId: string, agent?: string) => {
+  const { applyBackgroundShellEvents } = await import('@/sync/background-shells');
+  const finished = session(sessionId, 'Finished chat');
+  await act(async () => {
+    getSyncChildStores().ensureChild(DIRECTORY, { bootstrap: false }).setState({
+      session: [{ ...finished, agent, time: { ...finished.time, idle: 2 } }], session_status: { [sessionId]: { type: 'idle' } },
+    });
+    applyBackgroundShellEvents(DIRECTORY, [
+      { type: 'shell.started', properties: { shell: { id: `sh_${sessionId}`, sessionID: sessionId, command: 'bun run dev', file: '/tmp/x', startedAt: 1 } } },
+      { type: 'message.tool.transition', properties: {
+        sessionID: sessionId, messageID: 'msg_1', partID: 'call_1',
+        transition: { kind: 'success', output: '', metadata: { status: 'running', shellID: `sh_${sessionId}` }, executed: true, end: 1 },
+      } },
+    ]);
+  });
+  await settle();
+};
+
+const withFinishedPhoneChat = async (agent: string | undefined, run: (composer: Composer) => Promise<void>, setup?: () => void) => {
+  const { resetBackgroundShells } = await import('@/sync/background-shells');
+  const { agentsLoaded, currentAgentName } = useConfigStore.getState();
+  let shown = '';
+  try {
+    await withPhoneComposer(async (composer) => {
+      shown = composer.sessionId;
+      if (setup) await act(async () => setup());
+      await finishTurnWithCommandRunning(composer.sessionId, agent);
+      await run(composer);
+    }, { expanded: false });
+  } finally {
+    await act(async () => observeNativeKeyboardHeight(0));
+    useSelectionStore.getState().clearSessionSelections(shown);
+    useConfigStore.setState({ agentsLoaded, currentAgentName });
+    resetBackgroundShells();
+  }
+};
+
+const activityKinds = (container: HTMLElement) => Array.from(container.querySelectorAll('[data-activity-part]'), (part) => part.getAttribute('data-activity-part'));
+const modelLineShows = (container: HTMLElement) => Boolean(container.querySelector('[data-composer-box] [title="Model"]'));
+const collapsePhoneComposer = async (container: HTMLElement) => {
+  await act(async () => {
+    container.querySelector<HTMLElement>('.cm-content')!.blur();
+    hideNativeKeyboard();
+  });
+  await settle();
+  expectComposerCollapsedToPill(container);
+};
+
+test('on a phone, a finished chat rests on one line with its command in the activity pill, and an open composer or a waiting draft shows the model line', async () => {
+  await withFinishedPhoneChat(undefined, async ({ container }) => {
+    expect(activityKinds(container)).toEqual(['jobs']);
+    expect(modelLineShows(container)).toBe(false);
+
+    await expandPhoneComposer(container);
+    expect(activityKinds(container)).toEqual(['jobs']);
+    expect(modelLineShows(container)).toBe(true);
+    const content = container.querySelector<HTMLElement>('.cm-content')!;
+    await act(async () => EditorView.findFromDOM(content)!.dispatch({ changes: { from: 0, insert: 'hello' }, userEvent: 'input.type' }));
+    await collapsePhoneComposer(container);
+    expect(modelLineShows(container)).toBe(true);
+  });
+});
+
+const primaryAgents = ['build', 'plan'].map((name) => ({
+  id: name, name, displayName: '', mode: 'primary' as const, hidden: false, permissions: [], request: { settings: {}, headers: {}, body: {} },
+}));
+
+test('on a phone, an unsent agent pick is named in the closed composer and adds nothing to the activity pill', async () => {
+  const selections = useSelectionStore.getState();
+  await withFinishedPhoneChat('build', async ({ container, sessionId }) => {
+    const box = () => container.querySelector('[data-composer-box]')?.textContent;
+    await act(async () => selections.followSessionAgent(sessionId, 'build'));
+    await settle();
+    expect(modelLineShows(container)).toBe(false);
+
+    await act(async () => selections.pickSessionAgent(sessionId, 'plan'));
+    await settle();
+    expectComposerCollapsedToPill(container);
+    expect(box()).toContain('Plan');
+    expect(activityKinds(container)).toEqual(['jobs']);
+    expect(container.textContent).not.toContain('Next message goes to');
+
+  }, () => useConfigStore.setState({ agents: primaryAgents, currentAgentName: 'build' }));
+});
+
+test('on a phone, a chat whose next message goes to another agent without a pick keeps the model line', async () => {
+  const selections = useSelectionStore.getState();
+  await withFinishedPhoneChat('retired', async ({ container, sessionId }) => {
+    await act(async () => selections.followSessionAgent(sessionId, 'retired'));
+    await act(async () => selections.saveSessionAgentSelection(sessionId, 'build'));
+    await settle();
+    expect(container.querySelector('[data-composer-box]')?.textContent).toContain('Build');
+    expect(activityKinds(container)).toEqual(['jobs']);
+  }, () => useConfigStore.setState({ agents: primaryAgents, agentsLoaded: true, currentAgentName: 'build' }));
+});
+
+for (const { device, closed, attach } of [
+  { device: 'the closed composer of a tablet', closed: true, attach: () => browser.happyDOM.setViewport({ width: 1024, height: 1366 }) },
+  { device: 'a phone with a hardware keyboard', closed: false, attach: () => observeNativeKeyboardHeight(50) },
+]) {
+  test(`${device} keeps the model line of a finished chat, so an agent pick needs no row there either`, async () => {
+    const selections = useSelectionStore.getState();
+    await withFinishedPhoneChat('build', async ({ container, sessionId }) => {
+      expect(container.querySelector('[data-mobile-composer-pill]') !== null).toBe(closed);
+      expect(modelLineShows(container)).toBe(true);
+      await act(async () => selections.pickSessionAgent(sessionId, 'plan'));
+      await settle();
+      expect(container.querySelector('[data-composer-box]')?.textContent).toContain('Plan');
+      expect(activityKinds(container)).toEqual(['jobs']);
+    }, () => {
+      useConfigStore.setState({ agents: primaryAgents, currentAgentName: 'build' });
+      attach();
+    });
+  });
+}
 
 test('voice stays with the original session and waits for actual microphone input', async () => {
   const { rememberConversation, prefersConversation, useConversationOwner } = await import('@/lib/voice/conversation');
@@ -899,7 +1020,7 @@ test('voice stays with the original session and waits for actual microphone inpu
         await settle();
         expect(spoken.at(-1)).toContain('Run a command');
         expect(spoken.at(-1)).not.toContain('sensitive-command');
-        expect(container.textContent).toContain('Mic off');
+        expect(container.textContent).toContain('Paused');
         await act(async () => store.setState({ permission: {}, form: { [sessionId]: [{
           id: 'question', sessionID: sessionId, title: 'Choose a color', fields: [{
             key: 'color', type: 'string', options: [{ label: 'Red', value: 'internal-value' }, { label: 'Blue', value: 'blue' }],
@@ -919,7 +1040,7 @@ test('voice stays with the original session and waits for actual microphone inpu
       await act(async () => owner()?.pause());
       await act(async () => transfer?.click());
       expect(owner()?.target.sessionId).toBe(other);
-      expect(container.textContent).toContain('Mic off');
+      expect(container.textContent).toContain('Paused');
       await act(async () => owner()?.resume());
       await act(async () => { frame(1); frame(1); frame(1); });
       const end = container.querySelector<HTMLButtonElement>('button[aria-label="End"]')!;
@@ -1646,6 +1767,37 @@ test('a preset that restarts after a file attaches sends its first text once and
   }
 });
 
+test('a large video waiting for a choice disables Send and keeps a starter in the composer until Cancel', async () => {
+  const names = ['Worker', 'VideoEncoder', 'VideoDecoder'];
+  const previous = names.map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)] as const);
+  for (const name of names) Object.defineProperty(globalThis, name, { value: class {}, configurable: true, writable: true });
+  try {
+    await withComposer(async ({ container, view, type }) => {
+      await type('Watch this');
+      const send = () => container.querySelector<HTMLButtonElement>('button[aria-label="Send message"]')!;
+      expect(send().disabled).toBe(false);
+      const clip = new File([new Uint8Array(8)], 'clip.mp4', { type: 'video/mp4' });
+      Object.defineProperty(clip, 'size', { value: 101 * 1024 * 1024 });
+      const picker = container.querySelector<HTMLInputElement>('input[type="file"]')!;
+      Object.defineProperty(picker, 'files', { value: [clip], configurable: true });
+      await act(async () => picker.dispatchEvent(new Event('change', { bubbles: true })));
+      await settle();
+      const cancel = [...container.querySelectorAll('button')].find((button) => button.textContent === 'Cancel')!;
+      expect(send().disabled).toBe(true);
+      await act(async () => attachmentInput.useInputStore.getState().requestPresetSubmit('Review this', 'skill'));
+      await settle();
+      expect(view.state.doc.toString()).toBe('Review this\nWatch this');
+      await act(async () => cancel.click());
+      expect(send().disabled).toBe(false);
+    });
+  } finally {
+    for (const [name, descriptor] of previous) {
+      if (descriptor) Object.defineProperty(globalThis, name, descriptor);
+      else Reflect.deleteProperty(globalThis, name);
+    }
+  }
+});
+
 test('a send that waits for a file while its session moves to another folder leaves the composer empty', async () => {
   const send = spyOn(opencodeClient, 'sendMessage').mockImplementation(sendResolvingSelection);
   const image = holdImageRead();
@@ -2031,10 +2183,11 @@ for (const pinned of [false, true]) {
     skillRequests.length = 0;
     const searches: string[] = [];
     try {
-      await withComposer(async ({ type, rows }) => {
+      await withComposer(async ({ view, type, rows }) => {
         useFileSearchStore.setState({ searchFiles: async (directory) => { searches.push(directory); return []; } });
         expect(commands.mock.calls.map(([directory]) => directory)).toEqual(pinned ? [] : [DIRECTORY]);
         expect(skillRequests).toEqual(pinned ? [] : [DIRECTORY]);
+        await act(async () => view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: '' } }));
         await type('@file');
         expect(searches.length).toBeGreaterThan(0);
         expect(new Set(searches)).toEqual(new Set([DIRECTORY]));

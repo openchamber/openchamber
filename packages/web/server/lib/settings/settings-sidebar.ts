@@ -1,20 +1,14 @@
 import { z } from 'zod';
 import { sidebarSectionFilterSchema } from './sidebar-section-filter.js';
+import { sidebarSectionIdSchema, sidebarStringList } from './sidebar-schemas.js';
 import type { JsonValue } from '../shared/json-values.js';
 import { isBoolean } from '../shared/object-guards.js';
 import type { SanitizedSettings, SettingsDocument } from './settings-helpers.js';
 
 const SIDEBAR_BUILTIN_SECTION_IDS = ['pages', 'chats', 'pinned', 'work', 'projects'];
 const SIDEBAR_SECTIONS_STORED_MAX = 24 + SIDEBAR_BUILTIN_SECTION_IDS.length;
-const sidebarSectionIdSchema = z.string().trim().min(1).max(64);
 const sidebarSectionNameSchema = z.string().trim().min(1).transform((value) => value.slice(0, 60));
-const sidebarIdList = (schema: z.ZodString) => z.array(z.unknown()).transform((entries) => (
-  [...new Set(entries.flatMap((entry) => {
-    const parsed = schema.safeParse(entry);
-    return parsed.success ? [parsed.data] : [];
-  }))]
-));
-const sidebarPageIds = sidebarIdList(z.string().trim().min(1).max(128));
+const sidebarPageIds = sidebarStringList(z.string().trim().min(1).max(128));
 const sidebarSectionSchema = z.union([
   z.object({ kind: z.literal('builtin'), id: z.enum(SIDEBAR_BUILTIN_SECTION_IDS) }),
   z.object({

@@ -1,5 +1,5 @@
 import React from 'react';
-import { Button } from '@/components/ui/button';
+import { Button, ButtonFeedback } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { useI18n } from '@/lib/i18n';
 import { runtimeFetch } from '@/lib/runtime-fetch';
@@ -50,8 +50,8 @@ export function MachineProviderDiscovery({ providerId, directory }: { providerId
       <label className="block">{t('settings.providers.page.custom.field.apiKey.label')}
         <Input type="password" autoComplete="off" value={key} disabled={busy} onChange={(event) => setKey(event.target.value)} />
       </label>
-      <Button type="submit" size="xs" variant="outline" disabled={busy || !url.trim()}>
-        {t(busy ? 'settings.providers.page.custom.discovery.fetching' : 'settings.providers.page.custom.discovery.fetch')}
+      <Button type="submit" size="sm" variant="outline" disabled={busy || !url.trim()} aria-busy={busy}>
+        <ButtonFeedback state={busy ? 'pending' : null}>{t('settings.providers.page.custom.discovery.fetch')}</ButtonFeedback>
       </Button>
     </form>
     {error && <p role="alert" className="typography-meta text-[var(--status-error)]">{error}</p>}

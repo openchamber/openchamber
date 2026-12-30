@@ -10,6 +10,9 @@ OpenCode access.
 
 ## Invariants
 
+- Video tiles share the 64 px attachment row with square images. The 16:10
+  poster, play icon and duration replace the file label when a frame is
+  available. The compact two-line file tile remains clickable on decode failure.
 - A column's composer and transcript follow the same shown session. Pinned
   columns keep navigation, selection, draft input and focus local; app-wide
   pending input belongs to the main chat unless explicitly addressed.
@@ -245,6 +248,20 @@ OpenCode access.
   presentation stays separate from the composer's own status bar.
 
 ## Decisions
+
+### Why a copy confirms in the pressed control
+
+`useCopyConfirmation` keeps the copied value for two seconds after the last
+success, so a second click restarts the wait and a changed value drops the
+check. The check takes the copy icon's place and a live region announces it;
+only a failure opens a toast. In the model picker the wrapper of
+`CopyModelIdButton` hides together with its button, because an empty slot would
+keep a gap in the row. In `FormFieldControl` and the workflow question the whole
+row is the button, so its checkbox or radio is `inert`: it takes no focus or
+click of its own.
+
+`PermissionActions` and `WebSearchConsent` get the answer that is on its way,
+not only a busy flag, so the button that gave it shows the progress.
 
 ### Why effort keeps its own menu beside the model and not only the picker chip
 
