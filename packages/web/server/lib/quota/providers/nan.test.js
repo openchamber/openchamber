@@ -137,6 +137,33 @@ describe('NaN Builders quota provider', () => {
     expect(window.credits.limit).toBe(14000);
   });
 
+  it('drops the credits window when the allowance is zero', async () => {
+    const payload = {
+      ...DOCUMENTED_USAGE_PAYLOAD,
+      credits: { ...DOCUMENTED_USAGE_PAYLOAD.credits, allowance: 0, used: 3 },
+    };
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(mockResponse(payload)));
+
+    const result = await fetchQuota();
+
+    const window = result.usage.windows.billing_cycle;
+    expect(window.credits).toBeUndefined();
+    expect(window.usedPercent).toBeNull();
+    expect(window.valueLabel).toBe('3 credits');
+  });
+
+  it('clamps a negative used figure before reporting credits', async () => {
+    const payload = {
+      ...DOCUMENTED_USAGE_PAYLOAD,
+      credits: { ...DOCUMENTED_USAGE_PAYLOAD.credits, used: -5 },
+    };
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(mockResponse(payload)));
+
+    const result = await fetchQuota();
+
+    expect(result.usage.windows.billing_cycle.credits).toEqual({ used: 0, limit: 14000 });
+  });
+
   it('marks a frozen billing period as 100%', async () => {
     const payload = {
       ...DOCUMENTED_USAGE_PAYLOAD,

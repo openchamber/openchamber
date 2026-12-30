@@ -117,7 +117,8 @@ export const fetchQuota = async () => {
       const allowance = toNumber(credits.allowance);
       const used = toNumber(credits.used);
       const remaining = toNumber(credits.remaining);
-      const spent = used ?? (allowance !== null && remaining !== null ? Math.max(0, allowance - remaining) : null);
+      const rawSpent = used ?? (allowance !== null && remaining !== null ? Math.max(0, allowance - remaining) : null);
+      const spent = rawSpent === null ? null : Math.max(0, rawSpent);
       const frozen = Boolean(credits.frozen);
       const resetAt = toTimestamp(credits.period_end);
       const usedPercent = frozen
@@ -126,7 +127,7 @@ export const fetchQuota = async () => {
             ? Math.max(0, Math.min(100, (spent / allowance) * 100))
             : null);
 
-      if (spent !== null && allowance !== null) {
+      if (spent !== null && allowance !== null && allowance > 0) {
         windows.billing_cycle = toUsageWindow({
           usedPercent,
           windowSeconds: null,

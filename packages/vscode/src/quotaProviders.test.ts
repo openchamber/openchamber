@@ -4285,6 +4285,18 @@ describe('NaN Builders quota provider (VS Code parity)', () => {
     assert.deepEqual(result.usage?.models?.['glm-4.7']?.windows.billing_cycle?.credits, { used: 10, limit: 50 });
   });
 
+  test('keeps credits inside the shared schema when the allowance is zero or used is negative', async () => {
+    withNanKey();
+    const zero = await run({ credits: { allowance: 0, used: 3 } });
+    assert.equal(zero.ok, true);
+    assert.equal(zero.usage?.windows.billing_cycle?.credits, undefined);
+    assert.equal(zero.usage?.windows.billing_cycle?.valueLabel, '3 credits');
+
+    const negative = await run({ credits: { allowance: 100, used: -5 } });
+    assert.equal(negative.ok, true);
+    assert.deepEqual(negative.usage?.windows.billing_cycle?.credits, { used: 0, limit: 100 });
+  });
+
   test('ignores a model_limits that is not a list instead of losing the read', async () => {
     withNanKey();
     const result = await run({
