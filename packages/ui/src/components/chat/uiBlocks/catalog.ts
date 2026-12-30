@@ -307,8 +307,10 @@ export function parseUiBlock(source: string, complete: boolean, salvage = false,
   const quoteResult = escaped ? parseProgram(escaped.source, true, salvage, extensions) : null;
   if (salvage && (errors.length || escaped?.paired)) {
     const candidate = escaped?.paired ? escaped.source : source;
-    if (withoutComments(candidate) !== null && !asksSomething(candidate)) {
-      const normalized = errors.length ? recoverReply(candidate, displaySignature) : null;
+    const normalized = errors.length && (candidate.includes('"title:') || withoutComments(candidate) !== null)
+      ? recoverReply(candidate, displaySignature) : null;
+    const checked = normalized ?? candidate;
+    if (withoutComments(checked) !== null && !asksSomething(checked)) {
       const result = normalized ? parseProgram(normalized, true, false, extensions) : escaped?.paired ? quoteResult : null;
       if (result?.kind === 'ready' && !result.dropped.length && !result.unused.length && !answeringFrame(result.root, extensions)) {
         return result;
