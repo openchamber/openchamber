@@ -36,6 +36,7 @@ import type { useComposerColumn } from './useComposerColumn';
 import type { useComposerAutocompleteState } from './useComposerAutocompleteState';
 import { ParallelComposerStrip } from '../../composer/parallel/ParallelComposerStrip';
 import { SessionDocks } from '../../column/SessionDocks';
+import { SessionActivity } from '../ui/SessionActivity';
 import { ActiveEditorFileSuggestion } from '../../FileAttachment';
 import { withAttachmentChips } from '../../message/parts/attachmentCitationChips';
 import { withSharedPageTitles } from '../referenceLinks';
@@ -72,7 +73,7 @@ type Dependencies = {
     editorState: Pick<ReturnType<typeof useComposerEditorState>, 'composerRef' | 'composerViewStore'>;
     draftText: Pick<ReturnType<typeof useComposerDraftText>, 'composerText' | 'editorValueRevision' | 'editorHistoryRevision'>;
     mobilePanels: Pick<ReturnType<typeof useComposerMobilePanels>, 'mobileControlsPanel' | 'setMobileControlsPanel'>;
-    sessionScope: Pick<ReturnType<typeof useComposerSessionScope>, 'isBtwActive' | 'claimAttachmentSlot' | 'messageSelectionActive' | 'currentSessionId' | 'currentSessionDirectoryForSync' | 'currentDirectory' | 'newSessionDraftOpen' | 'inputMode' | 'btwComposerSessionId' | 'snippetDirectory'>;
+    sessionScope: Pick<ReturnType<typeof useComposerSessionScope>, 'isBtwActive' | 'isBtwPanelVisible' | 'claimAttachmentSlot' | 'messageSelectionActive' | 'currentSessionId' | 'currentSessionDirectoryForSync' | 'currentDirectory' | 'newSessionDraftOpen' | 'inputMode' | 'btwComposerSessionId' | 'snippetDirectory'>;
     sessionLifecycle: Pick<ReturnType<typeof useComposerSessionLifecycle>, 'handleExitBtw' | 'currentSessionPhase' | 'autoReviewRunning'>;
     draftHistory: Pick<ReturnType<typeof useComposerDraftHistory>, 'isPromptHistorySearchOpen' | 'historyValues'>;
     mobileActions: Pick<ReturnType<typeof useComposerMobileActions>, 'mobileCommentActive' | 'mobileComment' | 'pickPromptHistoryCandidate' | 'closePromptHistorySearch' | 'handleDictationSendStart' | 'handleDictationActiveChange'>;
@@ -88,7 +89,7 @@ type Dependencies = {
     sendAvailability: Pick<ReturnType<typeof useComposerSendAvailability>, 'hasContent' | 'pendingFirstSend' | 'canAbort' | 'canSend' | 'isPageWaiting'>;
     runtime: Pick<ReturnType<typeof useComposerRuntime>, 'isVSCode'>;
     referenceActions: Pick<ReturnType<typeof useComposerReferenceActions>, 'trackerPickers' | 'guestAttachItems' | 'openGuestAttach'>;
-    rows: Pick<ReturnType<typeof useComposerRows>, 'composerTopRows' | 'contextRows' | 'sessionContextRows' | 'mobileModelAgentRow' | 'videoPending'>;
+    rows: Pick<ReturnType<typeof useComposerRows>, 'composerTopRows' | 'contextRows' | 'sessionContextRows' | 'mobileModelAgentRow' | 'modelLineMayRest' | 'videoPending'>;
     filePicker: Pick<ReturnType<typeof useComposerFilePicker>, 'handlePickLocalFiles'>;
     referencePicker: Pick<ReturnType<typeof useComposerReferencePicker>, 'openGitHubPicker' | 'repositoryProvider'>;
     editorActions: Pick<ReturnType<typeof useComposerEditorActions>, 'handleAbort' | 'autocompleteOverlayPosition' | 'dictationHeightHostRef' | 'dictationContentHeight' | 'dictationHeightLimit' | 'useCompactChatPlaceholder' | 'handleDictationContentHeightChange'>;
@@ -163,7 +164,7 @@ export function renderComposerForm({
         && (currentSessionPhase !== 'idle' || autoReviewRunning) && (!localCommand || queueableLocalCommand);
     const { isVSCode } = runtime;
     const { trackerPickers, guestAttachItems, openGuestAttach } = referenceActions;
-    const { composerTopRows, contextRows, sessionContextRows, mobileModelAgentRow, videoPending } = rows;
+    const { composerTopRows, contextRows, sessionContextRows, mobileModelAgentRow, modelLineMayRest, videoPending } = rows;
     const { handlePickLocalFiles } = filePicker;
     const { openGitHubPicker, repositoryProvider } = referencePicker;
     const {
@@ -260,7 +261,8 @@ export function renderComposerForm({
             )}
             style={isMobile && inputBarOffset > 0 ? { marginBottom: `${inputBarOffset}px` } : undefined}
         >
-            {showDesktopDraftPresentation && <div className="chat-input-column self-end">{draftTargets}</div>}
+            <SessionActivity enabled={!isComposerExpanded && !isBtwActive && !sessionScope.isBtwPanelVisible && !selectionSessionId && !isPromptHistorySearchOpen}>
+            {showDesktopDraftPresentation && <div className="chat-input-column self-end" data-draft-targets="">{draftTargets}</div>}
             <div className={cn('chat-input-column relative overflow-visible', isComposerExpanded && 'flex flex-1 min-h-0 flex-col')}>
                 {!showDesktopDraftPresentation && draftTargets}
                 {selectionSessionId ? (
@@ -293,6 +295,7 @@ export function renderComposerForm({
                         messageContent={withAttachmentChips(pillText, attachmentFilenames, 'pill').map((part) =>
                             isValidElement(part) ? part : withSharedPageTitles(part, language.linkedReferences))}
                         sessionId={currentSessionId}
+                        directory={currentSessionDirectoryForSync ?? undefined}
                         newSessionDraftOpen={newSessionDraftOpen}
                         hasContent={Boolean(hasContent) && !pendingFirstSend && !videoPending}
                         isVSCode={isVSCode}
@@ -306,7 +309,8 @@ export function renderComposerForm({
                         attachments={(
                             contextRows ? <div className="px-3 pt-1">{contextRows}</div> : null
                         )}
-                        bottomRow={mobileModelAgentRow}
+                        modelLine={mobileModelAgentRow}
+                        modelLineMayRest={modelLineMayRest}
                         onExpand={mobileShell.expand}
                         onPrimaryAction={handlePrimaryAction}
                         onPickLocalFiles={handlePickLocalFiles}
@@ -592,6 +596,7 @@ export function renderComposerForm({
                 hidden={newSessionDraftOpen || isPromptHistorySearchOpen}
                 onExitBtw={handleExitBtw}
             />
+            </SessionActivity>
         </form>
     );
 }

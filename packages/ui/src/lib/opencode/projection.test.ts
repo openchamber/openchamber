@@ -178,6 +178,19 @@ describe("projectToolPart", () => {
     expect(part.state).toEqual({ status: "pending", input: {}, raw: '{"pa' })
   })
 
+  test("keeps the original tool and only a validated native exit from history", () => {
+    for (const exit of [0, 3, "3", null, 1.2, NaN]) {
+      const part = projectToolPart({
+        type: "tool", id: "c", name: "provider.shell:2", time: { created: 1 }, executed: true,
+        native: { exit, other: "private" },
+        state: { status: "completed", input: { command: "test" }, content: [{ type: "text", text: "exit 9" }] },
+      }, owner)
+      expect(part.tool).toBe("provider.shell:2")
+      expect(part.native).toEqual(exit === 0 || exit === 3 ? { exit } : undefined)
+      expect(part.state.status).toBe("completed")
+    }
+  })
+
   test("running state uses the run timestamp as start", () => {
     const part = projectToolPart(
       {

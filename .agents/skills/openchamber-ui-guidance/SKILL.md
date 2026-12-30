@@ -1,9 +1,11 @@
 ---
 name: openchamber-ui-guidance
-description: "Design, implement, polish or review OpenChamber UI, from a single button to a whole screen. Use for visual bugs, hover, focus, loading and success feedback, layout shifts, clipping, spacing, hierarchy, chat cards, extension controls and phone UI."
+description: "Design, build, debug or review OpenChamber UI: layout, RTL, interactions, feedback, themes, icons, animation, keyboard navigation, drag reordering, Settings, chat cards, extension controls and phone UI. Also for UI copy, accessible labels, native menus, translations and supported languages."
 ---
 
 # OpenChamber UI
+
+For UI strings, tooltips, placeholders, errors, toasts, accessible labels, native menus, tray text, translations or language support, read [UI language](references/localization.md). For wording alone, skip the visual checks below.
 
 Start with the task someone is doing. In a busy chat they should be able to read the answer, spot a session waiting for them and get back to typing without searching for the cursor. Keep the warm tones and density. Spend contrast on the thing they need next.
 
@@ -14,7 +16,13 @@ Start with the task someone is doing. In a busy chat they should be able to read
 3. Exercise the interaction at normal speed. Leave the pointer where you clicked. Watch the label, its neighbours, the caret and the row beneath. Repeat with the keyboard. If the result arrives too fast to inspect, hold the operation pending in a local fixture.
 4. Inspect the whole screen again with real component sizes and representative content. Fix visible defects in scope and replay the interaction that exposed them. For a visual review, report the exact state and what the user sees. Use [the detail review](references/detail-review.md) for transitions, shared components, cross-screen changes and final visual review.
 
-Use [phone UI](references/phone.md) for touch screens and drawers, `theme-system` for primitives, tokens, icons and animation, `rtl-layout` for direction, `settings-ui-patterns` for Settings and `locale-ui-patterns` for strings.
+Read the matching references:
+
+- [Theme system](references/theme-system.md): styling, tokens, icons, buttons, pickers, menu navigation, animation and waiting indicators.
+- [RTL layout](references/rtl-layout.md): layout changes, mixed text, horizontal scrolling, resize handles, arrows, icons and slides.
+- [Drag reordering](references/drag-to-reorder.md): sortable lists, tabs, wrapping chips, touch gestures and `@dnd-kit` drops.
+- [Settings](references/settings-ui-patterns.md): pages, configuration dialogs, controls, explanations, save feedback, responsive layout, navigation and search targets.
+- [Phone UI](references/phone.md): touch screens and drawers.
 
 ## Design proposals
 
@@ -56,7 +64,7 @@ When presenting component choices to the maintainer, keep each question and each
 ## Size to content
 
 - **Fit the label.** Buttons, segmented choices, chips and triggers hug their contents up to a truncation cap. Keep the chevron beside the value. Two short choices stretched across a pane look like empty bars.
-- **Give working space to content.** Form text fields can fill their allotted column. Editors, diffs and transcripts use the available canvas. Match control heights within a row using the variants and form exceptions in `theme-system`.
+- **Give working space to content.** Form text fields can fill their allotted column. Editors, diffs and transcripts use the available canvas. Match control heights within a row using the variants and form exceptions in [theme system](references/theme-system.md).
 
 ## Rows and text
 
@@ -76,7 +84,7 @@ Keep unrelated content still. Check the text itself during transitions. A statio
 - **Reserve a status line.** Where feedback would shift nearby controls, reserve one line under the control even while empty. Show the highest-priority message there. Keep persistent status visible and provide the full text in a tooltip on truncation.
 - **Grow away from focus.** Add composer rows above the input so it stays put while someone types. A disclosure moves content below the clicked header, keeping the header under the pointer.
 - **Keep states the same size.** Preserve padding, border footprint and text metrics through selection, hover and loading. A spinner keeps the button's width. Match skeletons to content and fade actions over reserved space.
-- **Ease changes to content size.** Follow `theme-system` for value-driven picker widths and open popup height changes. Keep the edge facing the trigger fixed. Reserve space for late marks. A completion check changes feedback only, so it should never resize the control.
+- **Ease changes to content size.** Follow [theme system](references/theme-system.md) for value-driven picker widths and open popup height changes. Keep the edge facing the trigger fixed. Reserve space for late marks. A completion check changes feedback only, so it should never resize the control.
 - **Reserve the scrollbar gutter.** Keep 6px even without overflow so the first extra row doesn't shift the entire list. Only wrappers framing other scrollers use `overlay-scrollbar-wrapper--no-gutter`.
 - **Open toward space.** Check popups in the smallest supported window. Let Base UI flip toward the roomier side. If filtering would move the search field, choose the side once with `usePopupSideOnOpen` in `components/ui/popup-side.ts` and disable further flips. Anchor search on the trigger edge. Composer model and agent search stays at the top even when opening upward.
 

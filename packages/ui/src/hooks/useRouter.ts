@@ -1,5 +1,6 @@
 import React from 'react';
 import { useSessionUIStore } from '@/sync/session-ui-store';
+import { expectStartChat } from '@/sync/start-chat';
 import { useUIStore, type ContextPanelMode } from '@/stores/useUIStore';
 import { parseRoute, updateBrowserURL, hasRouteParams } from '@/lib/router';
 import { hasActiveDirtyGuestPage, requestGuestPageLeave, type GuestPageLeaveDecision } from '@/lib/guests/page-dirty';
@@ -9,7 +10,7 @@ import { listenForNotificationNavigation, type BrowserHandoff } from '@/lib/rout
 import type { RouteState, AppRouteState } from '@/lib/router';
 import { resolveSettingsSlug } from '@/lib/settings/metadata';
 import { useDirectoryStore } from '@/stores/useDirectoryStore';
-import { captureRuntimeInstance } from '@/lib/runtime-switch';
+import { captureRuntimeInstance, getRuntimeKey } from '@/lib/runtime-switch';
 import { isContextWindow } from '@/lib/contextWindow/role';
 import { openWorkflowRunFromLink } from '@/lib/workflows/panel';
 import { openTriggeredRunFromLink } from '@/lib/workflows/triggered';
@@ -177,6 +178,7 @@ export function useRouter(): void {
     }
 
     const route = parseRoute();
+    if (route.sessionId) expectStartChat(getRuntimeKey(), route.sessionId);
 
     void applyRoute(route, true);
   }, [applyRoute, isVSCode, syncURLFromState]);

@@ -730,7 +730,6 @@ export const createFeatureRoutesRuntime = (dependencies: FeatureRuntimeDependenc
     });
     configureSatelliteCredentials({ readAccount: resolveSourceControlAccount, credentialResolver: gitCredentialResolver }, readSettingsFromDisk);
     registerSkillRoutes(app, {
-      path,
       resolveProjectDirectory,
       resolveOptionalProjectDirectory,
       readSettingsFromDisk,

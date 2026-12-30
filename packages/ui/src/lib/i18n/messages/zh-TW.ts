@@ -76,6 +76,7 @@ import { workstreamsI18n } from './workstreams.i18n';
 import { worktreeArchiveI18n } from './worktree-archive.i18n';
 import { operatorChildrenI18n } from './operator-children.i18n';
 import { leadI18n } from './lead.i18n';
+import { leadBoardI18n } from './leadBoard.i18n';
 import { squadI18n } from './squad.i18n';
 import { syncedItemsI18n } from './synced-items.i18n';
 import { omniSearchI18n } from './omni-search.i18n';
@@ -122,6 +123,13 @@ import { tooltipsPanelI18n } from './tooltips-panel.i18n';
 import { tooltipsChatI18n } from './tooltips-chat.i18n';
 
 export const dict: Record<I18nKey, string> = {
+  'chat.activity.title': '工作階段動態',
+  'chat.activity.permission': '權限',
+  'chat.activity.question': '問題',
+  'chat.activity.queue': '{count} 則排隊中',
+  'chat.activity.jobs': '{count} 項執行中',
+  'chat.activity.done': '似乎已完成',
+  'chat.activity.review': '可供審查',
   'agents.builtin.build': '開發',
   'agents.builtin.plan': '規劃',
   'agents.builtin.general': '通用',
@@ -323,6 +331,7 @@ export const dict: Record<I18nKey, string> = {
   ...worktreeArchiveI18n['zh-TW'],
   ...operatorChildrenI18n['zh-TW'],
   ...leadI18n['zh-TW'],
+  ...leadBoardI18n['zh-TW'],
   ...squadI18n['zh-TW'],
   ...syncedItemsI18n['zh-TW'],
   ...omniSearchI18n['zh-TW'],
@@ -500,8 +509,6 @@ export const dict: Record<I18nKey, string> = {
   'mobile.menu.instances': '機器',
   'mobile.menu.update': '更新',
   'mobile.menu.settings': '設定',
-  'mobile.sessions.empty.noProjectsTitle': '尚無專案',
-  'mobile.sessions.empty.noProjectsDescription': '新增專案即可開始與程式碼聊天。',
   'mobile.sessions.newChat': '新聊天',
   'mobile.sessions.editOrder': '重新排序專案',
   'mobile.sessions.doneEditing': '完成',
@@ -773,8 +780,7 @@ export const dict: Record<I18nKey, string> = {
   'sessions.sidebar.footer.actions.updateApp': '更新應用程式',
   'sessions.sidebar.empty.noSessions.title': '暫無會話',
   'sessions.sidebar.empty.noSessions.description': '建立你的第一個會話以開始編碼。',
-  'sessions.sidebar.empty.noProjects.title': '還沒有專案',
-  'sessions.sidebar.empty.noProjects.description': '新增一個專案即可開始撰寫程式。',
+  'sessions.sidebar.empty.noProjects.description': '選擇存放程式碼的資料夾。',
   'sessions.sidebar.empty.noMatches.title': '沒有符合的會話',
   'sessions.sidebar.empty.noMatches.description': '請嘗試其他標題或分支。',
   'sessions.sidebar.activity.chatsTitle': '聊天',

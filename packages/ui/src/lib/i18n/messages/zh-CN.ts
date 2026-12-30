@@ -76,6 +76,7 @@ import { workstreamsI18n } from './workstreams.i18n';
 import { worktreeArchiveI18n } from './worktree-archive.i18n';
 import { operatorChildrenI18n } from './operator-children.i18n';
 import { leadI18n } from './lead.i18n';
+import { leadBoardI18n } from './leadBoard.i18n';
 import { squadI18n } from './squad.i18n';
 import { syncedItemsI18n } from './synced-items.i18n';
 import { omniSearchI18n } from './omni-search.i18n';
@@ -122,6 +123,13 @@ import { tooltipsPanelI18n } from './tooltips-panel.i18n';
 import { tooltipsChatI18n } from './tooltips-chat.i18n';
 
 export const dict: Record<I18nKey, string> = {
+  'chat.activity.title': '会话动态',
+  'chat.activity.permission': '权限',
+  'chat.activity.question': '问题',
+  'chat.activity.queue': '{count} 条排队中',
+  'chat.activity.jobs': '{count} 项运行中',
+  'chat.activity.done': '似乎已完成',
+  'chat.activity.review': '可供审查',
   'agents.builtin.build': '开发',
   'agents.builtin.plan': '规划',
   'agents.builtin.general': '通用',
@@ -323,6 +331,7 @@ export const dict: Record<I18nKey, string> = {
   ...worktreeArchiveI18n['zh-CN'],
   ...operatorChildrenI18n['zh-CN'],
   ...leadI18n['zh-CN'],
+  ...leadBoardI18n['zh-CN'],
   ...squadI18n['zh-CN'],
   ...syncedItemsI18n['zh-CN'],
   ...omniSearchI18n['zh-CN'],
@@ -500,8 +509,6 @@ export const dict: Record<I18nKey, string> = {
   'mobile.menu.instances': '机器',
   'mobile.menu.update': '更新',
   'mobile.menu.settings': '设置',
-  'mobile.sessions.empty.noProjectsTitle': '暂无项目',
-  'mobile.sessions.empty.noProjectsDescription': '添加项目以开始与代码对话。',
   'mobile.sessions.newChat': '新会话',
   'mobile.sessions.editOrder': '重新排序项目',
   'mobile.sessions.doneEditing': '完成',
@@ -748,8 +755,7 @@ export const dict: Record<I18nKey, string> = {
   'sessions.sidebar.footer.actions.updateApp': '更新应用',
   'sessions.sidebar.empty.noSessions.title': '暂无会话',
   'sessions.sidebar.empty.noSessions.description': '创建你的第一个会话以开始编码。',
-  'sessions.sidebar.empty.noProjects.title': '还没有项目',
-  'sessions.sidebar.empty.noProjects.description': '添加一个项目即可开始编码。',
+  'sessions.sidebar.empty.noProjects.description': '选择存放代码的文件夹。',
   'sessions.sidebar.empty.noMatches.title': '没有匹配的会话',
   'sessions.sidebar.empty.noMatches.description': '请尝试其他标题或分支。',
   'sessions.sidebar.activity.chatsTitle': '聊天',

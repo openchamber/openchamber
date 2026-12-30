@@ -100,9 +100,8 @@ function partRules(parts: ThemeParts): Rule[] {
       const look = row[activity];
       add(`${part('session-row')}[data-session-activity="${activity}"]`, [['background-color', look?.background], ['color', look?.foreground], ['--foreground', look?.foreground]]);
     }
-    add(selected, [
+    add(':is(.oc-selected.session-row-raised, .session-tab-raised)', [
       ['background-color', row.selectedBackground],
-      ['--interactive-selection', row.selectedBackground],
       ['color', row.selectedForeground],
       ['--foreground', row.selectedForeground],
       ['--interactive-selection-foreground', row.selectedForeground],
@@ -158,14 +157,10 @@ const attribute = (name: string, value: string) => `[${name}=${JSON.stringify(va
 export function themeLookCss(theme: Theme, generate: (theme: Theme) => string): string {
   const blocks: string[] = [];
   if (themes.includes(theme)) {
-    const activeTab = '.session-tabs-scroll [role="tab"][aria-selected="true"]';
-    blocks.push(`:root [data-left-sidebar] [data-session-row-box].oc-selected,
-:root ${activeTab} {
+    blocks.push(`:root [data-left-sidebar] [data-session-row-box].oc-selected:not(.session-row-raised) {
   background-color: color-mix(in srgb, var(--surface-foreground) ${theme.metadata.variant === 'light' ? '7%' : '13%'}, transparent);
   background-image: none;
 }`);
-    const title = theme.parts?.sessionRow?.selectedForeground;
-    if (title) blocks.push(`:root ${activeTab} { --interactive-selection-foreground: ${title}; }`);
   }
   if (theme.corners !== undefined && theme.corners !== 1) blocks.push(`:root {\n  --oc-corners: ${theme.corners} !important;\n}`);
   const states = theme.states;

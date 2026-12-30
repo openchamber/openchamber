@@ -56,6 +56,8 @@ import {
 import { keepResponseAlive } from './keep-alive.js';
 import { SECRET_PARAMETER_PROPERTIES, SECRET_TOOL_DESCRIPTION } from './secret-tool.js';
 import { ACTIONS_PARAMETER_PROPERTIES, ACTIONS_TOOL_DESCRIPTION } from './actions-tool.js';
+import { MEMORY_ONLY_PARAMETER_NAMES, MEMORY_PARAMETER_NAMES, MEMORY_PARAMETER_OVERRIDES } from './memory-parameters.js';
+import { acceptInput } from './accepted-input.js';
 import { ACTION_PARAMETER_NAMES, agentOnlyUsageError, LINK_PARAMETER, SECRET_RUN_FIELDS, unknownParameterError, type ParameterSchema } from './action-parameters.js';
 import { POOL_CALL_NAMES_HELPER, POOL_CALL_NAMES_HOOK, readAgentCall } from './pool-call-names.js';
 import { createProjectActionsTool } from '../openchamber-control/project-actions.js';
@@ -131,18 +133,12 @@ export interface ResultFields {
   data?: Awaited<ReturnType<NonNullable<AgentToolDependencies['executeAction']>>>
     | { partial: true; partialAction: unknown; sessionId: unknown; directory: unknown };
   error?: { message: string; kind: 'usage' | 'runtime'; code?: string };
+  note?: string;
 }
 
 const PLUGIN_ID = 'openchamber-agent-tool';
 
 const WEB_PARAMETER_NAMES = ['url', 'ref', 'selector', 'text', 'value', 'submit', 'direction', 'viewport', 'label', 'tabId', 'to', 'toSelector', 'key', 'paths', 'accept', 'dialog', 'gone', 'timeoutMs'];
-const MEMORY_ONLY_PARAMETER_NAMES = ['body', 'scope', 'memoryId', 'type'];
-const MEMORY_PARAMETER_NAMES = [...MEMORY_ONLY_PARAMETER_NAMES, 'title'];
-const MEMORY_PARAMETER_OVERRIDES = {
-  title: { type: 'string', description: 'As the session index spells it; prefer it over memoryId for an entry you can see. On save: at most 60 characters, no date (the store keeps dates)' },
-  scope: { type: 'string', enum: ['global', 'project', 'both'], description: 'global: about the user, every project. project: this codebase. Required for save and delete; read and list search both when omitted' },
-};
-
 const ALL_PARAMETER_PROPERTIES = {
   projectId: { type: 'string', description: 'Not with directory' },
   directory: { type: 'string', description: "Absolute path; default: this session's directory" },
@@ -154,6 +150,8 @@ const ALL_PARAMETER_PROPERTIES = {
   targetSessionId: { type: 'string', description: 'Run in this session instead of a new one; empty on update clears it' },
   title: { type: 'string' },
   prompt: { type: 'string' },
+  outcome: { type: 'string', description: 'session.create with ownWork: what must be true when the work is done and why it matters. Leads use outcome and authority in place of prompt.' },
+  authority: { type: 'string', description: 'session.create with ownWork: which decisions the worker makes independently. Stays in its session instructions.' },
   model: { type: 'string', description: "provider/model. Leads: keep to the models the user named and any limits they set. session.create without a model uses the agent's bound model or session defaults. On send and fork omit it to keep the session's model" },
   agent: { type: 'string', description: 'session.create without it takes the default agent from the user\'s settings or OpenCode config, which can be plan; pass build for a task that edits files, any other agent only when the user asks. send and fork without it keep the session\'s own' },
   variant: { type: 'string', description: 'Only when the user asks' },
@@ -164,9 +162,11 @@ const ALL_PARAMETER_PROPERTIES = {
   existingBranch: { type: 'string', description: 'Check out this existing local or remote branch (origin/feature) instead of a new one; not with branch or startRef' },
   setUpstream: { type: 'boolean', description: 'Track the upstream branch' },
   pullRequest: { type: 'integer', minimum: 1, description: "session.create only, when the user asks to work on that pull or merge request: the session starts in a new worktree on its branch. worktree and branch then only rename the folder and local branch" },
-  goal: { type: 'boolean', description: 'Goal Mode; only when the user asks' },
+  goal: { type: ['boolean', 'string'], description: 'true: Goal Mode, only when the user asks. Text: squad.create, what the squad must reach' },
   goalTokenBudget: { type: 'integer', minimum: 1000, maximum: 100_000_000, description: 'Requires goal' },
-  returnResult: { type: 'boolean', description: 'Return this prompt’s result under your Watch policy. Defaults on for ownWork creation with a prompt. False skips registration, not existing deliveries. Use watch.start to reduce noise.' },
+  returnResult: { type: 'boolean', description: 'Register the result of this prompt. Defaults on for ownWork creation with a prompt. False skips new registration. Leads read results on lead.board and can request a wake with wakeOnDone. Other owners can defer reports with watch.start.' },
+  answerNow: { type: 'boolean', description: 'session.send: for leads, alias for wakeOnDone:true' },
+  wakeOnDone: { type: ['boolean', 'object'], description: 'Leads only. session.create/send/fork: true or {note?} to wake on completion. Use {group,total,note?} on each assignment to wake once all total members finish. Same field inside squad.tasks[]. Omit for board only.', properties: { group: { type: 'string', maxLength: 100 }, total: { type: 'integer', minimum: 2, maximum: 200 }, note: { type: 'string', maxLength: 500 } }, additionalProperties: false },
   ownWork: { type: 'boolean', description: 'session.create: nest a worker under this session. You handle user questions. Once registered, reports continue across turns. Omit for a session the user will run.' },
   lead: { type: 'boolean', description: 'session.create: start the session as a lead, one that owns a direction of work and hands it to its own sessions. Only when the user asks for a lead; not with ownWork' },
   lastAssistant: { type: 'boolean', description: 'Only the last assistant message' },
@@ -177,8 +177,8 @@ const ALL_PARAMETER_PROPERTIES = {
   busy: { type: 'boolean', description: 'session.list: only sessions running now' },
   children: { type: 'boolean', description: 'session.list: include subagent sessions and sessions created with ownWork' },
   provider: { type: 'string', description: 'Provider id or name' },
-  offset: { type: 'integer', minimum: 0, description: 'Results to skip, for the next page' },
-  last: { type: 'boolean', description: 'Only the last matching message' },
+  offset: { type: 'integer', minimum: 0, description: 'Results to skip, for the next page. session.messages: how many of the newest to skip' },
+  last: { type: ['boolean', 'integer'], description: 'session.messages: true for the last matching message, or how many of the last ones, the same as limit' },
   withStatus: { type: 'boolean' },
   role: { type: 'string', enum: ['all', 'user', 'assistant'] },
   name: { type: 'string' },
@@ -187,7 +187,7 @@ const ALL_PARAMETER_PROPERTIES = {
   url: { type: 'string', description: 'http(s)' },
   ref: { type: 'string', description: 'An element from the last browser.snapshot, such as e12; reaches inside frames and shadow DOM' },
   selector: { type: 'string', description: 'A CSS selector of the top document, from browser.snapshot' },
-  text: { type: 'string', description: 'Visible label of a link or button, when no ref; browser.wait: text to wait for' },
+  text: { type: 'string', description: 'lead.publish: the complete Markdown answer for Chat. Browser: visible label of a link or button when no ref; browser.wait: text to wait for' },
   value: { type: 'string', description: 'Text to type, the option value for browser.select, or the answer to a prompt dialog' },
   to: { type: 'string', description: 'browser.drag: the ref to drop on' },
   toSelector: { type: 'string', description: 'browser.drag: a selector to drop on, when no to' },
@@ -204,7 +204,7 @@ const ALL_PARAMETER_PROPERTIES = {
   tabId: { type: 'string', description: "From the tabs browser.snapshot lists. Default: the tab you last used; else the user's open tab, if they opened it in this project" },
   body: { type: 'string', description: 'At most 2000 characters; longer is rejected. Written to make sense without this conversation' },
   memoryId: { type: 'string', description: 'From memory.list or memory.read; on save it rewrites that entry' },
-  type: { type: 'string', enum: ['fact', 'preference', 'reference'], description: 'fact: something true. preference: how the user wants work done. reference: a resource hard to find again' },
+  type: { type: 'string', enum: ['fact', 'preference', 'feedback', 'user', 'reference'], description: 'fact: something true. preference (or feedback, user): how the user wants work done. reference: a resource hard to find again' },
 };
 
 const pickParameters = (names: string[]) => Object.fromEntries(
@@ -294,9 +294,6 @@ const RENDER_PARAMETER_PROPERTIES = {
 
 const NESTED_PARAMETER_SCHEMAS = {
   link: ALL_PARAMETER_PROPERTIES.link, target: ALL_PARAMETER_PROPERTIES.target,
-  edits: CONTROL_ONLY_PARAMETER_PROPERTIES.edits,
-  strands: CONTROL_ONLY_PARAMETER_PROPERTIES.strands,
-  tracks: CONTROL_ONLY_PARAMETER_PROPERTIES.tracks,
   questions: CONTROL_ONLY_PARAMETER_PROPERTIES.questions,
   share: SHARE_TOOL_PARAMETER,
   inputs: SECRET_PARAMETER_PROPERTIES.inputs,
@@ -315,7 +312,7 @@ const TERMINAL_PARAMETER_PROPERTIES = {
 export { managedPermissionRules } from './gated-tools.js';
 
 const CONTROL_TOOL_DESCRIPTION = "OpenChamber projects, sessions and worktrees. One action per call; projectId or directory scope it, default this session's directory. "
-  + "Leave ownWork out for sessions the user will follow. A session you start to get work done and collect its answer takes ownWork on create. Smaller pieces go to the subagent tool. A dispatch returns at once. session.send starts a new prompt. On send or fork, returnResult brings its final answer back here under this session's Watch policy. watch.start can defer routine reports. "
+  + "Leave ownWork out for sessions the user will follow. A session you start to get work done and collect its answer takes ownWork on create. Smaller pieces go to the subagent tool. A dispatch returns at once. session.send starts a new prompt. On send or fork, returnResult registers its answer. Leads read routine reports on lead.board and choose wakeOnDone on the assignment. Other owners can defer reports with watch.start. "
   + "session.moveToWorktree moves this session into a new worktree on a new branch from the default branch, taking the changed files you name in carry. It can help when the checkout looks busy: someone's pull request branch, uncommitted changes, another session here, a branch changed between your messages. Whether that fits depends on how the user works: ask, unless the request already calls for separate work, such as a pull request of its own. Unlike git worktree add, the session moves along and the branch starts from the default branch. "
   + "This tool cannot delete sessions or worktrees.";
 
@@ -363,7 +360,7 @@ const BOOLEAN_PARAMETER_NAMES = [...new Set([
   WORKFLOW_PARAMETER_PROPERTIES,
   SECRET_PARAMETER_PROPERTIES,
 ].flatMap((properties) => Object.entries(properties)
-  .filter((entry): entry is [keyof AgentToolInput, typeof entry[1]] => entry[1].type === 'boolean')
+  .filter((entry): entry is [keyof AgentToolInput, typeof entry[1]] => [entry[1].type].flat()[0] === 'boolean')
   .map(([name]) => name)))];
 
 const SHARED_PARAMETER_NAMES = new Map([
@@ -383,7 +380,7 @@ const nonBooleanParameterError = (input: AgentToolInput) => {
   return field ? `${field} must be a boolean` : null;
 };
 
-const createResult = ({ ok, action, data, error }: ResultFields) => {
+const createResult = ({ ok, action, data, error, note }: ResultFields) => {
   const result: ResultFields & { schemaVersion: number } = {
     schemaVersion: TOOL_SCHEMA_VERSION,
     ok,
@@ -391,6 +388,7 @@ const createResult = ({ ok, action, data, error }: ResultFields) => {
   };
   if (data !== undefined) result.data = data;
   if (error) result.error = error;
+  if (note) result.note = note;
   return result;
 };
 
@@ -770,7 +768,8 @@ export const createAgentToolRuntime = (dependencies: AgentToolDependencies) => {
     if (!names) {
       return createResult({ ok: false, action, error: { message: `Unsupported OpenChamber action: ${action}`, kind: 'usage' } });
     }
-    const input = { ...given, action };
+    const accepted = acceptInput(action, given);
+    const input = { ...accepted.input, action };
     const poolFence = (action === 'report.send' && tool === REPORT_TOOL) || action.startsWith('squad.') ? asNonEmptyString(payload.poolFence) : null;
     const allowed = poolFence && action === 'report.send' ? workerReport.keyof().options
       : action === 'wait.start' && asNonEmptyString(input.source) === 'pr' ? [...names, 'url'] : names;
@@ -800,7 +799,7 @@ export const createAgentToolRuntime = (dependencies: AgentToolDependencies) => {
       const data = projectActions && OPENCHAMBER_PROJECT_ACTIONS_ACTIONS.includes(action)
         ? await projectActions.execute(action, input, { directory: contextDirectory ?? null, sessionId: sessionID, signal: options.signal })
         : await executeAction(action, input, contextDirectory, actionOptions);
-      return createResult({ ok: true, action, data });
+      return createResult(accepted.note ? { ok: true, action, data, note: accepted.note } : { ok: true, action, data });
     } catch (error) {
       const fields = controlErrorFields(error);
       const result: ResultFields = { ok: false, action };

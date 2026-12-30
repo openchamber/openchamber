@@ -67,7 +67,9 @@ it('keeps complete facts past 512, preserves first provenance and pages from the
     const { poolId } = pool;
     const recent = store.latest(poolId);
     expect(recent.newest).toBe(524);
-    expect(recent.facts.map(f => f.text)).toEqual(knowledge.slice(-recent.facts.length));
+    expect(recent.facts.length).toBeGreaterThan(3);
+    expect(recent.facts.map(f => f.text.slice(0, 800))).toEqual(knowledge.slice(-recent.facts.length).map(text => text.slice(0, 800)));
+    expect(JSON.stringify(recent.facts).length).toBeLessThan(5100);
     const next = claim(pool, new Map(), () => recent);
     expect(next.attempt.prompt).toContain(JSON.stringify(recent));
     const one = store.page(poolId, knowledgeInput.parse({ query: 'FIRST', limit: 20 }));

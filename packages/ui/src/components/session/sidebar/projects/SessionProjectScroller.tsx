@@ -306,8 +306,9 @@ function SessionProjectScrollerComponent({ model, view, actions }: SessionProjec
     const groups = new Map<string, string>();
     let caption = PROJECTS_SORT_GROUP;
     for (const row of model.rowModel.rows) {
-      if (row.kind === 'caption' && !row.computer) caption = row.caption;
-      else if (row.kind === 'project-header') groups.set(row.section.project.id, caption);
+      if (row.kind === 'caption' && !row.computer) {
+        if (row.caption === 'projects' || row.caption.startsWith('section:')) caption = row.caption;
+      } else if (row.kind === 'project-header') groups.set(row.section.project.id, caption);
     }
     return groups;
   }, [model.rowModel.rows]);

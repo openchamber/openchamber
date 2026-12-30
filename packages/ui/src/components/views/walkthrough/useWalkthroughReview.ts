@@ -8,6 +8,9 @@ import { useGitStore } from '@/stores/useGitStore';
 import { type WalkthroughEntry, useWalkthroughStore } from '@/stores/useWalkthroughStore';
 import { withFullyOutdated } from './fullyOutdatedView';
 import { useWalkthroughStageProgress } from './useWalkthroughStageProgress';
+import { getSafeStorage } from '@/stores/utils/safeStorage';
+
+const MODE_KEY = 'openchamber.walkthrough.mode';
 
 interface WalkthroughReviewOptions {
   directory: string;
@@ -19,6 +22,11 @@ interface WalkthroughReviewOptions {
 
 export const useWalkthroughReview = ({ directory, target, visible, needsSourceSelection, revision }: WalkthroughReviewOptions) => {
   const { locale, locales } = useI18n();
+  const [preferStory, setPreferStory] = useState(() => getSafeStorage().getItem(MODE_KEY) !== 'code');
+  const selectStory = (story: boolean) => {
+    setPreferStory(story);
+    getSafeStorage().setItem(MODE_KEY, story ? 'story' : 'code');
+  };
   const runtimeKey = useGitStore((state) => state.runtimeKey);
   const entry: WalkthroughEntry = useWalkthroughStore((state) => state.getEntry(directory, target));
   const load = useWalkthroughStore((state) => state.load);
@@ -242,6 +250,12 @@ export const useWalkthroughReview = ({ directory, target, visible, needsSourceSe
     activeModelId,
     activeProviderId,
     hasActiveModel: Boolean(activeModel),
+    story: preferStory && Boolean(view?.walkthrough.story),
+    selectStory,
+    questions: activeModel && entry.result ? {
+      model: { providerID: activeProviderId, modelID: activeModelId },
+      source: entry.result.source,
+    } : undefined,
     modelProviders,
     isStructuredOutputCapable,
     selectModel,

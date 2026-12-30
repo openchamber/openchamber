@@ -100,8 +100,6 @@ export function useComposerSessionScope({
 
     const immediateBtwSubmitRef = React.useRef<{ identity: ChatDraftIdentity; text: string } | null>(null);
 
-    const draftCaretModeRef = React.useRef({ btw: isBtwActive, atEnd: isBtwActive });
-
     const inputMode = isBtwActive ? 'normal' : storedInputMode;
 
     const isPromotedBtwSession = btwPanel.parentPromoted;
@@ -244,7 +242,7 @@ export function useComposerSessionScope({
         currentSessionId, currentDirectory, isBtwActive, btwComposerSessionId, sessionAgentPick,
         btwAgentSelection, btwModelSelection, activeRuntimeKey, chatDraftIdentity, inputMode, attachedFiles,
         closeReviewDialog, newSessionDraftOpen, newSessionDraft, currentSessionDirectoryForSync,
-        btwSessionId, isBtwPanelVisible, draftCaretModeRef, immediateBtwSubmitRef, pendingBtwComposerRequest,
+        btwSessionId, isBtwPanelVisible, immediateBtwSubmitRef, pendingBtwComposerRequest,
         consumePendingBtwComposerRequest, btwDirectory, btwPanel, sendHeldByMissingFolderRef,
         consumePendingSyntheticParts, projectActionsRef, clearAttachedFiles, sendHeldByMissingFolder,
         setReviewDialogOpen, isPromotedBtwSession, sessionFolder, pendingPresetSubmit, pendingDraftSubmit,

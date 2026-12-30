@@ -37,6 +37,7 @@ const { OpenCode } = await import('@opencode/client');
 const { SyncProvider } = await import('@/sync/sync-context');
 const { ensureChatsRootDirectory } = await import('@/lib/chatDirectories');
 const { applyNodeMarks, parseNodeMarks, useNodesStore } = await import('@/lib/locations/nodes-store');
+const { useProjectsStore } = await import('@/stores/useProjectsStore');
 const { useGlobalSessionsStore } = await import('@/stores/useGlobalSessionsStore');
 const { useSessionDisplayStore } = await import('@/stores/useSessionDisplayStore');
 const { withSessionPinned } = await import('@/lib/sessionPins');
@@ -86,6 +87,7 @@ afterEach(async () => {
   document.body.replaceChildren();
   useSessionDisplayStore.setState(useSessionDisplayStore.getInitialState());
   useGlobalSessionsStore.setState(useGlobalSessionsStore.getInitialState());
+  useProjectsStore.setState(useProjectsStore.getInitialState());
   useNodesStore.getState().resetForRuntimeSwitch();
 });
 
@@ -127,11 +129,16 @@ test('chats share one list until the sidebar is separated by machine, then each 
 });
 
 test('an open phone drawer leaves the empty state when the chats roots of a machine arrive after its sessions', async () => {
+  await setDisplay({ hiddenSections: ['workstreams'] });
   setSessions([session('there', `/nodes/${STUDIO}/srv/chats/day/there`)]);
   // The machine is already known, so only its chats roots change below.
   applyNodeMarks(parseNodeMarks([machine(STUDIO, 'studio', [])]));
   await render(<MobileSessionsSheet open onOpenChange={() => undefined} />);
-  const isEmpty = () => document.body.textContent?.includes('No projects yet') ?? false;
+  const isEmpty = () => document.body.textContent?.includes('Choose a folder with your code.') ?? false;
+  expect(isEmpty()).toBe(false);
+  await act(async () => useProjectsStore.setState({ hasServerSnapshot: true, serverSnapshotFailed: true }));
+  expect(isEmpty()).toBe(false);
+  await act(async () => useProjectsStore.setState({ serverSnapshotFailed: false }));
   expect(isEmpty()).toBe(true);
 
   const before = useGlobalSessionsStore.getState().activeSessions;
@@ -141,4 +148,28 @@ test('an open phone drawer leaves the empty state when the chats roots of a mach
 
   await setDisplay({ showOtherMachines: false });
   expect(isEmpty()).toBe(true);
+});
+
+test('an open phone drawer keeps the workstreams section instead of the empty state with no projects or chats', async () => {
+  await setDisplay({ hiddenSections: [] });
+  await act(async () => useProjectsStore.setState({ hasServerSnapshot: true, serverSnapshotFailed: false }));
+  await render(<MobileSessionsSheet open onOpenChange={() => undefined} />);
+  expect(document.body.textContent?.includes('Choose a folder with your code.') ?? false).toBe(false);
+});
+
+test('the desktop sidebar offers the first project only once the server confirms there is none', async () => {
+  const offers = () => document.body.textContent?.includes('Choose a folder with your code.') ?? false;
+  const desktop = { ...phone, renderList: ({ model }: SessionProjectListProps): React.ReactNode => (
+    model.rowModel.rows.map((row) => (row.kind === 'empty' ? <div key={row.key}>{model.emptyState}</div> : null))
+  ) };
+  await render(<SessionSidebar phone={desktop} />);
+  for (const showChatsSection of [true, false]) {
+    await setDisplay({ showChatsSection });
+    await act(async () => useProjectsStore.setState({ projects: [], hasServerSnapshot: false, serverSnapshotFailed: false }));
+    expect(offers()).toBe(false);
+    await act(async () => useProjectsStore.setState({ serverSnapshotFailed: true }));
+    expect(offers()).toBe(false);
+    await act(async () => useProjectsStore.setState({ hasServerSnapshot: true, serverSnapshotFailed: false }));
+    expect(offers()).toBe(true);
+  }
 });

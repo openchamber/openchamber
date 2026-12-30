@@ -230,7 +230,7 @@ export const useSessionProjectViewState = ({
     setCollapsedActivities((current) => {
       const next = new Set(current);
       for (const key of SIDEBAR_ACTIVITY_KEYS) next.delete(key);
-      for (const key of current) if (key.startsWith('section:') || key.startsWith('computer:') || key.startsWith('workstream:')) next.delete(key);
+      for (const key of current) if (key.startsWith('section:') || key.startsWith('computer:') || key.startsWith('workstream:') || key === 'workstreams-archived') next.delete(key);
       next.delete(PROJECTS_CAPTION_COLLAPSE_KEY);
       return next;
     });

@@ -6,6 +6,8 @@ import { EMPTY_DIGEST_DRAFT, keepDigestItems, type DigestDraft } from '@/compone
 import { nodeIdOfLocation, spaceIdOfLocation } from '@/lib/locations/location';
 import type { getLeadDigest } from '@/lib/sessionLead';
 import { subscribeOpenchamberEvents } from '@/lib/openchamberEvents';
+import { subscribeToSettingsSynced } from '@/lib/settingsSynced';
+import { subscribeToConfigChanges } from '@/lib/configSync';
 import { afterDelay } from '@/lib/timing/afterDelay';
 import { runNextTask } from '@/lib/timing/runNextTask';
 import { useSessionTurnActivity } from '@/sync/global-session-status';
@@ -69,36 +71,33 @@ export function useLeadVisible() {
   return React.useSyncExternalStore(subscribe, visible, () => true) && !paused;
 }
 
+export function useSummaryVisibility(initialVisible = false) {
+  const [visible, setVisible] = React.useState(initialVisible);
+  const summaryRef = React.useCallback((node: HTMLElement | null) => {
+    if (!node) return;
+    if (!globalThis.IntersectionObserver) {
+      setVisible(true);
+      return () => setVisible(false);
+    }
+    const observer = new IntersectionObserver(([entry]) => setVisible(entry.isIntersecting));
+    observer.observe(node);
+    return () => {
+      observer.disconnect();
+      setVisible(false);
+    };
+  }, []);
+  return { visible, summaryRef };
+}
+
 export function useVisibleDigest<T>(active: boolean, state: T) {
   const lastVisible = React.useRef(state);
   React.useLayoutEffect(() => { if (active) lastVisible.current = state; });
   return active ? state : lastVisible.current;
 }
 
-export function useSelectedDirection<T extends { id: string }>(sessionId: string, id: string | undefined,
-  snapshot: unknown, load: (sessionId: string, id: string, signal: AbortSignal) => Promise<T>) {
-  const visible = useLeadVisible();
-  const [detail, setDetail] = React.useState<T>();
-  const [failure, setFailure] = React.useState<string>();
-  const paused = React.useRef<{ snapshot: unknown; id: string | undefined } | null>(null);
-  React.useEffect(() => {
-    if (!visible) paused.current = { snapshot, id };
-    if (!id || !visible || (paused.current?.snapshot === snapshot && paused.current?.id === id)) return;
-    paused.current = null;
-    const controller = new AbortController();
-    const { signal } = controller;
-    void load(sessionId, id, signal).then(direction => {
-      if (signal.aborted) return;
-      setDetail(direction);
-      setFailure(undefined);
-    }).catch(() => { if (!signal.aborted) setFailure(id); });
-    return () => controller.abort();
-  }, [sessionId, id, snapshot, visible, load]);
-  return { detail: detail?.id === id ? detail : undefined, failed: !!id && failure === id };
-}
-
 type OverviewSignals = {
   active: boolean;
+  showingSummary?: boolean;
   sessionId: string;
   directory: string;
   digestAt?: number;
@@ -106,12 +105,25 @@ type OverviewSignals = {
   deadline: number | null;
 };
 
-export function useLeadOverviewSync({ sessionId, directory, digestAt, sent, deadline, active }: OverviewSignals, run: () => Promise<void>, abort: () => void, stopRefresh?: () => void) {
+export function useLeadModelChanges(active: boolean, changed: () => void) {
+  React.useEffect(() => {
+    if (!active) return;
+    const settings = subscribeToSettingsSynced(changed);
+    const config = subscribeToConfigChanges(changed);
+    return () => { settings(); config(); };
+  }, [active, changed]);
+}
+
+export function useLeadOverviewSync({ sessionId, directory, digestAt, sent, deadline, active, showingSummary }: OverviewSignals, run: () => Promise<void>, abort: () => void, stopRefresh?: () => void) {
   const viewing = useLeadVisible() && active;
   const activity = useSessionTurnActivity(viewing ? sessionId : '');
   const latest = useSessionMessagesSelector(viewing ? sessionId : '', directory, (messages) => viewing ? leadHistory(messages).latest : undefined);
-  return useLeadReads(sessionId, directory, viewing, run, abort, 'lead-overview-changed', stopRefresh,
+  const reload = useLeadReads(sessionId, directory, viewing, run, abort, 'lead-overview-changed', stopRefresh,
     JSON.stringify([directory, digestAt, latest, sent, activity]), deadline);
+  React.useEffect(() => {
+    if (viewing && showingSummary) reload();
+  }, [viewing, showingSummary, reload]);
+  return reload;
 }
 
 export function useLeadReads(sessionId: string, directory: string, viewing: boolean, run: () => Promise<void>, abort: () => void,

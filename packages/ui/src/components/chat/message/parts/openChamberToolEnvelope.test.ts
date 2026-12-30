@@ -89,6 +89,8 @@ describe('hasOpenChamberView', () => {
     expect(view('lead.digest', { sessionId: 'ses_1', saved: true, digest: { needsYou: [], now: [], news: [], suggestions: [], updatedAt: 1 } })).toBe(false);
     expect(view('lead.digest', { sessionId: 'ses_1', saved: true, digest: {} })).toBe(false);
     expect(view('lead.digest', { sessionId: 'ses_1', saved: true, questions: ['relay'], tracks: [], news: 2 })).toBe(true);
+    expect(view('lead.digest', { sessionId: 'ses_1', saved: true, questions: ['relay'] })).toBe(true);
+    expect(readLeadDigestView(leadDigestSchema.parse({ saved: true, questions: [] }), { news: ['ignored'] }).news).toEqual([]);
     expect(view('lead.digest', { sessionId: 'ses_1', empty: false, digest: { questions: [], tracks: [{ id: 'sync', title: 'Sync', line: 'x' }], news: [], suggestions: [], updatedAt: 1 } })).toBe(true);
     expect(view('lead.digest', { sessionId: 'ses_1', empty: true, digest: null })).toBe(false);
     expect(view('browser.click', { ok: true, clicked: 'button', label: 'Save', url: 'http://localhost:3000/' })).toBe(true);

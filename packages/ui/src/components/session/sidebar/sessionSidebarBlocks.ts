@@ -12,6 +12,7 @@ export type SessionSidebarBlock =
   | { kind: 'custom'; id: string; name: string; entries: readonly SessionSidebarWorkEntry[]; hideWhenEmpty: boolean; preview: boolean; pending?: 'loading' | 'failed' }
   | { kind: 'workstreams'; workstreams: readonly { id: string; name: string; archivedAt?: number; entries: readonly SessionSidebarWorkEntry[] }[] }
   | SessionSidebarProjectGroup
+  | { kind: 'no-projects' }
   | { kind: 'projects'; excludedProjectIds?: ReadonlySet<string> };
 
 export type SessionSidebarProjectGroup = { kind: 'project-group'; id: string; name: string; projectIds: readonly string[]; hideWhenEmpty: boolean; preview: boolean };

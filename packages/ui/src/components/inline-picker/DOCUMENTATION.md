@@ -47,7 +47,7 @@ It goes through the browser's own editing path, so the field's React `onChange` 
 
 ### Why lists are portalled, into a dialog when there is one
 
-Fields sit in glass popovers, where a nested backdrop filter renders transparent, and in panels that clip. A modal dialog treats the rest of the page as outside, so a field inside one portals its list into the dialog.
+Fields sit in glass popovers, where a nested backdrop filter renders transparent, and in panels that clip. A modal dialog treats the rest of the page as outside, so a field inside one portals its list into the dialog. A frosted panel is a containing block for `position: fixed`, so a list inside it would be placed and clipped by the panel instead of the viewport: a field in one portals into the nearest `[data-inline-picker-host]` around it, which wins over the dialog.
 
 ### Why fixed placement resets the right edge
 

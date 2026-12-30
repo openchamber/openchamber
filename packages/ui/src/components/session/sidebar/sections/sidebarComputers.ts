@@ -97,7 +97,7 @@ const listsAnything = (block: SessionSidebarBlock): boolean => {
 
 const NO_ENTRIES: readonly SessionSidebarWorkEntry[] = [];
 
-export const buildSidebarBlocks = ({ sections, computers, membership, chatGroups, entriesById, workstreams, pages, focusPending, names }: {
+export const buildSidebarBlocks = ({ sections, computers, membership, chatGroups, entriesById, workstreams, pages, focusPending, noProjects, names }: {
   sections: readonly VisibleSidebarSection[];
   computers: readonly SidebarComputer[];
   membership: SidebarSectionMembership;
@@ -106,6 +106,7 @@ export const buildSidebarBlocks = ({ sections, computers, membership, chatGroups
   workstreams?: readonly { id: string; name: string; archivedAt?: number; entries: readonly SessionSidebarWorkEntry[] }[];
   pages: readonly { id: string; open: boolean }[];
   focusPending: 'loading' | 'failed' | undefined;
+  noProjects: boolean;
   names: Record<'hub' | 'machine' | 'chats' | 'pinned' | 'work' | 'projects', string>;
 }): readonly SessionSidebarBlock[] => {
   const customBlock = ({ section, preview, focus }: Extract<VisibleSidebarSection, { kind: 'custom' }>): SessionSidebarBlock => (
@@ -116,7 +117,7 @@ export const buildSidebarBlocks = ({ sections, computers, membership, chatGroups
   const hubBlocks = sections.map((section): SessionSidebarBlock => {
     switch (section.kind) {
       case 'pages': return { kind: 'pages', pages };
-      case 'projects': return { kind: 'projects', excludedProjectIds: membership.claimedProjectIds };
+      case 'projects': return noProjects ? { kind: 'no-projects' } : { kind: 'projects', excludedProjectIds: membership.claimedProjectIds };
       case 'workstreams': return { kind: 'workstreams', workstreams: workstreams ?? [] };
       case 'custom': return customBlock(section);
       default: return { kind: section.kind };

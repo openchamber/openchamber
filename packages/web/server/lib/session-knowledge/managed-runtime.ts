@@ -15,7 +15,7 @@ interface ToolSettings {
 
 type ManagedKnowledgeDependencies = Pick<SessionKnowledgeDependencies,
   'projectContextRuntime' | 'agentMemoryRuntime' | 'resolveProjectId' | 'readExtensionInstructions' | 'readLeadBrief'
-  | 'readCheckoutBranch' | 'readPlaceholderBranch' | 'readSessionMetadata' | 'persistSessionMetadata'> & {
+  | 'readCheckoutBranch' | 'readPlaceholderBranch' | 'readSessionMetadata' | 'persistSessionMetadata' | 'readTeamRules'> & {
   hasProjectActions: (directory: string) => Promise<boolean>;
   isManagedOpenCode: () => boolean;
   readExternalBridgeToken: () => string | null;

@@ -9,6 +9,17 @@ import {
 const conflict = (extra = { status: 409 }) => Object.assign(new Error('Synthetic input ID conflicts with an existing durable record'), extra);
 
 describe('synthetic-conflict', () => {
+  it.each([0, 1, 2])('never confirms a skipped send after %i conflicts', async count => {
+    const outcome = await sendSyntheticWithConflictRecovery('first', {
+      send: async () => {
+        if (count-- > 0) throw conflict();
+        return false;
+      },
+      rotateId: async () => 'second',
+    });
+    expect(outcome).toBe('aborted');
+  });
+
   it('recognizes HTTP 409 status, statusCode, and OpenCode ConflictError tags', () => {
     expect(isSyntheticConflictError({ status: 409 })).toBe(true);
     expect(isSyntheticConflictError({ statusCode: 409 })).toBe(true);

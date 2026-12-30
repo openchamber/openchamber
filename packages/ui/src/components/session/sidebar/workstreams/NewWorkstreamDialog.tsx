@@ -23,7 +23,8 @@ const NewWorkstreamDialogBody: React.FC<{ request: CreateRequest | null }> = ({ 
     setSaving(true);
     try {
       if (request.target) {
-        await setSessionWorkstream(request.target.sessionId, request.target.directory, workstream.id);
+        const updated = await setSessionWorkstream(request.target.sessionId, request.target.directory, workstream.id);
+        if (!updated) throw new Error('session changed runtime');
       }
       closeNewWorkstream();
     } catch {

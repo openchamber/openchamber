@@ -17,7 +17,7 @@ export const appendWorkstreamRows = (block: WorkstreamBlock, context: {
   const { collapsedActivities, push, keyFor } = context;
   const activeWorkstreams = block.workstreams.filter((workstream) => workstream.archivedAt === undefined);
   const archivedWorkstreams = block.workstreams.filter((workstream) => workstream.archivedAt !== undefined);
-  const allNodes = (): readonly SessionNode[] => activeWorkstreams.flatMap((workstream) => collectWorkEntryActivityNodes(workstream.entries));
+  const allNodes = (): readonly SessionNode[] => block.workstreams.flatMap((workstream) => collectWorkEntryActivityNodes(workstream.entries));
   if (context.appendActivityHeader('workstreams', undefined, undefined, allNodes)) return;
   if (activeWorkstreams.length === 0) {
     push({ kind: 'empty', key: 'activity:workstreams:empty', estimateSize: STATUS_ESTIMATE, emptyKind: 'workstreams', depth: 1 });

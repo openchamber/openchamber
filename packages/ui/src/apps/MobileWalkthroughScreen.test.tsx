@@ -57,6 +57,8 @@ const assertSavedGitSpelling = async (scenario: (typeof scenarios)[number]) => {
     hunkCount: collision ? 2 : 1,
     walkthrough: {
       ...result.walkthrough!,
+      story: scenario === 'reviewed mark' ? 'Read [this change](#h1).' : undefined,
+      references: scenario === 'reviewed mark' ? { h1: hunk.id } : undefined,
       chapters: result.walkthrough!.chapters.map((chapter) => ({
         ...chapter,
         stops: chapter.stops.map((stop) => ({ ...stop, hunkIds: collision ? [hunk.id, literalHunk.id] : [hunk.id] })),
@@ -169,6 +171,11 @@ const assertSavedGitSpelling = async (scenario: (typeof scenarios)[number]) => {
     });
     await act(async () => walkthroughServed);
 
+    if (scenario === 'reviewed mark') {
+      expect(host.textContent).toContain('Read this change.');
+      expect(host.textContent).not.toContain('Step prose.');
+      await act(async () => Array.from(host.querySelectorAll('button')).find(button => button.textContent === 'Code')!.click());
+    }
     expect(host.textContent).toContain('café.ts');
     if (scenario === 'reviewed mark') {
       expect(host.textContent).toContain('1/1 reviewed');

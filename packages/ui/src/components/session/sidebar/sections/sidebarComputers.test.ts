@@ -38,7 +38,7 @@ test("each machine's projects and pinned sessions are listed under its own headi
     computerOf: (work) => (work.projectId === 'app' ? null : ID), factsOf, now: 0,
   });
   const blocks = buildSidebarBlocks({
-    sections, computers, membership, chatGroups: new Map(), entriesById: new Map(), pages: [], focusPending: undefined,
+    sections, computers, membership, chatGroups: new Map(), entriesById: new Map(), pages: [], focusPending: undefined, noProjects: false,
     names: { hub: 'desk', machine: 'unnamed', chats: 'Chats', pinned: 'Pinned', work: 'In work', projects: 'Projects' },
   });
 
@@ -74,7 +74,7 @@ test('workstreams section follows saved sidebar order and stays visible when emp
   const build = (sections: TestSection[], workstreams?: { id: string; name: string; entries: SessionSidebarWorkEntry[] }[]) => {
     const props: Parameters<typeof buildSidebarBlocks>[0] = {
       sections, computers: [], membership: membership(sections), chatGroups: new Map(), entriesById: new Map(),
-      pages: [], focusPending: undefined,
+      pages: [], focusPending: undefined, noProjects: false,
       names: { hub: 'desk', machine: 'unnamed', chats: 'Chats', pinned: 'Pinned', work: 'In work', projects: 'Projects' },
     };
     if (workstreams !== undefined) props.workstreams = workstreams;

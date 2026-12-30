@@ -6,6 +6,7 @@ import type { SyntheticMessage } from '../workflows/contracts.js';
 import type { MachineAgentPort } from '../workflows/machine-agents.js';
 import type { JsonValue } from '../shared/json-values.js';
 import { knowledgeInput, messageInput, type Pool } from './contracts.js';
+import { parseSquadInput } from './input.js';
 import { noticeBody } from './mailbox.js';
 import { messagePage, pageInput, sendMessage } from './messaging.js';
 import { projection, remember } from './queue.js';
@@ -46,7 +47,7 @@ export function createWorkerAccess({ store, wake, status, changed, postSynthetic
       if (!pool || (!owner && (!task || !open))) throw new OpenChamberControlError('Squad not found. Access requires the owner or a current claim', 403);
       if (action === 'squad.status' || action === 'squad.result') {
         const overview = status(pool, store.plans());
-        const query = action === 'squad.result' ? resultInput.parse(raw) : undefined;
+        const query = action === 'squad.result' ? parseSquadInput(action, resultInput, raw) : undefined;
         const view = query ? { ...overview, ...taskResults(pool, overview.tasks, query) } : overview;
         if (owner) {
           if (query && Object.keys(query).length) return view;
@@ -56,7 +57,7 @@ export function createWorkerAccess({ store, wake, status, changed, postSynthetic
         return { ...view, tasks: view.tasks.map(t => ({ ...t, waitingFor: t.waitingFor?.map(blocker =>
           blocker.reason === 'resource' && blocker.squadId !== view.squadId ? { reason: blocker.reason, name: blocker.name } : blocker) })) };
       }
-      if (action === 'squad.messages') return messagePage(pool, pageInput.parse(raw));
+      if (action === 'squad.messages') return messagePage(pool, parseSquadInput(action, pageInput, raw));
       const commit = () => {
         if (!open) throw new Error('This squad is closing or finished');
         save(pool);
@@ -64,12 +65,12 @@ export function createWorkerAccess({ store, wake, status, changed, postSynthetic
       };
       if (action === 'squad.message') {
         const count = pool.messages.length;
-        const message = sendMessage(pool, messageInput.parse(raw), task);
+        const message = sendMessage(pool, parseSquadInput(action, messageInput, raw), task);
         if (count !== pool.messages.length) commit();
         return message;
       }
       if (action !== 'squad.knowledge') throw new OpenChamberControlError('Only the owner can manage this squad', 403);
-      const input = knowledgeInput.parse(raw);
+      const input = parseSquadInput(action, knowledgeInput, raw);
       if (input.knowledge.length) {
         remember(pool, input.knowledge, task);
         commit();

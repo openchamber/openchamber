@@ -17,6 +17,7 @@ export interface WalkthroughStopView {
 
 export interface WalkthroughView {
   walkthrough: Walkthrough;
+  hunksById: ReadonlyMap<string, WalkthroughHunk>;
   stops: WalkthroughStopView[];
   chapters: Array<{ chapter: WalkthroughChapter; stops: WalkthroughStopView[] }>;
   uncoveredHunks: WalkthroughHunk[];
@@ -100,6 +101,7 @@ export const buildWalkthroughView = (result: WalkthroughResult | null): Walkthro
   }
   return {
     walkthrough: result.walkthrough,
+    hunksById: index,
     routineNotes,
     stops,
     chapters,
@@ -125,6 +127,11 @@ export const summarizeHunkFiles = (
   return [...byPath.values()];
 };
 
+const patchHeader = (patch: string): string => {
+  const end = patch.indexOf('\n@@');
+  return end === -1 ? patch : patch.slice(0, end);
+};
+
 export const groupHunksByFile = (
   hunks: WalkthroughHunk[]
 ): Array<{ path: string; identity: string; hunks: WalkthroughHunk[] }> => {
@@ -132,7 +139,8 @@ export const groupHunksByFile = (
   for (const hunk of hunks) {
     const identity = walkthroughFileIdentity(hunk);
     const last = runs.at(-1);
-    if (last && last.identity === identity) {
+    const previous = last?.hunks.at(-1);
+    if (last && previous && last.identity === identity && previous.scope === hunk.scope && patchHeader(previous.patch) === patchHeader(hunk.patch)) {
       last.hunks.push(hunk);
       continue;
     }

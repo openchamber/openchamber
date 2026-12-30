@@ -7,8 +7,8 @@ document.documentElement.dir = 'rtl';
 
 export default {
   ...scene, steps: [
-    { click: '[data-lead-all-squads]' }, { click: '[data-lead-pool="pool_legacy_pages_01"]' },
-    { click: '[data-pool-task="migrate.pill-css"]' }, { click: '[data-lead-disclosure="worker:task"] button' },
+    { click: '[data-lead-board="finished"] h3 button' }, { click: '[data-lead-pool="pool_legacy_pages_01"] button' },
+    { click: '[data-pool-task="migrate.pill-css"] button' }, { click: '[data-lead-disclosure="worker:task"] button' },
     { text: 'engineeringengineering' }, { click: '[data-lead-disclosure="instructions"] button' },
     { text: 'Legacy pill uses shared surface tokens.' },
   ],

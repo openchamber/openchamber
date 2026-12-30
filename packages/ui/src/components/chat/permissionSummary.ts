@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import type { I18nKey } from '@/lib/i18n';
 import type { Part } from '@/lib/opencode/model';
+import { isShellTool } from '@/lib/opencode/tools';
 
 export type PermissionTarget = {
   value: string;
@@ -103,7 +104,7 @@ const shellCallInputSchema = z.object({ command: z.string().refine((command) => 
 export const shellCommandOfCall = (parts: readonly Part[] | undefined, callID: string): string | null | undefined => {
   const part = parts?.find((candidate) => candidate.type === 'tool' && candidate.callID === callID);
   if (part?.type !== 'tool') return undefined;
-  if (!isShellAction(part.tool)) return null;
+  if (!isShellTool(part.tool) && !isShellAction(part.tool)) return null;
   const input = shellCallInputSchema.safeParse(part.state.input);
   return input.success ? input.data.command : null;
 };
