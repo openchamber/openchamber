@@ -40,10 +40,10 @@ let state: OverviewState | undefined;
 let refresh: NonNullable<OverviewState['data']>['refresh'];
 let summary = '';
 
-const Probe = () => {
+const Probe = ({ showSummary = true }: { showSummary?: boolean }) => {
   const overview = useOverview({ sessionId: SESSION, directory: DIRECTORY, sent: 0 });
   React.useEffect(() => { state = overview; });
-  return <div ref={overview.summaryRef} />;
+  return <div ref={showSummary ? overview.summaryRef : undefined} />;
 };
 
 const settle = async () => {
@@ -53,10 +53,10 @@ const settle = async () => {
   });
 };
 
-const render = async (locale: Locale) => {
+const render = async (locale: Locale, showSummary = true) => {
   await act(async () => root.render(
     <SyncRuntimeContext.Provider value={runtime}>
-      <I18nContext.Provider value={i18nValue(locale)}><Probe /></I18nContext.Provider>
+      <I18nContext.Provider value={i18nValue(locale)}><Probe showSummary={showSummary} /></I18nContext.Provider>
     </SyncRuntimeContext.Provider>,
   ));
   await settle();
@@ -231,6 +231,21 @@ test('a lead recap follows Overview and its cooldown, except in VS Code', async 
   await show();
   expect(document.body.textContent).toContain('Old turn');
   expect(requests).toEqual([]);
+});
+
+test('hiding the summary leaves the reader idle and returning checks the deadline against the saved summary', async () => {
+  summary = 'Last team update';
+  refresh.nextAllowedAt = Date.now() + 900_000;
+  await render('en');
+  expect(requests.map(r => r.action)).toEqual(['lead.overview']);
+  requests = [];
+  await render('en', false);
+  await act(async () => { jest.advanceTimersByTime(900_000); });
+  await settle();
+  expect(requests).toEqual([]);
+  expect(state?.data?.summary).toBe(summary);
+  await render('en');
+  expect(requests.map(r => r.action)).toEqual(['lead.overview', 'lead.refreshOverview']);
 });
 
 test('a settings save rechecks the model after failure even within the cooldown', async () => {

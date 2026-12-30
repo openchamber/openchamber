@@ -587,7 +587,7 @@ const controlReads = () => {
   });
   return { reads, wait: async (count: number) => {
     while (reads.length < count) await act(() => new Promise<void>((resolve) => { arrived = resolve; }));
-    expect(reads.length).toBe(count);
+    expect(reads.map(r => r.action)).toHaveLength(count);
   } };
 };
 
@@ -641,8 +641,8 @@ test('Subagents folds squads with agents, shares Overview reads and opens the sq
     expect(team?.textContent).toContain('Title of old');
     expect(reads).toHaveLength(2);
     await click(team?.querySelector('button[aria-label*="pool_active"]') ?? undefined);
-    await wait(3);
-    expect(reads[2].action).toBe('lead.poolDetails');
+    await act(() => new Promise<void>((resolve) => { runNextTask(resolve); }));
+    expect(reads.slice(2).map(r => r.action)).toEqual(['lead.poolDetails']);
     expect(list('progress')).toBeNull();
     await click(team?.querySelector('button[aria-label="Open overview"]') ?? undefined);
     expect(list('progress')).not.toBeNull();

@@ -8,6 +8,7 @@ import { useLeadModelChanges, useLeadOverviewSync, useSummaryVisibility } from '
 import { squadOutcomeSchema } from '@/hooks/usePoolDetails';
 import { retainSummary, summaryDeadline } from './leadPresentation';
 import { createLeadReader, usePublishLeadRead } from '@/hooks/useLeadReader';
+import { useLatestRef } from '@/hooks/useLatestRef';
 
 type Props = { sessionId: string; directory: string; digestAt?: number; sent: number; recapVisible?: boolean; active?: boolean };
 
@@ -70,6 +71,7 @@ export function useOverview(props: Props) {
 
 function useOverviewState({ sessionId, directory, digestAt, sent }: Props, available: boolean, showingSummary: boolean) {
   const { locale } = useI18n();
+  const summaryVisible = useLatestRef(showingSummary);
   const [data, setData] = React.useState<Overview>();
   const [busy, setBusy] = React.useState<'read' | 'refresh' | 'strategy' | 'older' | null>(available ? 'read' : null);
   const [failed, setFailed] = React.useState(false);
@@ -117,7 +119,7 @@ function useOverviewState({ sessionId, directory, digestAt, sent }: Props, avail
       const { running, needed } = page.refresh;
       const waitUntil = summaryDeadline(page, Date.now());
       setDeadline(waitUntil);
-      if (!showingSummary || document.hidden) return;
+      if (!summaryVisible.current || document.hidden) return;
       const recheck = checkModel.current && page.refresh.error;
       checkModel.current = false;
       if (!(running || (!page.stale && needed && (waitUntil === null || recheck)))) return;
@@ -148,7 +150,7 @@ function useOverviewState({ sessionId, directory, digestAt, sent }: Props, avail
     } finally {
       if (!signal.aborted && !refreshing) setBusy(null);
     }
-  }, [sessionId, directory, showingSummary, locale]);
+  }, [sessionId, directory, summaryVisible, locale]);
   const run = React.useCallback(async (input?: { enabled: boolean } | { before: number }) => {
     if (input) {
       const task = execute(input);
@@ -165,7 +167,7 @@ function useOverviewState({ sessionId, directory, digestAt, sent }: Props, avail
     request.current?.abort();
     request.current = null;
   }, []);
-  const reload = useLeadOverviewSync({ sessionId, directory, digestAt, sent, deadline: showingSummary && !busy ? deadline : null, active: available }, run, abort, stopRefresh);
+  const reload = useLeadOverviewSync({ sessionId, directory, digestAt, sent, showingSummary, deadline: showingSummary && !busy ? deadline : null, active: available }, run, abort, stopRefresh);
   const changed = React.useCallback(() => {
     checkModel.current = true;
     reload();

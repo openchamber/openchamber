@@ -87,6 +87,8 @@ The column binds one shown session to its transcript, composer, navigation, load
 - Question cards behave the same wherever they are drawn. The title opens the question's background and option effects. A pick and a note travel together, and a note alone is an answer. Decided cards fold with Change until sent. Drafts live outside the panel, keyed by runtime and session, so closing it or looking at an agent keeps the user's work.
 - Overview, Subagents and Recap share one `useOverview` reader per runtime, directory and lead. Subagents and Overview also share one board reader.
   Only a visible Overview page or expanded Recap can request generation.
+  Showing the summary checks for updates. Hiding it leaves the shared
+  reader subscribed without triggering a read.
   Other pages can read squad and strategy data without generating a summary.
   `useOverview` reads `lead.overview` only while visible and sends the active UI
   locale on Overview reads, refreshes and strategy updates. A locale change

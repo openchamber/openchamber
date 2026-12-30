@@ -97,6 +97,7 @@ export function useVisibleDigest<T>(active: boolean, state: T) {
 
 type OverviewSignals = {
   active: boolean;
+  showingSummary?: boolean;
   sessionId: string;
   directory: string;
   digestAt?: number;
@@ -113,12 +114,16 @@ export function useLeadModelChanges(active: boolean, changed: () => void) {
   }, [active, changed]);
 }
 
-export function useLeadOverviewSync({ sessionId, directory, digestAt, sent, deadline, active }: OverviewSignals, run: () => Promise<void>, abort: () => void, stopRefresh?: () => void) {
+export function useLeadOverviewSync({ sessionId, directory, digestAt, sent, deadline, active, showingSummary }: OverviewSignals, run: () => Promise<void>, abort: () => void, stopRefresh?: () => void) {
   const viewing = useLeadVisible() && active;
   const activity = useSessionTurnActivity(viewing ? sessionId : '');
   const latest = useSessionMessagesSelector(viewing ? sessionId : '', directory, (messages) => viewing ? leadHistory(messages).latest : undefined);
-  return useLeadReads(sessionId, directory, viewing, run, abort, 'lead-overview-changed', stopRefresh,
+  const reload = useLeadReads(sessionId, directory, viewing, run, abort, 'lead-overview-changed', stopRefresh,
     JSON.stringify([directory, digestAt, latest, sent, activity]), deadline);
+  React.useEffect(() => {
+    if (viewing && showingSummary) reload();
+  }, [viewing, showingSummary, reload]);
+  return reload;
 }
 
 export function useLeadReads(sessionId: string, directory: string, viewing: boolean, run: () => Promise<void>, abort: () => void,
