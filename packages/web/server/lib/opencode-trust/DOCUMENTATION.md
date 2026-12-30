@@ -81,6 +81,15 @@ Where the check runs:
   event stream, credentials, deleting or viewing a session, unloading a
   location) pass, so a paused folder still lists and shows its sessions. Any
   other route, including ones OpenCode adds later, is checked.
+- Creating a session (`POST /api/session`) is checked against the folder its
+  body names in `location.directory`, in addition to any folder named by the
+  header or query. A body that names no directory, or a child session
+  (`parentID`, for which OpenCode ignores `location`), creates in OpenCode's
+  default folder and passes. A body the runtime cannot read answers 400, and
+  one over the proxy's 64 KB body limit answers 413, as the proxy's own
+  create gate does. Every runtime hands the body to `refusalFor` through
+  `readBody`. A relative path resolves against the server process's folder,
+  as every other directory check resolves; clients send absolute paths.
 - Moving a session (`POST /api/session/:id/move`) is checked against the
   folder it moves into, read from the body and resolved the way OpenCode
   resolves it (`~` from home, a relative path from the session's folder), and
@@ -153,7 +162,8 @@ Where the check runs:
 Measured on an M-series Mac: one check reads a folder in 0.2 to 0.5 ms
 without plugins and about 4 to 6 ms for 30 plugin files plus a configuration
 and a 200-repository answers file. Requests that name no folder, or name only
-global routes, read nothing. A session's folder is looked up once and cached
+global routes, read nothing; a session create request reads its body to see
+whether it names one. A session's folder is looked up once and cached
 for 60 seconds (500 sessions), and a move resolves it fresh.
 
 The server reads a folder once each time OpenCode opens it. A trusted answer
@@ -183,10 +193,10 @@ in `vscode/src/opencodeTrust.ts`.
 ### Why permission helpers receive parsed rules
 
 JSONC and YAML values are parsed into permission rules at their read boundary.
-Request bodies remain JSON values until the move schema validates them; trust
-route inputs are validated by their route schemas. The existing Zod schemas
-keep their acceptance and fallback rules. Error property guards retain
-messages and error codes from thrown objects and
+Request bodies remain JSON values until the move and create readers validate
+them; trust route inputs are validated by their route schemas. The existing
+Zod schemas keep their acceptance and fallback rules. Error property guards
+retain messages and error codes from thrown objects and
 functions, including values that are not instances of `Error`.
 Internal assessment, permission and cache values have concrete types.
 

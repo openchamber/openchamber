@@ -898,6 +898,51 @@ describe('createOpenCodeTrust', () => {
     expect(await move(plain, repo)).toBeNull();
   });
 
+  it('checks the folder a session is created in, named only by the body location', async () => {
+    await write('.opencode/plugins/probe.js', 'export default {}');
+    const plain = path.join(home, 'projects', 'plain');
+    await mkdir(path.join(plain, 'sub'), { recursive: true });
+    const trust = makeTrust();
+    const create = (body, extra = {}) => trust.refusalFor({
+      method: 'POST',
+      path: '/api/session',
+      headers: {},
+      readBody: async () => body,
+      ...extra,
+    });
+
+    expect(await create({ title: 'New session', location: { directory: repo } }))
+      .toMatchObject({ status: 403, body: { code: OPENCODE_TRUST_REQUIRED, directory: repo } });
+    // A plain header folder does not hide an untrusted folder named in the body.
+    expect((await create(
+      { location: { directory: repo } },
+      { headers: { 'x-opencode-directory': encodeURIComponent(plain) } },
+    ))?.body.directory).toBe(repo);
+    expect((await create(
+      { location: { directory: repo } },
+      { path: `/api/session?directory=${encodeURIComponent(repo)}` },
+    ))?.body.directory).toBe(repo);
+
+    expect(await create({ title: 'Plain', location: { directory: path.join(plain, 'sub') } })).toBeNull();
+    // A body that names no folder creates in OpenCode's default working directory.
+    expect(await create(undefined)).toBeNull();
+    expect(await create({ title: 'Default folder' })).toBeNull();
+    expect(await create({ location: { directory: '' } })).toBeNull();
+    expect(await create('not an object')).toBeNull();
+    expect(await create({ location: { directory: 42 } })).toBeNull();
+    // A child session runs at its parent's folder; OpenCode ignores the location.
+    expect(await create({ parentID: 'ses_parent', location: { directory: repo } })).toBeNull();
+    // A body the gate cannot read is answered like the proxy's local create gate.
+    expect(await create(null, { readBody: async () => { throw new SyntaxError('bad json'); } }))
+      .toMatchObject({ status: 400, body: { error: 'Session create body is not valid JSON' } });
+    expect(await create(null, { readBody: async () => { throw Object.assign(new Error('too large'), { status: 413 }); } }))
+      .toMatchObject({ status: 413, body: { error: 'Session create body is too large' } });
+
+    const shown = await trust.handleRoute({ method: 'GET', query: { directory: repo } });
+    await trust.handleRoute({ method: 'POST', body: { directory: repo, fingerprint: shown.body.fingerprint } });
+    expect(await create({ title: 'New session', location: { directory: repo } })).toBeNull();
+  });
+
   it('refuses a move whose destination it cannot read', async () => {
     const move = { method: 'POST', path: '/api/session/ses_1/move', headers: {}, resolveSessionDirectory: async () => repo };
     expect((await makeTrust().refusalFor({ ...move, readBody: async () => ({}) }))?.status).toBe(400);

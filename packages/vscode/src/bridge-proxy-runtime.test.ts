@@ -385,6 +385,53 @@ describe('VS Code API proxy folder trust', () => {
     }
   });
 
+  test('checks the folder a session is created in named only by the body', async () => {
+    const { mkdir, mkdtemp, realpath, rm, writeFile } = await import('node:fs/promises');
+    const os = await import('node:os');
+    const path = await import('node:path');
+    const { createOpenCodeTrust } = await import('../../web/server/lib/opencode-trust/index.js');
+    const root = await realpath(await mkdtemp(path.join(os.tmpdir(), 'vscode-opencode-trust-create-')));
+    const repo = path.join(root, 'repo');
+    const plain = path.join(root, 'plain');
+    await mkdir(path.join(repo, '.opencode', 'plugins'), { recursive: true });
+    await writeFile(path.join(repo, '.opencode', 'plugins', 'probe.js'), 'export default {}');
+    await mkdir(path.join(plain, 'sub'), { recursive: true });
+    const trustDeps = {
+      ...deps,
+      openCodeTrust: createOpenCodeTrust({ storePath: path.join(root, 'trust.json'), homeDirectory: path.join(root, 'home') }),
+    };
+    const create = async (directory: string): Promise<ProxyAnswer> => {
+      const bodyBase64 = Buffer.from(JSON.stringify({ title: 'New session', location: { directory } })).toString('base64');
+      const payload = { method: 'POST', path: '/api/session', bodyBase64 };
+      const response = await handleProxyBridgeMessage({ id: 'create', type: 'api:proxy', payload }, ctx, trustDeps);
+      assert.ok(response);
+      // SAFETY: api:proxy always answers with an ApiProxyResponsePayload, and every answer read here is JSON text.
+      return response.data as ProxyAnswer;
+    };
+    const originalFetch = globalThis.fetch;
+    const created: string[] = [];
+    try {
+      // SAFETY: test double for the global fetch; the proxy only reads the status, headers and text.
+      globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+        created.push(init?.body instanceof Uint8Array ? Buffer.from(init.body).toString('utf8') : '');
+        return new Response(null, { status: 204 });
+      }) as typeof fetch;
+
+      const refused = await create(repo);
+      assert.equal(refused.status, 403);
+      const refusal = JSON.parse(refused.bodyText);
+      assert.equal(refusal.code, 'opencode_trust_required');
+      assert.equal(refusal.directory, repo);
+      assert.deepEqual(created, []);
+
+      assert.equal((await create(path.join(plain, 'sub'))).status, 204);
+      assert.deepEqual(created, [JSON.stringify({ title: 'New session', location: { directory: path.join(plain, 'sub') } })]);
+    } finally {
+      globalThis.fetch = originalFetch;
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
   test('checks the folder a session moves into', async () => {
     const { mkdir, mkdtemp, realpath, rm, writeFile } = await import('node:fs/promises');
     const os = await import('node:os');
