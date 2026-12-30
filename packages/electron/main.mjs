@@ -4602,9 +4602,10 @@ ipcMain.handle('openchamber:invoke', async (event, command, args) => {
     const ownWindow = BrowserWindow.fromWebContents(event.sender);
     return setMacTrafficLightHeaderHeight(ownWindow, event.senderFrame, args?.height, () => appDocumentUrls(ownWindow));
   }
-  const local = isLocalSender(event.senderFrame);
+  const sender = event.senderFrame ?? event.sender;
+  const local = isLocalSender(sender);
   if (!local && !COMMANDS_SAFE_FOR_REMOTE.has(command)) {
-    log.warn(`[ipc] rejected ${command} from non-local origin: ${event.senderFrame?.url || '(unknown)'}`);
+    log.warn(`[ipc] rejected ${command} from non-local origin: ${senderUrlOf(sender) || '(unknown)'}`);
     throw new Error('IPC not available for this origin');
   }
   const browserWindow = BrowserWindow.fromWebContents(event.sender);
@@ -4628,8 +4629,9 @@ ipcMain.on('openchamber:read-runtime-config', (event) => {
 });
 
 ipcMain.handle('openchamber:dialog:open', async (event, options) => {
-  if (!isLocalSender(event.senderFrame)) {
-    log.warn(`[ipc] rejected dialog:open from non-local origin: ${event.senderFrame?.url || '(unknown)'}`);
+  const sender = event.senderFrame ?? event.sender;
+  if (!isLocalSender(sender)) {
+    log.warn(`[ipc] rejected dialog:open from non-local origin: ${senderUrlOf(sender) || '(unknown)'}`);
     throw new Error('IPC not available for this origin');
   }
   const browserWindow = BrowserWindow.fromWebContents(event.sender);
@@ -4676,8 +4678,9 @@ ipcMain.handle('openchamber:dialog:open', async (event, options) => {
 });
 
 ipcMain.handle('openchamber:file:grant-existing', async (event, filePath) => {
-  if (!isLocalSender(event.senderFrame)) {
-    log.warn(`[ipc] rejected file:grant-existing from non-local origin: ${event.senderFrame?.url || '(unknown)'}`);
+  const sender = event.senderFrame ?? event.sender;
+  if (!isLocalSender(sender)) {
+    log.warn(`[ipc] rejected file:grant-existing from non-local origin: ${senderUrlOf(sender) || '(unknown)'}`);
     throw new Error('IPC not available for this origin');
   }
 
