@@ -11,7 +11,7 @@ const fenced = (program: string) => `\`\`\`openui-lang\n${program}\n\`\`\``;
 describe('readableReplyText', () => {
   // Runs before the program check loads: a preview has no second pass to recover a bare fence in.
   test('a reply that is only blocks reads as their questions, in every form the renderer draws', () => {
-    for (const text of [fenced(ask), `\`\`\`openui\n${ask}\n\`\`\``, `<openui-lang>\n${ask}\n</openui-lang>`, `\`\`\`\n${ask}\n\`\`\``]) {
+    for (const text of [fenced(ask), `\`\`\`openui\n${ask}\n\`\`\``, `<openui-lang>\n${ask}\n</openui-lang>`, `\`\`\`\n${ask}\n\`\`\``, fenced('Choice("deploy", ["Yes", "No"], "Deploy now?")')]) {
       expect(readableReplyText(text)).toBe('Deploy now?');
     }
     const cards = 'root = Stack([a, b])\na = Card("Which day?", [Button("Monday")])\nb = Card("Who?", [Button("Me")])';
@@ -29,6 +29,8 @@ describe('readableReplyText', () => {
     expect(readableReplyText(`${fenced(ask)}\n\nThen I **start**.`)).toBe('Then I **start**.');
     const plain = 'The line `root = Stack([x])` is wrong:\n\n```ts\nroot = Stack([x])\n```';
     expect(readableReplyText(plain)).toBe(plain);
+    const sample = 'A text block:\n\n```\n// openui-lang\nText("Hello")\n```';
+    expect(readableReplyText(sample)).toBe(sample);
   });
 
   test('a block that cannot be read leaves no code behind', () => {
