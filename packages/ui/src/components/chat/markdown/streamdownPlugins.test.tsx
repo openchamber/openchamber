@@ -208,7 +208,7 @@ describe('Streamdown processing policy', () => {
   });
 
   test('preserves approved links before sanitation while rejecting privileged and network URLs', () => {
-    const sources = ['obsidian://open?vault=Notes', 'file:///workspace/a.md', 'openchamber://session/ses_abc?message=msg_1', 'javascript:bad', 'data:text/html,bad', 'blob:https://test/a', 'file://server/share/a', '//server/share/a', 'openchamber://connect?p=secret', 'openchamber-ui://index.html'];
+    const sources = ['obsidian://open?vault=Notes', 'file:///workspace/a.md', 'openchamber://session/ses_abc?message=msg_1', 'javascript:bad', 'data:text/html,bad', 'blob:https://test/a', 'file://server/share/a', '//server/share/a', 'openchamber://connect?p=secret', 'openchamber-ui://index.html', 'smb://files.example.test/share', 'cifs://files.example.test/share', 'ms-officecmd:x'];
     const source = sources.map((url, i) => `[link${i}](${url})`).join('\n\n');
     const links = render(source).querySelectorAll('a');
     for (let i = 0; i < sources.length; i++) expect(links[i]?.getAttribute('href')).toBe(i < 3 ? sources[i] : null);

@@ -406,12 +406,12 @@ describe('generation timeout', () => {
 
   it('gives a small diff a floor rather than a proportional sliver', () => {
     expect(generationTimeoutMs(0)).toBe(120_000);
-    expect(generationTimeoutMs(3)).toBe(123_000);
+    expect(generationTimeoutMs(3)).toBe(135_000);
   });
 
   it('grows with the work', () => {
     expect(generationTimeoutMs(515)).toBeGreaterThan(generationTimeoutMs(138));
-    expect(generationTimeoutMs(515)).toBe(635_000);
+    expect(generationTimeoutMs(28)).toBe(260_000);
   });
 
   it('stays bounded so a hung connection cannot hold a job forever', () => {

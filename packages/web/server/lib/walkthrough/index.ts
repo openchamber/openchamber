@@ -89,7 +89,7 @@ setTimeout(() => {
 }, 0).unref?.();
 
 const GENERATION_TIMEOUT_BASE_MS = 120_000;
-const GENERATION_TIMEOUT_PER_HUNK_MS = 1_000;
+const GENERATION_TIMEOUT_PER_HUNK_MS = 5_000;
 const GENERATION_TIMEOUT_MAX_MS = 900_000;
 
 const generationTimeoutMs = (hunkCount: number) => Math.min(

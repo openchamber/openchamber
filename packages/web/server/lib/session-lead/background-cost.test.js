@@ -8,6 +8,70 @@ import { createLeadTeam } from './team.js';
 import { createReviewSessions } from './review-session.js';
 import { createSessionIndexRuntime } from '../session-index/runtime.js';
 import { summarizeRun } from '../workflows/engine/report.js';
+import { createWatchRuntime } from '../watch/runtime.js';
+
+it('releases the last-work check after a remote job ends or the disconnected machine never returns', async () => {
+  vi.useFakeTimers();
+  const team = createLeadTeam({
+    indexed: id => ({ id, leadDirectory: '/repo' }),
+    roster: { ancestor: () => 'lead', transition() {}, drop() {} },
+    probe: { fetchAllRunningBackgroundJobs: async () => [] },
+    strategy: { start() {}, checkpoint() {}, pause() {}, stop() {} },
+    overview: { cancel() {}, stop() {} },
+  });
+  const job = (node, status, sessionID = 'worker') => team.background.observe({ data: { info: {
+    id: 'build', sessionID, status, kind: 'shell', time: { started: Date.now() },
+  } } }, node);
+  const dataDir = await mkdtemp(join(tmpdir(), 'lead-jobs-'));
+  const sent = [];
+  const watch = createWatchRuntime({
+    dataDir, lead: { known: () => true, check: async () => true }, archiveState: async () => 'active',
+    send: async message => sent.push(message.text),
+    readWork: async owner => {
+      const snapshot = team.working(owner);
+      return snapshot && { busy: snapshot.busy, completed: [] };
+    },
+  });
+  team.watchWork(watch.workChanged);
+  try {
+    await team.background.recover();
+    job(undefined, 'running', 'lead');
+    job(undefined, 'completed', 'lead');
+    await watch.reconcile();
+    await watch.reconcile();
+    expect(sent).toEqual([]);
+    job('first', 'running');
+    job('second', 'running');
+    team.dropNode('first');
+    team.dropNode('second');
+    expect(team.working('lead')).toBeNull();
+    job('first', 'completed');
+    expect(team.working('lead')).toBeNull();
+    job('second', 'running');
+    expect(team.working('lead')).toMatchObject({ busy: true });
+    job('second', 'completed');
+    expect(team.working('lead')).toEqual({ busy: false, jobs: false });
+    await vi.advanceTimersByTimeAsync(1);
+    await watch.reconcile();
+    expect(sent).toEqual(['The last work you had running stopped.']);
+    job('first', 'running');
+    team.dropNode('first');
+    team.background.connected('first');
+    await vi.advanceTimersByTimeAsync(1);
+    await watch.reconcile();
+    expect(sent).toHaveLength(2);
+    job('first', 'running');
+    team.dropNode('first');
+    await vi.advanceTimersByTimeAsync(61_000);
+    expect(team.working('lead')).toEqual({ busy: false, jobs: false });
+    expect(sent).toHaveLength(3);
+  } finally {
+    watch.stop();
+    team.background.stop();
+    vi.useRealTimers();
+    await rm(dataDir, { recursive: true, force: true });
+  }
+});
 
 it('commits only changed workflow members, and retries an entire failed batch', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'lead-workers-'));

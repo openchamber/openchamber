@@ -39,6 +39,8 @@ function taskStatus(pool: Pool, item: Item, held: Held, usageOf: UsageOf, now: n
     machine: attempt ? attempt.placed?.name : machine?.name,
     claimedAt: attempt?.claimedAt,
     progressAt: progress || undefined,
+    waitSince: attempt?.waitSince, lastOutputAt: attempt?.lastOutputAt,
+    waitingOn: attempt?.waitSince !== undefined ? update?.waitingOn : undefined,
     starting: attempt && !attempt.sessionId ? true : undefined,
     runningMinutes: attempt?.claimedAt === undefined ? undefined : Math.max(0, Math.floor((now - attempt.claimedAt) / 60_000)),
     waitingFor: item.state === 'queued' ? blockers(pool, item, held) : undefined,

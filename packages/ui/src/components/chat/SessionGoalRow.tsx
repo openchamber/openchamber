@@ -1,5 +1,6 @@
 import React from 'react';
 import { Icon } from '@/components/icon/Icon';
+import { ActivityItem } from './composer/ui/SessionActivity';
 import { useSessionStatus } from '@/sync/sync-context';
 import { hasActiveSubagent, useGlobalSessionStatusStore } from '@/sync/global-session-status';
 import { useGoalObjectiveContent, useSessionGoal } from '@/hooks/useSessionGoal';
@@ -60,7 +61,19 @@ export const SessionGoalRow: React.FC<SessionGoalRowProps> = React.memo(({ sessi
       ? { icon: 'play' as const, labelKey: 'chat.goal.action.resume' as const, tooltipKey: 'contextTooltips.chat.goalResume' as const, next: 'active' as const }
       : null);
 
+  const action = pauseResume ? (
+    <Button type="button" variant="ghost" size="sm" disabled={busy}
+      onClick={() => void handleToggleStatus(pauseResume.next)}
+      onMouseDown={event => event.preventDefault()} aria-label={t(pauseResume.labelKey)}
+      title={t(pauseResume.tooltipKey)}>
+      <Icon name={pauseResume.icon} className="size-3.5" />
+    </Button>
+  ) : null;
+  const blocked = goal.status === 'blocked' || goal.status === 'budgetLimited';
   return (
+    <ActivityItem kind="goal" icon="target" title={t('chat.goal.dialog.titleManage')}
+      label={evaluating ? waitingLabel : goal.status === 'active' && objectiveContent ? objectiveContent : t(sessionGoalStatusLabelKey[goal.status])}
+      color={sessionGoalStatusColor[goal.status]} quick={action} attention={blocked ? goal.status : undefined}>
     <div
       role="group"
       className="@container flex oc-composer-row min-w-0 items-center gap-2 border-b border-edge ps-3 pe-1.5"
@@ -111,6 +124,7 @@ export const SessionGoalRow: React.FC<SessionGoalRowProps> = React.memo(({ sessi
         </Tooltip>
       ) : null}
     </div>
+    </ActivityItem>
   );
 });
 

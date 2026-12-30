@@ -11,7 +11,7 @@ export const meta = {
 // sweep is a ready sweep answer, corrected by hand, that replaces the sweep agent.
 // Agree the models with the maintainer before the run.
 const REPO = 'openchamber/openchamber';
-const SKILL = '.agents/skills/triage-prs/SKILL.md';
+const SKILL = '.agents/skills/github-triage/references/pull-requests.md';
 const SOL = 'openai/gpt-6.1-sol';
 const models = { sweep: SOL, review: SOL, report: SOL, ...(args.models || {}) };
 const onlyPrs = Array.isArray(args.prs) ? args.prs.map(Number) : [];

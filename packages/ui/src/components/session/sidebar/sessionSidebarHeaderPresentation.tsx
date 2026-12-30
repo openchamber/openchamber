@@ -69,7 +69,7 @@ export const SessionSidebarActivityHeader: React.FC<{
       aria-expanded={!collapsed}
       aria-label={pagesAction}
     >
-      <span className="min-w-0 truncate typography-ui-label font-medium text-muted-foreground group-hover:text-foreground" dir="auto">
+      <span className="min-w-0 truncate typography-micro font-semibold tracking-[0.01em] text-muted-foreground group-hover:text-foreground" dir="auto">
         {label ?? (isBuiltinActivityKey(activityKey) ? t(ACTIVITY_TITLE_KEY[activityKey]) : '')}
       </span>
       {preview ? <PreviewMark /> : null}
@@ -119,7 +119,7 @@ export const SessionSidebarCaption: React.FC<{
       className={cn('group flex w-full items-center gap-1 py-1 ps-4 text-start oc-control-focus outline-none', addsProjects ? 'pe-10' : 'pe-3.5')}
       aria-expanded={!collapsed}
     >
-      <span className="min-w-0 truncate typography-ui-label font-medium text-muted-foreground group-hover:text-foreground" dir="auto">
+      <span className="min-w-0 truncate typography-micro font-semibold tracking-[0.01em] text-muted-foreground group-hover:text-foreground" dir="auto">
         {label ?? t('sessions.sidebar.activity.projectsTitle')}
       </span>
       {preview ? <PreviewMark /> : null}

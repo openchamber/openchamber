@@ -11,6 +11,8 @@ describe('VS Code skill list response', () => {
     const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'openchamber-vscode-skill-list-')));
     try {
       expect(buildSkillsListResponse([], root, {}).externalSkills).toEqual({ claudeDisabled: false });
+      const skill = { name: 'Report', modelSkillId: 'report', path: '<built-in>', source: 'opencode', scope: 'user' };
+      expect(buildSkillsListResponse([skill, { name: 'manual', path: '<built-in>' }], root, {}).modelSkillIds).toEqual(['report']);
 
       const managed = buildSkillsListResponse(null, root, { OPENCODE_DISABLE_CLAUDE_CODE_SKILLS: '1' });
       expect(managed.externalSkills).toEqual({ claudeDisabled: true });

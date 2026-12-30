@@ -27,7 +27,7 @@ const LeadBriefBody: React.FC<{ data: unknown; input: ToolInput | undefined; dir
     const saved = leadBriefSavedSchema.safeParse(data);
     const read = leadBriefReadSchema.safeParse(data);
     const call = readLeadBriefCall(input);
-    const file = saved.data?.file ?? read.data?.file;
+    const file = saved.data?.file ?? (read.data?.empty ? undefined : read.data?.file);
     const size = saved.data ?? (read.data && !read.data.empty ? { length: read.data.length ?? read.data.brief.trim().length, limit: read.data.limit } : null);
     const strands = saved.success ? call.strands : (read.data?.strands ?? []);
     const brief = saved.success ? call.brief : read.data?.brief;

@@ -1,13 +1,21 @@
 ---
 name: openchamber-change-discipline
-description: Use when implementing, fixing, refactoring, or otherwise modifying OpenChamber source code, dependencies, exports, build configuration, generated assets, package contracts, or module ownership.
+description: Use for all OpenChamber code, dependency, build, asset and package changes. Also for investigating CLI, sync, runtime APIs, relay, OpenCode integration and upstream version differences.
 ---
 
 # OpenChamber Change Discipline
 
+Read the references that match the change or investigation:
+
+- [CLI](references/clack-cli-patterns.md): commands, prompts, terminal output, non-TTY, `--quiet` and `--json`.
+- [Sync](references/sync-state-invariants.md): bootstrap, reconnect, reducers, polling, optimistic updates, queues, live activity, ordering, persistence and runtime or directory scope.
+- [Runtime APIs](references/ui-api-decoupling.md): shared UI data, SDK calls, server routes, fetch, URLs, auth, browser assets, bridges, proxies, runtime switching and platform differences.
+- [Transport](references/relay-transport.md): WebSocket, SSE, streaming, shared sockets and private relay.
+- [OpenCode 2.x](references/opencode-v2.md): routes, events, messages, sessions, plugins, providers, managed server behavior, upstream comparisons and version pins.
+
 ## Choosing a check
 
-For wording alone use the context check in root `AGENTS.md`. Trace affected callers and contracts far enough to choose a check that would catch a break. For differences between runtimes see [Name The Surfaces Before Editing](../ui-api-decoupling/SKILL.md#name-the-surfaces-before-editing).
+For wording alone use the context check in root `AGENTS.md`. Trace affected callers and contracts far enough to choose a check that would catch a break.
 
 ## Structural Discipline
 
@@ -39,7 +47,7 @@ Use the checks that exercise the changed contract. In root `AGENTS.md`, *Validat
 |---|---|
 | Executable source | Exercise the behavior. For uncovered JS syntax use `node --check`. For native compilation use the affected build. |
 | Shared contracts, imports, exports or dependencies | Check consumers, including affected builds for packaging or resolution changes. Use workspace type-check and lint when effects cross packages. |
-| Persisted or external contract | Check compatibility and round trips. For writes cover rollback and applicable `sync-state-invariants`, *Persisted Snapshot Ordering*, cases. |
+| Persisted or external contract | Check compatibility and round trips. For writes cover rollback and [snapshot ordering](references/sync-state-invariants.md#persisted-snapshot-ordering) where applicable. |
 | Added, renamed, or removed `packages/*` workspace | Mirror it in the Dockerfile `deps` stage, which copies those manifests by name, then run `docker build .`: a `COPY` of a missing workspace fails the build, and a workspace another one depends on fails the frozen install when absent. Pull request CI does not build the image; `release.yml` does, so a broken Dockerfile first fails at release time. |
 | Generated asset | Check regeneration and the affected consumer. |
 | Docs or isolated config | Check the affected links, syntax or schema. |

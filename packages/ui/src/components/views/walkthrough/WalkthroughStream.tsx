@@ -279,7 +279,7 @@ const FileCommentScope = ({ hunk, directory, children }: {
   );
 };
 
-const HunkRuns = ({
+export const HunkRuns = ({
   stopId,
   hunks,
   renderSideBySide,

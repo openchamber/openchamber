@@ -116,6 +116,13 @@ export const isFilePathWithinDirectory = (filePath: string | null | undefined, d
   return comparablePath === comparableDirectory || comparablePath.startsWith(prefix);
 };
 
+const networkServer = (path: string): string | undefined => /^\/{2,}(?!\/)(?!wsl(?:\$|\.localhost)(?:\/(?![/.])|$))([^/]+)/i.exec(normalizeFilePath(path))?.[1]?.toLowerCase();
+
+export const isForeignNetworkPath = (path: string, directory: string): boolean => {
+  const server = networkServer(path);
+  return server !== undefined && (server === '?' || server === '.' || server !== networkServer(directory));
+};
+
 export const getRelativeFilePath = (filePath: string | null | undefined, directory: string | null | undefined, options?: FilePathOptions): string => {
   const normalizedFilePath = normalizeFilePath(filePath, options);
   const normalizedDirectory = normalizeFilePath(directory);

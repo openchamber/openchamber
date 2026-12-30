@@ -386,6 +386,7 @@ export function getLanguageFromExtension(filePath: string): string | null {
     'sum': 'text',
 
     'rs': 'rust',
+    'blood': 'blood',
 
     'swift': 'swift',
 

@@ -579,7 +579,7 @@ export function readIntegrationPolicies(entries: readonly ConfigEntry[]): Integr
     }))
 }
 
-function matchesWildcard(input: string, pattern: string, ignoreCase: boolean): boolean {
+export function matchesWildcard(input: string, pattern: string, ignoreCase = false): boolean {
   let escaped = pattern
     .replaceAll("\\", "/")
     .replace(/[.+^${}()|[\]\\]/g, "\\$&")

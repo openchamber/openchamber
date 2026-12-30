@@ -16,7 +16,8 @@ function evidenceFor(item: Item, attempt?: number) {
   if (attempt && !history && (attempt !== item.attempts || item.attempt)) throw new OpenChamberControlError('No report for this attempt', 404);
   const report = history ? history.report : item;
   return { key: item.key, attempt: attempt ?? item.attempts, outcome: history ? history.outcome : item.outcome,
-    summary: report?.summary, evidence: report?.evidence, findings: report?.findings, artifacts: report?.artifacts };
+    summary: report?.summary, evidence: report?.evidence, findings: report?.findings, artifacts: report?.artifacts,
+    closedByOwner: history ? undefined : item.closed };
 }
 
 export function taskInputs(pool: Pool, item: Item) {
@@ -50,7 +51,7 @@ export function resultLabel(task: Item) {
     if (task.outcome === 'fail') return 'completed, negative verdict';
     if (task.outcome === 'partial') return 'completed, partial result';
   }
-  return `${task.outcome ?? task.state}${task.accepted === false ? ', unaccepted' : ''}`;
+  return `${task.outcome ?? task.state}${task.closed ? ', closed by the owner' : task.accepted === false ? ', unaccepted' : ''}`;
 }
 
 export function completionNote(pool: Pool) {
@@ -112,7 +113,7 @@ export function taskResults(pool: Pool, statuses: TaskStatus[], query: z.infer<t
     const record = evidenceFor(item, attempt);
     const row = item.history?.find(entry => entry.attempt === attempt);
     const selected = row ? {
-      title: task.title, role: task.role, brief: task.brief, acceptance: task.acceptance,
+      title: task.title, role: task.role, brief: task.brief, authority: task.authority, acceptance: task.acceptance,
       attempts: item.attempts, worker: row.worker, model: row.model, machine: row.machine, sessionId: row.sessionId,
       startedAt: row.startedAt, finishedAt: row.finishedAt, spent: row.spent, context: row.context, history: [row], ...record,
       waitingFor: undefined,
