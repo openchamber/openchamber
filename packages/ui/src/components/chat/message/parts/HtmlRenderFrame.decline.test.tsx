@@ -18,7 +18,7 @@ const sentAnswerSchema = z.object({
 type SentAnswer = z.infer<typeof sentAnswerSchema>;
 const answers: SentAnswer[] = [];
 let holdAnswer: Promise<void> | null = null;
-let refuseAnswer = false;
+let refusedAnswer: { error: string; status: number } | null = null;
 
 const realFetch = globalThis.fetch;
 globalThis.fetch = async (request, init) => {
@@ -28,7 +28,7 @@ globalThis.fetch = async (request, init) => {
     const body = sentAnswerSchema.parse(JSON.parse(await incoming.text()));
     answers.push(body);
     await holdAnswer;
-    if (refuseAnswer) return Response.json({ error: 'offline' }, { status: 503 });
+    if (refusedAnswer) return Response.json({ error: refusedAnswer.error }, { status: refusedAnswer.status });
     return Response.json({ answered: !body.declined });
   }
   if (url.pathname === '/api/location') {
@@ -74,6 +74,8 @@ const { SessionMessageLoader } = await import('@/sync/session-message-loader');
 const { getRuntimeKey } = await import('@/lib/runtime-switch');
 const { opencodeClient } = await import('@/lib/opencode/client');
 const { useGlobalBlockingRequestsStore } = await import('@/sync/global-blocking-requests');
+const { applyLaterPages, laterPagesUpdatedEventSchema, resetLaterPagesForRuntimeSwitch } = await import('@/sync/later-pages');
+const { toast } = await import('@/components/ui/toast');
 const { useUiBlockComponent } = await import('../../uiBlocks/useUiBlockComponent');
 const { ShownPage } = await import('./HtmlRenderFrame');
 const { UiPageFrame } = await import('./UiPageFrame');
@@ -160,7 +162,7 @@ type FrameInboundMessage =
   | { type: 'openchamber:html-render:decline' }
   | { type: 'openchamber:html-render:decline-placed'; placed: boolean };
 
-type FrameOutboundMessage = { type?: string; waiting?: boolean; answer?: JsonValue };
+type FrameOutboundMessage = { type?: string; waiting?: boolean; answer?: JsonValue; withdrawn?: boolean };
 
 const postFromFrame = async (frame: HTMLIFrameElement, data: FrameInboundMessage) => {
   await act(async () => {
@@ -173,7 +175,8 @@ const postFromFrame = async (frame: HTMLIFrameElement, data: FrameInboundMessage
 afterEach(() => {
   answers.length = 0;
   holdAnswer = null;
-  refuseAnswer = false;
+  refusedAnswer = null;
+  resetLaterPagesForRuntimeSwitch();
   useGlobalBlockingRequestsStore.setState({ bySession: new Map() });
 });
 
@@ -320,7 +323,7 @@ describe('feedback stays in the control that was pressed', () => {
   test('a Decline that fails gives both buttons and the note back', async () => {
     const { view, textarea } = await mountWithNote('call-html-refused');
     try {
-      refuseAnswer = true;
+      refusedAnswer = { error: 'offline', status: 503 };
       await clickButton('Decline');
       await renderUntil(() => busyButtons().length === 0);
       expect(busyButtons()).toEqual([]);
@@ -366,6 +369,90 @@ describe('feedback stays in the control that was pressed', () => {
     try {
       await view.rerender(<UiPageFrame part={uiPart('call-ui-broken')} source="root = Nothing(" ask={{ kind: 'not-drawn' }} />);
       expect(view.container.querySelectorAll('[data-html-render-status="not-drawn"]')).toHaveLength(1);
+    } finally {
+      await view.unmount();
+    }
+  });
+});
+
+describe('later pages withdrawn while open', () => {
+  const reason = '<b>Settled in chat</b>';
+  const setStatus = (callID: string, withdrawn: boolean) => {
+    const { properties } = laterPagesUpdatedEventSchema.parse({
+      type: 'openchamber:render-later.updated',
+      properties: {
+        revision: withdrawn ? 2 : 1,
+        sessionID: 'ses-1',
+        pages: [{
+          sessionID: 'ses-1', callID,
+          ...(withdrawn ? { status: 'declined', withdrawalReason: reason } : { status: 'open' }),
+        }],
+      },
+    });
+    return act(async () => applyLaterPages(properties.revision, properties.sessionID, properties.pages));
+  };
+  const laterPart = (callID: string, fields: { html: string } | { ui: string }): ToolPart => ({
+    ...uiPart(callID),
+    state: {
+      status: 'completed',
+      input: { action: 'render.page', parameters: { ...fields, title: 'Decision', answerLater: true } },
+      output: '',
+      metadata: { openchamber: { ok: true } },
+      time: { start: 0, end: 1 },
+    },
+  });
+
+  test('removes a draft note and closes the HTML iframe, with the reason as text', async () => {
+    const callID = 'withdraw-html';
+    await setStatus(callID, false);
+    const view = await mount(<ShownPage part={laterPart(callID, { html: '<button class="oc-button">Send</button>' })} />);
+    try {
+      const frame = view.container.querySelector('iframe');
+      if (!frame) throw new Error('Expected iframe');
+      const posted: FrameOutboundMessage[] = [];
+      Object.defineProperty(frame, 'contentWindow', { value: { postMessage: (message: FrameOutboundMessage) => { posted.push(message); } }, configurable: true });
+      await clickButton('Add a note');
+      const textarea = view.container.querySelector('textarea');
+      if (!textarea) throw new Error('Expected note textarea');
+      await setTextarea(textarea, 'Unsent note');
+      expect(buttonByText('Answer with the note only')?.disabled).toBe(false);
+
+      await setStatus(callID, true);
+      expect(view.container.querySelector('textarea')).toBeNull();
+      expect(buttonByText('Answer with the note only')).toBeUndefined();
+      expect(posted.find((entry) => entry.withdrawn)).toEqual({ type: 'openchamber:html-render:answer-state', waiting: false, answer: null, withdrawn: true });
+      const status = view.container.querySelector('[data-html-render-status="withdrawn"]');
+      expect(status?.textContent).toBe(`The agent withdrew this question: ${reason}`);
+      expect(status?.querySelector('b')).toBeNull();
+      expect(answers).toEqual([]);
+    } finally {
+      await view.unmount();
+    }
+  });
+
+  test('removes UI form controls and reports the existing error for an answer already on its way', async () => {
+    const callID = 'withdraw-ui';
+    const closedMessage = 'This page is no longer waiting for an answer';
+    await setStatus(callID, false);
+    const view = await mount(<ShownPage part={laterPart(callID, { ui: 'root = Stack([question, scope])\nquestion = Text("Which fix?")\nscope = Input("scope", "Scope")' })} />);
+    try {
+      await renderUntil(() => view.container.textContent.includes('Which fix?'));
+      await clickButton('Add a note');
+      const textarea = view.container.querySelector('textarea');
+      if (!textarea) throw new Error('Expected note textarea');
+      await setTextarea(textarea, 'Unsent note');
+      const release = heldAnswer();
+      await clickButton('Send');
+      await renderUntil(() => answers.length === 1);
+      await setStatus(callID, true);
+      refusedAnswer = { error: closedMessage, status: 404 };
+      await release(() => toast.getHistory().some((entry) => 'description' in entry && entry.description === closedMessage));
+
+      expect(view.container.querySelector('input, textarea')).toBeNull();
+      expect(buttonByText('Send')).toBeUndefined();
+      expect(buttonByText('Decline')).toBeUndefined();
+      expect(view.container.textContent).toContain('Which fix?');
+      expect(view.container.querySelector('[data-html-render-status="withdrawn"]')?.textContent).toBe(`The agent withdrew this question: ${reason}`);
     } finally {
       await view.unmount();
     }

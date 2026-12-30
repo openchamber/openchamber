@@ -21,7 +21,10 @@ const MAX_DELIVERY_FAILURES = 8;
 const SLOW_RETRY_MS = 5 * 60_000;
 const FETCH_TIMEOUT_MS = 15_000;
 export const LATER_PAGE_ANSWER_SOURCE = 'openchamber-page-answer';
+export const MAX_WITHDRAWAL_REASON_LENGTH = 200;
 
+const withdrawalReasonSchema = z.string().trim().min(1).max(MAX_WITHDRAWAL_REASON_LENGTH).regex(/^[^\r\n\u0085\u2028\u2029]+$/u);
+const withdrawalSchema = z.object({ answered: z.literal(false), reason: z.literal('withdrawn'), withdrawalReason: withdrawalReasonSchema });
 const answerSchema = z.union([
   z.object({ answered: z.literal(true), summary: z.string(), data: z.json().catch(null) }),
   z.object({ answered: z.literal(false), reason: z.enum(['declined', 'ui-not-drawn']), errors: z.array(z.string()).optional() }),
@@ -35,7 +38,7 @@ const pageSchema = z.object({
   question: z.string().catch(''),
   questionCaptured: z.enum(['static-text', 'truncated', 'none']).optional().catch(undefined),
   openedAt: z.number().finite().nonnegative(),
-  answer: answerSchema.nullable(),
+  answer: z.union([answerSchema, withdrawalSchema]).nullable(),
   answeredAt: z.number().finite().nonnegative().nullable(),
   messageID: z.string().nullable(),
 });
@@ -43,7 +46,7 @@ const storedFileSchema = z.object({ revision: z.number().int().nonnegative().opt
 const deletedEventSchema = z.object({ type: z.literal('session.deleted'), properties: z.object({ sessionID: z.string().min(1) }) });
 
 type LaterPage = Omit<z.infer<typeof pageSchema>, 'answer'> & {
-  answer: ReturnType<typeof readPageAnswer>['answer'] | z.infer<typeof answerSchema> | null;
+  answer: ReturnType<typeof readPageAnswer>['answer'] | z.infer<typeof pageSchema>['answer'];
 };
 
 export interface LaterPageInput {
@@ -54,6 +57,12 @@ export interface LaterPageInput {
   question?: string;
   questionCaptured?: z.infer<typeof pageSchema>['questionCaptured'];
   directory?: string | null | undefined;
+}
+
+interface LaterPageWithdrawal {
+  sessionId: string;
+  pageId: string;
+  reason?: unknown;
 }
 
 interface PublicLaterPage {
@@ -87,9 +96,7 @@ const keyOf = (sessionId: string, callId: string) => `${sessionId}\u0000${callId
 const retryDelay = (failures: number) => Math.min(RETRY_BASE_DELAY_MS * 2 ** Math.max(failures - 1, 0), RETRY_MAX_DELAY_MS);
 const envelopeJson = (value: { title: string; page: string; questionCaptured?: string | undefined; summary?: string | undefined; data?: unknown; errors?: string[] }) => JSON.stringify(value).replace(/</g, '\\u003c');
 
-const buildLaterAnswerMessage = (page: LaterPage) => {
-  const { answer } = page;
-  if (answer === null) throw new TypeError("Cannot read properties of null (reading 'answered')");
+const buildLaterAnswerMessage = (page: LaterPage, answer: Exclude<LaterPage['answer'], z.infer<typeof withdrawalSchema> | null>) => {
   const title = page.title || 'Page';
   const shown = { title, page: page.question ?? '', ...(page.questionCaptured && { questionCaptured: page.questionCaptured }) };
   const [lead, fields, close] = answer.answered
@@ -129,6 +136,9 @@ const buildLaterAnswerMessage = (page: LaterPage) => {
 
 const toPublicPage = (page: LaterPage, undelivered: boolean) => {
   const { answer } = page;
+  if (answer && !answer.answered && answer.reason === 'withdrawn') {
+    return { sessionID: page.sessionId, callID: page.callId, status: 'declined', withdrawalReason: answer.withdrawalReason };
+  }
   const known: PublicLaterPage = { sessionID: page.sessionId, callID: page.callId, status: !answer ? 'open' : answer.answered ? 'answered' : answer.reason };
   if (undelivered) known.undelivered = true;
   return answer?.answered ? { ...known, summary: answer.summary, data: answer.data } : known;
@@ -247,6 +257,14 @@ export function createLaterPages({
 
   const snapshot = (sessionId?: string) => ({ revision, pages: Array.from(sessionId ? pagesOf(sessionId) : pages.values(), publicPage) });
 
+  const listOpen = async (sessionId: string) => {
+    await load();
+    await writePromise;
+    return pagesOf(sessionId)
+      .filter((page) => page.answer === null)
+      .map(({ callId, title, question, openedAt }) => ({ pageId: callId, title, question, openedAt }));
+  };
+
   const open = async ({ sessionId, callId, title, field, question = '', questionCaptured, directory }: LaterPageInput) => {
     const key = keyOf(sessionId, callId);
     try {
@@ -268,6 +286,26 @@ export function createLaterPages({
       if (error instanceof OpenChamberControlError) throw error;
       throw new OpenChamberControlError(`OpenChamber could not save the page, so it cannot take a later answer: ${controlErrorFields(error)?.message ?? error}`, 500);
     }
+  };
+
+  const withdraw = async ({ sessionId, pageId, reason }: LaterPageWithdrawal) => {
+    const withdrawalReason = withdrawalReasonSchema.safeParse(reason).data;
+    if (!withdrawalReason) {
+      throw new OpenChamberControlError(`reason must be one line of 1 to ${MAX_WITHDRAWAL_REASON_LENGTH} characters`, 400);
+    }
+    await mutate(() => {
+      const page = pages.get(keyOf(sessionId, pageId));
+      if (!page) throw new OpenChamberControlError('No later page with that pageId in this session', 404);
+      if (page.answer) {
+        const status = page.answer.answered ? 'answered' : page.answer.reason;
+        throw new OpenChamberControlError(`This page is already closed (${status})`, 409);
+      }
+      page.answer = { answered: false, reason: 'withdrawn', withdrawalReason };
+      return () => {
+        page.answer = null;
+      };
+    }, [sessionId]);
+    return { pageId, status: 'withdrawn', reason: withdrawalReason };
   };
 
   const answer = async (input: Parameters<typeof readPageAnswer>[0]) => {
@@ -354,7 +392,8 @@ export function createLaterPages({
   async function deliver(key: string) {
     if (stopped || !hub.isConnected()) return;
     const page = pages.get(key);
-    if (!page?.messageID) {
+    const answer = page?.answer;
+    if (!page?.messageID || !answer || (!answer.answered && answer.reason === 'withdrawn')) {
       deliveryFailures.delete(key);
       return;
     }
@@ -367,7 +406,7 @@ export function createLaterPages({
         retry(key, page, 'the archive state of the session could not be read');
         return;
       }
-      const message = buildLaterAnswerMessage(page);
+      const message = buildLaterAnswerMessage(page, answer);
       const sendAnswer = async (id: string) => {
         const response = await fetchImpl(buildOpenCodeUrl(`/api/session/${encodeURIComponent(page.sessionId)}/synthetic`, ''), {
           method: 'POST',
@@ -452,5 +491,5 @@ export function createLaterPages({
     deliveryTimers.clear();
   };
 
-  return { load, snapshot, open, answer, processPayload, start, stop, flush: () => writePromise };
+  return { load, snapshot, open, listOpen, withdraw, answer, processPayload, start, stop, flush: () => writePromise };
 }

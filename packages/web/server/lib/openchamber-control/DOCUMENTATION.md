@@ -227,7 +227,7 @@ constructor retains its existing `Object.assign` behavior.
   (see *Why a page that does not wait still waits for the chat to draw it*).
   With `answerLater` (exclusive with `awaitAnswer`, `400` together, and
   needing a call id like a wait) the call returns at once with
-  `answerLater: true` and a note that the answer comes later, after
+  `answerLater: true`, `pageId` (the call id), and a note that the answer comes later, after
   `later-pages.js` saved the page as open (`<data-dir>/render-later-pages.json`,
   atomic, owner-readable; a failed save fails the call with `500`), with what
   it asked (`renderPageQuestion`: an html page's visible text without its
@@ -245,6 +245,15 @@ constructor retains its existing `Object.assign` behavior.
   falls through to the open later page; the answer (the same checks) is saved
   with a freshly minted message id before the route answers, a second answer
   is a `404`, and the page keeps the answer so every client shows it.
+  `render.list` returns this session's open pages as `pages[]` with `pageId`,
+  `title`, `question` (the stored text or UI program), and `openedAt` (Unix
+  milliseconds). `render.withdraw` takes `pageId` and a trimmed, non-empty
+  reason of at most 200 characters on one line. Both use the calling session
+  from the tool context. Withdrawals and answers use the same write queue.
+  The first saved close wins. A withdrawal returns `409` with the current
+  state if the page already closed, or `404` if the page is absent from the
+  calling session. A saved withdrawal keeps its reason and has no delivery
+  message id, so it survives a restart and never sends or wakes the agent.
   Delivery is one `POST /api/session/:id/synthetic` with `delivery: 'steer'`,
   `resume: true`: steered into a running turn, starting one in an idle
   session. A session archived since (asked before every attempt, as
@@ -281,19 +290,24 @@ constructor retains its existing `Object.assign` behavior.
   failure until it lands the page carries `undelivered: true`, and the chat
   says the agent has not got the answer yet.
   `session.deleted` drops the session's pages. At most 500 pages are kept: an
-  answered, delivered one makes room for a new page, an open one is never
+  settled page with no delivery pending makes room for a new page, an open one is never
   evicted (`409`). `GET /api/openchamber/render/later` answers
   `{ revision, pages[] }` (`sessionID`, `callID`, `status` `open`,
   `answered`, `declined` or `ui-not-drawn`, `summary` and `data` when
   answered, `undelivered` while delivery fails); every change broadcasts `openchamber:render-later.updated`
   `{ revision, sessionID, pages[] }`, and the chat reads it through
   `packages/ui/src/sync/later-pages.ts` (`usePageAsk`).
+  A stored `withdrawn` page travels as `declined` with `withdrawalReason`
+  so older clients close the controls and show "Declined". A new status
+  would make them reject the entire snapshot or event. Current clients
+  show the withdrawal and reason. An older server that reads a newer data
+  file skips withdrawn records rather than reopening them.
   Known limits: the OpenChamber server inside an isolated space refuses
   `answerLater` with `503`, as it refuses extension waits and `pr.watch`
   (`index.js` gives it no `laterPages`), because the host's chat reads later
   pages and sends answers to the host's server only. The VS Code
   extension does not read later pages, so it shows a later page without
-  answer controls or the answer given on another client. The `answerLater`
+  answer controls or the outcome from another client. The `answerLater`
   description tells agents both, so they ask in text there.
   `renderPageImageSources` lists the local images a page names by absolute
   path (in quotes or a CSS `url()`, PNG, JPEG, GIF or WebP), every one of them.

@@ -5,26 +5,7 @@ export interface ActionDefinition {
   description: string;
 }
 
-export const multiActionSchema = (definitions: readonly ActionDefinition[]) => {
-  const actions = definitions.map((entry) => entry.action);
-  const aliases = bareActionAliases(actions);
-  return {
-    property: {
-      type: 'string',
-      enum: [...actions, ...Object.keys(aliases)],
-      description: `OpenChamber action to perform (${definitions.map((entry) => `${entry.action}: ${entry.description}`).join('; ')})`,
-    },
-    required: ['action'],
-    normalize: String.raw`        const actionAliases = ${JSON.stringify(aliases)}
-        if (Object.hasOwn(actionAliases, args.action)) args.action = actionAliases[args.action]
-`,
-  };
-};
-
-export const singleActionSchema = (definition: ActionDefinition) => ({
-  property: { type: 'string', description: `${definition.action}: ${definition.description}` },
-  required: [],
-  normalize: String.raw`        if (typeof args.action === "string" && args.action.trim().startsWith("{")) {
+const reviveActionFields = String.raw`        if (typeof args.action === "string" && args.action.trim().startsWith("{")) {
           try {
             const revived = JSON.parse(args.action)
             if (revived !== null && typeof revived === "object" && !Array.isArray(revived)) {
@@ -36,6 +17,29 @@ export const singleActionSchema = (definition: ActionDefinition) => ({
             }
           } catch {}
         }
-        args.action = ${JSON.stringify(definition.action)}
+`;
+
+export const multiActionSchema = (definitions: readonly ActionDefinition[], fallback?: { action: string; aliases: string[] }) => {
+  const actions = definitions.map((entry) => entry.action);
+  const aliases = bareActionAliases(actions);
+  const property = {
+    type: 'string' as const,
+    description: `OpenChamber action to perform (${definitions.map((entry) => `${entry.action}: ${entry.description}`).join('; ')})`,
+  };
+  return {
+    property: fallback ? property : { ...property, enum: [...actions, ...Object.keys(aliases)] },
+    required: fallback ? [] : ['action'],
+    normalize: (fallback ? `${reviveActionFields}        if (!args.action || (typeof args.action === "string" && args.action.startsWith("{"))) args.action = parameters?.action ?? ${JSON.stringify(fallback.action)}
+        if (${JSON.stringify(fallback.aliases)}.includes(args.action)) args.action = ${JSON.stringify(fallback.action)}
+` : '') + String.raw`        const actionAliases = ${JSON.stringify(aliases)}
+        if (Object.hasOwn(actionAliases, args.action)) args.action = actionAliases[args.action]
+`,
+  };
+};
+
+export const singleActionSchema = (definition: ActionDefinition) => ({
+  property: { type: 'string', description: `${definition.action}: ${definition.description}` },
+  required: [],
+  normalize: `${reviveActionFields}        args.action = ${JSON.stringify(definition.action)}
 `,
 });

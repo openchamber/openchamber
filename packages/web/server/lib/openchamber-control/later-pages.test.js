@@ -140,6 +140,68 @@ describe('later pages', () => {
     expect(deliveredFields(second.posts[0].body.text)).toEqual({ title: 'Pick a layout', page: 'Which layout?' });
   });
 
+  it('keeps a withdrawal closed across restarts without delivering it', async () => {
+    const dataDir = await tempDir();
+    const first = createPages(dataDir);
+    await first.pages.open(open);
+    const [closed, late] = await Promise.allSettled([
+      first.pages.withdraw({ sessionId: 'ses_1', pageId: 'call_1', reason: '  Settled in chat  ' }),
+      first.pages.answer({ sessionId: 'ses_1', callId: 'call_1', summary: 'B' }),
+    ]);
+    expect(closed).toMatchObject({ status: 'fulfilled', value: { pageId: 'call_1', status: 'withdrawn', reason: 'Settled in chat' } });
+    expect(late).toMatchObject({ status: 'rejected', reason: { statusCode: 404, message: 'This page is no longer waiting for an answer' } });
+    const publicPage = { sessionID: 'ses_1', callID: 'call_1', status: 'declined', withdrawalReason: 'Settled in chat' };
+    expect(first.broadcastUiEvent).toHaveBeenLastCalledWith({
+      type: 'openchamber:render-later.updated',
+      properties: { revision: expect.any(Number), sessionID: 'ses_1', pages: [publicPage] },
+    });
+
+    const second = createPages(dataDir);
+    second.pages.start(null);
+    await second.pages.load();
+    expect(second.pages.snapshot().pages).toEqual([publicPage]);
+    await expect(second.pages.withdraw({ sessionId: 'ses_1', pageId: 'call_1', reason: 'Again' })).rejects.toMatchObject({ statusCode: 409, message: 'This page is already closed (withdrawn)' });
+    await expect(second.pages.answer({ sessionId: 'ses_1', callId: 'call_1', declined: true })).rejects.toMatchObject({ statusCode: 404 });
+    await first.run();
+    await second.run();
+    expect([...first.posts, ...second.posts]).toEqual([]);
+  });
+
+  it('keeps an answer that got there before the withdrawal', async () => {
+    const { pages, posts, run } = createPages(await tempDir());
+    await pages.open(open);
+    const [answer, late] = await Promise.allSettled([
+      pages.answer({ sessionId: 'ses_1', callId: 'call_1', summary: 'B' }),
+      pages.withdraw({ sessionId: 'ses_1', pageId: 'call_1', reason: 'Settled' }),
+    ]);
+    expect(answer).toMatchObject({ status: 'fulfilled', value: { answered: true } });
+    expect(late).toMatchObject({ status: 'rejected', reason: { statusCode: 409, message: 'This page is already closed (answered)' } });
+    await run();
+    expect(posts).toHaveLength(1);
+    expect(posts[0].body.metadata.outcome).toBe('answered');
+  });
+
+  it('makes room by evicting a withdrawal at capacity', async () => {
+    const dataDir = await tempDir();
+    const { pages } = createPages(dataDir);
+    await pages.open(open);
+    await pages.withdraw({ sessionId: 'ses_1', pageId: 'call_1', reason: 'Settled' });
+    const file = path.join(dataDir, 'render-later-pages.json');
+    const stored = JSON.parse(await fs.readFile(file, 'utf8'));
+    const withdrawn = stored.pages[0];
+    for (let i = 0; i < 499; i += 1) {
+      stored.pages.push({ ...withdrawn, callId: `open-${i}`, answer: null });
+    }
+    await fs.writeFile(file, JSON.stringify(stored));
+
+    const restarted = createPages(dataDir).pages;
+    await restarted.open({ ...open, callId: 'new-page' });
+    const snapshot = restarted.snapshot('ses_1');
+    expect(snapshot.pages).toHaveLength(500);
+    expect(snapshot.pages.some((page) => page.callID === 'call_1')).toBe(false);
+    expect(snapshot.pages.at(-1)).toMatchObject({ callID: 'new-page', status: 'open' });
+  });
+
   it('tries a failed delivery again under the same message id, also after a restart', async () => {
     const dataDir = await tempDir();
     const first = createPages(dataDir, { otherwise: 500 });

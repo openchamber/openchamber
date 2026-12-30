@@ -234,6 +234,8 @@ fork's live status and messages from the directory store anyway.
 
 The host reads `answerLater` pages at startup and on `event-stream-ready`. A viewed machine session reads its own pages on connection and on each ready event, with a 15 second timeout. Only the newest read for that source may apply a snapshot. A failed read leaves the existing pages intact.
 
+Withdrawals use the same snapshots and updates. A `declined` record with a `withdrawalReason` is a withdrawal. The wire status keeps older clients able to read the whole snapshot and remove the answer controls.
+
 ## Cleanup after a runtime switch
 
 Draft creation captures its cleanup owner before creating a session or chat

@@ -5,6 +5,7 @@ const laterPageSchema = z.object({
   sessionID: z.string().min(1),
   callID: z.string().min(1),
   status: z.enum(['open', 'answered', 'declined', 'ui-not-drawn']),
+  withdrawalReason: z.string().min(1).optional().catch(undefined),
   summary: z.string().optional(),
   data: z.json().optional().catch(undefined),
   undelivered: z.literal(true).optional().catch(undefined),

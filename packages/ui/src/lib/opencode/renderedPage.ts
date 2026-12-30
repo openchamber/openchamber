@@ -72,6 +72,7 @@ export type RenderedPageAsk =
   | { kind: "chat-sent-earlier" }
   | { kind: "not-drawn"; undelivered?: true }
   | { kind: "declined"; undelivered?: true }
+  | { kind: "withdrawn"; reason: string }
   | { kind: "unanswered" }
   | { kind: "later" }
 

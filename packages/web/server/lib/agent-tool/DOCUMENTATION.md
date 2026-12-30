@@ -81,8 +81,11 @@ the user can want independently:
   (`os.tmpdir()/opencode`) so it stays out of the project. How
   to ask on a page is the `awaitAnswer` input's description; `answerLater`,
   a boolean the plugin normalizes like `awaitAnswer`, returns at once and is
-  not a wait here (no call registration, no `timeout: false`), see
-  `../openchamber-control/DOCUMENTATION.md`.
+  not a wait here (no call registration, no `timeout: false`). It returns
+  `pageId`. `render.list` lists the calling session's open later pages.
+  `render.withdraw` closes one once the question settles, using its `pageId`
+  and a short reason shown in chat. Calls without an action still show a page.
+  See `../openchamber-control/DOCUMENTATION.md`.
   With `awaitAnswer` the call waits for the user's answer on the page. The
   plugin sends the call id (`context.id`) with the callback so the server can
   find the waiting call when the chat answers it, and copies the answer into

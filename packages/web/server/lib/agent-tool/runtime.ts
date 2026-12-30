@@ -41,9 +41,10 @@ import {
   RENDER_PAGE_MAX_TITLE_LENGTH,
 } from '../openchamber-control/render-page.js';
 import { SHARE_TOOL_PARAMETER } from '../share-pages/share-input.js';
+import { MAX_WITHDRAWAL_REASON_LENGTH } from '../openchamber-control/later-pages.js';
 import { SECRET_CONNECTION_LOST_NOTE, SECRET_REQUEST_CLOSED_IN_CHAT_NOTE } from '../openchamber-control/secret-request.js';
 import { secretRunCommand, secretRunCommandLine } from '../openchamber-control/secret-run.js';
-import { RENDER_PAGE_UI_DESCRIPTION, REPORT_RENDER_ACCEPTED, SHARE_FIELDS, shareFoldBlock } from './render-tool.js';
+import { RENDER_PAGE_LATER_DESCRIPTION, RENDER_PAGE_UI_DESCRIPTION, RENDER_TOOL_DESCRIPTION, REPORT_RENDER_ACCEPTED, SHARE_FIELDS, shareFoldBlock } from './render-tool.js';
 import {
   ANSWER_FETCH_TIMEOUT,
   ANSWER_METADATA,
@@ -277,19 +278,14 @@ const RENDER_PAGE_AWAIT_DESCRIPTION = [
   "Reloaded, the page gets openchamber.answer set to its data, to show the choice. Base classes: .oc-options (a grid), .oc-option on a <button> (aria-pressed=\"true\" when chosen), .oc-button (the send button; data-variant=\"outline\" for a secondary action, \"destructive\" (red text) for one that opens or offers a dangerous step, \"destructive-confirm\" (solid red) only for the final step that cannot be undone).",
 ].join(' ');
 
-const RENDER_PAGE_LATER_DESCRIPTION = [
-  "Instead of awaitAnswer, for a decision the rest of your task does not wait on: the call returns at once and the page stays open, across restarts, until the user answers or declines.",
-  "The VS Code extension shows such a page without answer controls, and inside an isolated space or a session another agent started with ownWork the call is refused; there, ask in text.",
-  "Their answer reaches you later as a message in this session, with the page's title and what it asked, their summary and data: during your turn or as a new turn. Build the page as awaitAnswer's description says; a message the user writes meanwhile does not close it.",
-  "What it asked is the page's static text, at most 2,000 characters, so write the question itself in the HTML, near the top, not with a script; the message says when it holds only part of the page.",
-].join(' ');
-
 const RENDER_PARAMETER_PROPERTIES = {
   ui: { type: 'string', description: RENDER_PAGE_UI_DESCRIPTION },
   html: { type: 'string', description: RENDER_PAGE_HTML_DESCRIPTION },
   title: { type: 'string', description: `At most ${RENDER_PAGE_MAX_TITLE_LENGTH} characters; without it the page's <title> or first heading names it` },
   awaitAnswer: { type: 'boolean', description: RENDER_PAGE_AWAIT_DESCRIPTION },
   answerLater: { type: 'boolean', description: RENDER_PAGE_LATER_DESCRIPTION },
+  pageId: { type: 'string', description: 'render.withdraw: the pageId from render.page or render.list' },
+  reason: { type: 'string', description: `render.withdraw: one line of up to ${MAX_WITHDRAWAL_REASON_LENGTH} characters shown to the user` },
 };
 
 const NESTED_PARAMETER_SCHEMAS = {
@@ -323,12 +319,6 @@ const WEB_TOOL_DESCRIPTION = "OpenChamber's browser panel, to check your work by
 const MEMORY_TOOL_DESCRIPTION = "Memory that persists across sessions. One fact per entry, under a title that names what it holds, so the session index tells when to read it: \"PR lists: one or two sentences per PR\", not \"Reporting preferences\". Save what code and docs do not show: the user's corrections and preferences, people and private context, a hard-won pointer; a project's decisions, rejected alternatives and deliberate \"leave this as it is\" only when it keeps no agent docs to put them in. Never one-off task state, rules for one session only, secrets or credentials, or what the user asked you not to keep; what the user explicitly asks you to remember, save. Project scope holds what concerns this project, global what concerns the user in every project.";
 
 const NOTIFY_TOOL_DESCRIPTION = "Notify the user outside the chat: when long work finishes and they have likely stepped away, when you are blocked on them, or when they asked to be told. Routine progress and what your reply already says stay in the chat.";
-
-const RENDER_TOOL_DESCRIPTION = "Draw a finished HTML page inline in the chat, above your reply, or ask the user to choose on one (awaitAnswer). "
-  + "Never for data: tables, charts, comparisons, steps and flows are openui-lang UI blocks in your reply, even when the user asks to see them. "
-  + "A choice that sets the direction of the work: send ui with awaitAnswer; the form adds a note field for the user's conditions. A decision the rest of the task does not wait on: answerLater instead, and keep working. html is for mockups and custom drawings. "
-  + "The page is part of your reply and sits on the chat's background: leave html, body and the outermost element without a background, add no outer card, border or banner title, and set boxes apart by tone. Style with the theme variables listed under html. "
-  + "How to write a page is in the descriptions of the ui and html parameters, how to ask on one in awaitAnswer's and answerLater's; there is no read action.";
 
 const RENDER_TOOL_SHARE_SENTENCE = " Use share to prepare a page for other people and report each recipient's status from the result.";
 
@@ -445,7 +435,9 @@ const createToolEntry = ({ name, description, definitions, parameters, codeMode,
   const normalizeBooleans = booleanNormalizationBlock(parameters);
   const reviveDependsOn = dependsOnRevivalBlock(parameters);
   const [definition] = definitions;
-  const actionSchema = definitions.length === 1 && definition ? singleActionSchema(definition) : multiActionSchema(definitions);
+  const actionSchema = definitions.length === 1 && definition
+    ? singleActionSchema(definition)
+    : multiActionSchema(definitions, name === 'openchamber_render' ? { action: 'render.page', aliases: ['share'] } : undefined);
   return String.raw`    tools.add({
       name: ${JSON.stringify(name)},
       description: ${JSON.stringify(description)},

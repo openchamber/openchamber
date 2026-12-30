@@ -316,6 +316,7 @@ export interface HtmlRenderAnswerState {
     waiting: boolean;
     answer: JsonValue | null;
     declining?: boolean;
+    withdrawn?: true;
 }
 
 export const SENDING_BUTTON_SCRIPT = 'var PT=null,PB=function(){return PT;},PE=function(e){var t=e.type==="click"?e.target:null;PT=t&&t.closest?t.closest(".oc-button"):null;},'
@@ -323,7 +324,7 @@ export const SENDING_BUTTON_SCRIPT = 'var PT=null,PB=function(){return PT;},PE=f
     + 'document.addEventListener("click",PE,true);document.addEventListener("keydown",PE,true);';
 
 const ANSWER_SCRIPT = `(function(){if(window.parent===window)return;var S=JSON.parse(document.getElementById("oc-html-render-answer").textContent),I=0,R={},DL=S.declineLabel||"Decline",D=null;${SENDING_BUTTON_SCRIPT}`
-    + `var DP=function(){var a,b;if(D){D.disabled=!S.waiting||Object.keys(R).length>0;D.style.visibility=S.waiting||S.declining?"":"hidden";SB(D,S.declining===true);}if(!S.waiting)return;`
+    + `var DP=function(){document.documentElement.toggleAttribute("data-oc-withdrawn",S.withdrawn===true);var a,b;if(D){D.disabled=!S.waiting||Object.keys(R).length>0;D.style.visibility=S.waiting||S.declining?"":"hidden";SB(D,S.declining===true);}if(!S.waiting)return;`
     + `a=document.querySelectorAll(".oc-button:not([data-oc-decline])");b=a[a.length-1];`
     + `if(!b){if(D&&D.parentNode)D.parentNode.removeChild(D);window.parent.postMessage({type:${JSON.stringify(DECLINE_PLACED_MESSAGE)},placed:false},"*");return;}`
     + `if(!D){D=document.createElement("button");D.type="button";D.className="oc-button";D.setAttribute("data-oc-decline","");D.textContent=DL;`
@@ -339,7 +340,7 @@ const ANSWER_SCRIPT = `(function(){if(window.parent===window)return;var S=JSON.p
     + `var id=++I,v=data===undefined?null:data;R[id]={res:res,rej:rej,data:v,button:PB()};SB(R[id].button,true);if(D)D.disabled=true;`
     + `try{window.parent.postMessage({jsonrpc:"2.0",id:id,method:"ui/message",params:{role:"user",content:[{type:"text",text:summary}],_meta:{"openchamber/data":v}}},"*");}catch(x){SB(R[id].button,false);delete R[id];DP();rej(x);}});}};`
     + `window.addEventListener("message",function(e){var d=e.data,r;if(e.source!==window.parent||!d)return;`
-    + `if(d.type===${JSON.stringify(ANSWER_STATE_MESSAGE)}){S={waiting:d.waiting===true,answer:d.answer===undefined?null:d.answer,declining:d.declining===true};o.answer=S.answer===null?undefined:S.answer;DP();return;}`
+    + `if(d.type===${JSON.stringify(ANSWER_STATE_MESSAGE)}){S={waiting:d.waiting===true,answer:d.answer===undefined?null:d.answer,declining:d.declining===true,withdrawn:d.withdrawn===true};o.answer=S.answer===null?undefined:S.answer;DP();return;}`
     + `if(d.jsonrpc!=="2.0"||!R[d.id])return;r=R[d.id];delete R[d.id];SB(r.button,false);`
     + `if(d.error)r.rej(new Error(String(d.error.message||"The answer was not sent")));else{S={waiting:false,answer:r.data};o.answer=r.data;r.res();}DP();});`
     + `if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",DP);else DP();window.addEventListener("load",DP);})();`;
@@ -362,6 +363,7 @@ export function buildHtmlRenderDocument(
 ): string {
     return insertHeadMarkup(html, [
         `<style id="oc-html-render-theme">${themeCss(theme)}</style>`,
+        `<style>html[data-oc-withdrawn] :is(${ANSWER_CONTROLS}){visibility:hidden!important}</style>`,
         contained ? '<style>html{overscroll-behavior:none}</style>' : '',
         `<script>${SANDBOX_STORAGE_SCRIPT}${BOOTSTRAP_SCRIPT}</script>`,
         `<script type="application/json" id="oc-html-render-answer">${scriptJson({ ...answerState, declineLabel })}</script>`,
