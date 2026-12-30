@@ -91,6 +91,11 @@ sidebar's one repository-thread path (`getLinkedSidebarChanges`,
   group it stays as drawn. New
   rows go last. The session that holds the area keeps a
   live row also once nothing of it waits, and that row draws the area's form.
+  That row keeps the form's line and label, and when another form waits its label
+  counts all the questions waiting; it names a waiting permission first, so that
+  is the last to be cut. Once the form is gone the row says what waits now, and
+  when nothing waits any more it shows that form's label and line again until
+  the area closes.
   The held rows are React state, so an abandoned render leaves nothing behind,
   and a page that is not ready holds nothing.
 - On the phone the title has the first line to itself; label, project and time
