@@ -80,6 +80,35 @@ describe('quiet compaction', () => {
       .toEqual(['session.compaction.ended', 'session.status', 'session.step.started', 'session.execution.succeeded']);
   });
 
+  it('turns back into an ordinary turn when a user message is queued during the quiet compaction', async () => {
+    const { quiet, pass } = setup();
+    await quiet.mark('ses_lead');
+    expect(pass([
+      wire('session.inbox.enqueued', 'ses_lead', { inboxID: 'in_compact', item: { type: 'compaction' } }),
+      'session.execution.started',
+      'session.compaction.started',
+      wire('session.inbox.enqueued', 'ses_lead', { inboxID: 'in_prompt', item: { type: 'user' } }),
+      'session.compaction.ended',
+      'session.execution.succeeded',
+    ])).toEqual([
+      'session.inbox.enqueued',
+      'session.compaction.started',
+      'session.status',
+      'session.inbox.enqueued',
+      'session.compaction.ended',
+      'session.execution.succeeded',
+    ]);
+    expect(quiet.isQuiet('ses_lead')).toBe(false);
+
+    const early = setup();
+    await early.quiet.mark('ses_lead');
+    expect(early.pass([
+      wire('session.inbox.enqueued', 'ses_lead', { inboxID: 'in_prompt', item: { type: 'user' } }),
+      'session.execution.started',
+      'session.execution.succeeded',
+    ])).toEqual(['session.inbox.enqueued', 'session.execution.started', 'session.execution.succeeded']);
+  });
+
   it('leaves unmarked turns, other sessions and a compaction steered into a running turn alone', async () => {
     const { quiet, pass } = setup();
     expect(pass(COMPACTION_ONLY)).toEqual(COMPACTION_ONLY);
