@@ -10,6 +10,7 @@ import { useUIStore } from '@/stores/useUIStore';
 import { formatShortcutForDisplay, getEffectiveShortcutCombo } from '@/lib/shortcuts';
 import { TooltipLabelWithShortcut } from '@/components/ui/action-toolbar';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import { swallowRepeatTap } from '@/lib/swallowRepeatTap';
 import { cn } from '@/lib/utils';
 import { useConfigStore } from '@/stores/useConfigStore';
 import { useMessageQueueStore } from '@/stores/messageQueueStore';
@@ -188,7 +189,10 @@ export function MobilePillComposer(props: MobilePillComposerProps) {
                         type="button"
                         className={cn(footerIconButtonClass, mobileSendTarget)}
                         disabled={offline}
-                        onClick={onPrimaryAction}
+                        onClick={(event) => {
+                            swallowRepeatTap(event);
+                            onPrimaryAction();
+                        }}
                         title={sendLabel}
                         aria-label={sendLabel}
                     >

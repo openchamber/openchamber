@@ -646,7 +646,9 @@ group), so no icon moves across the swap with 32px buttons or on the 36px
 touch floor. In both rows Send and Queue extend the hit area into the 4px
 gap and 12px of the end padding. It starts at the top of the 48px row and
 ends 3px before its bottom, where the agent picker starts. Stop keeps its
-own bounds. The disc is drawn by `.oc-action-disc` in `design-system.css`: the
+own bounds. When the open footer runs out of width, the goal counter wraps out
+of its clipped slot; then the end buttons shrink to the 36px touch floor and,
+in the narrowest footer, the gaps close up. Nothing is measured while typing. The disc is drawn by `.oc-action-disc` in `design-system.css`: the
 composer's text colour with the glyph cut out in the composer's own fill
 (`--oc-composer-foreground` over `--oc-composer-background`), flat, no ring
 or shadow. Disabled, it is a quiet tone step of the text colour with the
@@ -664,7 +666,11 @@ glyph in the muted text. Which glyph it shows:
   Steer, shell input, BTW, a waiting page and local or extension commands keep
   the send arrow because the action does not queue there.
   The alternate shortcut uses the opposite behavior for one draft:
-  Ctrl/Cmd+Enter when Enter sends, Ctrl/Cmd+Shift+Enter when Enter inserts a newline;
+  Ctrl/Cmd+Enter when Enter sends, Ctrl/Cmd+Shift+Enter when Enter inserts a newline.
+  On touch a send empties the box, which puts Stop under the finger. So for
+  400ms after a tap on Send, `lib/swallowRepeatTap.ts` drops clicks within 36px
+  of it. The listener is on the window because the open box can close into the
+  pill in between;
 - a confirmed outage: the action is disabled. Send keeps the arrow and is
   labelled "Reconnect to send", and Stop is labelled "Reconnect to stop". The
   clock is not shown, because nothing can queue while the server is
