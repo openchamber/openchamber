@@ -75,7 +75,7 @@ it('refuses a new automatic role and blocks a saved one before dispatch', async 
   }
 });
 
-it.each(['receiver', 'sender', 'downgrade', 'supported'])('checks the running coordinator before a peer delivery: %s', async side => {
+it.each(['receiver', 'sender', 'downgrade', 'finished', 'question', 'supported'])('checks the running coordinator before a peer delivery: %s', async side => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'squad-peer-version-'));
   const store = createPoolStore(dir);
   const { port, sent, supported } = paired({ oldCoordinator: true });
@@ -91,13 +91,32 @@ it.each(['receiver', 'sender', 'downgrade', 'supported'])('checks the running co
   store.transaction(save => { save(a); save(b); });
   const name = side === 'sender' ? 'A' : 'B';
   try {
-    if (side === 'downgrade' || side === 'supported') {
+    if (side !== 'sender' && side !== 'receiver') {
       await access.workerAction('ses_a', a.poolId, 'squad.message', { peer: 'B', text: 'Need build' }, undefined, sender.attempt.fence);
-      if (side === 'downgrade') supported.clear();
+      if (side !== 'supported') supported.clear();
+      const source = store.get(a.poolId);
+      if (side === 'finished') {
+        source.state = 'done';
+        source.tasks[0].state = 'done';
+        delete source.tasks[0].attempt;
+        source.result = source.requests[0].result = { conclusion: 'met', summary: 'Done', evidence: ['ok'], source: 'coordinator', at: Date.now() };
+      }
+      if (side === 'question') source.tasks[0].question = 'Which branch?';
+      store.transaction(save => save(source));
       access.flush(store.get(b.poolId));
       await vi.waitFor(() => expect(store.get(b.poolId).messages[0].pending).toEqual([]));
-      expect(store.get(a.poolId).outbox).toHaveLength(side === 'downgrade' ? 1 : 0);
-      expect(sent).toHaveLength(side === 'downgrade' ? 0 : 1);
+      const saved = store.get(a.poolId);
+      expect(saved.outbox).toHaveLength(side === 'supported' ? 0 : 1);
+      expect(sent).toHaveLength(side === 'supported' ? 1 : 0);
+      if (side !== 'supported') {
+        expect(saved.outbox[0].text).toContain('which needs an OpenChamber update before squads can message it: Need build.');
+        expect(store.get(b.poolId).messages[0].peer.answered).not.toBe(true);
+        expect(saved.messages[0].to).toEqual({ agent: 'lead' });
+        if (side === 'question') expect(saved.tasks[0].question).toBe('Which branch?');
+        if (side === 'finished') expect(saved.state).toBe('done');
+        if (side === 'downgrade') expect(saved.tasks[0].question).toContain('Need build');
+        else expect(saved.outbox[0].key).toBeUndefined();
+      }
       return;
     }
     supported.clear();

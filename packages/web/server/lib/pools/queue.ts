@@ -151,7 +151,7 @@ export function mutate(pool: Pool, action: string, raw: JsonValue | undefined, e
       delete task.escalated;
     }
     pool.closedAt = Date.now();
-    pool.outbox = [];
+    pool.outbox = pool.outbox.filter(note => note.kind === 'question' && !note.key);
     delete pool.bindings;
     return;
   }
@@ -337,6 +337,7 @@ export function mutate(pool: Pool, action: string, raw: JsonValue | undefined, e
         (task.decisions ??= []).push({ action: input.decision, by: pool.owner, at: Date.now(), attempt: task.attempts, reason: input.reason });
       }
       if (!task.replyTo) recordProgress(pool);
+      if (task === coordinatorTask(pool)) delete pool.peerQuestion;
       if (task === coordinatorTask(pool) && task.attempt && 'answer' in input) {
         delete task.question;
         if (task.attempt.report?.state === 'needs-decision') task.attempt.questionAnswered = true;

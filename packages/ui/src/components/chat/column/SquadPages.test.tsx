@@ -70,6 +70,7 @@ test('names the other squad on both sides of a coordinator exchange', async () =
   const request = spyOn(globalThis, 'fetch').mockImplementation(async input => Response.json(String(input).includes('openchamber/control') ? { ...base, messages: [
     { id: 1, at: 1, from: 'coordinator', to: { agent: peer.squadId }, recipients: [peer.squadId], text: 'Need function', peer: { ...peer, incoming: false } },
     { id: 2, at: 2, from: peer.squadId, to: { task: 'coordinator' }, recipients: ['coordinator'], text: 'Implemented', peer: { ...peer, incoming: true } },
+    { id: 3, at: 3, from: 'coordinator', to: { agent: 'lead' }, recipients: ['lead'], text: 'Need build', peer: { ...peer, incoming: false } },
   ] } : {}));
   try {
     await render(<LeadPool sessionId="ses" directory="/repo" status={state => state} open={nothing} navigate={nothing} replace={nothing}
@@ -77,6 +78,7 @@ test('names the other squad on both sides of a coordinator exchange', async () =
       page={{ squads: true, entry: { poolId: 'pool', view: 'messages' } }} queue={{ data: tasksOf(), failed: false, reload: nothing }} />);
     expect(/Library.*Need function.*Library.*Implemented/s.test(host.textContent ?? '')).toBe(true);
     expect(host.textContent).not.toContain(peer.squadId);
+    expect(host.querySelectorAll('article')[2]?.querySelector('header')?.textContent).toContain('Lead');
   } finally {
     request.mockRestore();
   }

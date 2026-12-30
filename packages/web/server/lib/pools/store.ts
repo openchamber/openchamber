@@ -104,7 +104,7 @@ const scheduleJoin = `LEFT JOIN pool_schedule s ON s.id=p.id AND s.revision=json
   AND json_extract(s.plan,'$.version')=${scheduleVersion}`;
 function indexPool(db: SqliteConnection, pool: Pool) {
   db.run('INSERT OR REPLACE INTO pool_schedule(id,revision,plan,queue) VALUES(?,?,?,?)',
-    [pool.poolId, pool.revision, JSON.stringify({ version: scheduleVersion, messageCount: pool.messages.length, ...planFor(pool) }), JSON.stringify(queueFor(pool))]);
+    [pool.poolId, pool.revision, JSON.stringify({ version: scheduleVersion, messageCount: pool.messages.length, messageRevision: pool.messageRevision, ...planFor(pool) }), JSON.stringify(queueFor(pool))]);
 }
 
 function publicReport({ state, summary, evidence, outcome, findings, artifacts, waitingFor, waitingOn, minutes, waitOver, leftRunning }: Report) {
@@ -192,7 +192,7 @@ export function createPoolStore(dataDir: string) {
       return { sessionId, poolId, revision: z.number().parse(result.revision), messages: entries.map(publicMessage) };
     }
     if (key && artifactId) return readArtifact(open(), sessionId, poolId, key, artifactId);
-    const read = () => open().get(`SELECT s.revision, json_extract(s.plan,'$.messageCount') AS messageCount,
+    const read = () => open().get(`SELECT s.revision, json_extract(s.plan,'$.messageCount') AS messageCount, json_extract(s.plan,'$.messageRevision') AS messageRevision,
       CASE WHEN ? IS NULL THEN s.queue END AS queue,
       json_extract(p.body,'$.result') AS result, json_type(p.body,'$.requests') AS coordinated, json_extract(p.summary,'$.state') AS state,
       CASE WHEN ? IS NOT NULL THEN (SELECT json_extract(p.body,'$.tasks['||j.key||']')
@@ -217,6 +217,7 @@ export function createPoolStore(dataDir: string) {
         ...t, title: taskTitle(t), reasons: reasons?.concat(required?.flatMap(name => held.get(name) ?? []) ?? []),
       }));
       return { sessionId, poolId, revision, messageCount: z.number().int().nonnegative().optional().parse(found.messageCount ?? undefined),
+        messageRevision: z.number().optional().parse(found.messageRevision ?? undefined),
         result: isString(found.result) ? unitResult.parse(JSON.parse(found.result)) : legacyResult(), tasks, details };
     }
     if (!details) throw new OpenChamberControlError('Squad task not found', 404);

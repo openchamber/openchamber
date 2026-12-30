@@ -69,7 +69,11 @@ the sender's work open or changes which member events resume it.
 For a finished squad the lead can enqueue another outcome. For a stopped
 squad the lead can resume it and relay the request. The hub waits for
 shutdown to finish before suggesting resume. A permanently closed squad
-cannot reopen. The lead can answer the sender in each case.
+cannot reopen. The sender records the request addressed to the lead and
+keeps the intended squad in the peer fields. A retry in the same attempt
+returns the saved receipt. If the sender can ask, the request becomes its
+question. The notice survives a new question or a final result, and never
+replaces a question already open.
 
 The hub checks `node.squad.coordinator.v3` on both remote endpoints before
 accepting a peer message and again before notifying an active remote
@@ -579,9 +583,10 @@ instructions remain visible only to the coordinator. Manual squads still
 apply unaddressed instructions to current and future attempts. A sender cannot wake
 itself, and repeating a message to the same address in one attempt returns
 its first receipt. `squad.messages` pages through the history; Overview
-reads the same public fields on demand. Public messages are append-only.
-The queue includes their count from the same revision of the schedule so a
-delivery or task update can leave an open message list alone. Older schedules
+reads the same public fields on demand. If a machine loses support before
+delivery, the hub redirects both rows to the lead without marking them
+answered. The queue includes the message count and the revision of the
+last redirect so an open list refreshes when the recipient changes. Older schedules
 omit the count and clients refresh on every queue revision.
 
 Each attempt starts at the knowledge cursor in its prompt. New squad-local publications

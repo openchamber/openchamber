@@ -96,7 +96,8 @@ const Messages = React.memo(function Messages({ request, directory, tasks }: { r
       const targets = to ? [to] : message.to.tasks?.length ? message.to.tasks : message.recipients;
       const { peer } = message;
       return <TeamMessage key={message.id} from={peer?.incoming ? peer.title : names.get(message.from) ?? message.from}
-        to={peer && !peer.incoming ? peer.title : targets.map(key => names.get(key) ?? key).join(', ')} at={message.at} text={message.text} />;
+        to={peer && message.to.agent === 'lead' ? t('sessions.sidebar.session.leadMark') + (peer.incoming ? '' : ` (${peer.title})`)
+          : peer && !peer.incoming ? peer.title : targets.map(key => names.get(key) ?? key).join(', ')} at={message.at} text={message.text} />;
     })}
   </>;
 });

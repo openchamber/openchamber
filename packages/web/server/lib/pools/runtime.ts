@@ -201,7 +201,7 @@ export function createPoolRuntime(options: Options) {
       state.outbox = state.outbox.filter(note => note.kind !== 'stall' || note.key !== task.key);
       settle(state, task, text, error, delivered ? delivered.usage : usage, idleId, context);
       if (!error && task === coordinatorTask(state)) for (const message of state.messages) {
-        if (message.peer?.incoming && !message.pending.length) message.peer.seen = true;
+        if (message.peer?.incoming && !message.peer.leadReceipt && !message.pending.length) message.peer.seen = true;
       }
       if (!error) checkLinks(state);
       return true;

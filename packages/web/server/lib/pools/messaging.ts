@@ -3,7 +3,8 @@ import type { messageInput, Item, Pool } from './contracts.js';
 import { dependenciesFor, resourcesFor } from './queue.js';
 import { resumeWorker, workerFor } from './workers.js';
 import { parseNodeKey } from '../nodes/paths.js';
-import { alertLead, coordinatorTask } from './coordinator.js';
+import { coordinatorTask, currentRequest } from './coordinator.js';
+import { createMessageId } from '../dispatch-results/message.js';
 import { shownId, storedId } from './names.js';
 import type { createPoolStore } from './store.js';
 
@@ -49,11 +50,24 @@ function coordinatorMachine(pool: Pool, task: Item) {
   return nodeId ? { nodeId, name: nodeId } : undefined;
 }
 
-function askLead(pool: Pool, sender: Item, question: string, save: (pool: Pool) => void, stoppingSquad?: string) {
-  if (sender.question === question) return;
-  sender.question = question;
-  alertLead(pool, question, stoppingSquad);
-  save(pool);
+export function routeToLead(pool: Pool, question: string, stoppingSquad?: string) {
+  const sender = coordinatorTask(pool);
+  const report = sender?.attempt?.report;
+  if (sender && !sender.question && !report?.result && !report?.question && currentRequest(pool) && ['running', 'paused'].includes(pool.state)) {
+    sender.question = question;
+    pool.questionAttempt = sender.attempts;
+    pool.peerQuestion = true;
+  }
+  pool.outbox.push({ id: createMessageId(Date.now()), kind: 'question', text: question, stoppingSquad });
+}
+
+export function markRouted(message: Message, receipt: string) {
+  if (!message.peer) return;
+  message.to = { agent: 'lead' };
+  message.recipients = ['lead'];
+  message.pending = [];
+  message.peer.leadReceipt = receipt;
+  delete message.peer.answered;
 }
 
 export function updateQuestion(pool: Pool, target: Pool, text: string, machine: string, sending = false) {
@@ -78,13 +92,23 @@ export function peerMessage(store: Store, pool: Pool, sender: Item | undefined, 
   const receiver = coordinatorTask(target);
   if (!receiver) throw new Error(`"${title}" has no coordinator to message. Ask the lead with openchamber_report {state:"needs-decision",summary,question}.`);
   const duplicate = pool.messages.find(m => m.peer?.squadId === squadId && !m.peer.incoming && m.senderAttempt === sender.attempts && m.text === text);
-  if (duplicate) return publicMessage(duplicate);
+  if (duplicate) return duplicate.peer?.leadReceipt ?? publicMessage(duplicate);
+  if (pool.messages.length >= 1000) throw new Error('This squad has reached its message limit');
+  const outgoing: Message = { id: pool.messages.length + 1, at: Date.now(), text, from: sender.key, to: { agent: squadId }, recipients: [squadId],
+    senderTask: sender.key, senderAttempt: sender.attempts, pending: [], peer: { squadId, title, incoming: false } };
+  const redirect = (question: string, receipt: string) => {
+    markRouted(outgoing, receipt);
+    pool.messages.push(outgoing);
+    routeToLead(pool, question, target.state === 'stopping' ? target.poolId : undefined);
+    save(pool);
+    return receipt;
+  };
   if (['done', 'stopping', 'stopped'].includes(target.state)) {
     const reason = target.closedAt !== undefined ? `is permanently closed: ${text}. Answer "${name}" with squad.answer.`
       : target.state === 'done' ? `has finished: ${text}. Reopen it with squad.enqueue {squadId:"${squadId}", outcome}, or answer "${name}" with squad.answer.`
         : `is stopped: ${text}. Resume it with squad.resume {squadId:"${squadId}"} and pass this on, or answer "${name}" with squad.answer.`;
-    askLead(pool, sender, `Squad "${name}" needs something from "${title}", which ${reason}`, save, target.state === 'stopping' ? target.poolId : undefined);
-    return `"${title}" ${target.closedAt !== undefined ? 'is closed for good' : target.state === 'done' ? 'has finished' : 'is stopped'}, so your request went to the lead, who will ${target.closedAt !== undefined ? '' : 'reopen it or '}answer you. Go on with what does not depend on it.`;
+    return redirect(`Squad "${name}" needs something from "${title}", which ${reason}`,
+      `"${title}" ${target.closedAt !== undefined ? 'is closed for good' : target.state === 'done' ? 'has finished' : 'is stopped'}, so your request went to the lead, who will ${target.closedAt !== undefined ? '' : 'reopen it or '}answer you. Go on with what does not depend on it.`);
   }
   for (const [subject, task] of [[target, receiver], [pool, sender]] as const) {
     const machine = coordinatorMachine(subject, task);
@@ -92,24 +116,25 @@ export function peerMessage(store: Store, pool: Pool, sender: Item | undefined, 
     const supported = checked.get(machine.nodeId);
     if (supported === undefined) return new PeerCheck(machine.nodeId);
     if (!supported) {
-      askLead(pool, sender, updateQuestion(pool, target, text, machine.name, subject === pool), save);
-      return `The coordinator of "${subject.title ?? subject.goal}" runs on ${machine.name}, which needs an OpenChamber update; your request went to the lead.`;
+      return redirect(updateQuestion(pool, target, text, machine.name, subject === pool), updateReceipt(subject, machine.name));
     }
   }
-  if (pool.messages.length >= 1000 || target.messages.length >= 1000) throw new Error('This squad has reached its message limit');
-  const at = Date.now();
+  if (target.messages.length >= 1000) throw new Error('This squad has reached its message limit');
   const source = shownId(pool.poolId);
-  const answer = pool.messages.some(m => m.peer?.incoming && m.peer.squadId === squadId && !m.peer.answered);
-  for (const m of pool.messages) if (m.peer?.incoming && m.peer.squadId === squadId) m.peer.answered = true;
-  for (const m of target.messages) if (m.peer?.squadId === source && !m.peer.incoming) m.peer.answered = true;
-  const outgoing = { id: pool.messages.length + 1, at, text, from: sender.key, to: { agent: squadId }, recipients: [squadId],
-    senderTask: sender.key, senderAttempt: sender.attempts, pending: [], peer: { squadId, title, incoming: false, answered: answer } };
+  const answer = pool.messages.some(m => m.peer?.incoming && m.peer.squadId === squadId && !m.peer.answered && !m.peer.leadReceipt);
+  for (const m of pool.messages) if (m.peer?.incoming && m.peer.squadId === squadId && !m.peer.leadReceipt) m.peer.answered = true;
+  for (const m of target.messages) if (m.peer?.squadId === source && !m.peer.incoming && !m.peer.leadReceipt) m.peer.answered = true;
+  if (outgoing.peer) outgoing.peer.answered = answer;
   pool.messages.push(outgoing);
-  target.messages.push({ id: target.messages.length + 1, at, text, from: source, to: { task: receiver.key }, recipients: [receiver.key],
-    pending: [receiver.key], peer: { squadId: source, title: name, incoming: true, answered: answer } });
+  target.messages.push({ id: target.messages.length + 1, at: outgoing.at, text, from: source, to: { task: receiver.key }, recipients: [receiver.key],
+    pending: [receiver.key], peer: { squadId: source, title: name, incoming: true, answered: answer, sourceId: outgoing.id } });
   save(pool);
   save(target);
   return publicMessage(outgoing);
+}
+
+export function updateReceipt(subject: Pool, machine: string) {
+  return `The coordinator of "${subject.title ?? subject.goal}" runs on ${machine}, which needs an OpenChamber update; your request went to the lead.`;
 }
 
 export function messagePage(pool: Pick<Pool, 'messages'>, { after, limit }: z.infer<typeof pageInput>) {

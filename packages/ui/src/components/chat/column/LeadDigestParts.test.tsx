@@ -110,7 +110,7 @@ test('team messages share the open queue and stay in place through both stages o
   });
   const queue = (title: string) => ({ tasks: [{ key: 'worker', title, state: 'running', role: 'audit', waiting: [] }] });
   const messages = (text: string) => ({ messages: [{ id: 1, at: 1, from: 'worker', to: { role: 'lead' }, recipients: [], text }] });
-  type ResponseBody = (ReturnType<typeof queue> & { messageCount?: number }) | ReturnType<typeof messages>;
+  type ResponseBody = (ReturnType<typeof queue> & { messageCount?: number; messageRevision?: number }) | ReturnType<typeof messages>;
   const answer = async (revision: number, body: ResponseBody) => {
     const resolve = reads.shift();
     if (!resolve) throw new Error('Missing squad request');
@@ -151,6 +151,10 @@ test('team messages share the open queue and stay in place through both stages o
   await answer(4, { ...queue('Publish'), messageCount: 2 });
   await answer(4, { messages: [...messages('Updated').messages, { ...messages('Ready').messages[0], id: 2 }] });
   expect(host.querySelectorAll('article')).toHaveLength(2);
+  await show(5);
+  await answer(5, { ...queue('Publish'), messageCount: 2, messageRevision: 5 });
+  await answer(5, { messages: [...messages('Rerouted').messages, { ...messages('Ready').messages[0], id: 2 }] });
+  expect(first?.textContent).toContain('Rerouted');
   await click(host.querySelector('[role="tab"]') ?? undefined);
   expect(host.querySelector('[data-pool-task]')?.textContent).toContain('Publish');
   expect(reads).toHaveLength(0);

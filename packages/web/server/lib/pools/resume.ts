@@ -8,7 +8,8 @@ export function stopSquad(pool: Pool) {
     .map(t => ({ key: t.key, question: t.question ?? (!t.attempt?.questionAnswered && t.attempt?.report?.state === 'needs-decision'
       ? t.attempt.report.question : undefined) }));
   pool.state = 'stopping';
-  pool.outbox = [];
+  pool.outbox = pool.outbox.filter(note => note.kind === 'question' && !note.key);
+  delete pool.peerQuestion;
   for (const task of pool.tasks) {
     if (!task.attempt && task.state !== 'done') {
       task.state = 'cancelled';
@@ -60,7 +61,7 @@ export function resumeStopped(pool: Pool) {
     }
   }
   delete pool.stoppedTasks;
-  pool.outbox = [];
+  pool.outbox = pool.outbox.filter(note => note.kind === 'question' && !note.key);
   request.rejected = 0;
   startRequest(pool);
 }

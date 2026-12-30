@@ -37,6 +37,7 @@ const queue = base.extend({
     remaining: text.optional(), decision: text.optional(),
   }).optional(),
   messageCount: z.number().int().nonnegative().optional(),
+  messageRevision: z.number().optional(),
   tasks: z.array(z.object({
     ...taskFields,
     role: text, brief: text.optional(), state: z.enum(['running', 'blocked', 'queued', 'done', 'cancelled']),
@@ -103,7 +104,7 @@ export function useSquadArtifact({ sessionId, poolId, key }: SquadDetail, direct
 }
 
 export function usePoolDetails<T extends PoolRequest & { key?: string; messages?: unknown[] }>(
-  { sessionId, poolId, revision, messageCount }: PoolRequest & { messageCount?: number }, directory: string, schema: z.ZodType<T>, key?: string,
+  { sessionId, poolId, revision, messageCount, messageRevision = 0 }: PoolRequest & { messageCount?: number; messageRevision?: number }, directory: string, schema: z.ZodType<T>, key?: string,
   selectedKey?: string, supplied?: T, peers?: string,
 ) {
   const visible = useLeadVisible();
@@ -117,7 +118,7 @@ export function usePoolDetails<T extends PoolRequest & { key?: string; messages?
   React.useEffect(() => {
     if (!visible || supplied || !poolId) return;
     if (data && data.sessionId === sessionId && data.poolId === poolId && data.key === key && loadedPeers.current === peers) {
-      if (data.revision >= revision || (messages && messageCount !== undefined && data.messages?.length === messageCount)) return;
+      if (data.revision >= revision || (messages && data.revision >= messageRevision && messageCount !== undefined && data.messages?.length === messageCount)) return;
     }
     const controller = new AbortController();
     const { signal } = controller;
@@ -139,7 +140,7 @@ export function usePoolDetails<T extends PoolRequest & { key?: string; messages?
     setFailed(false);
     void read().catch(() => { if (!signal.aborted) setFailed(true); });
     return () => controller.abort();
-  }, [sessionId, directory, poolId, revision, schema, key, retry, visible, supplied, data, messages, messageCount, peers]);
+  }, [sessionId, directory, poolId, revision, schema, key, retry, visible, supplied, data, messages, messageCount, messageRevision, peers]);
   const own = data?.poolId === poolId && data.sessionId === sessionId && data.key === key ? data : undefined;
   return { data: supplied ?? own, failed: !supplied && failed, reload };
 }

@@ -110,6 +110,7 @@ export function startRequest(pool: Pool) {
   delete task.summary;
   delete task.outcome;
   delete task.question;
+  delete pool.peerQuestion;
   delete task.accepted;
   delete task.finishedAt;
   delete pool.result;
@@ -238,12 +239,16 @@ export function reconcileCoordinator(pool: Pool) {
     task.queuedAt = Date.now();
   }
   if (task.state !== 'done') return;
+  const report = task.history?.at(-1)?.report;
+  if (report?.result && pool.peerQuestion) {
+    delete task.question;
+    delete pool.peerQuestion;
+  }
   if (task.question && !peer && !pool.changedInstructions) {
     task.state = 'blocked';
     pool.state = 'running';
     return;
   }
-  const report = task.history?.at(-1)?.report;
   if (report?.result && !peer && !pool.changedInstructions && !members(pool).some(t => t.attempt || t.state === 'queued' || t.question)) {
     pool.outbox = pool.outbox.filter(n => n.kind !== 'stall');
     const closures = members(pool).flatMap(t => t.closed && (t.batch ?? 1) === request.batch ? [{ key: t.key, reason: t.closed }] : []);
@@ -271,9 +276,10 @@ export function resultText(result: NonNullable<Pool['result']>) {
     result.decision && `Decision: ${result.decision}`].filter(Boolean).join('\n');
 }
 
-export function alertLead(pool: Pool, question: string, stoppingSquad?: string) {
+export function alertLead(pool: Pool, question: string) {
+  delete pool.peerQuestion;
   pool.questionAttempt = coordinatorTask(pool)?.attempts;
   pool.outbox = pool.outbox.filter(note => note.key !== coordinator || note.kind !== 'question');
-  pool.outbox.push({ id: createMessageId(Date.now()), kind: 'question', key: coordinator, stoppingSquad,
+  pool.outbox.push({ id: createMessageId(Date.now()), kind: 'question', key: coordinator,
     text: `Squad ${shownId(pool.poolId)}: ${question}\nReply with squad.answer {squadId:"${shownId(pool.poolId)}",answer}.` });
 }

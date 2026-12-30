@@ -9,10 +9,10 @@ import type { JsonValue } from '../shared/json-values.js';
 import { knowledgeInput, messageInput, type Pool } from './contracts.js';
 import { parseSquadInput } from './input.js';
 import { noticeBody } from './mailbox.js';
-import { messagePage, pageInput, PeerCheck, peerMessage, peerPrompt, publicMessage, sendMessage, updateQuestion } from './messaging.js';
+import { markRouted, messagePage, pageInput, PeerCheck, peerMessage, peerPrompt, publicMessage, routeToLead, sendMessage, updateQuestion, updateReceipt } from './messaging.js';
 import { projection, remember } from './queue.js';
-import { alertLead, coordinatorTask } from './coordinator.js';
-import { storedId } from './names.js';
+import { coordinatorTask } from './coordinator.js';
+import { shownId, storedId } from './names.js';
 import { resultInput, taskResults } from './results.js';
 import type { poolStatus } from './status.js';
 import type { createPoolStore, PoolPlan } from './store.js';
@@ -174,18 +174,24 @@ export function createWorkerAccess({ store, wake, status, changed, postSynthetic
       if (!target || !receiver || receiver.attempt?.fence !== fence) return;
       const message = target.messages.find(m => m.id === messageId && m.pending.includes(receiver.key));
       if (!message?.peer?.incoming) return;
-      message.pending = [];
-      message.peer.answered = true;
+      const { squadId, sourceId } = message.peer;
+      const source = store.get(storedId(squadId));
+      if (!source || source.owner !== target.owner) return;
+      const outgoing = source.messages.find(m => m.peer?.squadId === shownId(target.poolId) && !m.peer.incoming &&
+        (sourceId ? m.id === sourceId : m.at === message.at && m.text === message.text));
+      const receipt = updateReceipt(target, machine);
+      markRouted(message, receipt);
+      target.messageRevision = target.revision + 1;
+      if (outgoing) {
+        markRouted(outgoing, receipt);
+        source.messageRevision = source.revision + 1;
+      }
+      routeToLead(source, updateQuestion(source, target, message.text, machine));
       save(target);
-      const source = store.get(storedId(message.peer.squadId));
-      const sender = source && coordinatorTask(source);
-      if (!source || source.owner !== target.owner || !sender || sender.question || !['running', 'paused'].includes(source.state)) return;
-      sender.question = updateQuestion(source, target, message.text, machine);
-      alertLead(source, sender.question);
       save(source);
-      return source;
+      return [source, target];
     });
-    if (redirected) changed(redirected.owner, projection(redirected));
+    for (const pool of redirected ?? []) changed(pool.owner, projection(pool));
   }
 
   async function deliver(poolId: string, fence: string, kind: 'knowledge' | 'message') {

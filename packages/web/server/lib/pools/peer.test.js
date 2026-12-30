@@ -83,6 +83,61 @@ it.each([false, true])('resumes on last member completion with an unanswered pee
   expect(run.saved().result.remaining).toBe('Need build');
 }, 2, true));
 
+it.each(['done', 'stopped'])('records each distinct request to a %s squad once across intervening sends', state => runSquad(null, async run => {
+  const id = await second(run);
+  if (state === 'done') {
+    await run.act('report.send', { state: 'done', summary: 'Done', evidence: ['ok'], result: { conclusion: 'met' } }, run.prompts[1]);
+    await run.idle(run.prompts[1]);
+  } else {
+    await run.call('squad.stop', { squadId: id });
+    run.prompts[1].session.endTurn('Interrupted');
+    await run.tick();
+  }
+  const request = async text => {
+    const receipt = await send(run, run.prompts[0], id, text);
+    await run.tick();
+    await run.flush();
+    return receipt;
+  };
+  const first = await request('Need build');
+  await request('Need checksum');
+  expect(await request('Need build')).toEqual(first);
+  for (const text of ['Need build', 'Need checksum']) expect(run.notes.filter(n => n.text.includes(text))).toHaveLength(1);
+  const status = await run.call('squad.status', { squadId: run.squadId });
+  expect(status.peerMessages.map(m => [m.text, m.peer.title, m.to.agent])).toEqual([
+    ['Need build', 'Build', 'lead'], ['Need checksum', 'Build', 'lead'],
+  ]);
+  expect((await run.call('squad.messages', { squadId: run.squadId })).messages).toEqual(status.peerMessages);
+}, 2, true));
+
+it.each(['done', 'stopped'])('delivers a held request to a %s squad even after the sender concludes or asks another question', async state => {
+  for (const conclude of [true, false]) await runSquad(null, async run => {
+    const id = await second(run);
+    if (state === 'done') {
+      await run.act('report.send', { state: 'done', summary: 'Done', evidence: ['ok'], result: { conclusion: 'met' } }, run.prompts[1]);
+      await run.idle(run.prompts[1]);
+    } else {
+      await run.call('squad.stop', { squadId: id });
+      run.prompts[1].session.endTurn('Interrupted');
+      await run.tick();
+    }
+    run.hold(true);
+    await send(run, run.prompts[0], id, 'Need build');
+    await run.tick();
+    await run.act('report.send', conclude ? { state: 'done', summary: 'Done', evidence: ['ok'], result: { conclusion: 'met' } }
+      : { state: 'needs-decision', summary: 'Scope', question: 'Which branch?' }, run.prompts[0]);
+    await run.idle(run.prompts[0]);
+    run.hold(false);
+    await run.flush();
+    expect(run.notes.filter(n => n.text.includes('Need build'))).toHaveLength(1);
+    if (conclude) expect(run.saved().state).toBe('done');
+    else {
+      expect(run.saved().tasks[0].question).toBe('Which branch?');
+      expect(run.notes.filter(n => n.text.includes('Which branch?'))).toHaveLength(1);
+    }
+  }, 2, true);
+});
+
 it.each(['done', 'stopping', 'stopped', 'closed'])('sends the lead one decision when the receiver is %s', state => runSquad(null, async run => {
   const id = await second(run);
   if (state === 'done' || state === 'closed') {
