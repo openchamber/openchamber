@@ -3577,6 +3577,7 @@ export const dict: Record<I18nKey, string> = {
   'chat.permissionCard.summary.grep': "Przeszukaj zawartość plików",
   'chat.permissionCard.summary.webfetch': "Otwórz stronę internetową",
   'chat.permissionCard.summary.websearch': "Szukaj w internecie",
+  'chat.tool.readSkill': 'Przeczytaj skill',
   'chat.permissionCard.summary.skill': "Wczytaj skill",
   'chat.permissionCard.summary.tool': "Użyj {tool}",
   'chat.permissionCard.summary.inPath': "w {path}",

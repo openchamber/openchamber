@@ -417,11 +417,11 @@ test('native tool rows match React markup and keep tool interactions on their or
                                 else expect(row.querySelector('use')?.getAttribute('href')).toBe(`#oc-${icon}`);
                                 expect(row.textContent).toContain(label);
                                 expect(row.textContent).toContain(detail);
-                                if (part.tool === 'catalog.read') expect(titleColor(row)).toBe(theme.colors.status.info);
+                                if (part.tool === 'catalog.read' && detail === 'src/a.ts') expect(titleColor(row)).toBe(theme.colors.status.info);
                                 const buttons = row.querySelectorAll('button');
                                 expect(buttons.length).toBe(file ? 1 : 0);
                                 if (!file) continue;
-                                if (line) {
+                                if (line && icon === 'file-text') {
                                     expect(buttons[0].title).toBe(`${detail}:${line}`);
                                     expect(buttons[0].querySelector('use')?.getAttribute('href')).toBe(
                                         showToolFileIcons ? getFileTypeIconHref(file, { themeVariant: 'dark' }) : undefined,
@@ -441,17 +441,24 @@ test('native tool rows match React markup and keep tool interactions on their or
                         }
                     }
                     await checkStatic(toolPart('catalog.read', { path: 'src/a.ts' }), customIcon, 'Inspect', 'src/a.ts', '/repo/src/a.ts');
-                    for (const name of ['skill', 'runtime.skill:2']) {
+                    for (const name of ['skill', 'antigravity.skill', 'runtime.skill:2']) {
+                        const path = '/repo/skills/design/SKILL.md';
+                        await checkStatic(toolPart(name, { id: 'design', name: 'Design', path }), 'book', 'Load Skill', 'Design', path);
+                        await checkStatic(toolPart(name, { id: 'design', file_path: '/repo/skills/design' }), 'book', 'Load Skill', 'design', path);
+                        await checkStatic(toolPart(name, { id: 'design', path: 'skill://design' }), 'book', 'Load Skill', 'design');
                         await checkStatic(toolPart(name, { id: 'unknown' }), 'book', 'Load Skill', 'unknown');
-                        await checkStatic(toolPart(name, { id: 'known-id' }), 'book', 'Load Skill', 'Known', '/repo/skills/known/SKILL.md');
+                        await checkStatic(toolPart(name, { id: 'known-id', path }), 'book', 'Load Skill', 'Known', '/repo/skills/known/SKILL.md');
                         await checkStatic(toolPart(name, { name: 'Known' }), 'book', 'Load Skill', 'Known', '/repo/skills/known/SKILL.md');
                         await checkStatic(toolPart(name, { id: 'Known' }), 'book', 'Load Skill', 'Legacy', '/repo/skill/legacy.md');
                         await checkStatic(toolPart(name, { id: 'unknown' }, 'completed', { name: 'Built-in', directory: '<built-in>' }), 'book', 'Load Skill', 'Built-in');
                         await checkStatic(toolPart(name, { id: 'review' }, 'running'), 'book', 'Load Skill', 'review');
-                        await checkStatic(toolPart(name, { id: 'review' }, 'completed', { directory: '/repo/skills/review' }), 'book', 'Load Skill', 'review', '/repo/skills/review/SKILL.md');
+                        await checkStatic(toolPart(name, { id: 'review', path }, 'completed', { directory: '/repo/skills/review' }), 'book', 'Load Skill', 'review', '/repo/skills/review/SKILL.md');
                     }
                     for (const path of ['/repo/.agents/skills/review/SKILL.md', 'C:\\repo\\skills\\review\\SKILL.md']) {
-                        await checkStatic(toolPart('runtime.read:2', { path }), 'book', 'Read File', 'review', path.replaceAll('\\', '/'));
+                        for (const name of ['read', 'antigravity.read', 'runtime.read:2']) {
+                            await checkStatic(toolPart(name, { path, offset: 5 }), 'book', 'Read Skill', 'review', path.replaceAll('\\', '/'), 5);
+                        }
+                        await checkStatic(toolPart('catalog.read', { path }), customIcon, 'Inspect', 'review', path.replaceAll('\\', '/'));
                     }
                     await checkStatic(toolPart('read', { path: '/repo/docs/SKILL.md' }), 'file-text', 'Read File', 'docs/SKILL.md', '/repo/docs/SKILL.md');
                     for (const part of expandable) {

@@ -3572,6 +3572,7 @@ export const dict: Record<I18nKey, string> = {
   'chat.permissionCard.summary.grep': "ファイル内容を検索",
   'chat.permissionCard.summary.webfetch': "Webページを開く",
   'chat.permissionCard.summary.websearch': "Webを検索",
+  'chat.tool.readSkill': 'スキルを読む',
   'chat.permissionCard.summary.skill': "スキルを読み込む",
   'chat.permissionCard.summary.tool': "{tool} を使用",
   'chat.permissionCard.summary.inPath': "場所: {path}",

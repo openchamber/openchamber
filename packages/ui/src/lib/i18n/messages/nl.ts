@@ -3562,6 +3562,7 @@ export const dict: LocaleDictionary = {
   'chat.permissionCard.summary.grep': "Inhoud van bestanden doorzoeken",
   'chat.permissionCard.summary.webfetch': "Een webpagina openen",
   'chat.permissionCard.summary.websearch': "Het web doorzoeken",
+  'chat.tool.readSkill': 'Skill lezen',
   'chat.permissionCard.summary.skill': "Een skill laden",
   'chat.permissionCard.summary.tool': "{tool} gebruiken",
   'chat.permissionCard.summary.inPath': "in {path}",

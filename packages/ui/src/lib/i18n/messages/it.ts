@@ -3564,6 +3564,7 @@ export const dict = {
   'chat.permissionCard.summary.grep': "Cerca nel contenuto dei file",
   'chat.permissionCard.summary.webfetch': "Apri una pagina web",
   'chat.permissionCard.summary.websearch': "Cerca sul web",
+  'chat.tool.readSkill': 'Leggi skill',
   'chat.permissionCard.summary.skill': "Carica una skill",
   'chat.permissionCard.summary.tool': "Usa {tool}",
   'chat.permissionCard.summary.inPath': "in {path}",

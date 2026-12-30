@@ -3572,6 +3572,7 @@ export const dict: Record<I18nKey, string> = {
   'chat.permissionCard.summary.grep': "파일 내용 검색",
   'chat.permissionCard.summary.webfetch': "웹 페이지 열기",
   'chat.permissionCard.summary.websearch': "웹 검색",
+  'chat.tool.readSkill': '스킬 읽기',
   'chat.permissionCard.summary.skill': "스킬 불러오기",
   'chat.permissionCard.summary.tool': "{tool} 사용",
   'chat.permissionCard.summary.inPath': "위치: {path}",

@@ -3573,6 +3573,7 @@ export const dict: Record<I18nKey, string> = {
   'chat.permissionCard.summary.grep': "搜索文件内容",
   'chat.permissionCard.summary.webfetch': "打开网页",
   'chat.permissionCard.summary.websearch': "搜索网络",
+  'chat.tool.readSkill': '读取技能',
   'chat.permissionCard.summary.skill': "加载技能",
   'chat.permissionCard.summary.tool': "使用 {tool}",
   'chat.permissionCard.summary.inPath': "位于 {path}",
