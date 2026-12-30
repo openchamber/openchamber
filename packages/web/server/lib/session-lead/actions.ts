@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { parseGuestIconRef } from '@openchamber/sdk';
 import { briefFill } from './brief-document.js';
+import { readReview } from './read-review.js';
 import { answeredAfter, applyDigestChanges, DIGEST_SECTIONS, digestForLead, digestPatch, LEAD_BOT_KEYS, LEAD_COLOR_KEYS, LEAD_HEX_COLOR, LEAD_NO_COLOR, openDigest, parseDigestInput, readLead, sectionInputSchema } from './metadata.js';
 import type { AppliedDigest } from './metadata.js';
 import type { createDirections } from './directions.js';
@@ -10,6 +11,8 @@ import type { LeadBriefStore } from './brief-store.js';
 import { decisionInput, pageInput, replySchema, type LeadJournal } from './journal.js';
 import { answeredKey } from './metadata.js';
 import { cardAnchor } from './publication.js';
+import type { createChatReplies } from './chat-replies.js';
+import { createKeyedSerializer } from '../shared/keyed-serializer.js';
 import type { createLeadOverview, OverviewLocale } from './overview.js';
 import type { createStrategy } from './strategy.js';
 import type { createTeamStatus } from './team-status.js';
@@ -28,6 +31,7 @@ interface LeadSession {
 }
 
 export interface LeadActionDependencies {
+  publish: ReturnType<typeof createChatReplies>['publish'];
   board: WorkBoard;
   userBoard: UserBoard;
   readPool: ReturnType<typeof createPoolStore>['details'];
@@ -48,7 +52,7 @@ export interface LeadActionDependencies {
   now?: () => number;
 }
 
-type LeadActionInput = Pick<ControlInput, 'lists' | 'item' | 'judged' | 'compact' | 'locale' | 'poolId' | 'key' | 'selectedKey' | 'tracks' | 'questions' | 'news' | 'suggestions' | 'sessionId' | 'leadId' | 'add' | 'remove' | 'at' | 'icon' | 'color' | 'topic' | 'decision' | 'reason' | 'supersedes' | 'directionId' | 'before' | 'messageId' | 'reply' | 'confirm'>;
+type LeadActionInput = Pick<ControlInput, 'text' | 'lists' | 'item' | 'judged' | 'compact' | 'locale' | 'poolId' | 'key' | 'selectedKey' | 'tracks' | 'questions' | 'news' | 'suggestions' | 'sessionId' | 'leadId' | 'add' | 'remove' | 'at' | 'icon' | 'color' | 'topic' | 'decision' | 'reason' | 'supersedes' | 'directionId' | 'before' | 'messageId' | 'reply' | 'confirm'>;
 
 type DigestWriteOutcome = { applied: AppliedDigest | { error: string } | null };
 type AnswerWriteOutcome = { answered: string[] | null };
@@ -102,7 +106,7 @@ export const leadFieldError = (action: string, input: LeadActionInput) => {
   return `${action} has no ${unknown.join(', ')}; it takes ${fields.filter((name) => name !== 'tracks').join(', ')}.${moved} Nothing was saved.`;
 };
 
-export const createLeadActions = ({ board, userBoard, getSession, updateMetadata, hasAvailableIcon, briefs, handOver, createError, journal, answerAdmitted, overview, readPool, readTeam, refreshOverview, strategy, directions, changedOverview, now = Date.now }: LeadActionDependencies) => {
+export const createLeadActions = ({ publish, board, userBoard, getSession, updateMetadata, hasAvailableIcon, briefs, handOver, createError, journal, answerAdmitted, overview, readPool, readTeam, refreshOverview, strategy, directions, changedOverview, now = Date.now }: LeadActionDependencies) => {
   const requireLead = async (sessionId: string | null) => {
     if (!sessionId) throw createError('Call this from the lead session itself', 400);
     const session = await getSession(sessionId);
@@ -252,14 +256,18 @@ export const createLeadActions = ({ board, userBoard, getSession, updateMetadata
     return { sessionId: session.id, avatar: { icon, color } };
   };
 
+  const inCallOrder = createKeyedSerializer();
   const execute = async (action: string, input: LeadActionInput, contextSessionId: string | null, anchor?: string) => {
     if (action === 'lead.publish') {
       if (!anchor || !contextSessionId || input.sessionId !== undefined) throw createError('Call lead.publish without a target from the lead itself', 403);
-      const session = await requireLead(contextSessionId);
-      const lead = readLead(session.metadata);
-      if (!lead) throw createError('This session is no longer a lead', 409);
-      journal.stagePublication(session.id, anchor, lead.at);
-      return { pending: true, instruction: 'Write the final answer now, without further tools.' };
+      return inCallOrder(contextSessionId, async () => {
+        const session = await requireLead(contextSessionId);
+        const lead = readLead(session.metadata);
+        if (!lead) throw createError('This session is no longer a lead', 409);
+        const text = z.string().optional().safeParse(input.text);
+        if (!text.success) throw createError('Pass the Markdown answer as a string in text.', 400);
+        return publish(session.id, session.directory, lead.at, anchor, text.data);
+      });
     }
     if (action === 'lead.board') {
       if (!contextSessionId) throw createError('lead.board shows the work of the session that calls it, so it needs a calling session', 400);
@@ -285,6 +293,11 @@ export const createLeadActions = ({ board, userBoard, getSession, updateMetadata
       const session = await requireLead(request.data.sessionId);
       const { poolId, key, selectedKey, artifactId, messages } = request.data;
       return readPool(session.id, poolId, key, selectedKey, artifactId, messages);
+    }
+    if (action === 'lead.readReview') {
+      if (contextSessionId) throw createError('Only the user reads strategic reviews', 403);
+      const session = await requireLead(z.string().safeParse(input.sessionId).data ?? null);
+      return { sessionId: session.id, review: readReview(journal, session.id) };
     }
     if (action === 'lead.readBrief') {
       if (contextSessionId) throw createError('Only the user reads a brief by session', 403);

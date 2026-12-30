@@ -5,7 +5,6 @@ import { Button } from '@/components/ui/button';
 import { Spinner } from '@/components/ui/spinner';
 import { useMinuteTickerNow } from '@/hooks/useDurationTicker';
 import { useLatestRef } from '@/hooks/useLatestRef';
-import type { NeedsYou } from '@/hooks/useNeedsYou';
 import type { BoardRow, BoardSection, LeadBoard as Board, LeadBoardState } from '@/hooks/useLeadBoard';
 import { useLeadVisible } from '@/hooks/useLeadOverview';
 import { usePageValue } from '@/hooks/useLeadPages';
@@ -15,10 +14,11 @@ import { cn } from '@/lib/utils';
 import { openWorkflowRunInPanel } from '@/lib/workflows/panel';
 import { boardAge, boardAgo, boardCause, boardCount, boardMoney, boardUnread } from './boardText';
 import { openLeadSession } from './openLeadSession';
-import { isFinished, squadTitle, type Squad } from './squadLabels';
+import type { Squad } from './squadLabels';
+import { squadProgress, type BoardNeeds, type OverviewWork } from './overviewWork';
 import { useLeadDate } from './useLeadDate';
 
-const SQUADS_SHOWN = 8;
+const CURRENT_SHOWN = 12;
 const FINISHED_SQUADS_SHOWN = 5;
 
 type OpenTask = (task: NonNullable<BoardRow['task']>) => void;
@@ -63,6 +63,7 @@ export function Line({ icon, color, title, quiet, time, note, warning, open, ...
 type Look = Pick<React.ComponentProps<typeof Line>, 'icon' | 'color'>;
 
 const lookOf = (section: BoardSection, state: string): Look => {
+  if (state === 'failed') return { icon: 'close-circle', color: 'text-status-error' };
   if (section === 'stuck') return { icon: 'error-warning', color: 'text-status-warning' };
   if (section === 'finished') return state === 'dropped' ? { icon: 'close-circle', color: 'text-muted-foreground' } : { icon: 'checkbox-circle', color: 'text-status-success' };
   return state === 'working' ? { icon: 'record-circle', color: 'text-status-info' } : { icon: 'checkbox-blank-circle', color: 'text-muted-foreground' };
@@ -70,11 +71,12 @@ const lookOf = (section: BoardSection, state: string): Look => {
 
 const Row = React.memo(function Row({ row, section, squad, now, place }: { row: BoardRow; section: BoardSection; squad?: string; now: number; place: Place }) {
   const { t, locale } = useI18n();
-  const finished = section === 'finished';
+  const finished = section === 'finished' || section === 'runs';
   const dropped = row.state === 'dropped';
   const cause = boardCause(row, now, locale, t) || (dropped ? t('chat.statusRow.todo.status.cancelled') : finished ? '' : t('chat.leadDigest.track.working'));
-  const note = finished && !dropped ? '' : cause;
-  return <Line {...lookOf(section, row.state)} data-board-row={row.id} title={row.title} quiet={finished} open={openerOf(row, place)}
+  const note = row.state === 'done' ? t('chat.leadDigest.track.done') : finished && !dropped && row.state !== 'failed' ? '' : cause;
+  const look = lookOf(finished ? 'finished' : section, row.state);
+  return <Line {...look} icon={row.kind === 'run' && section !== 'stuck' ? 'flow-chart' : look.icon} data-board-row={row.id} title={row.title} quiet={finished} open={openerOf(row, place)}
     note={squad ? <>{note}{note ? ' · ' : ''}<bdi>{squad}</bdi></> : note}
     time={row.since === null ? undefined : finished ? boardAgo(t, row.since, now) : boardAge(now - row.since, locale)} />;
 });
@@ -97,36 +99,63 @@ function More({ name, more, less }: { name: string; more?: () => void; less?: ()
 
 type SquadNames = ReadonlyMap<string, string>;
 
-function Rows({ name, board, state, names, now, place }: { name: BoardSection; board: Board; state: LeadBoardState; names: SquadNames; now: number; place: Place }) {
-  const { more, items } = board.sections[name];
+function Rows({ name, sections, state, names, now, place }: { name: BoardSection; sections: Board['sections']; state: LeadBoardState; names: SquadNames; now: number; place: Place }) {
+  const [limit, setLimit] = usePageValue(`${name}:limit`, 10);
+  const section = sections[name];
+  if (!section) return null;
+  const { more, items } = section;
+  const shown = name === 'finished' ? items.slice(0, limit) : items;
   return <>
-    <ul>{items.map((row) => <Row key={row.id} row={row} section={name} squad={row.task ? names.get(row.task.poolId) : undefined} now={now} place={place} />)}</ul>
-    <More name={name} more={more ? () => state.more(name) : undefined} less={state.expanded(name) ? () => state.less(name) : undefined} />
+    <ul>{shown.map((row) => <Row key={row.id} row={row} section={name} squad={row.task ? names.get(row.task.poolId) : undefined} now={now} place={place} />)}</ul>
+    <More name={name} more={more || shown.length < items.length ? () => { setLimit(limit * 2); if (more) state.more(name); } : undefined}
+      less={state.expanded(name) || limit > 10 ? () => { setLimit(10); if (state.expanded(name)) state.less(name); } : undefined} />
   </>;
 }
 
-function Squads({ name, squads, names, stuckTasks, first, now, open }: {
-  name: string; squads: Squad[]; names: SquadNames; stuckTasks: Board['stuckTasks']; first: number; now: number; open: (poolId: string) => void;
+function WorkList({ finished, work, state, place, now, open }: {
+  finished?: boolean; work: OverviewWork; state: LeadBoardState; place: Place; now: number; open: (poolId: string) => void;
 }) {
   const { t, locale } = useI18n();
+  const { names, data, past, current } = work;
+  const items = finished ? past : current;
+  const first = finished ? FINISHED_SQUADS_SHOWN : CURRENT_SHOWN;
+  const name = finished ? 'finished-squads' : 'progress';
   const [limit, setLimit] = usePageValue(`${name}:limit`, first);
+  const moreAgents = !finished && data?.sections.agents.more;
+  const more = () => {
+    setLimit(limit * 2);
+    if (moreAgents) state.more('agents');
+  };
+  const less = () => {
+    setLimit(first);
+    if (!finished && state.expanded('agents')) state.less('agents');
+  };
   return <>
-    <ul>{squads.slice(0, limit).map((pool) => {
-      const { poolId, done, total, running, state, closedAt } = pool;
-      const finished = isFinished(pool);
-      const stuck = finished ? 0 : stuckTasks[poolId] ?? 0;
-      const activity = finished ? state === 'stopped' ? t('multirun.overview.status.stopped') : ''
-        : state === 'paused' ? t('chat.goal.status.paused') : running ? t('chat.leadDigest.summary.working', { count: running }) : '';
+    <ul>{items.slice(0, limit).map((pool) => {
+      if (!('poolId' in pool)) return <Row key={pool.id} row={pool} section="agents" now={now} place={place} />;
+      const { poolId, closedAt } = pool;
+      const { note, warning } = squadProgress(pool, work, { t, locale });
       return <Line key={poolId} data-lead-pool={poolId} icon="group" color={finished ? 'text-muted-foreground' : 'text-status-info'} title={names.get(poolId) ?? poolId} quiet={finished}
-        note={[t('lead.squad.progress', { done, total }), activity].filter(Boolean).join(' · ')}
-        warning={stuck ? t('lead.board.stuckCount', { count: stuck.toLocaleString(locale) }) : undefined}
+        note={note} warning={warning}
         time={closedAt === undefined ? undefined : boardAgo(t, closedAt, now)} open={() => open(poolId)} />;
     })}</ul>
-    <More name={name} more={squads.length > limit ? () => setLimit(limit * 2) : undefined} less={limit > first ? () => setLimit(first) : undefined} />
+    <More name={name} more={items.length > limit || moreAgents ? more : undefined} less={limit > first ? less : undefined} />
   </>;
 }
 
-export type BoardNeeds = Pick<NeedsYou, 'count' | 'asks' | 'runs' | 'runsFailed' | 'runsOff' | 'reloadRuns'>;
+function FinishedCounts({ past, agents, runs }: { past: Squad[]; agents: number; runs: number }) {
+  const { t, locale } = useI18n();
+  const number = (n: number) => n.toLocaleString(locale);
+  const total = past.reduce((sum, pool) => sum + pool.total, 0);
+  const done = past.reduce((sum, pool) => sum + pool.done, 0);
+  const parts = [
+    past.length && t(past.length === 1 ? 'lead.board.squad' : 'lead.board.squads', { count: number(past.length) }),
+    total && t(total === 1 ? 'lead.board.task' : 'lead.board.tasks', { done: number(done), total: number(total) }),
+    agents && t(agents === 1 ? 'lead.board.agent' : 'lead.board.agents', { count: number(agents) }),
+    runs && t(runs === 1 ? 'lead.board.run' : 'lead.board.runs', { count: number(runs) }),
+  ];
+  return <span className="min-w-0 font-normal tabular-nums text-muted-foreground">{parts.filter(Boolean).join(' · ')}</span>;
+}
 
 function Notice({ children, retry, open }: { children: React.ReactNode; retry?: () => void; open?: () => void }) {
   const { t } = useI18n();
@@ -138,92 +167,77 @@ function Notice({ children, retry, open }: { children: React.ReactNode; retry?: 
   </div>;
 }
 
-function withoutAsking(board: Board, asks: NeedsYou['asks']): Board {
-  const asking = new Set(asks.map(({ sessionId }) => sessionId));
-  const sections = { ...board.sections };
-  const stuckTasks = { ...board.stuckTasks };
-  for (const name of ['stuck', 'agents'] as const) {
-    const { items, total } = sections[name];
-    const kept = items.filter(({ sessionId, task, state }) => {
-      if (!sessionId || !asking.has(sessionId) || (task && state !== 'working')) return true;
-      if (task) stuckTasks[task.poolId] = Math.max(0, (stuckTasks[task.poolId] ?? 0) - 1);
-      return false;
-    });
-    if (kept.length < items.length) sections[name] = { ...sections[name], items: kept, total: total - items.length + kept.length };
-  }
-  return { ...board, sections, stuckTasks };
-}
-
 export function LeadTotal({ spend }: { spend: Board['spend'] }) {
   const { t, locale } = useI18n();
   if (spend.tokens === null) return null;
   const parts = [
-    t('lead.board.total', { count: boardCount(spend.tokens, locale) }), spend.cost ? boardMoney(spend.cost, locale) : '',
+    t(spend.missing ? 'lead.board.minimum' : 'lead.board.total', { count: spend.missing ? spend.tokens.toLocaleString(locale) : boardCount(spend.tokens, locale) }),
     spend.own ? t('lead.board.own', { count: boardCount(spend.own, locale) }) : '',
-    spend.missing ? t('lead.board.missing', { count: spend.missing.toLocaleString(locale) }) : '',
+    spend.cost ? boardMoney(spend.cost, locale) : '',
   ].filter(Boolean);
   return <p className="px-2 typography-micro tabular-nums text-muted-foreground" data-lead-total="">{parts.join(' · ')}</p>;
 }
 
-export function LeadBoard({ state, needs, needsYou, summary, squads, openSquad, ...rest }: Place & {
-  state: LeadBoardState; needs: BoardNeeds; needsYou: React.ReactNode; summary: React.ReactNode; squads: Squad[]; openSquad: (poolId: string) => void;
+export function LeadBoard({ state, needs, needsYou, summary, work, openSquad, ...rest }: Place & {
+  state: LeadBoardState; needs: BoardNeeds; needsYou: React.ReactNode; summary: React.ReactNode; work: OverviewWork; openSquad: (poolId: string) => void;
 }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const date = useLeadDate();
   const [unfolded, unfold] = usePageValue('finished');
-  const { data: read, failed, reload, missed } = state;
-  const data = React.useMemo(() => read && withoutAsking(read, needs.asks), [read, needs.asks]);
-  const names = React.useMemo(() => new Map(squads.map((pool) => [pool.poolId, squadTitle(pool, squads, t)])), [squads, t]);
+  const [showAgents, toggleAgents] = usePageValue('finished-agents');
+  const { failed, reload, missed } = state;
+  const { data, names, past, sections } = work;
   const { sessionId, directory, openTask, onNavigate } = rest;
-  const now = useMinuteTickerNow(useLeadVisible() && data !== undefined);
+  const now = useMinuteTickerNow(useLeadVisible());
   const latest = useLatestRef(openTask);
   const left = useLatestRef(onNavigate);
   const leaves = onNavigate !== undefined;
   const place = React.useMemo<Place>(() => ({ sessionId, directory, openTask: (task) => latest.current(task), onNavigate: leaves ? () => left.current?.() : undefined }), [sessionId, directory, leaves, latest, left]);
-  if (!data) return <>
-    {summary}
-    {isVSCodeRuntime() ? <Notice>{t('lead.board.notInVSCode')}</Notice> : failed ? <Notice retry={reload}>{t('lead.board.failed')}</Notice> : <Spinner className="size-4" />}
-    {needsYou}
-  </>;
-  const clock = Math.max(now, data.at);
-  const { stuckTasks, sections } = data;
-  const hiddenRuns = needs.runsOff && data.asking > 0;
-  const unread = needs.runsFailed ? [...new Set([...data.unread, 'workflow runs'])] : data.unread;
+  const clock = Math.max(now, data?.at ?? 0);
+  const hiddenRuns = needs.runsOff && !!data?.asking;
+  const unread = data && needs.runsFailed ? [...new Set([...data.unread, 'workflow runs'])] : data?.unread ?? [];
   const readAgain = () => { needs.reloadRuns(); reload(); };
-  const urgency = (pool: Squad) => (stuckTasks[pool.poolId] ? 0 : pool.running ? 1 : 2);
-  const current = squads.filter((pool) => !isFinished(pool)).sort((a, b) => urgency(a) - urgency(b));
-  const past = squads.filter(isFinished).sort((a, b) => (b.closedAt ?? Infinity) - (a.closedAt ?? Infinity) || 0);
-  const finished = sections.finished.total + past.length;
-  const empty = !needs.count && !hiddenRuns && !missed.length && data.complete && !unread.length && !squads.length && Object.values(sections).every(({ total }) => !total);
-  const rows = (name: BoardSection) => <Rows name={name} board={data} state={state} names={names} now={clock} place={place} />;
+  const agents = sections.finished.total;
+  const runs = sections.runs?.total ?? 0;
+  const finished = agents + runs + past.length;
+  const empty = !needs.count && !hiddenRuns && !missed.length && data?.complete && !unread.length && !names.size && Object.values(sections).every(section => !section?.total);
+  const list = { work, state, place, now: clock, open: openSquad };
+  const rows = (name: BoardSection) => <Rows name={name} sections={sections} state={state} names={names} now={clock} place={place} />;
   const group = (name: string, title: string, count: number, children: React.ReactNode) => (count ? <section data-lead-board={name}>
     <h3 className={heading}>{title}<Count value={count} /></h3>
     {children}
   </section> : null);
   return <div className="space-y-4 typography-meta">
     {summary}
-    {failed ? <Notice retry={reload}>{t('lead.board.old', { time: date(data.at) })}</Notice> : null}
+    {!data ? isVSCodeRuntime() ? <Notice>{t('lead.board.notInVSCode')}</Notice> : failed ? <Notice retry={reload}>{t('lead.board.failed')}</Notice> : <Spinner className="size-4" />
+      : failed ? <Notice retry={reload}>{t('lead.board.old', { time: date(data.at) })}</Notice> : null}
     {hiddenRuns ? <Notice>{t('lead.board.runsOff')}</Notice> : null}
     {missed.map((ask) => <Notice key={ask.sessionId} open={() => void openLeadSession(ask, onNavigate)}>{t('lead.board.asksUnseen', { name: ask.title })}</Notice>)}
     {unread.length ? <Notice retry={needs.runsFailed ? readAgain : undefined}>{t('lead.board.unread', { sources: boardUnread(unread, t) })}</Notice>
-      : data.complete ? null : <Notice>{t('lead.board.incomplete')}</Notice>}
+      : data && !data.complete ? <Notice>{t('lead.board.incomplete')}</Notice> : null}
     {needsYou}
     {empty ? <p className="px-2 text-muted-foreground">{t('lead.board.empty')}</p> : null}
     {group('stuck', t('lead.board.stuck'), sections.stuck.total, rows('stuck'))}
-    {group('squads', t('lead.squad.title'), current.length,
-      <Squads name="squads" squads={current} names={names} stuckTasks={stuckTasks} first={SQUADS_SHOWN} now={clock} open={openSquad} />)}
-    {group('agents', t('chat.autocomplete.tabs.agents'), sections.agents.total, rows('agents'))}
+    {group('progress', t('lead.board.progress'), work.count, <WorkList {...list} />)}
     {finished ? <section data-lead-board="finished">
       <h3>
         <button type="button" aria-expanded={!!unfolded} onClick={() => unfold(unfolded ? 0 : 1)}
           className={cn(heading, 'rounded-md transition-colors hover:text-foreground focus-visible:text-foreground pointer-coarse:min-h-11')}>
-          {t('lead.board.done')}<Count value={finished} />
+          <span className="shrink-0">{t('lead.board.done')}</span><FinishedCounts past={past} agents={agents} runs={runs} />
           <Icon name={unfolded ? 'arrow-down-s' : 'arrow-right-s'} className="ms-auto size-4 shrink-0 text-muted-foreground" />
         </button>
       </h3>
       {unfolded ? <>
-        {past.length ? <Squads name="finished-squads" squads={past} names={names} stuckTasks={stuckTasks} first={FINISHED_SQUADS_SHOWN} now={clock} open={openSquad} /> : null}
-        {rows('finished')}
+        {past.length ? <WorkList {...list} finished /> : null}
+        {runs ? rows('runs') : null}
+        {agents ? <>
+          <button type="button" aria-expanded={!!showAgents} onClick={() => toggleAgents(showAgents ? 0 : 1)}
+            className="flex min-h-8 items-center gap-1.5 px-2 text-start text-muted-foreground hover:text-foreground pointer-coarse:min-h-11">
+            <Icon name={showAgents ? 'arrow-down-s' : 'arrow-right-s'} className="size-4 shrink-0" aria-hidden="true" />
+            {showAgents ? t('inlineComment.actions.showLess') : t(agents === 1 ? 'lead.board.showAgent' : 'lead.board.showAgents', { count: agents.toLocaleString(locale) })}
+          </button>
+          {showAgents ? rows('finished') : null}
+        </> : null}
       </> : null}
     </section> : null}
   </div>;

@@ -53,6 +53,7 @@ export interface SessionAssistOptions {
   quietMs?: number;
   persistSessionAssist?: ((sessionId: string, directory: string | undefined, assist: SessionAssist | null, reason?: 'revert') => void) | null;
   isSessionArchived?: (sessionId: string) => Promise<boolean>;
+  isLead?: (sessionId: string) => Promise<boolean>;
   evaluateTurn?: ((input: TurnEndInput) => Promise<AssistTargets | null>) | null;
   lineage?: Pick<ReturnType<typeof createSessionLineage>, 'remember' | 'isChild'> | null;
   onPendingChange?: (change: { sessionId: string; directory: string | undefined; pending: boolean }) => void;
@@ -184,6 +185,7 @@ export const createSessionAssistRuntime = ({
   quietMs = IDLE_QUIET_MS,
   persistSessionAssist = null,
   isSessionArchived = async () => false,
+  isLead,
   evaluateTurn = null,
   lineage = null,
   onPendingChange = () => {},
@@ -243,7 +245,7 @@ export const createSessionAssistRuntime = ({
   const generateAssist = async (sessionId: string, directory: string, signal: AbortSignal, allowed: AssistTargets) => {
     const enabledTargets = getTargets();
     const targets = {
-      recap: enabledTargets.recap && allowed.recap,
+      recap: enabledTargets.recap && allowed.recap && !(await isLead?.(sessionId)),
       suggestion: enabledTargets.suggestion && allowed.suggestion,
     };
     if (!targets.recap && !targets.suggestion) return;
@@ -333,7 +335,8 @@ export const createSessionAssistRuntime = ({
     if (await isSessionArchived(sessionId)) return;
     checkCurrent();
     const enabled = getTargets();
-    if (!enabled.recap || !allowed.recap) recap = '';
+    if (!enabled.recap || !allowed.recap || (recap && await isLead?.(sessionId))) recap = '';
+    checkCurrent();
     if (!enabled.suggestion || !allowed.suggestion) answer = NO_REPLIES;
     if (isEmpty()) return;
     await persistSessionAssist?.(sessionId, directory, {

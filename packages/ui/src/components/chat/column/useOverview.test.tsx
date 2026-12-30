@@ -12,6 +12,9 @@ import { ChildStoreManager } from '@/sync/child-store';
 import { SessionMessageLoader } from '@/sync/session-message-loader';
 import { SyncRuntimeContext, type SyncRuntime } from '@/sync/sync-runtime-context';
 import { useOverview, type OverviewState } from './useOverview';
+import { WorkStatusRecapSection } from '../work-status/WorkStatusRecapSection';
+import { useUIStore } from '@/stores/useUIStore';
+import { PauseClock } from '@/components/ui/pause-clock';
 
 const DIRECTORY = '/repo';
 const SESSION = 'ses_lead';
@@ -35,11 +38,12 @@ let runtime: SyncRuntime;
 let requests: z.infer<typeof controlRequestSchema>[];
 let state: OverviewState | undefined;
 let refresh: NonNullable<OverviewState['data']>['refresh'];
+let summary = '';
 
 const Probe = () => {
-  const overview = useOverview({ sessionId: SESSION, directory: DIRECTORY, sent: 0, agents: false });
+  const overview = useOverview({ sessionId: SESSION, directory: DIRECTORY, sent: 0 });
   React.useEffect(() => { state = overview; });
-  return null;
+  return <div ref={overview.summaryRef} />;
 };
 
 const settle = async () => {
@@ -61,6 +65,7 @@ const render = async (locale: Locale) => {
 beforeEach(() => {
   jest.useFakeTimers();
   requests = [];
+  summary = '';
   state = undefined;
   refresh = { running: false, needed: true, nextAllowedAt: null, error: null };
   const dom = new Window({ url: 'https://local.test/' });
@@ -68,7 +73,7 @@ beforeEach(() => {
   const fetchStub = async (_input: RequestInfo | URL, init?: RequestInit) => {
     requests.push(controlRequestSchema.parse(JSON.parse(z.string().parse(init?.body))));
     return Response.json({
-      sessionId: SESSION, stale: false, summary: '', summaryAt: null,
+      sessionId: SESSION, stale: false, summary, summaryAt: summary ? 1700000000000 : null, summaryOutdated: refresh.needed,
       pools: [{ poolId: 'pool', revision: 2, goal: 'Release', state: 'done', total: 1, done: 1, running: 0, blocked: 0, closedAt: 123456 }],
       evidence: [], decisions: [], nextBefore: null,
       refresh,
@@ -78,6 +83,8 @@ beforeEach(() => {
   globals = new Map();
   for (const [name, value] of Object.entries({
     window: dom, document: dom.document, navigator: dom.navigator, CustomEvent: dom.CustomEvent, fetch: fetchStub, IS_REACT_ACT_ENVIRONMENT: true,
+    HTMLElement: dom.HTMLElement, Element: dom.Element, Node: dom.Node, ResizeObserver: dom.ResizeObserver,
+    getComputedStyle: dom.getComputedStyle.bind(dom), requestAnimationFrame: dom.requestAnimationFrame.bind(dom), cancelAnimationFrame: dom.cancelAnimationFrame.bind(dom),
   })) {
     globals.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
     Object.defineProperty(globalThis, name, { configurable: true, writable: true, value });
@@ -109,6 +116,121 @@ afterEach(async () => {
     else Reflect.deleteProperty(globalThis, name);
   }
   jest.useRealTimers();
+});
+
+test('a docked Recap alone keeps its width while switching to a lead and waiting for its first summary', async () => {
+  const { WorkStatusPanel } = await import('../work-status/WorkStatusPanel');
+  const { WORK_STATUS_SECTION_IDS } = await import('../work-status/sections');
+  const { TooltipProvider } = await import('@/components/ui/tooltip');
+  const { RuntimeAPIContext } = await import('@/contexts/runtimeAPIContext');
+  const { createWebAPIs } = await import('../../../../../web/src/api/index');
+  const apis = createWebAPIs();
+  const { workStatusHiddenSections } = useUIStore.getState();
+  useUIStore.setState({ workStatusHiddenSections: WORK_STATUS_SECTION_IDS.filter(id => id !== 'recap') });
+  const base = {
+    projectID: 'project', directory: DIRECTORY, title: 'Session', cost: 0, time: { created: 1, updated: 2, idle: 3 },
+    tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+  };
+  runtime.childStores.ensureChild(DIRECTORY, { bootstrap: false }).setState({ session: [
+    { ...base, id: 'ses_a', metadata: { openchamber: { assist: { recap: 'Ready recap', forMessageID: 'msg_1', generatedAt: 3 } } } },
+    { ...base, id: SESSION, metadata: { openchamber: { lead: { at: 1 } } } },
+  ] });
+  const show = (sessionId: string) => act(async () => root.render(
+    <SyncRuntimeContext.Provider value={runtime}><I18nContext.Provider value={i18nValue('en')}><TooltipProvider>
+      <RuntimeAPIContext.Provider value={apis}><WorkStatusPanel visible reserved sessionId={sessionId} directory={DIRECTORY} /></RuntimeAPIContext.Provider>
+    </TooltipProvider></I18nContext.Provider></SyncRuntimeContext.Provider>,
+  ));
+  const width = () => document.querySelector<HTMLElement>('.oc-status-column')?.style.width;
+  const original = globalThis.fetch;
+  const pending: Array<() => void> = [];
+  Object.defineProperty(globalThis, 'fetch', { configurable: true, value: async (url: RequestInfo | URL, init?: RequestInit) => {
+    await new Promise<void>(resolve => pending.push(resolve));
+    return original(url, init);
+  } });
+  try {
+    await show('ses_a');
+    expect(document.body.textContent).toContain('Ready recap');
+    const before = width();
+    expect(parseFloat(before ?? '')).toBeGreaterThan(0);
+    await show(SESSION);
+    await settle();
+    expect(width()).toBe(before);
+    expect(pending).toHaveLength(1);
+    pending.shift()?.();
+    await settle();
+    expect(requests.map(r => r.action)).toEqual(['lead.overview']);
+    expect(width()).toBe(before);
+    summary = 'Team summary';
+    refresh.needed = false;
+    expect(pending).toHaveLength(1);
+    pending.shift()?.();
+    await settle();
+    expect(document.body.textContent).toContain(summary);
+    expect(width()).toBe(before);
+  } finally {
+    await act(async () => root.render(null));
+    useUIStore.setState({ workStatusHiddenSections });
+  }
+});
+
+test('a lead recap follows Overview and its cooldown, except in VS Code', async () => {
+  const session = {
+    id: SESSION, projectID: 'project', directory: DIRECTORY, title: 'Lead', cost: 0, time: { created: 1, updated: 2, idle: 3 },
+    tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+    metadata: { openchamber: { lead: { at: 1 }, assist: { recap: 'Old turn', forMessageID: 'msg_1', generatedAt: 3 } } },
+  };
+  runtime.childStores.ensureChild(DIRECTORY, { bootstrap: false }).setState({ session: [session] });
+  const show = async (visible = true, paused = false) => {
+    await act(async () => root.render(
+      <SyncRuntimeContext.Provider value={runtime}>
+        <I18nContext.Provider value={i18nValue('en')}><PauseClock paused={paused}>
+          <WorkStatusRecapSection directory={DIRECTORY} sessionId={SESSION} visible={visible} />
+        </PauseClock></I18nContext.Provider>
+      </SyncRuntimeContext.Provider>,
+    ));
+    await settle();
+  };
+  await show(false);
+  await show(true, true);
+  await act(async () => { jest.advanceTimersByTime(24 * 60 * 60 * 1000); });
+  Object.defineProperty(document, 'hidden', { configurable: true, value: true });
+  await show();
+  await act(async () => { useUIStore.getState().setWorkStatusSectionExpanded('recap', false); });
+  Object.defineProperty(document, 'hidden', { configurable: true, value: false });
+  await act(async () => { document.dispatchEvent(new window.Event('visibilitychange')); });
+  await settle();
+  expect(requests).toEqual([]);
+  expect(document.querySelector('button')?.getAttribute('aria-expanded')).toBe('false');
+  refresh = { running: false, needed: true, nextAllowedAt: Date.now() + 900_000, error: 'unavailable' };
+  await act(async () => { document.querySelector('button')?.click(); });
+  await show();
+  expect(document.body.textContent).toBe('');
+  summary = 'Two checks remain.';
+  refresh.error = null;
+  requests = [];
+  dispatchToolViewEvent({ type: 'openchamber:lead-overview-changed', properties: { sessionId: SESSION } });
+  await settle();
+  expect(requests.map(r => r.action)).toEqual(['lead.overview']);
+  expect(document.body.textContent).toContain(summary);
+  expect(document.body.textContent).toContain('walkthrough.stop.staleShort');
+  expect(document.querySelector('time')?.dateTime).toBe(new Date(1700000000000).toISOString());
+  await act(async () => { jest.advanceTimersByTime(900_000); });
+  await settle();
+  expect(requests.map(r => r.action)).toEqual(['lead.overview', 'lead.overview', 'lead.refreshOverview']);
+  await act(async () => { document.querySelector('button')?.click(); });
+  requests = [];
+  dispatchToolViewEvent({ type: 'openchamber:lead-overview-changed', properties: { sessionId: SESSION } });
+  await settle();
+  expect(requests).toEqual([]);
+  await act(async () => { useUIStore.getState().setWorkStatusSectionExpanded('recap', true); });
+  await act(async () => { useUIStore.setState({ sessionRecapEnabled: false }); });
+  expect(document.body.textContent).toBe('');
+  Object.assign(window, { __VSCODE_CONFIG__: {} });
+  requests = [];
+  await act(async () => { useUIStore.setState({ sessionRecapEnabled: true }); });
+  await show();
+  expect(document.body.textContent).toContain('Old turn');
+  expect(requests).toEqual([]);
 });
 
 test('a settings save rechecks the model after failure even within the cooldown', async () => {

@@ -152,6 +152,20 @@ it('keeps a machine\'s child apart from a local one with the same id, and never 
   expect(await member('ses_a')).toMatchObject({ state: 'idle', tokens: 10 });
 });
 
+it('shows the remote last reply only when this machine received it', async () => {
+  await start({ delegations: [delegation('ses_remote')] });
+  const read = () => server.actions.execute('lead.board', { item: 'ses_remote' }, owner);
+  const metadata = { source: 'openchamber-session', sessionID: 'ses_remote', state: 'error', origin: node };
+  server.recordReport(owner, 'old', { text: 'The session failed.', metadata });
+  expect((await read()).item).toContain('Last assistant message unavailable on this server');
+  server.actions.assign(owner, 'msg_remote', `${node.id}:ses_remote`, null, NOW - 1);
+  const assignment = { id: 'msg_remote', started: NOW - 1, ended: NOW };
+  server.recordReport(owner, 'new', { text: 'Previous text and new reply', metadata: { ...metadata, assignment, lastReply: 'Only the new reply' } });
+  const { item } = await read();
+  expect(item).toContain('Only the new reply');
+  expect(item).not.toMatch(/Previous text|Last report/);
+});
+
 it('reads a remote wait from the report that carries it and leaves the estimate unknown without it', async () => {
   const { member } = await start({ delegations: [delegation('ses_new'), delegation('ses_older')] });
   const wait = { since: NOW - 40 * MINUTE, at: NOW, minutes: 60, first: 20, reports: 2, waitingFor: 'the build' };

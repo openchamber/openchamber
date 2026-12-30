@@ -10,6 +10,7 @@ import { sessionItems, type Team } from './session-items.js';
 import { squadItems, type Squad } from './squad-items.js';
 
 export interface BoardSources {
+  readLastReply?: (sessionId: string, assignmentId: string) => Promise<string | null>;
   readTeam: (owner: string) => Promise<Team>;
   readSquads: (owner: string, id?: string) => { squads: Squad[]; closedTasks: number; followUps: ReadonlySet<string> };
   readRuns: (owner: string) => Promise<readonly Run[]>;
@@ -38,7 +39,7 @@ const find = (items: readonly BoardItem[], given: string) => {
   return byKey.length === 1 ? byKey : [];
 };
 
-export const createWorkBoard = ({ readTeam, readSquads, readRuns, judged: onJudged, database, createError, now = Date.now }: Options) => {
+export const createWorkBoard = ({ readTeam, readSquads, readRuns, readLastReply, judged: onJudged, database, createError, now = Date.now }: Options) => {
   const marks = createMarks(database);
 
   const gather = async (owner: string) => {
@@ -121,7 +122,12 @@ export const createWorkBoard = ({ readTeam, readSquads, readRuns, judged: onJudg
       if (task) return itemText(item, taskDetails(pool, task, item), at);
     }
     if (!sources.team) throw createError('Could not read your sessions just now. Try again.', 503);
-    return itemText(item, sessionDetails(database, owner, sources.team, item), at);
+    const details = sessionDetails(database, owner, sources.team, item);
+    if (details.lastReply === null && !item.machine && readLastReply) {
+      const member = sources.team.members.find(row => row.sessionId === item.id && !row.machine);
+      if (member?.assignmentId) details.lastReply = await readLastReply(item.id, member.assignmentId).catch(() => null);
+    }
+    return itemText(item, details, at);
   };
 
   const execute = async (owner: string, input: Input) => {

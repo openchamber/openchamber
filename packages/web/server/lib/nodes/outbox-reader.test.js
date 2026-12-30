@@ -87,6 +87,19 @@ const createReader = async ({ machine, openCode, archived = () => false, directo
 };
 
 describe('collecting the results a machine holds for this hub', () => {
+  it('keeps the last unreported assistant message separate from the combined delivery', async () => {
+    const machine = await createMachine();
+    const result = entry('msg_0000000000000000000001');
+    delete result.metadata.status;
+    result.metadata.lastReply = 'Only the final message';
+    await machine.store.write(result);
+    const accept = vi.fn(async () => true);
+    const { reader, delegations } = await createReader({ machine, openCode: createHubOpenCode(), watchReports: { accept } });
+    await delegations.add(started());
+    await reader.drain(NODE.id);
+    expect(accept.mock.calls[0][2].metadata.lastReply).toBe('Only the final message');
+  });
+
   it('asks whether every session stopped once a report is in, deferred or not', async () => {
     const order = [];
     const deliver = createResultDelivery({

@@ -118,6 +118,9 @@ own data fetching and reconciliation; Work status owns its column width.
 - Built-in section ids stay stable because saved order and visibility use them.
   Hidden-state checks test membership of available sections because stale ids
   from removed sections can inflate a count.
+- On leads outside VS Code, Subagents adds squads to the same list, count and
+  fold. Squad progress uses Overview's reads and formatter. The header opens
+  Overview and each squad opens its tasks. Workflows keeps its own section.
 - Subagent permission requests remain visible in the work-status section because
   the parent transcript has no representation of those child blockers.
 - Presence reports clear on section unmount, so an absent section cannot keep the
@@ -820,7 +823,17 @@ The default order is by durability:
 2. **Subagents**, **Tasks** and **Workflows** — what is happening right now;
 3. **MCP** and **Pinned messages** provide supporting material.
 
-Recap shows the session's last complete summary throughout a new turn. A fresh
+For a lead, Recap uses Overview's team summary, date and outdated label.
+The visible expanded section follows Overview's change signals, language,
+15-minute cooldown and shared server generation. A hidden panel, background
+tab or collapsed section requests no refresh. A saved collapsed section
+keeps its heading so it can be reopened without fetching data first.
+When Recap is the only section, the dock keeps its width through the first
+read and generation so that the section stays in view. If neither returns
+a summary, the empty section takes no space.
+Overview shows the reason for a failure. VS Code keeps the ordinary recap.
+
+Ordinary Recap shows the session's last complete summary throughout a new turn. A fresh
 summary replaces the text in place. Recap starts expanded and keeps the user's
 choice across summary updates. With generation disabled, no summary yet,
 or a reverted session, the section takes no space.

@@ -3,6 +3,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
 import type { JsonValue } from '../shared/json-values.js';
 import { createMessageId } from '../dispatch-results/message.js';
+import { lastReplyExcerpt } from '../dispatch-results/result-text.js';
 import { answerInput, changes, createInput, decisionInput, enqueueInput, helpPrefix, readReport, resolutionInput, taskDefinition, type Attempt, type Item, type Pool, type Profile, type Task, type Usage, type Report } from './contracts.js';
 import type { latest } from './knowledge.js';
 import { parseSquadInput } from './input.js';
@@ -12,6 +13,16 @@ import { messagePrompt, readdressPending } from './messaging.js';
 import { taskInputs, completionNote, resultLabel } from './results.js';
 import { closeAttempt, workerFor, resumeWorker } from './workers.js';
 
+export function taskTotals({ tasks }: Pool) {
+  return {
+    startedAt: tasks.reduce<number | undefined>((at, task) => task.startedAt == null ? at : Math.min(at ?? task.startedAt, task.startedAt), undefined),
+    tokens: tasks.reduce((sum, task) => sum + (task.spent?.tokens ?? 0), 0),
+    issues: tasks.filter(task => task.state === 'done' && task.outcome === 'fail').length,
+    updatedAt: tasks.reduce((at, task) => Math.max(at, task.queuedAt ?? 0, task.startedAt ?? 0, task.finishedAt ?? 0,
+      task.attempt?.progressAt ?? 0, task.decisions?.at(-1)?.at ?? 0), 0),
+  };
+}
+
 export function projection(pool: Pool) {
   const { poolId, goal, state, revision, tasks } = pool;
   const count = (value: Item['state']) => tasks.filter(t => t.state === value).length;
@@ -20,7 +31,7 @@ export function projection(pool: Pool) {
   const last = issue ?? tasks.filter(t => t.summary).sort((a, b) => (b.finishedAt ?? 0) - (a.finishedAt ?? 0))[0];
   return { poolId, goal, state, revision, title: pool.title, closedAt: pool.closedAt, outcome, summary: (last?.question ?? last?.summary)?.slice(0, 240),
     followUps: tasks.flatMap(({ key, title, followUp }) => followUp ? [{ key, title, followUp }] : []),
-    accepted: tasks.filter(t => t.accepted).length, total: tasks.length, done: count('done'), running: count('running'),
+    ...taskTotals(pool), accepted: tasks.filter(t => t.accepted).length, total: tasks.length, done: count('done'), running: count('running'),
     blocked: count('blocked'), questions: tasks.flatMap(t => t.question ? [{ key: t.key, question: t.question }] : []) };
 }
 
@@ -619,9 +630,9 @@ export function settle(pool: Pool, item: Item, text: string, failure?: string, u
     return;
   }
   let result = item.attempt?.report;
+  if (!result && item.attempt?.reportRequired) failure ??= 'The worker ended without submitting a final report. What should it retry?';
   if (!failure && pool.state !== 'stopping') {
     if (!result) {
-      if (item.attempt?.reportRequired) throw new Error('The worker ended without submitting a final report. What should it retry?');
       const parsed = readReport(text);
       if (!parsed.success) throw parsed.error;
       result = parsed.data;
@@ -642,6 +653,8 @@ export function settle(pool: Pool, item: Item, text: string, failure?: string, u
   item.accepted = false;
   if (pool.state === 'stopping') delete item.outcome;
   closeAttempt(pool, item, result, failure, usage, idleId, context);
+  const closed = item.history?.at(-1);
+  if (closed && !result && text) closed.lastReply = lastReplyExcerpt(text);
   if (pool.state === 'stopping') {
     item.state = 'cancelled';
     finish(pool);

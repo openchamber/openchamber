@@ -2,6 +2,7 @@ import { z } from 'zod';
 import type { SessionClient } from '../openchamber-sessions/opencode-client-contract.js';
 import type { LeadActionDependencies } from './actions.js';
 import type { LeadJournal } from './journal.js';
+import { REPLY_PREFIX, type createChatReplies } from './chat-replies.js';
 import { readLead } from './metadata.js';
 import { isFromUser, isPublishReminder, isTurnInput, type createPublishReminder, type UnseenTurn } from './publish-reminder.js';
 
@@ -23,6 +24,7 @@ const readCardAnchor = (anchor: string) => {
 };
 
 interface Turn extends UnseenTurn {
+  published: boolean;
   end: Message | undefined;
   reminded: boolean;
   fromUser: boolean;
@@ -50,7 +52,8 @@ export function publicationTarget(messages: Message[], anchor: string) {
 
 export function createPublications(journal: LeadJournal, client: (directory: string) => SessionClient,
   directoryOf: (id: string) => Promise<string | null>, update: LeadActionDependencies['updateMetadata'],
-  remind: ReturnType<typeof createPublishReminder>, changedOverview?: (owner: string) => void) {
+  remind: ReturnType<typeof createPublishReminder>, changedOverview?: (owner: string) => void,
+  replay?: ReturnType<typeof createChatReplies>['replay']) {
   const owners = journal.publications;
   const stop = new AbortController();
   const running = new Set<string>();
@@ -58,10 +61,12 @@ export function createPublications(journal: LeadJournal, client: (directory: str
   const settle = async (owner: string) => {
     const db = journal.database();
     const readRows = () => request.array().parse(db.all('SELECT * FROM lead_publications WHERE owner=?', [owner]));
-    const pending = readRows()
+    const requests = readRows();
+    const pending = requests.filter(row => !row.anchor.startsWith(REPLY_PREFIX))
       .map(row => ({ ...row, card: readCardAnchor(row.anchor) }));
     const directory = await directoryOf(owner);
     if (!directory || stop.signal.aborted) return;
+    if (requests.length !== pending.length) await replay?.(owner, directory);
     const rows = new Map<string, typeof pending>();
     for (const row of pending) {
       const id = row.card?.messageId ?? row.anchor;
@@ -72,13 +77,16 @@ export function createPublications(journal: LeadJournal, client: (directory: str
     const turns: Turn[] = [];
     let turn: Turn | undefined;
     let reminded = false;
-    const startTurn = (end?: Message): Turn => ({ end, reminded, fromUser: false, inputs: 0, publishes: [], cards: [], mark: 0 });
-    const unseen = ({ end, reminded: late, fromUser, publishes, cards }: Turn) => end?.outcome === 'succeeded' && !late && !fromUser
+    const startTurn = (end?: Message): Turn => ({ end, reminded, published: false, fromUser: false, inputs: 0, publishes: [], cards: [], mark: 0 });
+    const unseen = ({ end, reminded: late, fromUser, publishes, cards, published }: Turn) => end?.outcome === 'succeeded' && !late && !fromUser && !published
       && publishes.every(anchor => !targets.get(anchor)) && publishes.length + cards.length > 0;
     let cursor: string | undefined;
-    do {
+    while (rows.size || (turn && unseen(turn))) {
       const page = await client(directory).message.list({ sessionID: owner, limit: 100, ...(cursor ? { cursor } : { order: 'desc' }) }, { signal: stop.signal });
-      for (const message of record.array().parse(page.data)) {
+      const history = record.array().parse(page.data);
+      const sent = new Set(db.all(`SELECT anchor FROM lead_chat_replies WHERE owner=?
+        AND anchor IN (SELECT value FROM json_each(?))`, [owner, JSON.stringify(history.map(message => message.id))]).map(row => row.anchor));
+      for (const message of history) {
         if (message.type === 'idle') {
           turn = undefined;
           if (!rows.size) break;
@@ -87,6 +95,11 @@ export function createPublications(journal: LeadJournal, client: (directory: str
           turns.push(turn);
         }
         if (!turn) turns.push(turn = startTurn());
+        if (turn.inputs && message.type === 'assistant' && message.finish === 'stop' && turn.end) {
+          turn = startTurn({ ...turn.end, outcome: 'succeeded' });
+          turns.push(turn);
+        }
+        if (sent.has(message.id)) turn.published = true;
         for (const { anchor, card, mark } of rows.get(message.id) ?? []) {
           turn.mark = mark;
           if (card) {
@@ -107,7 +120,8 @@ export function createPublications(journal: LeadJournal, client: (directory: str
         if (isStep(message)) nextStep = message;
       }
       cursor = page.cursor?.next ?? undefined;
-    } while (cursor && (rows.size || (turn && unseen(turn))));
+      if (!cursor) break;
+    }
     for (const { anchor, mark } of pending) {
       const id = targets.get(anchor);
       if (stop.signal.aborted) return;

@@ -530,13 +530,15 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({
                     </FormDockModeContext.Provider>
 
                     {workStatusOverlayMountable ? (
-                        <WorkStatusPanel
-                            overlay
-                            visible={showWorkStatusOverlay}
-                            sessionId={currentSessionId ?? null}
-                            directory={workStatusDirectory ?? null}
-                            repositoryEnabled={!isManagedChatContext}
-                        />
+                        <PauseClock paused={!onScreen}>
+                            <WorkStatusPanel
+                                overlay
+                                visible={showWorkStatusOverlay}
+                                sessionId={currentSessionId ?? null}
+                                directory={workStatusDirectory ?? null}
+                                repositoryEnabled={!isManagedChatContext}
+                            />
+                        </PauseClock>
                     ) : null}
 
                     <TimelineDialog
@@ -552,14 +554,16 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({
                 </div>
             </ChatColumnProviders>
             {workStatusPanelMountable && workStatusHost ? createPortal(
-                <WorkStatusPanel
-                    visible={showWorkStatusPanel}
-                    reserved={workStatusReserved}
-                    besidePanel={workStatusRoomyBesidePanel}
-                    sessionId={currentSessionId ?? null}
-                    directory={workStatusDirectory ?? null}
-                    repositoryEnabled={!isManagedChatContext}
-                />,
+                <PauseClock paused={!onScreen}>
+                    <WorkStatusPanel
+                        visible={showWorkStatusPanel}
+                        reserved={workStatusReserved}
+                        besidePanel={workStatusRoomyBesidePanel}
+                        sessionId={currentSessionId ?? null}
+                        directory={workStatusDirectory ?? null}
+                        repositoryEnabled={!isManagedChatContext}
+                    />
+                </PauseClock>,
                 workStatusHost,
             ) : null}
         </div>

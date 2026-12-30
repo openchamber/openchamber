@@ -1,5 +1,4 @@
 import React from 'react';
-import { create } from 'zustand';
 
 import { SimpleMarkdownRenderer } from '@/components/chat/MarkdownRenderer';
 import { toast } from '@/components/ui';
@@ -14,12 +13,14 @@ import { shownContextModes } from '@/lib/workspace/zones';
 import { getRuntimeKey } from '@/lib/runtime-switch';
 import { normalizeContextPanelDirectoryKey, useUIStore } from '@/stores/useUIStore';
 import { ContextPanelHeaderToolbar } from '@/components/layout/contextPanelHeaderSlot';
-import { PanelViewHeader } from '@/components/layout/PanelViewHeader';
+import { Icon } from '@/components/icon/Icon';
+import { useSubagentRows, type SubagentRow } from '../work-status/useSubagentRows';
 import { SubagentsPanel } from '../subagents/SubagentsPanel';
 import { LeadAsks } from './LeadAsks';
 import { LeadSettings } from './LeadResults';
 import { useOverview } from './useOverview';
 import { LeadScope } from './LeadScope';
+import { useLeadDialog } from '@/hooks/useLeadNavigation';
 import { useLeadView } from '@/hooks/useLeadView';
 import { useMinuteTickerNow } from '@/hooks/useDurationTicker';
 import { useI18n } from '@/lib/i18n';
@@ -85,8 +86,6 @@ const SuggestionItem: React.FC<{
   );
 };
 
-const useAgentsKey = create<string | null>(() => null);
-
 type LeadProps = { sessionId: string; directory: string; owner: string };
 
 export const LeadContextPanel = React.memo(function LeadContextPanel({ directory }: { directory: string | null }) {
@@ -96,35 +95,29 @@ export const LeadContextPanel = React.memo(function LeadContextPanel({ directory
   return <div className="flex h-full min-h-0 flex-col"><LeadPanel key={key} owner={key} sessionId={sessionId} directory={directory} /></div>;
 });
 
-const LEAD_TABS = [
-  { id: 'overview', icon: 'lead', labelKey: 'overview.title' },
-  { id: 'agents', icon: 'ai-agent', labelKey: 'contextPanel.mode.subagents' },
-] as const;
-const DRAWER_TABS = [
-  { id: 'overview', icon: 'stack', labelKey: 'chat.questionCard.summaryTab' },
-  LEAD_TABS[1],
-] as const;
+function LeadHeader({ drawer, overview }: { drawer: boolean; overview: ReturnType<typeof useOverview> }) {
+  const { t } = useI18n();
+  return <div className="flex min-w-0 flex-1 items-center gap-1.5">
+    <Icon name={drawer ? 'stack' : 'lead'} className="size-3.5 shrink-0" aria-hidden="true" />
+    <h2 className="min-w-0 flex-1 truncate typography-meta font-medium">{t(drawer ? 'chat.questionCard.summaryTab' : 'overview.title')}</h2>
+    {isVSCodeRuntime() ? null : <LeadSettings overview={overview} />}
+  </div>;
+}
 
 function LeadPanel({ onNavigate, ...props }: LeadProps & { onNavigate?: () => void }) {
-  const { t } = useI18n();
   const leaveWorkspace = useLeaveWorkStatus();
-  const agents = useAgentsKey((key) => key === props.owner);
   const visible = useLeadVisible();
-  const state = useNeedsYou(props.sessionId, props.directory, props.owner, visible && !agents);
+  const state = useNeedsYou(props.sessionId, props.directory, props.owner, visible);
+  const children = useSubagentRows(props.sessionId, props.directory);
   const overview = useOverview({
-    ...props, agents, digestAt: state.digest?.updatedAt,
+    ...props, digestAt: state.digest?.updatedAt,
     sent: state.current.sentAnswers.size + state.current.sentSuggestions.size,
   });
-  const tabs = (
-    <PanelViewHeader tabs={leaveWorkspace ? DRAWER_TABS : LEAD_TABS} selected={agents ? 'agents' : 'overview'} label={t('sessions.sidebar.session.leadMark')}
-      onSelect={(id) => useAgentsKey.setState(id === 'agents' ? props.owner : null)}>
-      {isVSCodeRuntime() ? null : <LeadSettings overview={overview} />}
-    </PanelViewHeader>
-  );
+  const header = <LeadHeader drawer={!!leaveWorkspace} overview={overview} />;
   return (
     <PauseClock paused={!visible}>
-      {onNavigate ? <div className="flex min-w-0 shrink-0 ps-2 pe-12 py-2">{tabs}</div> : <ContextPanelHeaderToolbar>{tabs}</ContextPanelHeaderToolbar>}
-      {agents ? <SubagentsPanel directory={props.directory} /> : <Overview {...props} summaryTab={!!leaveWorkspace} state={state} overview={overview} onNavigate={onNavigate ?? leaveWorkspace ?? undefined} />}
+      {onNavigate ? <div className="flex min-w-0 shrink-0 ps-2 pe-12 py-2">{header}</div> : <ContextPanelHeaderToolbar>{header}</ContextPanelHeaderToolbar>}
+      <Overview {...props} subagents={children} summaryTab={!!leaveWorkspace} state={state} overview={overview} onNavigate={onNavigate ?? leaveWorkspace ?? undefined} />
     </PauseClock>
   );
 }
@@ -155,13 +148,12 @@ function LeadEntry({ compact, activity, toggle, visible, pinsSlotRef, ...props }
   const workspace = React.useContext(MobileWorkspaceContext);
   const standalone = workspace === undefined && (compact || mobile || detached || isVSCodeRuntime());
   const [dialog, setDialog] = React.useState(false);
+  useLeadDialog(sessionId, !!standalone && visible, setDialog);
   const { count: waiting } = useNeedsYou(sessionId, directory, owner, visible && !dialog);
   const dir = normalizeContextPanelDirectoryKey(directory);
   const panelOpen = useUIStore((state) => !standalone && shownContextModes(state.contextPanelByDirectory[dir], state.contextSurfaceZones).has('subagents'));
-  const agents = useAgentsKey((key) => key === owner);
-  const open = standalone ? dialog : (workspace === undefined ? panelOpen : workspace === 'lead') && !agents;
+  const open = standalone ? dialog : workspace === undefined ? panelOpen : workspace === 'lead';
   const openOverview = () => {
-    useAgentsKey.setState(null);
     if (workspace !== undefined) openMobileWorkspace({ tab: 'lead' });
     else if (standalone) setDialog(true);
     else if (!panelOpen) useUIStore.getState().openContextSurface(dir, 'subagents');
@@ -200,7 +192,8 @@ function LeadEntry({ compact, activity, toggle, visible, pinsSlotRef, ...props }
   );
 }
 
-const Overview = ({ sessionId, directory, owner, onNavigate, state, overview, summaryTab }: LeadProps & {
+const Overview = ({ sessionId, directory, owner, onNavigate, state, overview, summaryTab, subagents }: LeadProps & {
+  subagents: SubagentRow[];
   summaryTab: boolean;
   onNavigate?: () => void;
   state: NeedsYou;
@@ -288,7 +281,7 @@ const Overview = ({ sessionId, directory, owner, onNavigate, state, overview, su
     ...draft,
     suggestions: withEntry(draft.suggestions, item, draft.suggestions.get(item) === accepted ? undefined : accepted),
   });
-  const needsYou = openQuestions.length + sentCards.length + asks.length + runs.length > 0 ? (
+  const needsYou = (origins: ReadonlyMap<string, string>) => openQuestions.length + sentCards.length + asks.length + runs.length > 0 ? (
     <section data-lead-board="needs" className="flex scroll-mt-2 flex-col gap-1.5">
       <SectionTitle waiting={count > 0}>{t('chat.leadDigest.needsYou')}</SectionTitle>
       <ul className="flex flex-col gap-2">
@@ -302,7 +295,7 @@ const Overview = ({ sessionId, directory, owner, onNavigate, state, overview, su
             <LeadQuestionCard
               key={key}
               item={item}
-              origin={item.sessionId ? children.find((session) => session?.id === item.sessionId)?.title : undefined}
+              origin={item.sessionId ? origins.get(item.sessionId) ?? children.find((session) => session?.id === item.sessionId)?.title : undefined}
               age={boardAgo(t, item.at, now)}
               draft={answer}
               disabled={sending}
@@ -316,7 +309,7 @@ const Overview = ({ sessionId, directory, owner, onNavigate, state, overview, su
         {sentCards.map(({ item, draft: answer }) => (
           <AnsweredQuestionCard key={answeredQuestionKey(item)} item={item} draft={answer} disabled />
         ))}
-        <LeadAsks asks={asks} onNavigate={onNavigate} />
+        <LeadAsks asks={asks} origins={origins} onNavigate={onNavigate} />
         {runs.map((run) => (
           <li key={run.runId} data-lead-run={run.runId}>
             {run.from !== undefined ? <div dir="auto" className="truncate typography-meta text-muted-foreground">
@@ -353,7 +346,7 @@ const Overview = ({ sessionId, directory, owner, onNavigate, state, overview, su
     </div>
   ) : null;
   return (
-    <LeadScope sessionId={sessionId} directory={directory} overview={overview} onNavigate={onNavigate} needs={state} digestAt={digest?.updatedAt}
+    <LeadScope sessionId={sessionId} directory={directory} overview={overview} onNavigate={onNavigate} needs={state} subagents={subagents} digestAt={digest?.updatedAt}
       sent={current.sentAnswers.size + current.sentSuggestions.size} needsYou={needsYou} suggestions={suggested} send={sendButton} summaryTab={summaryTab} />
   );
 };

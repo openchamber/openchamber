@@ -11,7 +11,9 @@ type Section = typeof SECTIONS[number];
 const SHOWN = { stuck: 6, agents: 12, finished: 10 } satisfies Record<Section, number>;
 
 const rows = z.number().int().min(1).max(5000).optional();
-const viewInput = z.object({ sessionId: z.string().min(1), lists: z.object({ stuck: rows, agents: rows, finished: rows }).optional() });
+const viewInput = z.object({ sessionId: z.string().min(1), lists: z.object({
+  stuck: rows, agents: rows, finished: rows, runs: rows, waiting: z.array(z.string()).optional(),
+}).optional() });
 
 interface Options {
   board: Pick<WorkBoard, 'items'>;
@@ -21,11 +23,11 @@ interface Options {
   createError: (message: string, status: number) => Error;
 }
 
-const sectionOf = ({ kind, state, stuck }: BoardItem): Section | null => {
-  if (state === 'needs decision') return kind === 'run' ? null : 'stuck';
-  if (state === 'stopped' || stuck) return 'stuck';
+const sectionOf = ({ kind, state, stuck, cause }: BoardItem): Section | null => {
+  if (kind === 'run' && state === 'needs decision') return null;
+  if (state === 'stopped' || stuck || cause?.code === 'correctionLimit' || cause?.code === 'machineSilent') return 'stuck';
   if (kind === 'task') return null;
-  return state === 'working' || state === 'ready' || state === 'planned' ? 'agents' : 'finished';
+  return state === 'working' || state === 'ready' || state === 'planned' || state === 'needs decision' ? 'agents' : 'finished';
 };
 
 const splitId = (id: string) => {
@@ -57,27 +59,37 @@ export const createUserBoard = ({ board, readSquad, readNodes, isHeld, createErr
       return isHeld(nodeId ? `${nodeId}:${sessionId}` : sessionId);
     };
     const asks: { sessionId: string; title: string; nodeId: string | null }[] = [];
-    const found = { stuck: new Array<BoardItem>(), agents: new Array<BoardItem>(), finished: new Array<BoardItem>() };
+    const found = { stuck: new Array<BoardItem>(), agents: new Array<BoardItem>(), finished: new Array<BoardItem>(), runs: new Array<BoardItem>() };
+    const waiting = new Set(lists?.waiting);
+    const waitingTasks: { poolId: string; sessionId: string; running: boolean }[] = [];
     const stuckTasks: Record<string, number> = {};
+    const squadTokens: Record<string, number> = {};
     for (const item of items) {
-      if (asksUser(item)) {
-        if (item.sessionId) asks.push({ sessionId: item.sessionId, title: item.title, nodeId: machineOf(item) });
+      if (item.kind === 'task' && item.tokens) {
+        const { poolId } = splitId(item.id);
+        squadTokens[poolId] = (squadTokens[poolId] ?? 0) + item.tokens;
+      }
+      const held = asksUser(item);
+      if (held || (item.sessionId && waiting.has(item.sessionId) && (item.kind !== 'task' || item.state === 'needs decision' || item.state === 'working'))) {
+        if (item.sessionId && held) asks.push({ sessionId: item.sessionId, title: item.title, nodeId: machineOf(item) });
+        if (item.kind === 'task' && item.sessionId) waitingTasks.push({ poolId: splitId(item.id).poolId, sessionId: item.sessionId, running: item.state === 'working' });
         continue;
       }
       const name = sectionOf(item);
       if (!name) continue;
-      found[name].push(item);
+      found[name === 'finished' && item.kind === 'run' && lists?.runs ? 'runs' : name].push(item);
       if (item.kind !== 'task') continue;
       const { poolId } = splitId(item.id);
       stuckTasks[poolId] = (stuckTasks[poolId] ?? 0) + 1;
     }
     const newest = (a: BoardItem, b: BoardItem) => (b.since ?? 0) - (a.since ?? 0);
     found.stuck.sort(newest);
-    found.agents.sort((a, b) => Number(b.state === 'working') - Number(a.state === 'working') || newest(a, b));
+    found.agents.sort(newest);
     found.finished.sort(newest);
-    const section = (name: Section) => {
+    found.runs.sort(newest);
+    const section = (name: Section | 'runs') => {
       const listed = found[name];
-      const most = lists?.[name] ?? SHOWN[name];
+      const most = lists?.[name] ?? SHOWN[name === 'runs' ? 'finished' : name];
       return {
         total: listed.length,
         more: listed.length > most,
@@ -87,7 +99,9 @@ export const createUserBoard = ({ board, readSquad, readNodes, isHeld, createErr
         }),
       };
     };
-    return { at, asks, stuckTasks, sections: { stuck: section('stuck'), agents: section('agents'), finished: section('finished') } };
+    return { at, asks, stuckTasks, waitingTasks, squadTokens, sections: {
+      stuck: section('stuck'), agents: section('agents'), finished: section('finished'), ...(lists?.runs && { runs: section('runs') }),
+    } };
   };
 
   return async (owner: string, given: Parameters<typeof viewInput.safeParse>[0]) => {

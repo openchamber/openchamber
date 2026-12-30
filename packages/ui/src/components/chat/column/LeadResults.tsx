@@ -10,17 +10,15 @@ import type { SquadQueue } from '@/hooks/usePoolDetails';
 import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 import type { OverviewState } from './useOverview';
-import { LeadSources } from './LeadSources';
 import { LeadPool, type SquadPage } from './LeadPool';
 import { openLeadSession } from './openLeadSession';
 import { LeadSection } from './LeadSection';
 import { useLeadDate } from './useLeadDate';
+import { reviewIssue } from './reviewIssue';
 
 export function LeadSettings({ overview }: { overview: OverviewState }) {
   const { t } = useI18n();
-  const date = useLeadDate();
-  const hint = React.useId();
-  const { data, busy, failed, reload, run, settingsOpen, setSettingsOpen } = overview;
+  const { settingsOpen, setSettingsOpen } = overview;
   const label = t('sessions.sidebar.footer.actions.settings');
   return (
     <Popover.Root open={settingsOpen} onOpenChange={setSettingsOpen}>
@@ -32,26 +30,39 @@ export function LeadSettings({ overview }: { overview: OverviewState }) {
       <Popover.Portal>
         <Popover.Positioner side="bottom" align="end" sideOffset={6} collisionPadding={8} className="z-[120]">
           <Popover.Popup aria-label={label} className={cn(dropdownMenuPopupClass, 'w-72 max-w-[calc(100vw-1rem)] overflow-y-auto p-3 typography-meta')}>
-            {data ? <>
-              <label className="flex min-h-9 items-center justify-between gap-3 typography-ui-label">
-                {t('lead.review')}
-                <Switch checked={data.strategy.enabled} disabled={busy === 'strategy'} loading={busy === 'strategy'}
-                  aria-describedby={hint} onCheckedChange={(enabled) => void run({ enabled })} />
-              </label>
-              <p id={hint} className="text-muted-foreground">{t('lead.reviewHint')}</p>
-              {data.strategy.running ? <Spinner className="size-3.5" /> : data.strategy.lastReviewAt ? (
-                <p className="mt-1 text-muted-foreground">{date(data.strategy.lastReviewAt)}</p>
-              ) : null}
-            </> : failed ? null : <Spinner className="size-3.5" />}
-            {failed || data?.strategy.error ? <div role="status" className="flex items-center gap-2 text-muted-foreground">
-              {t('lead.stale')}
-              {failed ? <Button size="xs" variant="outline" onClick={reload}>{t('contextPanel.preview.actions.retry')}</Button> : null}
-            </div> : null}
+            <ReviewSettings overview={overview} />
           </Popover.Popup>
         </Popover.Positioner>
       </Popover.Portal>
     </Popover.Root>
   );
+}
+
+export function ReviewSettings({ overview }: { overview: OverviewState }) {
+  const { t } = useI18n();
+  const date = useLeadDate();
+  const hint = React.useId();
+  const { data, busy, failed, reload, run } = overview;
+  const issue = data && reviewIssue(data.strategy);
+  return <>
+    {data ? <>
+      <label className="flex min-h-9 items-center justify-between gap-3 typography-ui-label">
+        {t('lead.review')}
+        <Switch checked={data.strategy.enabled} disabled={busy === 'strategy'} loading={busy === 'strategy'}
+          aria-describedby={hint} onCheckedChange={(enabled) => void run({ enabled })} />
+      </label>
+      <p id={hint} className="text-muted-foreground">{t('lead.reviewHint')}</p>
+      {data.strategy.running ? <Spinner className="size-3.5" /> : null}
+      {data.strategy.lastReviewAt != null ? <p className="mt-1 text-muted-foreground">
+        {t('lead.reviewLast', { date: date(data.strategy.lastReviewAt) })}
+      </p> : null}
+    </> : failed ? null : <Spinner className="size-3.5" />}
+    {issue ? <p role="status" className="mt-1 text-muted-foreground">{t(issue)}</p> : null}
+    {failed ? <div role="status" className="flex items-center gap-2 text-muted-foreground">
+      {t('lead.stale')}
+      <Button size="xs" variant="outline" onClick={reload}>{t('contextPanel.preview.actions.retry')}</Button>
+    </div> : null}
+  </>;
 }
 
 export function LeadResults(props: { overview: OverviewState; sessionId: string; directory: string; onNavigate?: () => void; children: React.ReactNode; squads?: SquadPage; queue: SquadQueue; replaceSquads: (page: SquadPage) => void; showSquads: (page: SquadPage, from?: string) => void }) {
@@ -91,7 +102,7 @@ export function LeadResults(props: { overview: OverviewState; sessionId: string;
         status={status} open={open} /> : null}
       {!props.squads ? <div>
         {props.children}
-        {data?.decisions.length ? <LeadSection kind="decisions" count={data.decisions.length} more={!!before}>
+        {data?.decisions.length ? <LeadSection count={data.decisions.length} more={!!before}>
           {() => <>
           <div className="pt-1">
             {data.decisions.map((item, index) => <article key={item.id} className="relative flex flex-col items-start gap-1 ps-8 pe-2 pb-4 last:pb-1">
@@ -113,7 +124,6 @@ export function LeadResults(props: { overview: OverviewState; sessionId: string;
           </Button> : null}
           </>}
         </LeadSection> : null}
-        {data ? <LeadSources data={data} evidence={data.evidence} date={date} status={status} open={open} /> : null}
       </div> : null}
     </div>
   );

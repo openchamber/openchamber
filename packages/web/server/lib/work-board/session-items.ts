@@ -21,7 +21,8 @@ const idle = (member: Member, now: number): Placed => {
   const { stateSince, assignedAt, lastReport, tokens } = member;
   const current = lastReport && lastReport.at >= (assignedAt ?? 0) ? lastReport : null;
   if (current) {
-    const why = current.state === 'waiting' ? 'its wait ended and nothing it started runs' : 'ended its turn without a result';
+    if (current.state !== 'waiting') return { state: 'stopped', since: current.at, why: 'ended its turn without a result', cause: { code: 'noResult' } };
+    const why = 'its wait ended and nothing it started runs';
     return { state: 'stopped', since: current.at, why: `${why}: ${current.summary}`, cause: { code: 'noResult' }, said: current.summary };
   }
   const since = Math.max(stateSince ?? 0, assignedAt ?? 0) || null;
@@ -38,7 +39,9 @@ const place = (member: Member, now: number): Placed => {
     case 'needs-decision': return { state: 'needs decision', since, why: report, cause: { code: 'needsLead' }, said: report };
     case 'working': case 'waiting': return { state: 'working', since, why: waitText(member), cause: waitCause(member) };
     case 'done': return { state: 'submitted', since, why: report, cause: { code: 'toJudge' }, said: report };
-    case 'failed': return { state: 'stopped', since, why: `failed: ${report ?? 'no reason given'}`, cause: { code: 'failed' }, said: report };
+    case 'failed': return lastReport?.state === 'error'
+      ? { state: 'stopped', since, why: 'failed without a report', cause: { code: 'failed' } }
+      : { state: 'stopped', since, why: `failed: ${report ?? 'no reason given'}`, cause: { code: 'failed' }, said: report };
     case 'unknown': return { state: 'working', since: lastReport?.at ?? null, why: 'state not confirmed yet, its machine has not answered', cause: { code: 'machineSilent' } };
     case 'idle': return idle(member, now);
   }

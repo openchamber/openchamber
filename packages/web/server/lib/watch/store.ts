@@ -7,7 +7,7 @@ import { isString } from '../shared/guards.js';
 import { createMessageId, dispatchResultBody, type DispatchResultMessage } from '../dispatch-results/message.js';
 import { OpenChamberControlError } from '../openchamber-control/error.js';
 import { batchSchema, eventSchema, LEAD_WATCH, page, parseInput, storedConfigSchema } from './contracts.js';
-import { createAttention } from './attention.js';
+import { createAttention, NO_RESULT } from './attention.js';
 import type { Batch, Config, SquadNote, WatchEvent, WatchQuery } from './contracts.js';
 import { FAILURES_TOLD, sampleSchema, type Sample } from './quota.js';
 
@@ -24,7 +24,6 @@ const readable = <T>(schema: z.ZodType<T>, value: SQLOutputValue | undefined): T
     return [];
   }
 };
-export const NO_RESULT = 'stopped without a result';
 const TEXT_LIMIT = 8000;
 const shareRoom = (reports: { text: string }[], room: number) => {
   let left = room;
@@ -70,7 +69,7 @@ export const openWatchStore = (directory: string, now: () => number) => {
     if (db.get('SELECT 1 FROM watch_events WHERE owner=? AND id=?', [owner, id])) return true;
     insert(owner, { id, at: now(), source: 'squad', watchId: LEAD_WATCH, title: squad, state: kind, text }, true, false);
     if (kind !== 'stall' && kind !== 'result') attention.reported(owner, {
-      item: `${squad}/${key}`, text, question: kind === 'question',
+      item: `${squad}/${key}`, text, question: kind === 'question', missing: kind === 'missing',
       urgent: kind === 'question' ? 'Squad needs a decision.' : kind === 'missing' ? `Worker ${NO_RESULT}.` : undefined,
     });
     return true;
@@ -87,7 +86,7 @@ export const openWatchStore = (directory: string, now: () => number) => {
       insert(owner, { id, at: now(), source: 'session', watchId: LEAD_WATCH, sessionId: sessionID,
         title, machine: origin?.name, machineId: origin?.id, state: waiting ? 'waiting' : status ?? (missing ? NO_RESULT : 'done'), text }, true, false);
       if (!waiting) attention.reported(owner, {
-        item: origin ? `${origin.id}:${sessionID}` : sessionID, text, question,
+        item: origin ? `${origin.id}:${sessionID}` : sessionID, text, question, missing,
         urgent: question ? 'Child needs a decision.' : missing ? `Child ${NO_RESULT} (${state}).` : undefined,
       });
       return 'deferred';

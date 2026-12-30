@@ -162,6 +162,13 @@ describe('agent tool action allowlist', () => {
     expect(executeAction).toHaveBeenCalledWith(action, input, '/work/project', {});
   });
 
+  it('passes the exact Markdown and calling step to lead.publish', async () => {
+    const { runtime, executeAction } = await createRuntime();
+    const input = { action: 'lead.publish', text: '  **Published**  \n\n    code\n' };
+    await runtime.execute({ input, sessionID: 'ses_1', messageID: 'msg_1' });
+    expect(executeAction).toHaveBeenCalledWith('lead.publish', input, undefined, { contextSessionId: 'ses_1', contextMessageId: 'msg_1' });
+  });
+
   it('passes waitingOn of report.send through', async () => {
     const { runtime, executeAction } = await createRuntime();
     const input = { action: 'report.send', state: 'waiting', summary: 'Build runs', waitingFor: 'the build', minutes: 5, waitingOn: ['sh_build'] };

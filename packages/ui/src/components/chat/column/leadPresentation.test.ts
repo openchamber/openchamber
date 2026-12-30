@@ -4,7 +4,7 @@ import type { OverviewState } from './useOverview';
 
 const data: NonNullable<OverviewState['data']> = {
   sessionId: 'lead', stale: false, summary: 'Waiting for review', summaryAt: 30,
-  decisions: [], pools: [], evidence: [], nextBefore: null,
+  decisions: [], pools: [], nextBefore: null,
   refresh: { running: false, needed: false, nextAllowedAt: null, error: null },
   strategy: { enabled: false, running: false, error: null, lastReviewAt: null },
 };

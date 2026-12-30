@@ -307,7 +307,11 @@ payloads written by an earlier process; the `time.idle` rule retires those.
 
 - `packages/ui/src/lib/sessionAssistMetadata.ts` parses the payload and owns freshness.
 - `packages/ui/src/hooks/useSessionAssist.ts` adds live-status and settings gating.
-- `WorkStatusRecapSection` shows the latest summary in the status panel even
+- A lead uses its team Overview for Recap. Check the lead mark before
+  requesting the turn classification, generating a recap and saving it.
+  Suggested replies and notifications keep their own rules. VS Code reads
+  ordinary recap metadata because it has no Overview service.
+- For other sessions `WorkStatusRecapSection` shows the latest summary in the status panel even
   during a new turn. When a write clears the assist or supplies only replies,
   `sessionAssistPatch` moves the previous nonempty recap to `openchamber.lastRecap`
   in the same metadata update. A new recap clears that fallback. The UI reads

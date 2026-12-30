@@ -2,6 +2,12 @@ import { describe, expect, it } from 'vitest';
 import { leadGuidance } from './guidance.js';
 
 describe('lead guidance on background turns', () => {
+  it('treats strategic review as advice in the board rule', () => {
+    const rule = leadGuidance().split('\n\n').find(paragraph => paragraph.startsWith('When you look, look at the whole.'));
+    expect(rule).toContain('A strategic review, which only the user turns on');
+    expect(rule).toMatch(/It approves nothing and needs no reply\.$/);
+  });
+
   // The lead rules are sent once and never repeated, and a wake message only
   // carries its envelope, so the rule has to name the turn itself (issue #9209).
   it('names the message that starts a background turn', () => {
@@ -16,7 +22,7 @@ describe('lead guidance on background turns', () => {
   it('ties wake notices from other sessions to lead.publish', () => {
     const rule = leadGuidance().split('\n\n').find((paragraph) => paragraph.startsWith('You are on a background turn when'));
     expect(rule).toContain("so is an OpenChamber wake notice carrying another session's result. Your reply to a background turn stays in Activity.");
-    expect(rule).toContain('unless you call lead.publish');
+    expect(rule).toContain('only what you send there with lead.publish {text}');
   });
 
   // A lead that is told to keep work status in its brief fills it to the limit

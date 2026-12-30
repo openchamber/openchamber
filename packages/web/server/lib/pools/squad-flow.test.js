@@ -102,7 +102,7 @@ async function runSquad(tasks, scenario, limit = 2, lead = false) {
       await tick();
     };
     await tick();
-    await scenario({ runtime: poolRuntime, restart, owner, prompts, notes, tick, act, report, idle, instructions });
+    await scenario({ runtime: poolRuntime, restart, owner, prompts, notes, tick, act, report, idle, instructions, squads: () => runtime.squads(owner) });
   } finally {
     watchRuntime?.stop();
     runtime.shutdown();
@@ -115,7 +115,7 @@ async function runSquad(tasks, scenario, limit = 2, lead = false) {
 it.each([true, false])('tells the lead when a worker gives no report after its one reminder (named job: %s)', explicit => runSquad([
   { key: 'build', outcome: 'Build', authority: 'Choose tools' },
   { key: 'review', outcome: 'Review', authority: 'Choose tests' },
-], async ({ prompts, notes, act, tick }) => {
+], async ({ prompts, notes, act, tick, squads }) => {
   const [worker] = prompts;
   const { session } = worker;
   const wait = { state: 'waiting', summary: 'Building' };
@@ -132,7 +132,8 @@ it.each([true, false])('tells the lead when a worker gives no report after its o
   await vi.advanceTimersByTimeAsync(90_000);
   expect(session.state.notes).toHaveLength(1);
   expect(await act('squad.status')).toMatchObject({ running: 1, tasks: [{ state: 'blocked' }, { state: 'running' }] });
-  expect(notes).toMatchObject([{ text: expect.stringContaining('without submitting a final report') }]);
+  expect(notes).toMatchObject([{ text: expect.stringContaining('Last assistant message, when available: lead.board') }]);
+  expect(squads().squads[0].pool.tasks[0].history.at(-1)).toMatchObject({ lastReply: 'I checked the output.' });
 }, 2, true));
 
 it('a lead hears the task it chose, a blocking question and the final stop, without a squad completion message', () => runSquad([

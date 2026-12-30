@@ -320,6 +320,7 @@ describe('a lead that started no watch', () => {
     await later(2);
     expect(sent).toHaveLength(2);
     expect(sent.every(m => m.text.includes('stopped without a result'))).toBe(true);
+    expect(sent.every(m => m.text.includes('Last assistant message') && !m.text.includes('Full report'))).toBe(true);
     expect(runtime.reports.pendingChildren(owner)).toEqual([]);
     await later(30);
     expect(sent).toHaveLength(2);

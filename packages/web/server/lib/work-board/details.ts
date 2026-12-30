@@ -1,4 +1,5 @@
 import type { Item, Pool } from '../pools/contracts.js';
+import { REPORT_STATES } from '../dispatch-results/report.js';
 import { shownId } from '../pools/names.js';
 import type { SqliteConnection } from '../message-search/sqlite.js';
 import { evidenceSchema } from '../session-lead/overview.js';
@@ -32,6 +33,7 @@ export const taskDetails = (pool: Pool, task: Item, item: BoardItem): ItemDetail
   const more = `Read the rest with squad.result, squadId ${shownId(pool.poolId)} and squad:{key:"${task.key}"}.`;
   const report = task.attempt?.report ?? task;
   const update = task.attempt?.updates?.at(-1);
+  const attempt = task.history?.at(-1);
   const list = (title: string, lines: string[] = []) => (lines.length ? [cut(`${title}:\n${lines.map((line) => `- ${line}`).join('\n')}`, EVIDENCE_SHOWN, more)] : []);
   const attempts = (task.history ?? []).map((row) => [
     `- attempt ${row.attempt}${row.phase ? `, phase ${row.phase}` : ''}: ${row.outcome ?? 'no verdict'}`,
@@ -39,6 +41,7 @@ export const taskDetails = (pool: Pool, task: Item, item: BoardItem): ItemDetail
     row.reason && `reason: ${oneLine(row.reason, 200)}`,
   ].filter(Boolean).join(', '));
   return {
+    ...(task.state === 'blocked' && !attempt?.report && { lastReply: attempt?.lastReply ?? null }),
     attempts: [
       ...(update?.state === 'waiting' && update.waitingOn?.length ? [`Waiting on: ${update.waitingOn.join(', ')}`] : []),
       ...(attempts.length ? [`Attempts so far:\n${latest(attempts)}`] : []),
@@ -54,28 +57,33 @@ export const taskDetails = (pool: Pool, task: Item, item: BoardItem): ItemDetail
 };
 
 export const sessionDetails = (database: () => SqliteConnection, owner: string, team: Team, item: BoardItem): ItemDetails => {
+  const member = team.members.find(({ sessionId, machine }) => sessionId === item.id && machine === item.machine);
   const rows = database().all(`SELECT body FROM lead_facts WHERE owner=? AND json_extract(body,'$.source')='session'
-    AND json_extract(body,'$.sessionId')=? ORDER BY sequence DESC LIMIT ?`, [owner, item.id, REPORTS_SHOWN])
+    AND json_extract(body,'$.sessionId')=? AND json_extract(body,'$.machineId') IS ? ORDER BY sequence DESC LIMIT ?`, [owner, item.id, member?.machineId ?? item.machine, REPORTS_SHOWN])
     .map(({ body }) => evidenceSchema.parse(JSON.parse(String(body))));
   const sent = database().all('SELECT sent FROM lead_assignments WHERE owner=? AND (member=? OR member LIKE ?) ORDER BY sent', [owner, item.id, `%:${item.id}`])
     .map((row) => `- ${age(Number(row.sent), team.at)} ago`);
   const more = `Read the rest with session.messages and sessionId ${item.id}.`;
-  const member = team.members.find(({ sessionId }) => sessionId === item.id);
   const known = member?.lastReport;
   const commands = (member?.wait?.on ?? []).map(({ id, label, ended, lastOutputAt }) =>
     `- ${id}: ${oneLine(label, 160)}${ended ? ' (ended)' : ''}${lastOutputAt == null ? '' : `, last output ${new Date(lastOutputAt).toISOString()}`}`);
-  const shown = rows.length ? rows : known ? [{ state: known.state, at: known.at, text: known.summary }] : [];
+  const [latestRow] = rows;
+  const current = member?.assignmentId && latestRow?.assignment?.id === member.assignmentId ? latestRow : null;
+  const reported = (state: string) => REPORT_STATES.some(value => value === state);
+  const missing = item.state === 'stopped' && !(known && known.at >= (member?.assignedAt ?? 0) && reported(known.state));
+  const shown = rows.length ? rows.filter(row => reported(row.state)) : known && reported(known.state) ? [{ state: known.state, at: known.at, text: known.summary }] : [];
   const next = {
     submitted: `Next: new work with session.send, or lead.board with judged:["${item.id}"], or session.archive when you need it no more.`,
     'needs decision': 'Next: answer it with session.send and returnResult:true. What waits in the session itself is answered there.',
     stopped: `Next: session.send with what is still owed, or lead.board with judged:["${item.id}"] when nothing is.`,
   };
   return {
+    ...(missing && { lastReply: current?.lastReply ?? null }),
     attempts: [
       ...(commands.length ? [`Waiting on:\n${commands.join('\n')}`] : []),
       ...(sent.length ? [`Messages with work from you:\n${latest(sent)}`] : []),
     ],
-    reports: shown.map(({ state, at, text }, index) => `${index ? 'Earlier report' : 'Last report'}, ${state}, ${age(at, team.at)} ago:\n${cut(text, index ? 1500 : REPORT_SHOWN, more)}`),
+    reports: shown.map(({ state, at, text }, index) => `${index || missing ? 'Earlier report' : 'Last report'}, ${state}, ${age(at, team.at)} ago:\n${cut(text, index || missing ? 1500 : REPORT_SHOWN, more)}`),
     next: item.state === 'submitted' || item.state === 'needs decision' || item.state === 'stopped' ? next[item.state] : null,
   };
 };

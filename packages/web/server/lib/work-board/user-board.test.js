@@ -79,9 +79,9 @@ it('lists stuck work of every kind first, counts it per squad, and keeps squad t
   });
   const { sections, asking, stuckTasks } = await read();
   expect(asking).toBe(2);
-  expect(ids(sections.stuck)).toEqual([idOf(pool, 'asks'), 'ses_failed', idOf(pool, 'crash')]);
-  expect(sections.stuck.items[0]).toMatchObject({ state: 'needs decision', cause: { code: 'needsLead' }, task: { poolId: pool.poolId, key: 'asks' } });
-  expect(stuckTasks).toEqual({ [pool.poolId]: 2 });
+  expect(ids(sections.stuck)).toEqual(['ses_failed', idOf(pool, 'crash')]);
+  expect(stuckTasks).toEqual({ [pool.poolId]: 1 });
+  expect((await read({ waiting: ['ses_asks'] })).waitingTasks).toEqual([{ poolId: pool.poolId, sessionId: 'ses_asks', running: false }]);
   expect(ids(sections.agents)).toEqual(['ses_works', 'wf_runs']);
   expect(ids(sections.finished)).toEqual(['ses_done']);
   expect(JSON.stringify(sections)).not.toContain('Context: long text');
@@ -93,7 +93,25 @@ it('shows a few rows and the rest on request', async () => {
   expect(finished).toMatchObject({ total: 30, more: true });
   expect(ids(finished).slice(0, 2)).toEqual(['wf_0', 'wf_1']);
   expect((await read({ finished: 100 })).sections.finished).toMatchObject({ total: 30, more: false });
+  expect((await read({ runs: 3 })).sections).toMatchObject({ finished: { total: 0 }, runs: { total: 30, more: true } });
   await expect(read({ finished: 0 })).rejects.toMatchObject({ status: 400 });
+});
+
+it('keeps lead decisions in progress, puts silent machines in stuck, and filters before paging', async () => {
+  const { read } = stand({ readTeam: teamOf(member('older', { stateSince: 1 }), member('lead', { state: 'needs-decision' }),
+    member('vm', { state: 'unknown' }), member('ask', { state: 'needs-decision' })) });
+  const { sections } = await read({ agents: 1, waiting: ['ask'] });
+  expect(ids(sections.stuck)).toEqual(['vm']);
+  expect(ids(sections.agents)).toEqual(['lead']);
+  expect(sections.agents.total).toBe(2);
+});
+
+it('sums known task tokens by squad before filtering the displayed rows', async () => {
+  const pool = squad(['one', 'two']);
+  pool.tasks[0].spent = { tokens: 125, cost: 0, missing: false };
+  pool.tasks[1].spent = { tokens: 25, cost: 0, missing: false };
+  const { read } = stand({ pools: [pool] });
+  expect((await read()).squadTokens).toEqual({ [pool.poolId]: 150 });
 });
 
 it('names what it could not read next to what it could', async () => {

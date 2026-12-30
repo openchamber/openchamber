@@ -9,6 +9,7 @@ import { createSessionActivityProbe } from '../opencode/session-activity.js';
 import { createDispatchResultStore } from './store.js';
 import { createTeamStanding, type LeadReportSources } from './team-standing.js';
 import { combinedOutcome, DELETED_OUTCOME, joinBodies, NOTHING_LEFT_NOTICE, NEXT_TURN_NOTICE, outcomeBody, stillRunningNotice, WAIT_LIMIT_MS } from './result-text.js';
+import { followedMessage } from './followed-message.js';
 import { createOwnWork, type OwnWorkSources } from './own-work.js';
 import { createBoundWaitReads } from './bound-wait-reads.js';
 import { archivedEventSchema, deletedEventSchema, dispatchEventSchema, statusEventSchema } from './events.js';
@@ -438,10 +439,7 @@ export function createDispatchResultsRuntime({
     if (entry.silent && !entry.remoteOwner && !watchReports?.matches(entry.parentSessionId, entry.sessionId) && await parentIsBusy(entry)) {
       return { hold: Math.min(waitCheckMs, BUSY_PARENT_RECHECK_MS), newTurn: false };
     }
-    const message: DispatchResultMessage = entry.outgoing
-      ?? buildDispatchResultMessage({ sessionId: entry.sessionId, title, ...combinedOutcome(turnsAfter(records, entry, entry.targetIdleId), entry, '') });
-    if (!message.metadata.assignment && entry.targetIdleId) message.metadata.assignment = measureAssignment(records, entry.targetIdleId);
-    if (entry.remoteOwner && entry.completedAssignment) message.metadata.leftover = true;
+    const message = followedMessage(entry, title, records);
     if (entry.closing) await persist([entry.id]);
     const result = await deliver(entry, message);
     if (result === 'aborted') return 'aborted' as const;

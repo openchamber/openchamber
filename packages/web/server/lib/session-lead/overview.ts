@@ -14,6 +14,8 @@ const count = z.number().int().nonnegative();
 const poolSchema = z.object({
   poolId: z.string(), goal: z.string(), state: z.string(), revision: count, closedAt: count.optional(),
   total: count, done: count, running: count, blocked: count,
+  issues: count.optional(), updatedAt: count.optional(),
+  startedAt: count.optional(), tokens: count.optional(),
   title: z.string().optional(), summary: z.string().optional(), accepted: count.optional(),
   outcome: z.enum(['pass', 'fail', 'blocked', 'ready', 'partial']).optional(),
   followUps: z.array(z.object({
@@ -24,6 +26,7 @@ const poolSchema = z.object({
 export type LeadPool = z.infer<typeof poolSchema>;
 export const evidenceSchema = z.object({
   assignment: assignmentSchema.optional(),
+  lastReply: z.string().optional(),
   wait: waitNoteSchema.optional(),
   id: z.string(), at: count, source: z.enum(['session', 'quota', 'pool']), state: z.string(), text: z.string(),
   sessionId: z.string().optional(), title: z.string().optional(), machine: z.string().optional(), machineId: z.string().optional(),
@@ -75,6 +78,7 @@ export function createLeadOverview({ journal, listPools, readWatch, readReply, c
       id, at: now(), source: 'session', sessionId: sessionID, state: status ?? state,
       text: dispatchResultBody(message.text), title, machine: origin?.name, machineId: origin?.id, assignment: message.metadata.assignment,
       wait: message.metadata.wait,
+      lastReply: message.metadata.lastReply,
     });
     return db().get('SELECT changes() AS inserted')?.inserted === 1;
   };

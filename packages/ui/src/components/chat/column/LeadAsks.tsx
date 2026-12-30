@@ -8,7 +8,7 @@ import { useSessionsByIds } from '@/sync/live-session-hooks';
 import { useSessionRecordDemand } from '@/sync/use-sync';
 import { openLeadSession } from './openLeadSession';
 
-function AskRow({ item, liveTitle, onNavigate }: { item: SessionAsk; liveTitle: string | undefined; onNavigate?: () => void }) {
+function AskRow({ item, liveTitle, origin, onNavigate }: { item: SessionAsk; liveTitle: string | undefined; origin?: string; onNavigate?: () => void }) {
   const { t } = useI18n();
   const askedText = useAskedText();
   const { sessionId, nodeId, ask } = item;
@@ -20,6 +20,7 @@ function AskRow({ item, liveTitle, onNavigate }: { item: SessionAsk; liveTitle: 
       <Icon name={ask.kind === 'permission' ? 'shield' : 'question'} aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-status-warning" />
       <span className="min-w-0 flex-1">
         <bdi className="oc-ui-start-align line-clamp-2 font-medium text-foreground">{liveTitle || listedTitle || t('sessions.sidebar.session.untitled')}</bdi>
+        {origin ? <span className="block text-muted-foreground">{t('chat.leadDigest.question.from', { session: origin })}</span> : null}
         <span dir="auto" className="oc-ui-start-align line-clamp-2 text-[var(--oc-text-intermediate)]">{askedText(ask) || t('lead.board.cause.asksInSession')}</span>
       </span>
       <Icon name="arrow-right-s" aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
@@ -27,8 +28,8 @@ function AskRow({ item, liveTitle, onNavigate }: { item: SessionAsk; liveTitle: 
   </li>;
 }
 
-export function LeadAsks({ asks, onNavigate }: { asks: readonly SessionAsk[]; onNavigate?: () => void }) {
+export function LeadAsks({ asks, origins, onNavigate }: { asks: readonly SessionAsk[]; origins?: ReadonlyMap<string, string>; onNavigate?: () => void }) {
   const ids = React.useMemo(() => asks.map(({ sessionId }) => sessionId), [asks]);
   const sessions = useSessionsByIds(ids);
-  return asks.map((item, index) => <AskRow key={item.sessionId} item={item} liveTitle={sessions[index]?.title} onNavigate={onNavigate} />);
+  return asks.map((item, index) => <AskRow key={item.sessionId} item={item} origin={origins?.get(item.sessionId)} liveTitle={sessions[index]?.title} onNavigate={onNavigate} />);
 }

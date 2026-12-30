@@ -4,11 +4,6 @@ import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 import { usePageValue } from '@/hooks/useLeadPages';
 
-const sections = {
-  decisions: { title: 'lead.decisions', icon: 'bookmark' },
-  sources: { title: 'lead.sources', icon: 'file' },
-} as const;
-
 export function LeadDisclosure({ id, title, detail, strong, open = false, children }: {
   id: string; title: React.ReactNode; detail?: React.ReactNode; strong?: boolean; open?: boolean; children: React.ReactNode;
 }) {
@@ -27,20 +22,19 @@ export function LeadDisclosure({ id, title, detail, strong, open = false, childr
   </div>;
 }
 
-export function LeadSection({ kind, count, more, children }: {
-  kind: keyof typeof sections; count?: number; more?: boolean; children: () => React.ReactNode;
+export function LeadSection({ count, more, children }: {
+  count: number; more: boolean; children: () => React.ReactNode;
 }) {
   const { t, locale } = useI18n();
-  const [expanded, setExpanded] = usePageValue(kind);
-  const section = sections[kind];
+  const [expanded, setExpanded] = usePageValue('decisions');
   return (
-    <section data-lead-section={kind}>
+    <section data-lead-section="decisions">
       <h3>
         <button type="button" aria-expanded={!!expanded} onClick={() => setExpanded(expanded ? 0 : 1)}
           className="group/lead-section flex min-h-[2.55rem] w-full items-center gap-2 rounded-md px-2 text-start typography-meta text-[var(--oc-text-intermediate)] transition-colors hover:text-foreground focus-visible:text-foreground pointer-coarse:min-h-11">
-          <Icon name={section.icon} className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-          <span className="font-medium">{t(section.title)}</span>
-          {count !== undefined ? <bdi className="oc-tile-inset rounded-full px-1.5 py-0.5 typography-micro tabular-nums text-muted-foreground">{kind === 'sources' ? t('lead.shown', { count: count.toLocaleString(locale) }) : count.toLocaleString(locale)}{more ? '+' : null}</bdi> : null}
+          <Icon name="bookmark" className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+          <span className="font-medium">{t('lead.decisions')}</span>
+          <bdi className="oc-tile-inset rounded-full px-1.5 py-0.5 typography-micro tabular-nums text-muted-foreground">{count.toLocaleString(locale)}{more ? '+' : null}</bdi>
           <Icon name={expanded ? 'arrow-down-s' : 'arrow-right-s'} className="ms-auto size-4 shrink-0 text-muted-foreground transition-colors group-hover/lead-section:text-foreground" />
         </button>
       </h3>

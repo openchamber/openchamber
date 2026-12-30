@@ -34,6 +34,7 @@ it('recovers dependencies and spend from the body of a squad with an older queue
     }
   } finally { db.close(); }
   expect(store.owned(owner)[0].poolId).toBe(id);
+  expect(store.owned(owner, true)[0]).toMatchObject({ updatedAt: expect.any(Number), issues: expect.any(Number) });
   expect(store.plans()[0].workers[0].resources).toEqual(['checkout']);
   const queue = store.details(owner, id, undefined, 'verify');
   expect(queue.tasks[0].spent.missing).toBe(true);
@@ -114,7 +115,7 @@ it('keeps reports private to task details and waits for a passing verifier', () 
     history: [{ ...interval, report: { ...report, knowledge: ['private'] } }] });
   store.transaction(save => save(pool));
   store.close();
-  expect(store.owned('owner')[0]).toMatchObject({ title: 'Release', accepted: 1, outcome: 'fail', summary: 'Test failed' });
+  expect(store.owned('owner')[0]).toMatchObject({ title: 'Release', accepted: 1, issues: 1, outcome: 'fail', summary: 'Test failed' });
   expect(store.owned('owner')[0].followUps).toEqual([{ key: 'build', followUp }]);
   const { tasks, details } = store.details('owner', pool.poolId, undefined, 'test');
   expect(tasks[2].waiting).toEqual(['test']);

@@ -52,8 +52,8 @@ turns ended without action. Waiting accounted for 78.6% of child messages.
   Reading the board or finishing a lead turn cannot rearm it.
 - Team alerts and lead quota notices use `delivery: "queue"` with `resume: true`. A question,
   missing result or requested answer still reaches a busy lead after its
-  current turn. Steering any of these between `lead.publish` and the
-  final answer would cancel publication.
+  current turn. This also protects older leads that still ask to publish
+  their next final answer with a no-argument `lead.publish`.
 - A lead can still set a quota watch and use `wait.start` for named alarms.
   Legacy batch schedules and frozen batch deliveries retire on the lead's
   machine. Their complete events remain readable with `watch.read`.

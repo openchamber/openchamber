@@ -29,6 +29,7 @@ const outboxMetadataSchema = z.object({
   source: z.literal('openchamber-session'),
   sessionID: z.string().min(1),
   assignment: assignmentSchema.optional(),
+  lastReply: z.string().optional(),
   state: z.enum(['completed', 'error', 'cancelled']),
   status: z.enum(['done', 'waiting', 'needs-decision', 'failed']).optional(),
   title: z.string().optional(),

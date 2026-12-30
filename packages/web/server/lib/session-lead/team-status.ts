@@ -144,6 +144,7 @@ export const createTeamStatus = ({ journal, directions, roster, steps, isHeld, c
       const { state, stateSince } = placed();
       return [{
         sessionId: worker.sessionId, title: worker.title ?? title, machine: worker.machine, model: worker.model ?? null,
+        ...(key !== worker.sessionId && { machineId: key.slice(0, -worker.sessionId.length - 1) }),
         state, stateSince,
         lastProgressAt: steps.get(key) ?? (Math.max(worker.idle ?? 0, report?.at ?? 0) || null),
         lastReport: report ? { state: report.state, at: report.at, summary: fullReports ? report.text : shorten(report.text) } : null,

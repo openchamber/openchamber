@@ -42,6 +42,7 @@ export function createResultDelivery({ delegations, buildOpenCodeUrl, getOpenCod
       cause: entry.metadata.cause,
     });
     if (entry.metadata.assignment) message.metadata.assignment = entry.metadata.assignment;
+    if (entry.metadata.lastReply !== undefined) message.metadata.lastReply = entry.metadata.lastReply;
     if (entry.metadata.wait) message.metadata.wait = entry.metadata.wait;
     if (entry.metadata.leftover) message.metadata.leftover = true;
     if (entry.metadata.oneShot) message.metadata.oneShot = true;

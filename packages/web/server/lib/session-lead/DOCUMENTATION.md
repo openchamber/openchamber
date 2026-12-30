@@ -1,6 +1,34 @@
 # Session lead
 
-`lead.publish` stages the invoking assistant step in `lead_publications` under
+`lead.publish({ text })` sends a complete Markdown reply on a background turn.
+Calls run in arrival order per lead. The tool reads the invoking step and its
+inputs back to the previous completed answer or idle boundary. A direct reply
+is already visible. On a background turn the tool checks later user messages
+in history, the OpenCode inbox and OpenChamber's composer queue. Scheduled
+work and compact commands stay out. It returns unseen user input without publishing and
+remembers those IDs for this turn in `lead_seen_input`, so a retry can proceed.
+Each reply accepts up to 32,000 Unicode code points, including whitespace, to
+bound the storage and live event for one reply without cutting Markdown.
+
+`lead_chat_replies` stores a completed assistant message under the invoking
+step and its own ordered ID. OpenCode session metadata keeps the boolean
+`openchamber.leadPublished[id]` for older clients and the exact Markdown and
+timestamp in `openchamber.leadReplies[id]` for direct readers such as VS Code.
+These fields add no user or assistant input to the model's conversation.
+The same transaction stages a `reply:<id>` row in `lead_publications` until
+the metadata write succeeds. A new call, idle and reconnect share one queue
+per lead. Each write includes outstanding replies in insertion order before
+the new one. Only then does the server broadcast them in that same order.
+The live stream and history proxy present the same assistant text to existing
+clients. Each page includes replies next to their step, keeping the original
+OpenCode cursors. The model's history stays unchanged. Overview reads the
+stored reply by ID. If delivery is pending, idle defers classification and
+notification until the write completes. After restart, recovery checks the
+anchor against the latest execution before notifying. Notifications use the last publication of the execution
+and keep the usual idle, error, interrupt and unread rules. Later steps,
+queued inputs and execution outcomes cannot change the saved text.
+
+For older leads, `lead.publish` without text stages the invoking assistant step in `lead_publications` under
 the calling lead and its current mark. Code Mode nested call IDs differ from
 the outer tool ID, so use the plugin's message ID. On idle or reconnect,
 read through that step in descending history. Keep the next step across page
@@ -16,7 +44,7 @@ replay writes the same key.
 with a `["card",messageID,revision]` anchor, so an older server drops the row
 as an unknown step. When a background turn succeeds and nothing from it
 reached Chat, `publish-reminder.ts` queues one reminder if the turn left an
-open card or a cancelled `lead.publish`. A turn the user started or joined, an
+open card or a cancelled legacy `lead.publish`. A turn the user started or joined, an
 interrupted turn, a turn a reminder started, an answered card, and an archived
 or reverted session get none. The rows go only after the reminder is sent, so
 a failed send is retried on the next idle or reconnect. One reminder covers
@@ -71,7 +99,7 @@ entries (`../session-knowledge/`), the control service routes the actions
   `../orchestrator/` handles schema changes and imports the previous journal.
   Each row belongs to one session. Archive keeps it, deletion removes it.
   A fork or child gets no rows. The user-only control actions `lead.overview`, `lead.readBrief`,
-  `lead.refreshOverview`, `lead.strategy` and `lead.boardView`
+  `lead.readReview`, `lead.refreshOverview`, `lead.strategy` and `lead.boardView`
   require a lead and reject agent calls.
 - `lead.decisions` reads the caller's own history in descending sequence order,
   30 at a time. Pass `nextBefore` as `before` for the next page. A write needs
@@ -96,8 +124,9 @@ entries (`../session-knowledge/`), the control service routes the actions
   owner agent. A failed source marks the projection stale and keeps prior facts.
   New reports and changes to the Squad snapshot emit `openchamber:lead-overview-changed`
   with `properties.sessionId` after storage. Reading the panel never emits it.
-- Reading or paging `lead.overview` costs no model call. Only a visible panel
-  requests `lead.refreshOverview`. Changes to board state, decisions, published
+- Reading or paging `lead.overview` costs no model call. Only a visible Overview
+  page or expanded Recap requests `lead.refreshOverview`. Both use the same
+  summary row and join the same generation. Changes to board state, decisions, published
   Chat replies, open question revisions and the UI locale permit a refresh
   after the 15-minute cooldown. Clients send
   the active locale on Overview reads and refreshes. Older clients omit it and
@@ -198,7 +227,9 @@ and `directionId` from a call, so a lead whose instructions still name them keep
 working. Stored tracks are kept, and clients of earlier versions still get them
 from `lead.overview` as directions.
 
-`lead.overview` without selectors keeps the full response. `compact: true`
+`lead.overview` without selectors keeps the full response. Compact reads send
+`evidence: []` for older clients. Report facts remain in the journal for
+summaries, strategic review and full reads. `compact: true`
 on Overview, refresh or strategy returns direction previews (including results,
 stats, linked pool IDs and machine-qualified session labels). `directionId` reads one complete
 direction or null. With `compact: true`, `before` returns just the decision
@@ -233,8 +264,9 @@ so those pages are read fresh. An older decision page never asks for a tree.
 ### Why publication recovery walks once per owner
 
 Several staged steps can belong to the same chat. A descending walk keeps
-the nearest idle marker and at most two intervening non-system steps: a
-second step already rules out publication. Another idle during the walk
+the nearest idle marker, the next step for a legacy request and whether a
+reply reached Chat. A completed answer before another queued input separates
+their reminder decisions even when they share an idle. Another idle during the walk
 requests one follow-up, so a newly completed turn is not lost.
 
 ### Assignments
@@ -312,11 +344,23 @@ with nonzero or unknown usage and no observed interval, not missing minutes.
   candidate, recheck its ID, agent, hidden mark, kind and expiry. Keep failed
   deletes for retry and cancel scheduled cleanup on disconnect.
 - Only a live review ID can use the authenticated callback. Its server closure
-  fixes the owner, upper sequence and interval. The first input includes
-  interval counts, queue changes, waiting episodes and their first reports.
-  Status spans are not durations of inactivity. The adviser may read five
-  pages of five records each, with eight calls, nine model steps, 60,000
-  supplied characters and a three-minute deadline. A typed submission is the
+  fixes the owner, upper sequence and interval. The first input fits in
+  48,000 serialized characters. It includes the current brief (12,000),
+  the first different objective (4,500), team rules (2,400), `lead.board`
+  (6,000) with exact spend counters, up to 5 current decisions, 12 open
+  user questions and the last 4 marked replies (600 each). The replies use
+  the same lookup as Overview. Missing replies, unreadable rules and gaps
+  on the board mark the sources partial. A long brief keeps both ends.
+  The board, questions, decisions and published replies have IDs for citations.
+  The review also gets interval counts, queue changes, up to 6 waiting
+  episodes with their first reports, 3 recent facts and up to 12 open squads.
+  Ready tasks include the outcome, authority and any verification target.
+  When space runs out, drop ready task examples first, then squad details,
+  the old objective and older decisions before reducing waits and reports.
+  Status spans do not prove inactivity. The adviser may read up to 5 pages
+  of 5 records each, limited to 6,500 characters per page. The session allows
+  8 calls, 9 model steps, 60,000 characters for the prompt and page data
+  together and a three-minute deadline. A typed submission is the
   only result. No `report.send`, dispatch follower or ordinary child wake.
 - The existing OpenCode activity probe reconciles background jobs with
   `experimental.job.updated`. A shell, image, video or Code Mode job keeps
@@ -337,9 +381,31 @@ with nonzero or unknown usage and no observed interval, not missing minutes.
   Capacity advice requires a parallelism objective, a ready task and cited
   feasibility. A concurrency limit alone says nothing about free machines.
   Empty advice is valid. Reviews never request progress reports.
-  The lead reads them in its knowledge entry. A nonempty review can queue one
-  `openchamber-strategy` notice with the review ID while the team is active;
-  an idle team gets the knowledge without a wake. The wake itself adds no time.
+  New nonempty advice goes straight to the lead as one `openchamber-strategy`
+  synthetic input with the review ID and recommendations. It queues behind a
+  running turn and can wake an idle lead even if the team stopped during the
+  review. It creates no board item or knowledge entry. The wake itself adds
+  no time. Overview receives a change event at start and finish. Its date
+  records the last stored review, including an empty one. A missing or blank
+  brief leaves the interval due with `reason: brief`. A file change or the
+  next active checkpoint checks again. If the team stops before model
+  selection finishes the review remains due. The interval is charged when
+  consultation begins, even if generation fails.
+- The review transaction stages new advice in `lead_review_status`. Only
+  admission by OpenCode replaces the previous delivered advice used for
+  deduplication. OpenCode confirms an idempotent retry with HTTP 200.
+  On HTTP 409, retry the same message ID once to resolve a concurrent
+  inbox transfer. A second conflict persists one replacement message ID
+  before sending again. The review ID and advice stay unchanged. Further
+  failures keep that replacement pending across restarts. Retry on reconnect, the next
+  activity or after a minute even if idle. Opt-out cancels pending delivery.
+  On upgrade, old advice with an error retries under its original ID.
+- `lead.readReview` reads the latest stored result for one lead. Its evidence
+  includes snapshots of cited questions, replies and squad goals, and the
+  board label. Resolve report and decision excerpts in the same owner's
+  journal, including older reviews with only evidence IDs. Missing citations
+  stay unavailable. Only session reports carry session links. A read never
+  starts a review or delivers a message.
 
 ### Why the journal lives outside session metadata
 
@@ -762,7 +828,7 @@ into a feed the user stops reading.
 
 The rules alone depend on the model, so the server also reminds the lead about
 the two cases it can tell for certain: an open card and a cancelled
-publication. A question mark in an unpublished reply was left out as a guess.
+legacy publication. A question mark in an unpublished reply was left out as a guess.
 The server does not publish the reply itself, because the lead wrote it for
 Activity and it may hold what the user should not have to read.
 

@@ -145,7 +145,7 @@ export const itemSchema = task.strip().extend({
   queuedAt: time, startedAt: time, finishedAt: time, spent: spent.optional(),
   accepted: z.boolean().optional(), closed: text.optional(), outcome: outcome.optional(), findings: findings.optional(), artifacts: storedArtifacts.optional(),
   linkedFinding: findings.element.optional(),
-  history: z.array(intervalSchema.extend({ report: savedReport.optional(), updates: z.array(savedReport).optional() })).optional(),
+  history: z.array(intervalSchema.extend({ report: savedReport.optional(), updates: z.array(savedReport).optional(), lastReply: z.string().optional() })).optional(),
   phaseIndex: z.number().int().nonnegative().optional(), reworks: z.number().int().nonnegative().optional(),
   escalated: z.boolean().optional(), continueAfterQuestion: z.boolean().optional(), legacyVerify: z.boolean().optional(),
   reason: text.optional(), decisions: z.array(z.object({ at: z.number(), by: z.string(), reason: text, attempt: z.number(), action: key })).optional(),

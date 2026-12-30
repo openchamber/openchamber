@@ -395,7 +395,8 @@ describe('a lead that chooses when to read reports', () => {
   });
 
   it('wakes for a missing result after a single reminder even when other work continues', async () => {
-    const { openCode, sent, child, end, emit } = await start({ waitGraceMs: 10_000 });
+    const recordReport = vi.fn();
+    const { openCode, sent, child, end, emit } = await start({ waitGraceMs: 10_000 }, { recordReport });
     openCode.state.active.ses_two = { type: 'running' };
     openCode.state.unreported.add('ses_one');
     await child('ses_two');
@@ -408,6 +409,8 @@ describe('a lead that chooses when to read reports', () => {
     emit({ type: 'session.status', properties: { sessionID: 'ses_one', status: { type: 'idle' } } });
     await vi.waitFor(() => expect(sent).toHaveLength(1));
     expect(sent[0].text).toContain('stopped without a result');
+    expect(sent[0].text).not.toContain('Still no report');
+    expect(recordReport.mock.calls[0][2].metadata.lastReply).toBe('Still no report');
     expect(openCode.state.synthetic).toHaveLength(1);
   });
 

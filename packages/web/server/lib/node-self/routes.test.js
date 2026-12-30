@@ -199,7 +199,7 @@ describe('a hub whose agents the owner of this machine turned off', () => {
     expect(sessions.readUsage).not.toHaveBeenCalled();
     const leadAction = (route, action) => request(app).post(route).set('authorization', 'Bearer oc_client_a')
       .send({ action, input: { sessionId: 'ses_lead' } });
-    for (const action of ['lead.overview', 'lead.readBrief', 'lead.refreshOverview', 'lead.strategy', 'lead.poolDetails', 'lead.answer', 'lead.avatar', 'lead.boardView']) {
+    for (const action of ['lead.overview', 'lead.readBrief', 'lead.readReview', 'lead.refreshOverview', 'lead.strategy', 'lead.poolDetails', 'lead.answer', 'lead.avatar', 'lead.boardView']) {
       await leadAction('/API/OpenChamber/Control/', action).expect(200);
     }
     await leadAction('/api/openchamber/control', 'lead.handover').expect(403);
@@ -207,7 +207,7 @@ describe('a hub whose agents the owner of this machine turned off', () => {
     await leadAction('/api/openchamber/control', 'lead.team').expect(403);
     await leadAction('/api/openchamber/node/agent-action', 'lead.answer').expect(403);
     expect(execute.mock.calls.map(([action]) => action)).toEqual([
-      'lead.overview', 'lead.readBrief', 'lead.refreshOverview', 'lead.strategy', 'lead.poolDetails', 'lead.answer', 'lead.avatar', 'lead.boardView',
+      'lead.overview', 'lead.readBrief', 'lead.readReview', 'lead.refreshOverview', 'lead.strategy', 'lead.poolDetails', 'lead.answer', 'lead.avatar', 'lead.boardView',
     ]);
     await request(app).get('/api/openchamber/node/status').set('authorization', 'Bearer oc_client_a').expect(200);
     await request(app).get('/api/openchamber/node/projects').set('authorization', 'Bearer oc_client_a').expect(200);

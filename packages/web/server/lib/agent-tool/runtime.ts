@@ -187,7 +187,7 @@ const ALL_PARAMETER_PROPERTIES = {
   url: { type: 'string', description: 'http(s)' },
   ref: { type: 'string', description: 'An element from the last browser.snapshot, such as e12; reaches inside frames and shadow DOM' },
   selector: { type: 'string', description: 'A CSS selector of the top document, from browser.snapshot' },
-  text: { type: 'string', description: 'Visible label of a link or button, when no ref; browser.wait: text to wait for' },
+  text: { type: 'string', description: 'lead.publish: the complete Markdown answer for Chat. Browser: visible label of a link or button when no ref; browser.wait: text to wait for' },
   value: { type: 'string', description: 'Text to type, the option value for browser.select, or the answer to a prompt dialog' },
   to: { type: 'string', description: 'browser.drag: the ref to drop on' },
   toSelector: { type: 'string', description: 'browser.drag: a selector to drop on, when no to' },

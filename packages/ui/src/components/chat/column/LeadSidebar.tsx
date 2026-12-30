@@ -7,7 +7,8 @@ import type { SquadQueue, SquadRow } from '@/hooks/usePoolDetails';
 import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 import type { SquadPage } from './LeadPool';
-import { isFinished, squadTaskTitle, squadTitle, type Squad } from './squadLabels';
+import { isFinished, squadTaskTitle, type Squad } from './squadLabels';
+import type { OverviewWork } from './overviewWork';
 import { squadList } from './squadList';
 import { SquadStatusIcon } from './SquadStatusIcon';
 
@@ -47,24 +48,22 @@ function TaskList({ tasks, selected, open }: { tasks: SquadRow[]; selected: stri
   </>;
 }
 
-type Page = 'overview' | 'brief' | SquadPage;
+export type LeadPage = 'overview' | 'brief' | 'review' | SquadPage;
 
-export function LeadSidebar({ title, page, pools, queue, brief, select }: {
-  title: string; page: Page; pools: Squad[]; queue: SquadQueue; brief: boolean; select: (page: Page) => void;
+export function LeadSidebar({ title, page, work, queue, brief, review, select }: {
+  title: string; page: LeadPage; work: OverviewWork; queue: SquadQueue; brief: boolean; review?: boolean; select: (page: LeadPage) => void;
 }) {
   const { t, locale } = useI18n();
   const [unfolded, unfold] = React.useState(false);
-  const entry = page === 'overview' || page === 'brief' ? undefined : page.entry;
-  const urgency = ({ blocked, running }: Squad) => (blocked ? 0 : running ? 1 : 2);
-  const open = pools.filter((pool) => !isFinished(pool)).sort((a, b) => urgency(a) - urgency(b));
-  const past = pools.filter(isFinished);
+  const entry = page === 'overview' || page === 'brief' || page === 'review' ? undefined : page.entry;
+  const { open, past, names, problem } = work;
   const pastShown = unfolded ? past : past.filter(({ poolId }) => poolId === entry?.poolId);
   const squad = (pool: Squad) => {
     const { poolId, done, total } = pool;
     const active = poolId === entry?.poolId;
     const finished = isFinished(pool);
     return <li key={poolId}>
-      <Item data-lead-nav={poolId} icon="group" title={squadTitle(pool, pools, t)} warning={!finished && pool.blocked > 0} active={active && !entry.key}
+      <Item data-lead-nav={poolId} icon="group" title={names.get(poolId) ?? poolId} warning={problem(pool)} active={active && !entry.key}
         count={finished ? undefined : `${done.toLocaleString(locale)}/${total.toLocaleString(locale)}`}
         onClick={() => select({ squads: true, entry: { poolId, view: 'tasks' } })} />
       {active && entry.key && queue.data ? <TaskList key={poolId} tasks={queue.data.tasks} selected={entry.key}
@@ -77,6 +76,7 @@ export function LeadSidebar({ title, page, pools, queue, brief, select }: {
       <div>
         <Item data-lead-nav="overview" icon="stack" title={title} active={page === 'overview'} onClick={() => select('overview')} />
         {brief ? <Item data-lead-nav="brief" icon="file-text" title={t('lead.brief')} active={page === 'brief'} onClick={() => select('brief')} /> : null}
+        {review ? <Item data-lead-nav="review" icon="compass-3" title={t('lead.review')} active={page === 'review'} onClick={() => select('review')} /> : null}
       </div>
       {open.length ? <section>
         <h3 className={caption}>{t('lead.squad.title')}</h3>
@@ -85,7 +85,7 @@ export function LeadSidebar({ title, page, pools, queue, brief, select }: {
       {past.length ? <section>
         <h3><button type="button" aria-expanded={unfolded} onClick={() => unfold(!unfolded)}
           className={cn(caption, 'rounded-md transition-colors hover:text-foreground focus-visible:text-foreground pointer-coarse:min-h-11')}>
-          {t('lead.board.done')}<bdi className="typography-micro tabular-nums">{past.length.toLocaleString(locale)}</bdi>
+          {t('lead.board.done')}<bdi className="typography-micro tabular-nums">{t(past.length === 1 ? 'lead.board.squad' : 'lead.board.squads', { count: past.length.toLocaleString(locale) })}</bdi>
           <Icon name={unfolded ? 'arrow-down-s' : 'arrow-right-s'} aria-hidden="true" className="ms-auto size-4 shrink-0" />
         </button></h3>
         {pastShown.length ? <ul>{pastShown.map(squad)}</ul> : null}

@@ -7,10 +7,10 @@ import { OpenCode } from '@opencode/client';
 
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { RuntimeAPIContext } from '@/contexts/runtimeAPIContext';
-import type { BoardNeeds } from './LeadBoard';
+import { overviewWork, type BoardNeeds } from './overviewWork';
 import type { BoardRow, LeadBoard as Board, LeadBoardState } from '@/hooks/useLeadBoard';
 import { useNeedsYou, type SessionAsk } from '@/hooks/useNeedsYou';
-import { I18nProvider } from '@/lib/i18n';
+import { I18nProvider, useI18n } from '@/lib/i18n';
 import { parseNodeMarks, useNodesStore } from '@/lib/locations/nodes-store';
 import { runNextTask } from '@/lib/timing/runNextTask';
 import type { Session } from '@/lib/opencode/model';
@@ -19,18 +19,25 @@ import { useUIStore } from '@/stores/useUIStore';
 import { applyGlobalBlockingRequestEvents, useGlobalBlockingRequestsStore } from '@/sync/global-blocking-requests';
 import type { LeadQuestion } from '@/lib/sessionLead';
 import { SyncProvider } from '@/sync/sync-context';
+import { getSyncChildStores } from '@/sync/sync-refs';
+import { useSessionUIStore } from '@/sync/session-ui-store';
+import { useProjectsStore } from '@/stores/useProjectsStore';
 import { createWebAPIs } from '../../../../../web/src/api/index';
 import type { QuestionDraft } from './leadDigestDraft';
 import type { Squad } from './squadLabels';
 import type { OverviewState } from './useOverview';
+import type { LeadReviewResponse } from './LeadReview';
 
 plugin({ name: 'lead-digest-worker-url', setup(build) {
   build.onLoad({ filter: /markdown-shiki\.worker\.ts\?worker&url$/ }, () => ({ contents: 'export default "";', loader: 'js' }));
 } });
 const { AnsweredQuestionCard, LeadQuestionCard } = await import('./LeadQuestionCard');
 const { LeadAsks } = await import('./LeadAsks');
-const { LeadBoard } = await import('./LeadBoard');
+const { LeadBoard, LeadTotal } = await import('./LeadBoard');
+const { LeadSidebar } = await import('./LeadSidebar');
 const { LeadScope } = await import('./LeadScope');
+const { WorkStatusSubagentsSection } = await import('../work-status/WorkStatusSubagentsSection');
+const { useOverview } = await import('./useOverview');
 const { loadMarkdownRendererModule } = await import('../markdownRendererLoader');
 await loadMarkdownRendererModule();
 
@@ -111,11 +118,11 @@ test('team messages share the open queue and stay in place through both stages o
   };
   const show = (revision: number) => {
     const overview: OverviewState = {
-      data: { sessionId, stale: false, summary: '', summaryAt: null, nextBefore: null, decisions: [], evidence: [],
+      data: { sessionId, stale: false, summary: '', summaryAt: null, nextBefore: null, decisions: [],
         pools: [{ poolId, revision, goal: 'Audit', state: 'running', total: 1, running: 1, done: 0, blocked: 0 }],
         refresh: { running: false, needed: false, nextAllowedAt: null, error: null },
         strategy: { enabled: false, running: false, error: null, lastReviewAt: null } },
-      busy: null, failed: false, settingsOpen: false, setSettingsOpen: () => {}, reload: () => {}, run: async () => {},
+      busy: null, failed: false, settingsOpen: false, setSettingsOpen: () => {}, summaryRef: () => {}, reload: () => {}, run: async () => {},
     };
     return render(<LeadScope directory="/repo" sessionId={sessionId} overview={overview} summaryTab={false}
       needs={{ ...needs, count: 0 }} sent={0} needsYou={null} suggestions={null} send={null} />);
@@ -227,9 +234,18 @@ const boardState = (data: Board | undefined, extra: Partial<LeadBoardState> = {}
   data, failed: false, missed: [], reload: () => {}, expanded: () => false, more: () => {}, less: () => {}, ...extra,
 });
 const needs = { count: 2, asks: [], runs: [], runsFailed: false, runsOff: false, reloadRuns: () => {} };
-const showBoard = (state: LeadBoardState, { opened = [], squads = [], ...waiting }: Partial<BoardNeeds> & { opened?: string[]; squads?: Squad[] } = {}) => render(
-  <LeadBoard state={state} needs={{ ...needs, ...waiting }} needsYou={<p>Your turn</p>} summary={<p>All is well</p>} squads={squads} openSquad={(poolId) => opened.push(poolId)} sessionId="ses_lead" directory="/repo" openTask={({ poolId, key }) => opened.push(`${poolId}/${key}`)} />,
-);
+type BoardOptions = Partial<BoardNeeds> & { opened?: string[]; squads?: Squad[]; sidebar?: boolean };
+function Panel({ state, options }: { state: LeadBoardState; options: BoardOptions }) {
+  const { t } = useI18n();
+  const { opened = [], squads = [], sidebar, ...waiting } = options;
+  const requests = { ...needs, ...waiting };
+  const work = overviewWork(squads, state.data, requests, t);
+  return <>
+    <LeadBoard state={state} needs={requests} needsYou={<p>Your turn</p>} summary={<p>All is well</p>} work={work} openSquad={(poolId) => opened.push(poolId)} sessionId="ses_lead" directory="/repo" openTask={({ poolId, key }) => opened.push(`${poolId}/${key}`)} />
+    {sidebar ? <LeadSidebar title="Overview" page="overview" work={work} brief={false} queue={{ data: undefined, failed: false, reload: () => {} }} select={() => {}} /> : null}
+  </>;
+}
+const showBoard = (state: LeadBoardState, options: BoardOptions = {}) => render(<Panel state={state} options={options} />);
 const list = (name: string) => host.querySelector(`[data-lead-board="${name}"]`);
 const total = (name: string) => list(name)?.querySelector('h3 bdi')?.textContent;
 
@@ -237,19 +253,21 @@ test('the panel reads from the summary through what needs attention to squads, a
   const opened: string[] = [];
   const asked: string[] = [];
   const sections: Board['sections'] = {
-    stuck: section([row('Relay', { kind: 'task', state: 'needs decision', task: { poolId: 'pool_b', key: 'relay' }, cause: { code: 'needsLead' } })]),
-    agents: section([row('Docs')]),
+    stuck: section([row('Relay', { kind: 'task', state: 'needs decision', task: { poolId: 'pool_b', key: 'relay' }, cause: { code: 'correctionLimit' } })]),
+    agents: section([row('Docs'), row('Workflow', { kind: 'run', since: 10 })]),
     finished: section([row('Audit', { state: 'submitted', cause: { code: 'toJudge' } }), row('Old idea', { state: 'dropped' })], 40),
   };
   await showBoard(boardState(board({ sections, stuckTasks: { pool_b: 1 } }), { more: (name) => asked.push(name) }), {
-    opened, squads: [squad('pool_a'), squad('pool_b', { title: 'Search' }), squad('pool_old', { state: 'done', running: 0, done: 7, closedAt: 1 })],
+    opened, sidebar: true, squads: [squad('pool_a', { updatedAt: 5 }), squad('pool_b', { title: 'Search' }), squad('pool_old', { state: 'done', running: 0, done: 7, closedAt: 1 })],
   });
   const text = host.textContent ?? '';
-  const order = ['All is well', 'Your turn', 'Relay', 'Goal of pool_a', 'Docs', 'Done41'].map((part) => text.indexOf(part));
+  const order = ['All is well', 'Your turn', 'Relay', 'In progress', 'Workflow', 'Goal of pool_a', 'Docs', '1 squad · 7 of 7 tasks · 40 agents'].map((part) => text.indexOf(part));
   expect(order).toEqual([...order].sort((a, b) => a - b));
   expect(order).not.toContain(-1);
-  expect(list('stuck')?.textContent).toContain('Waits for the lead’s decision · Search');
-  const squads = Array.from(list('squads')?.querySelectorAll('[data-lead-pool]') ?? []);
+  expect(list('stuck')?.textContent).toContain('Too many rounds of fixes');
+  const squads = Array.from(list('progress')?.querySelectorAll('[data-lead-pool]') ?? []);
+  expect(host.querySelector('nav')?.textContent).toContain('Done1 squad');
+  expect(Array.from(host.querySelectorAll('nav li button'), el => el.getAttribute('data-lead-nav'))).toEqual(['pool_b', 'pool_a']);
   expect(squads.map((item) => item.getAttribute('data-lead-pool'))).toEqual(['pool_b', 'pool_a']);
   expect(squads[0].textContent).toContain('1 stuck');
   await click(squads[1].querySelector('button') ?? undefined);
@@ -257,6 +275,8 @@ test('the panel reads from the summary through what needs attention to squads, a
   expect(opened).toEqual(['pool_a', 'pool_b/relay']);
   expect(list('finished')?.querySelectorAll('li')).toHaveLength(0);
   await click(list('finished')?.querySelector('button') ?? undefined);
+  expect(list('finished')?.querySelectorAll('li')).toHaveLength(1);
+  await click(buttonNamed('Show 40 agents'));
   expect(list('finished')?.querySelectorAll('li')).toHaveLength(3);
   expect(list('finished')?.textContent).not.toContain('check it');
   await click(host.querySelector('[data-board-more="finished"]') ?? undefined);
@@ -269,7 +289,7 @@ test('a board that could not read everything says so, and a failed update keeps 
   expect(host.textContent).not.toContain('No work yet');
   await showBoard(boardState(board({ sections: { ...board().sections, agents: section([row('Docs')]) } }), { failed: true }));
   expect(host.querySelector('[role="status"]')?.textContent).toContain('Couldn’t update the board.');
-  expect(list('agents')?.textContent).toContain('Docs');
+  expect(list('progress')?.textContent).toContain('Docs');
   await showBoard(boardState(undefined, { failed: true }));
   expect(host.querySelector('[role="status"]')?.textContent).toContain('Couldn’t load the board.');
 });
@@ -329,30 +349,149 @@ test('a session of the lead that waits for a permission or an answer is one row 
 
 const asksIn = (sessionId: string): SessionAsk => ({ sessionId, nodeId: null, ask: { kind: 'permission', request: { id: 'per_1', sessionID: sessionId, action: 'bash', resources: [], save: [] } } });
 
+test('a held worker counts once on its squad; issue counts put older affected squads above clean ones', async () => {
+  const finished = { state: 'done', done: 7, running: 0 };
+  await showBoard(boardState(board({ waitingTasks: [{ poolId: 'active', sessionId: 'worker', running: true }] })), {
+    asks: [asksIn('worker')], sidebar: true, squads: [squad('active'), squad('clean', { ...finished, closedAt: 9 }),
+      squad('issues', { ...finished, closedAt: 1, issues: 3 })],
+  });
+  expect(list('progress')?.textContent).toContain('1 waits for your answer');
+  expect(list('progress')?.textContent).not.toContain('1 working');
+  expect(list('stuck')).toBeNull();
+  expect(list('finished')?.textContent).toContain('2 squads · 14 of 14 tasks');
+  await click(buttonNamed('Done'));
+  expect(list('finished')?.querySelector('li')?.textContent).toContain('3 with issues');
+  expect(list('finished')?.textContent).not.toContain('agent');
+  await click(host.querySelector('nav [aria-expanded=false]') ?? undefined);
+  expect(Array.from(host.querySelectorAll('nav li button'), el => el.getAttribute('data-lead-nav'))).toEqual(['active', 'issues', 'clean']);
+});
+
 test('a waiting session leaves its section at once, and one the panel cannot read is named', async () => {
   const sections = { ...board().sections, stuck: section([row('Docs'), row('Relay')], 14), agents: section([row('Site')]) };
   await showBoard(boardState(board({ sections })), { asks: [asksIn('Docs'), asksIn('Site')] });
   expect(total('stuck')).toBe('13');
   expect(list('stuck')?.textContent).not.toContain('Docs');
-  expect(list('agents')).toBeNull();
+  expect(list('progress')).toBeNull();
   const earlier = row('first', { kind: 'task', state: 'needs decision', sessionId: 'Docs', task: { poolId: 'pool_1', key: 'first' } });
   await showBoard(boardState(board({ sections: { ...sections, stuck: section([earlier]) } })), { asks: [asksIn('Docs')] });
-  expect(total('stuck')).toBe('1');
+  expect(list('stuck')).toBeNull();
   await showBoard(boardState(board(), { missed: [{ sessionId: 'ses_x', title: 'Relay', nodeId: null }] }), { count: 0 });
   expect(host.querySelector('[role="status"]')?.textContent).toContain('waits for your answer in “Relay”');
   expect(host.textContent).not.toContain('No work yet');
 });
 
 const emptyOverview: OverviewState = {
-  data: undefined, busy: null, failed: false, settingsOpen: false, setSettingsOpen: () => {}, reload: () => {}, run: async () => {},
+  data: undefined, busy: null, failed: false, settingsOpen: false, setSettingsOpen: () => {}, summaryRef: () => {}, reload: () => {}, run: async () => {},
 };
 type OverviewData = NonNullable<OverviewState['data']>;
+const reviewOverview = (strategy: Partial<OverviewData['strategy']>): OverviewState => ({
+  ...emptyOverview, data: {
+    sessionId: 'ses_lead', stale: false, summary: '', summaryAt: null, pools: [], decisions: [], nextBefore: null,
+    refresh: { running: false, needed: false, nextAllowedAt: null, error: null },
+    strategy: { enabled: true, running: false, error: null, lastReviewAt: null, ...strategy },
+  },
+});
+
+const showReviewLink = (strategy: Partial<OverviewData['strategy']>) => render(
+  <LeadScope directory="/repo" sessionId="ses_lead" overview={reviewOverview(strategy)} summaryTab={false}
+    needs={{ ...needs, count: 0 }} sent={0} needsYou={null} suggestions={null} send={null} />);
+
+test('the desktop sidebar opens the review beside Brief', async () => {
+  const chosen: string[] = [];
+  function Sidebar() {
+    const { t } = useI18n();
+    return <LeadSidebar title="Overview" page="review" brief review work={overviewWork([], board(), needs, t)}
+      queue={{ data: undefined, failed: false, reload: () => {} }} select={page => chosen.push(String(page))} />;
+  }
+  await render(<Sidebar />);
+  const link = host.querySelector('[data-lead-nav="brief"]')?.nextElementSibling;
+  expect(link?.textContent).toBe('Strategic review');
+  expect(link?.getAttribute('aria-current')).toBe('page');
+  await click(link ?? undefined);
+  expect(chosen).toEqual(['review']);
+});
+
+test('settings label the last review and distinguish a missing brief from a failed model request', async () => {
+  const { ReviewSettings } = await import('./LeadResults');
+  const show = (strategy: Partial<OverviewData['strategy']>) =>
+    render(<ReviewSettings overview={reviewOverview(strategy)} />);
+  await show({ reason: 'brief' });
+  expect(document.body.textContent).toContain('The review is waiting for the lead to write a brief.');
+  await show({ lastReviewAt: 500, error: 'failed', reason: 'no-response' });
+  expect(document.body.textContent).toContain('Last review:');
+  expect(document.body.textContent).toContain("The lead's model did not respond");
+  expect(document.body.textContent).not.toContain('Some updates are unavailable.');
+});
+
+test('the phone opens the stored review beside Brief, including after opt-out, and links its report', async () => {
+  const { reads, wait } = controlReads();
+  await showReviewLink({ enabled: false });
+  expect(host.querySelector('[data-lead-review]')).toBeNull();
+  await showReviewLink({ enabled: false, lastReviewAt: 500 });
+  expect(host.querySelector('[data-lead-brief]')?.nextElementSibling?.textContent).toBe('Strategic review');
+  await wait(1);
+  await reads[0].answer(board());
+  await click(buttonNamed('Strategic review'));
+  await wait(2);
+  expect(reads[1].action).toBe('lead.readReview');
+  expect(host.querySelector('[data-lead-document] [data-spinner]')).not.toBeNull();
+  await reads[1].answer({ sessionId: 'ses_lead', review: { at: 500, model: 'provider/lead', variant: 'high',
+    recommendations: [{ action: '**Check once**', reason: 'Two runs', check: 'Count attempts',
+      sources: [{ kind: 'session', title: 'Sign-in', sessionId: 'ses_worker', text: 'Checks passed' }, { kind: 'board' }] }] } });
+  expect(host.textContent).toContain('Strategic review is off. Turn it on in Overview settings.');
+  expect(host.querySelector('time')?.textContent).toContain('Last review:');
+  expect(host.textContent).toContain('provider/lead');
+  expect(host.querySelector('strong')?.textContent).toBe('Check once');
+  for (const text of ['Two runs', 'Count attempts', 'Team board', 'Checks passed']) expect(host.textContent).toContain(text);
+  expect(buttonNamed('Sign-in')).toBeDefined();
+  expect(host.textContent).not.toContain('ses_worker');
+});
+
+for (const [strategy, expected] of [
+  [{}, 'No review yet. After every 3 hours the team is active'],
+  [{ lastReviewAt: 500 }, 'The review found no changes to suggest.'],
+  [{ reason: 'brief' }, 'The review is waiting for the lead to write a brief.'],
+  [{ reason: 'delivery', error: 'failed', lastReviewAt: 500 }, "The advice hasn't reached the lead yet."],
+  [{ reason: 'no-response', error: 'failed' }, "The lead's model did not respond"],
+  [{ error: 'failed', lastReviewAt: 500 }, 'The last review could not be completed.'],
+  [{ error: 'trust' }, 'The review is blocked because'],
+  [{ error: 'unavailable' }, "The lead's model is unavailable"],
+] as const) {
+  test(`review page: ${expected}`, async () => {
+    const { reads, wait } = controlReads();
+    await showReviewLink(strategy);
+    await wait(1);
+    await reads[0].answer(board());
+    await click(buttonNamed('Strategic review'));
+    await wait(2);
+    const saved = 'lastReviewAt' in strategy;
+    await reads[1].answer({ sessionId: 'ses_lead', review: saved ? { at: 500, model: 'provider/lead', variant: null, recommendations: [] } : null });
+    expect(host.textContent).toContain(expected);
+    if (saved) expect(host.textContent).toContain('provider/lead');
+  });
+}
+
+test('an unreadable review offers retry and VS Code has no review link', async () => {
+  const { reads, wait } = controlReads();
+  await showReviewLink({});
+  await wait(1);
+  await reads[0].answer(board());
+  await click(buttonNamed('Strategic review'));
+  await wait(2);
+  await reads[1].answer({ sessionId: 'wrong', review: null });
+  expect(host.textContent).toContain('Could not load the review.');
+  expect(host.querySelector('[role="status"] button')).not.toBeNull();
+  await render(null);
+  Object.assign(win, { __VSCODE_CONFIG__: { panelType: 'chat' } });
+  await showReviewLink({ enabled: true, lastReviewAt: 500 });
+  expect(host.querySelector('[data-lead-review]')).toBeNull();
+});
 const showSummary = (refresh: Partial<OverviewData['refresh']>, summary = '', stale = false, directory = '/repo', failed = false) => {
   const overview: OverviewState = {
     ...emptyOverview, failed,
     data: {
       sessionId: 'ses_lead', stale, summary, summaryAt: summary ? 900 : null, summaryOutdated: stale,
-      pools: [], decisions: [], evidence: [], nextBefore: null,
+      pools: [], decisions: [], nextBefore: null,
       refresh: { running: false, needed: true, nextAllowedAt: 1000, error: null, ...refresh },
       strategy: { enabled: false, running: false, error: null, lastReviewAt: null },
     },
@@ -427,6 +566,7 @@ test('a failed update keeps the generated summary first without a manual news se
   expect(host.querySelector('[data-lead-intro]')?.textContent).toContain('Offline files now open.');
   expect(host.querySelector('[data-lead-intro] [role="status"]')?.textContent).toBe('Could not update the summary.');
   expect(host.querySelector('[data-lead-intro] time')?.getAttribute('datetime')).toBe(new Date(900).toISOString());
+  expect(host.querySelector('[data-lead-intro] time')?.textContent).toContain('Outdated');
   expect(host.querySelector('[data-lead-sources]')).toBeNull();
   await showSummary({ error: 'unavailable', reason: 'no-response' }, 'Offline files now open.', true);
   expect(host.querySelector('[data-lead-intro]')?.textContent).toContain('Offline files now open.');
@@ -434,9 +574,9 @@ test('a failed update keeps the generated summary first without a manual news se
   expect(buttonNamed('Small model settings')).toBeDefined();
 });
 const showPage = (waiting: Partial<BoardNeeds> = {}) => render(<LeadScope directory="/repo" sessionId="ses_lead" overview={emptyOverview} summaryTab={false}
-  needs={{ ...needs, count: 0, ...waiting }} sent={0} needsYou={<p>Your turn</p>} suggestions={null} send={null} />);
+  needs={{ ...needs, count: 0, ...waiting }} sent={0} needsYou={() => <p>Your turn</p>} suggestions={null} send={null} />);
 const controlReads = () => {
-  const reads: { action: string; answer: (body: Board) => Promise<void> }[] = [];
+  const reads: { action: string; answer: (body: Board | OverviewData | LeadReviewResponse) => Promise<void> }[] = [];
   let arrived = () => {};
   fetchMock.mockImplementation((input, init) => {
     if (!(input instanceof Request ? input.url : String(input)).endsWith('/api/openchamber/control')) return pendingFetch();
@@ -450,6 +590,118 @@ const controlReads = () => {
     expect(reads.length).toBe(count);
   } };
 };
+
+test('Subagents folds squads with agents, shares Overview reads and opens the squad and overview pages', async () => {
+  const { reads, wait } = controlReads();
+  const sessionId = 'ses_lead';
+  const directory = '/repo';
+  const lead = { ...session(sessionId), metadata: { openchamber: { lead: { at: 1 } } } };
+  const previous = useUIStore.getState();
+  useUIStore.setState({ workStatusExpandedSections: { subagents: false } });
+  useGlobalSessionsStore.getState().applySnapshot([lead], [], 'ready');
+  function Detail() {
+    const overview = useOverview({ sessionId, directory, sent: 0 });
+    return <LeadScope {...{ sessionId, directory, overview }} summaryTab={false} needs={{ ...needs, count: 0 }}
+      sent={0} needsYou={null} suggestions={null} send={null} />;
+  }
+  try {
+    await render(<><WorkStatusSubagentsSection {...{ sessionId, directory }} visible /><Detail /></>);
+    await wait(2);
+    expect(reads.map(r => r.action).sort()).toEqual(['lead.boardView', 'lead.overview']);
+    const store = getSyncChildStores().getChild(directory);
+    if (!store) throw new Error('Missing directory');
+    await act(async () => store.setState({ session: [lead, session('live', sessionId), session('old', sessionId)],
+      sessionStatusReady: true, session_status: { live: { type: 'busy' }, old: { type: 'idle' } } }));
+    const run = row('Workflow', { kind: 'run', since: 12 });
+    await reads.find(r => r.action === 'lead.boardView')!.answer(board({ squadTokens: { pool_active: 432 }, sections: {
+      agents: section([run, row('live', { cause: { code: 'waits', name: 'Build' } })]), stuck: section(), finished: section([row('old')]), runs: section([run]),
+    } }));
+    await reads.find(r => r.action === 'lead.overview')!.answer({
+      sessionId, stale: false, summary: '', summaryAt: null, decisions: [], nextBefore: null,
+      pools: [squad('pool_active', { updatedAt: 1, startedAt: Date.now() - 7_000 }), ...Array.from({ length: 4 }, (_, i) =>
+        squad(`done_${i}`, { state: 'done', running: 0, closedAt: 10 - i, done: 7 }))],
+      refresh: { running: false, needed: false, nextAllowedAt: null, error: null },
+      strategy: { enabled: false, running: false, error: null, lastReviewAt: null },
+    });
+    const team = host.querySelector('[data-work-status-section=subagents]');
+    expect(team?.textContent).toContain('Subagents');
+    expect(team?.querySelector('button')?.getAttribute('aria-expanded')).toBe('false');
+    await click(team?.querySelector('button') ?? undefined);
+    expect(team?.textContent).toContain('2/7');
+    expect(team?.textContent).toContain('3 earlier');
+    expect(team?.textContent).toContain('Build');
+    expect(team?.textContent).toContain('432');
+    expect(team?.textContent).toContain('3 of 7 finished · 1 working');
+    expect(list('progress')?.textContent).toContain('3 of 7 finished · 1 working');
+    expect(team?.textContent).not.toContain('done_3');
+    expect(team?.textContent).not.toContain('Workflow');
+    expect(list('progress')?.textContent).toContain('Workflow');
+    await click(team?.querySelector('button[aria-expanded=false]') ?? undefined);
+    expect(team?.textContent).toContain('done_3');
+    expect(team?.textContent).toContain('Title of old');
+    expect(reads).toHaveLength(2);
+    await click(team?.querySelector('button[aria-label*="pool_active"]') ?? undefined);
+    await wait(3);
+    expect(reads[2].action).toBe('lead.poolDetails');
+    expect(list('progress')).toBeNull();
+    await click(team?.querySelector('button[aria-label="Open overview"]') ?? undefined);
+    expect(list('progress')).not.toBeNull();
+  } finally {
+    await render(null);
+    useUIStore.setState(previous);
+    useGlobalSessionsStore.getState().applySnapshot([], []);
+  }
+});
+
+test('ordinary Subagents shows activity and context only with live child messages; lead changes reuse the same route', async () => {
+  const { LeadContextPanel } = await import('./LeadDigestRow');
+  const previous = useSessionUIStore.getState();
+  const parent = session('parent');
+  const child = session('child', 'parent');
+  const projects = useProjectsStore.getState().projects;
+  useProjectsStore.setState({ projects: [{ id: 'project', path: '/repo' }] });
+  try {
+    await render(<LeadContextPanel directory="/repo" />);
+    await act(async () => useSessionUIStore.setState({ currentSessionId: parent.id, currentSessionDirectory: '/repo' }));
+    await act(async () => useGlobalSessionsStore.getState().applySnapshot([parent, child], [], 'ready'));
+    const store = getSyncChildStores().getChild('/repo');
+    if (!store) throw new Error('Missing directory store');
+    await act(async () => store.setState({ session: [parent, child], sessionStatusReady: true, session_status: { child: { type: 'busy' } } }));
+    expect(useSessionUIStore.getState().currentSessionId).toBe('parent');
+    expect(host.textContent).toContain(child.title);
+    expect(host.textContent).not.toContain('%');
+    await act(async () => store.setState({
+      message: { child: [{ id: 'step', role: 'assistant', sessionID: 'child', agent: 'explore', providerID: 'p', modelID: 'm',
+        time: { created: 1000 }, tokens: { ...child.tokens, input: 50000 } }] },
+      part: { step: [{ id: 'tool', type: 'tool', sessionID: 'child', messageID: 'step', callID: 'test', tool: 'shell',
+        state: { status: 'running', input: { command: 'bun test relay' }, time: { start: 2000 } } }] },
+    }));
+    expect(host.textContent).toContain('25%');
+    expect(host.textContent).toContain('bun test relay');
+    await act(async () => store.setState({ session_status: { child: { type: 'idle' } } }));
+    expect(host.textContent).not.toContain('25%');
+    await act(async () => store.setState({ session: [{ ...parent, metadata: { openchamber: { lead: { at: 1 } } } }, child] }));
+    expect(host.querySelector('[role=tab]')).toBeNull();
+    expect(list('finished')?.textContent).toContain('1 agent');
+    await click(buttonNamed('Done'));
+    await click(buttonNamed('Show 1 agent'));
+    expect(list('finished')?.textContent).toContain(child.title);
+    await act(async () => store.setState({ session: [parent, child] }));
+    expect(list('finished')).toBeNull();
+    expect(host.textContent).toContain(child.title);
+  } finally {
+    await render(null);
+    useSessionUIStore.setState(previous);
+    useProjectsStore.setState({ projects });
+    useGlobalSessionsStore.getState().applySnapshot([], []);
+  }
+});
+
+test('partial token counts never round above the known minimum', async () => {
+  await render(<LeadTotal spend={{ tokens: 1999, missing: 1, own: 22, cost: 12.5 }} />);
+  expect(host.textContent).toContain('At least 1,999 tokens by the team · 22 by the lead');
+  expect(host.textContent).toContain('$12.5');
+});
 
 test('an answered session is read again at once and is not reported as unreadable', async () => {
   const { reads, wait } = controlReads();

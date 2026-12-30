@@ -71,6 +71,24 @@ export function useLeadVisible() {
   return React.useSyncExternalStore(subscribe, visible, () => true) && !paused;
 }
 
+export function useSummaryVisibility() {
+  const [visible, setVisible] = React.useState(false);
+  const summaryRef = React.useCallback((node: HTMLElement | null) => {
+    if (!node) return;
+    if (!globalThis.IntersectionObserver) {
+      setVisible(true);
+      return () => setVisible(false);
+    }
+    const observer = new IntersectionObserver(([entry]) => setVisible(entry.isIntersecting));
+    observer.observe(node);
+    return () => {
+      observer.disconnect();
+      setVisible(false);
+    };
+  }, []);
+  return { visible, summaryRef };
+}
+
 export function useVisibleDigest<T>(active: boolean, state: T) {
   const lastVisible = React.useRef(state);
   React.useLayoutEffect(() => { if (active) lastVisible.current = state; });

@@ -103,7 +103,7 @@ import { createOpenCodeWatcherRuntime } from './lib/opencode/watcher.js';
 import { createTurnStartReader } from './lib/opencode/turn-start.js';
 import { createSessionActivityProbe } from './lib/opencode/session-activity.js';
 import { createDesktopActivity, createDesktopWorkReaders } from './lib/desktop-host/work.js';
-import { createSessionAssistRuntime, sessionAssistPatch } from './lib/session-assist/runtime.js';
+import { createSessionTurns } from './session-turns.js';
 import { createSessionGoalRuntime } from './lib/session-goal/runtime.js';
 import { announceGoalPatch, announcingGoalPatches, createGoalPersistence } from './lib/session-goal/interruption.js';
 import { createSessionTodosRuntime } from './lib/session-todos/runtime.js';
@@ -1027,20 +1027,19 @@ const turnDurationRecorder = createTurnDurationRecorder({
   isChildSession: (sessionID) => sessionLineage.isChild(sessionID),
 });
 
-const sessionAssistRuntime = createSessionAssistRuntime({
+const sessionTurns = createSessionTurns({
   buildOpenCodeUrl,
   getOpenCodeAuthHeaders,
-  getSmallModelService: async () => import('./lib/small-model/index.js'),
-  persistSessionAssist: (sessionID, directory, assist, reason) =>
-    updateSessionMetadataWith(sessionID, sessionAssistPatch(assist, reason), { directory }),
+  updateSessionMetadataWith,
   isSessionArchived: (sessionID) => openChamberSessionService.sessionArchive.isArchived(sessionID),
+  isLead: (id) => sessionLead.isLead(id),
   evaluateTurn: (input) => sessionWorkRuntime.evaluateTurnEnd(input),
   lineage: sessionLineage,
-  onPendingChange: ({ sessionId, directory, pending }) => broadcastOpenChamberUiEvent({
-    type: 'openchamber:session-assist',
-    properties: { sessionID: sessionId, directory: directory || null, pending },
-  }),
+  broadcast: broadcastOpenChamberUiEvent,
+  notifications: notificationTriggerRuntime,
+  queue: () => messageQueueRuntime,
 });
+const { sessionAssistRuntime } = sessionTurns;
 
 const sessionGoalRuntime = createSessionGoalRuntime({
   buildOpenCodeUrl,
@@ -1066,6 +1065,7 @@ const quietCompaction = createQuietCompaction({ client: () => openCodeSessionCli
 const { guestInstructions, guestAgentContext, sessionLead, sessionKnowledgeRuntime, contextObligatoryRuntime, sessionWarmingRuntime, subagentContext, observeTeam } = createSessionContext({
   hide: (id) => hiddenSessions.add(id),
   dataDir: OPENCHAMBER_DATA_DIR, index: () => sessionIndexRuntime, quiet: quietCompaction, broadcast: broadcastOpenChamberUiEvent,
+  ...sessionTurns.lead,
   readStoredSessionMetadata, updateSessionMetadataWith, persistSessionMetadataPatch,
   pendingRequests: sessionRuntime.getPendingBlockingRequestsSnapshot,
   pools: (): LeadPools => poolRuntime, readRuns: (sessionId) => workflowRuntime.list({ sessionId }),
@@ -1322,17 +1322,13 @@ globalMessageStreamHub.subscribeEvent((event) => {
     sessionAssistRuntime.onRevertCommitted(wire.data.sessionID, directory);
   }
   const translated = event?.translated?.() ?? [];
-  const idle = translated.find((payload) => payload.type === 'session.idle');
-  const idleProps = idle?.properties;
-  const notificationReplyId = isString(idleProps?.sessionID) && !('aborted' in idleProps && idleProps.aborted === true)
-    ? notificationTriggerRuntime.peekTurnReply(idleProps.sessionID) : undefined;
-  let verdict: ReturnType<typeof sessionAssistRuntime.processPayload>;
+  const turn = sessionTurns.begin(translated, directory, sessionLead.chatReplies);
   for (const payload of translated) {
     followRenamedSession(payload, (sessionID) => openCodeSessionClient().session.get({ sessionID }));
     agentToolRuntime?.processSessionEvent(payload);
     sessionLineage.observe(payload);
     turnDurationRecorder.processPayload(payload, directory || payload.properties?.directory || '');
-    verdict = sessionAssistRuntime.processPayload(payload, directory || payload.properties?.directory || '', notificationReplyId) ?? verdict;
+    turn.process(payload);
     sessionWorkRuntime.processPayload(payload, directory || payload.properties?.directory || '');
     sessionGoalRuntime.processPayload(payload, directory || payload.properties?.directory || '');
     contextObligatoryRuntime.processPayload(payload, directory || payload.properties?.directory || '');
@@ -1342,7 +1338,7 @@ globalMessageStreamHub.subscribeEvent((event) => {
     trackerSessionStatus.processPayload(payload, { spaceId: event?.spaceId ?? null });
     extensionSessionEvents.processPayload(payload, directory || payload.properties?.directory || '');
   }
-  if (idle) void maybeSendPushForTrigger(idle, { verdict });
+  turn.finish();
 });
 
 const processForwardedEventPayload: ForwardEventPayload = (payload, emitSyntheticEvent, { spaceId = null, nodeId = null, translated } = { spaceId: null }) => {
@@ -1408,6 +1404,7 @@ const mcpOAuthSignIn = createMcpOAuthSignIn({
 });
 
 const serverUtilsRuntime = createServerUtilsRuntime({
+  chatReplies: sessionLead.chatReplies,
   getArchivedSessions: () => openChamberSessionService.archiveStore.getAll(),
   getUnreadBaseline: () => unreadBaseline.get(),
   getStoredSessionState: async () => ({ metadata: await sessionMetadataStore.listUnmigrated(), modes: await permissionAutoAcceptRuntime.storedModes() }),

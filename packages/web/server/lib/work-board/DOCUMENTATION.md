@@ -47,10 +47,25 @@ projection over what other modules store. The only thing it owns is the
 - The board text stays within 6,000 characters. Each section leaves room for
   the ones after it and ends with how many it left out. A lead reads this
   text on request. Wakes carry no board summary.
+- A missing result leaves the item stopped. Its detail quotes up to 2,000
+  characters of the last assistant message as untrusted data. That is a
+  quarter of the space for a final report, enough for a short explanation
+  while leaving the transcript for longer answers. JSON quoting keeps line
+  breaks, delimiters and status-like text inside a single value. This text
+  never supplies a state or a report, and the alert points to the item.
+  Dispatch carries the reply separately from earlier turns and notices,
+  including through the remote outbox. A squad saves it on the attempt.
+  A session excerpt needs a matching assignment ID. Delivery time cannot
+  identify the assignment. A local detail can recover text from the latest
+  100 records only if the user prompt matches the assignment. Missing or
+  ambiguous text and older remote deliveries show as unavailable.
 - `lead.boardView` (`user-board.ts`) is a user action: refused for an agent and
-  absent from its tool. It has three lists: `stuck` (work of any kind that
-  stopped, went silent or waits for the lead), `agents` (sessions and runs at
-  work or planned) and `finished` (sessions and runs that ended). A squad task
+  absent from its tool. `stuck` covers failures, stalls, silent machines and
+  correction limits. Lead decisions alone leave sessions in `agents` alongside
+  planned and running work. `lists.runs` splits finished runs out of `finished`
+  for clients that count agents separately. `squadTokens` sums known task
+  usage before paging and filtering. `lists.waiting` removes sessions
+  with user questions before paging; `waitingTasks` links them to squads. A squad task
   appears only when stuck, and `stuckTasks` counts those per squad; the panel
   shows squads themselves from `lead.overview`. Each list is bounded, more
   through `lists`. A waiting run with a decision is left out because the panel

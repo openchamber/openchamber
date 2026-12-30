@@ -29,6 +29,7 @@ export interface DispatchResultMessage {
     source: typeof DISPATCH_RESULT_SOURCE;
     sessionID: string;
     assignment?: ReturnType<typeof measureAssignment>;
+    lastReply?: string;
     state: DispatchOutcome['state'];
     status?: SessionReport['state'] | undefined;
     title?: string | undefined;
