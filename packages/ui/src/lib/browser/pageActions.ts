@@ -70,9 +70,10 @@ const HELPERS = `
     }
     return false;
   };
-  var isUnique = function (selector) {
+  var isUnique = function (selector, element) {
     try {
-      return document.querySelectorAll(selector).length === 1;
+      var matches = document.querySelectorAll(selector);
+      return matches.length === 1 && matches[0] === element;
     } catch (error) {
       return false;
     }
@@ -89,14 +90,14 @@ const HELPERS = `
    * only until the markup shifts, and says nothing about what it points at.
    * Anything the page states about identity — an id, a test id, an accessible
    * name — outlives edits and reads as the thing it selects. The chain remains
-   * as the last resort, because something always has to work.
+   * as the last resort. If it cannot identify this element, use its ref alone.
    */
   var cssPath = function (element) {
     var tag = element.tagName.toLowerCase();
 
     if (element.id) {
       var byId = '#' + CSS.escape(element.id);
-      if (isUnique(byId)) return byId;
+      if (isUnique(byId, element)) return byId;
     }
     var stableAttrs = ['data-testid', 'data-test-id', 'data-test', 'name', 'aria-label'];
     for (var a = 0; a < stableAttrs.length; a += 1) {
@@ -107,21 +108,24 @@ const HELPERS = `
       // attributes are rare, and the positional chain still covers them.
       if (raw.indexOf('"') !== -1) continue;
       var byAttr = tag + '[' + stableAttrs[a] + '="' + raw + '"]';
-      if (isUnique(byAttr)) return byAttr;
+      if (isUnique(byAttr, element)) return byAttr;
     }
     var className = typeof element.className === 'string' ? element.className.trim() : '';
     if (className) {
       var classes = className.split(/\\s+/).filter(Boolean);
       for (var c = 0; c < classes.length; c += 1) {
         var byClass = tag + '.' + CSS.escape(classes[c]);
-        if (isUnique(byClass)) return byClass;
+        if (isUnique(byClass, element)) return byClass;
       }
     }
 
     var parts = [];
     var node = element;
-    var depth = 0;
-    while (node && node.nodeType === 1 && depth < 6) {
+    while (node && node.nodeType === 1) {
+      if (node !== element && node.id && isUnique('#' + CSS.escape(node.id), node)) {
+        parts.unshift('#' + CSS.escape(node.id));
+        break;
+      }
       var part = node.tagName.toLowerCase();
       var parent = node.parentElement;
       if (!parent) { parts.unshift(part); break; }
@@ -130,16 +134,25 @@ const HELPERS = `
       });
       if (siblings.length > 1) part += ':nth-of-type(' + (siblings.indexOf(node) + 1) + ')';
       parts.unshift(part);
-      if (node.id) { parts[0] = '#' + CSS.escape(node.id); break; }
+      // Repeated rows can have the same last six levels. Keep walking only then.
+      if (parts.length === 6) {
+        var shortPath = parts.join(' > ');
+        if (isUnique(shortPath, element)) return shortPath;
+      }
       node = parent;
-      depth += 1;
     }
-    return parts.join(' > ');
+    var path = parts.join(' > ');
+    return isUnique(path, element) ? path : undefined;
+  };
+  var addSelector = function (answer, element) {
+    if (inShadow(element)) return;
+    var selector = cssPath(element);
+    if (selector) answer.selector = selector;
   };
 
   /** Where an element is: its selector where one reaches it, else its tag. */
   var whereOf = function (element) {
-    return inShadow(element) ? element.tagName.toLowerCase() : cssPath(element);
+    return (!inShadow(element) && cssPath(element)) || element.tagName.toLowerCase();
   };
   /** What names an element in an answer: where it is and what it says. */
   var describe = function (element) {
@@ -200,7 +213,7 @@ const HELPERS = `
     return partial ? { element: partial, exact: false } : null;
   };
 
-  var resolveTarget = function (target) {
+  var resolveTarget = function (target, forPresence) {
     if (typeof target.id === 'number') {
       if (target.doc !== registry().doc) return { ok: false, code: '${STALE_ELEMENT_CODE}', error: 'That element is from a page that has since been replaced' };
       var known = registry().elements.get(target.id);
@@ -208,11 +221,14 @@ const HELPERS = `
       return { ok: true, element: known };
     }
     if (typeof target.selector === 'string') {
-      var bySelector = null;
-      try { bySelector = document.querySelector(target.selector); }
+      var matches;
+      try { matches = document.querySelectorAll(target.selector); }
       catch (error) { return { ok: false, error: 'Invalid selector: ' + target.selector }; }
-      if (!bySelector) return { ok: false, error: 'No element matches ' + target.selector };
-      return { ok: true, element: bySelector };
+      if (!matches.length) return { ok: false, error: 'No element matches ' + target.selector };
+      if (!forPresence && matches.length > 1) {
+        return { ok: false, error: 'Selector ' + target.selector + ' matches more than one element. Use a ref from browser.snapshot.' };
+      }
+      return { ok: true, element: matches[0] };
     }
     var byText = findByText(target.text);
     if (!byText) return { ok: false, error: 'No clickable element has the label ' + target.text };
@@ -224,7 +240,7 @@ const wrap = (body: string): string => `(() => {\n${HELPERS}\n${body}\n})()`;
 
 const withTarget = (target: ElementTarget, body: string): string => wrap(`
   var resolved = resolveTarget(${JSON.stringify(target)});
-  if (!resolved.ok) return { ok: false, error: resolved.error, code: resolved.code };
+  if (!resolved.ok) return resolved;
   var target = resolved.element;
   ${body}
 `);
@@ -264,8 +280,8 @@ export const buildSnapshotScript = ({
     // "" and false. Repeated across a hundred entries that overhead dwarfed
     // the information it carried.
     var entry = { id: register(element) };
-    if (!inShadow(element)) entry.selector = cssPath(element);
-    else entry.inShadowRoot = true;
+    if (inShadow(element)) entry.inShadowRoot = true;
+    else addSelector(entry, element);
     entry.tag = element.tagName.toLowerCase();
     entry.bounds = { x: Math.round(rect.x), y: Math.round(rect.y), width: Math.round(rect.width), height: Math.round(rect.height) };
     // The list covers the whole document so anything can be clicked without
@@ -362,7 +378,7 @@ export const buildPointScript = (target: ElementTarget, { requireEnabled = true 
     return { ok: false, error: describe(hit) + ' is drawn over ' + describe(target) + '. Close or move it first, or act on it instead.' };
   }
   var answer = { ok: true, x: x, y: y, label: label(target) };
-  if (!inShadow(target)) answer.selector = cssPath(target);
+  addSelector(answer, target);
   return answer;
 `);
 
@@ -383,7 +399,7 @@ export const buildFocusFieldScript = (target: ElementTarget): string => withTarg
     target.select();
   }
   var answer = { ok: true, label: label(target) };
-  if (!inShadow(target)) answer.selector = cssPath(target);
+  addSelector(answer, target);
   return answer;
 `);
 
@@ -403,9 +419,9 @@ export const buildDraggableScript = (target: ElementTarget): string => withTarge
 
 export const buildHtmlDragScript = (source: ElementTarget, destination: ElementTarget): string => wrap(`
   var from = resolveTarget(${JSON.stringify(source)});
-  if (!from.ok) return { ok: false, error: from.error, code: from.code };
+  if (!from.ok) return from;
   var to = resolveTarget(${JSON.stringify(destination)});
-  if (!to.ok) return { ok: false, error: to.error, code: to.code };
+  if (!to.ok) return to;
   var centre = function (element) {
     var rect = element.getBoundingClientRect();
     return { clientX: rect.left + rect.width / 2, clientY: rect.top + rect.height / 2 };
@@ -478,7 +494,7 @@ export const buildSelectScript = (target: ElementTarget, { label: optionLabel, v
   target.dispatchEvent(new Event('input', { bubbles: true }));
   target.dispatchEvent(new Event('change', { bubbles: true }));
   var answer = { ok: true, label: selectOptionLabel(match), value: String(target.value), url: String(location.href) };
-  if (!inShadow(target)) answer.selector = cssPath(target);
+  addSelector(answer, target);
   return answer;
 `);
 };
@@ -549,7 +565,7 @@ export const buildWaitConditionScript = ({ text, target }: { text?: string; targ
     });
     return { ok: true, present: present };
   }
-  var resolved = resolveTarget(target);
+  var resolved = resolveTarget(target, true);
   if (!resolved.ok) return resolved.code ? { ok: true, present: false } : { ok: true, present: false, reason: resolved.error };
   return { ok: true, present: visible(resolved.element) };
 `);
@@ -633,6 +649,6 @@ export const buildInspectScript = (target: ElementTarget): string => withTarget(
     inViewport: rect.bottom > 0 && rect.top < window.innerHeight,
     styles: styles
   };
-  if (!inShadow(target)) answer.selector = cssPath(target);
+  addSelector(answer, target);
   return answer;
 `);
