@@ -37,7 +37,7 @@ export const parseDiffStats = (metadata?: Metadata): { added: number; removed: n
 
 export const parseWriteLineCount = (input?: Record<string, unknown>): number | null => {
     if (!input?.content || typeof input.content !== 'string') return null;
-    let lines = 1;
+    let lines = input.content.endsWith('\n') ? 0 : 1;
     for (let index = 0; index < input.content.length; index += 1) {
         if (input.content.charCodeAt(index) === 10) {
             lines += 1;
@@ -60,7 +60,7 @@ export const buildWritePreviewPatch = (filePath: string | undefined, content: st
         return candidate.startsWith('/') ? candidate.slice(1) : candidate;
     })();
 
-    const lines = normalizedContent.split('\n');
+    const lines = normalizedContent.replace(/\n$/, '').split('\n');
     const hunkSize = lines.length;
     const body = lines.map((line) => `+${line}`).join('\n');
 

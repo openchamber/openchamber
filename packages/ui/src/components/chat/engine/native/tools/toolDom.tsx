@@ -133,8 +133,8 @@ export function toolIcon(parent: HTMLElement) {
     let iconSrc: string | undefined;
     let island: IslandHandle | undefined;
     return {
-        update(tool: string, presentation: GuestToolRule | null, sink: IslandSink) {
-            const resolved = resolveToolIcon(tool, presentation);
+        update(tool: string, presentation: GuestToolRule | null, sink: IslandSink, scriptCall = false) {
+            const resolved = resolveToolIcon(tool, presentation, scriptCall);
             if (resolved.icon === iconName && resolved.iconSrc === iconSrc) return;
             iconName = resolved.icon;
             iconSrc = resolved.iconSrc;

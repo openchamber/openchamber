@@ -17,8 +17,7 @@ Use this doc when you ask an agent to change tool/header/description behavior.
 - `ProgressiveGroup.tsx`
   - Contains `StaticToolRow`, the compact one-line row of a navigation tool.
     The file keeps the name of the grouped Activity block it used to hold.
-  - Contains static tool short description logic (`getToolShortDescription`).
-  - If you want to change how `read/grep/perplexity/webfetch/...` look in compact mode, edit here.
+  - Both renderers use `staticToolDetails.ts` for file targets, offsets and skill labels.
 
 - `ToolPart.tsx`
   - The entry of expandable tool rows (shell/edit/write/question/subagent + fallback). It only composes: it picks the row for the call (`BackgroundShellToolPartContent`, `SubagentToolPartContent`, `ShellToolPartContent` or `ToolPartContent`) and wraps it in `ToolPartErrorBoundary`.
@@ -39,6 +38,15 @@ Use this doc when you ask an agent to change tool/header/description behavior.
 - `toolPresentation.tsx`
   - Shared icon mapping for tool names (`getToolIcon`).
   - Used by `ProgressiveGroup.tsx`, `toolRow/ToolPartContent.tsx`, and `ToolOutputDialog.tsx`.
+  - A direct call matches the full name first, with dots read as underscores, so
+    `github.search` keeps the git icon. Only then does the last segment count,
+    and only when it names a real tool (`isKnownTool`): `runtime.read:2` is a
+    read, `notion.search` is not a file search. A Code Mode call passes
+    `scriptCall` and matches its full name alone, because there the part before
+    the dot is the tool's namespace and not a provider prefix.
+  - Row titles use `toolRowName`: `runtime.list_dir:2` reads "List dir". Tools
+    of the `opencode` namespace keep the raw name, since the last segment of
+    `opencode.session.rename` no longer identifies them.
   - Takes an optional extension rule (below) whose `icon` wins when the sprite carries it.
 
 - Tool names, per-tool input/metadata fields, and the row description are owned by `@/lib/opencode/tools`. Branch on its predicates (`isShellTool`, `isSubagentTool`, `isFileChangeTool`, ...) instead of comparing tool names here; v2 has no `state.title`, so a row's description comes from `toolDescription(tool, input, metadata)`. Every v2 built-in answers from its own input before its result lands: `patch` from the `*** Update File:` headers of its text until `metadata.files` arrives, `skill` from its `id`, and the `opencode.*` namespace tools (`session_rename`, `session_move`, `models`) from their title, directory or search; `getToolMetadata` resolves a namespaced name by its last segment.
@@ -931,7 +939,12 @@ native, unusable-patch and long-diagnostic cases.
   same-runtime credential renewal. Reconnection also checks the URL resolver
   identity because hidden providers can miss endpoint events.
 
-- `read` and `skill` are **static navigation tools** and render via `StaticToolRow`.
+- `read` and `skill` use compact navigation rows until a failure. A failed call
+  expands to show `state.error` even when the full result is unavailable.
+  Look up skill IDs and names separately in the transcript directory's catalog.
+  An unknown skill shows its ID as text until a file or settings target exists.
+  Reading `skills/<name>/SKILL.md` shows the book and opens that file. The call
+  remains a read, so Work Status does not count it as a loaded skill.
   A `read` of an image adds a fullscreen icon after the title, placed and
   styled like the open icon of the edit rows; it opens the image with the files zone expanded beside the chat
   (`openContextFile` with `expanded`). Only web and desktop show it: VS Code
@@ -1049,7 +1062,20 @@ native, unusable-patch and long-diagnostic cases.
 - Tool-row title selection never opens a file or toggles the row. Nested buttons
   retain Enter and Space. Header quick-open and expanded file actions resolve
   their first changed line from the same patch.
-- Per-file totals win over a raw diff in a tool row's counts. A raw diff counts
+- A completed `edit` without diff metadata can carry its patch in `state.output`.
+  `lib/toolChanges.ts` checks for a complete single-file unified diff within
+  the preview limits before the renderer can repair loose hunk ranges. The row,
+  open actions and turn summary use the same result and the input file path.
+  VS Code receives the original patch because the preview normalizes line
+  endings and rewrites hunk headers. Only blank context lines that lost their
+  space get it back, since the editor's parser skips empty lines.
+  File mode lines, extra trailing newlines and those blank lines are valid. An
+  empty last line never completes a hunk, because it can be the final newline
+  of a cut patch.
+  The unchanged gaps between hunks must agree on both sides. Incomplete,
+  explicitly truncated or oversized output stays available as text without inferred counts.
+  That text keeps diff highlighting. Only output over the preview limits is shown plain and capped.
+- Per-file totals win over a raw metadata diff in a tool row's counts. A metadata diff counts
   every visible change once, even in a fragment shorter or longer than its hunk
   ranges. Code starting with `--` or `++` looks like a file header there, so the
   ranges only decide which of the two a line pair is; they never limit the count.
@@ -1155,8 +1181,8 @@ icon service. A globe represents sites without an icon.
 
 If task is: "change text shown near Read or Skill in compact mode":
 
-1. Edit `ProgressiveGroup.tsx` -> `getToolShortDescription(activity)`.
-2. Update the branch that handles `read` or `skill` in `StaticToolRow`.
+1. Check `getToolFilePath` and `getToolSkillEntries` in `staticToolDetails.ts`.
+2. Keep `StaticToolRow` and `engine/native/tools/staticToolRow.ts` in sync.
 3. Keep all other tool header/output behavior in `ToolPart.tsx` and `toolRow/`.
 4. Keep icon changes (if any) in `toolPresentation.tsx`.
 
