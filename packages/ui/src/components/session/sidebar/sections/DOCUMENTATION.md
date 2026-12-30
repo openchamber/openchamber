@@ -41,7 +41,11 @@ with its named pin lists. How the rows are drawn stays with the row model
   clamp its first digit and corrupt the value being entered.
 - Switching between work filters and project grouping retains the unsaved editor
   choices. Saving a project group keeps only its projects, and an empty work
-  filter cannot save a section that would list nothing.
+  filter cannot save a section that would list nothing. A group of projects
+  always claims its projects, so its stored `claims: true` is not an editor
+  choice. Its draft opens with "Also show under projects" on, and changing it
+  to matching sessions keeps its works in their projects until the user turns
+  the switch off (#9351).
 - Phrase entry handles Enter and Escape before the surrounding form and panel;
   IME composition retains both keys for text entry.
 - Facts derived from session metadata cache by record identity because records
