@@ -118,6 +118,56 @@ describe('page driver', () => {
     expect(fake.steps.find((step) => step.op === 'click')?.args).toEqual({ frameId: 'pay', x: 15, y: 11 });
   });
 
+  test('a snapshot selector reaches the right button even when six levels of markup repeat', async () => {
+    const fake = twoFrames();
+    const { document } = fake.frames[0].win;
+    const row = '<section id="row"><div><div><div><div><div><button>Remove</button></div></div></div></div></div></section>';
+    document.body.innerHTML = row + row;
+    const buttons = document.querySelectorAll('button');
+    drawn(buttons[0]);
+    drawn(buttons[1], { x: 10, y: 100, width: 100, height: 40 });
+    const driver = fakeDriver(fake);
+    const snapshot = await driver.snapshot({});
+    const entries = z.array(z.object({ selector: z.string().optional() })).parse(snapshot.elements);
+
+    for (const [index, button] of buttons.entries()) {
+      const selector = z.string().parse(entries[index].selector);
+      expect(document.querySelectorAll(selector).length).toBe(1);
+      expect(document.querySelector(selector)).toBe(button);
+    }
+    await driver.click({ selector: entries[1].selector });
+    expect(fake.steps.find((step) => step.op === 'click')?.args).toEqual({ frameId: 'top', x: 60, y: 120 });
+  });
+
+  test('a button without a usable selector can still be clicked by ref', async () => {
+    const fake = twoFrames();
+    const { document } = fake.frames[0].win;
+    document.body.innerHTML = '<a:b><button>Remove</button></a:b>';
+    drawn(document.querySelector('button')!);
+    const driver = fakeDriver(fake);
+    const snapshot = await driver.snapshot({});
+    const [entry] = z.array(z.object({ ref: z.string(), selector: z.string().optional() })).parse(snapshot.elements);
+    expect(entry.ref).toBe('e1');
+    expect(entry.selector).toBeUndefined();
+    expect(await driver.click({ ref: 'e1' })).toMatchObject({ clicked: true, label: 'Remove' });
+  });
+
+  test('a selector matching two controls can be waited for but cannot send input', async () => {
+    const fake = twoFrames();
+    const { document } = fake.frames[0].win;
+    document.body.innerHTML = '<input><input><select></select><select></select><div></div>';
+    Object.defineProperty(document.querySelector('div'), 'draggable', { value: true });
+    document.querySelectorAll('input').forEach((field) => drawn(field));
+    const driver = fakeDriver(fake);
+    const target = { selector: 'input' };
+    expect(await driver.wait({ ...target, timeoutMs: 0 }, async () => {}, Date.now)).toMatchObject({ met: true });
+    await expect(driver.click(target)).rejects.toThrow('matches more than one element');
+    await expect(driver.type({ ...target, value: 'changed' })).rejects.toThrow('matches more than one element');
+    await expect(driver.select({ selector: 'select', label: 'Red' }, INPUT_DEADLINE)).rejects.toThrow('matches more than one element');
+    await expect(driver.drag({ selector: 'div', toSelector: 'input' })).rejects.toThrow('matches more than one element');
+    expect(fake.steps.some(({ op }) => op === 'click' || op === 'insertText')).toBe(false);
+  });
+
   test('a click by label finds an exact match in a later frame before a partial one', async () => {
     const fake = twoFrames();
     fake.frames[0].win.document.body.insertAdjacentHTML('beforeend', '<button id="later">Pay now later</button>');
