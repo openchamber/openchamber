@@ -2745,12 +2745,20 @@ const fetchNanQuota = async (): Promise<ProviderResult> => {
             ? Math.max(0, Math.min(100, (spent / allowance) * 100))
             : null);
 
-      if (spent !== null || allowance !== null) {
+      if (spent !== null && allowance !== null) {
         windows.billing_cycle = toUsageWindow({
           usedPercent,
           windowSeconds: null,
           resetAt,
-          value: { kind: 'spend', spent, limit: allowance },
+          valueLabel: `${formatNanCredits(spent)} of ${formatNanCredits(allowance)} credits`,
+          credits: { used: spent, limit: allowance },
+        });
+      } else if (spent !== null || allowance !== null) {
+        windows.billing_cycle = toUsageWindow({
+          usedPercent,
+          windowSeconds: null,
+          resetAt,
+          valueLabel: `${formatNanCredits(spent ?? allowance ?? 0)} credits`,
         });
       }
 
@@ -2781,7 +2789,8 @@ const fetchNanQuota = async (): Promise<ProviderResult> => {
               usedPercent: percent,
               windowSeconds: null,
               resetAt,
-              value: { kind: 'spend', spent: usedCredits, limit },
+              valueLabel: `${formatNanCredits(usedCredits)} of ${formatNanCredits(limit)} credits`,
+              credits: { used: usedCredits, limit },
             }),
           },
         };

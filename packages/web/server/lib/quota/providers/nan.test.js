@@ -105,7 +105,9 @@ describe('NaN Builders quota provider', () => {
     expect(window.usedPercent).toBeCloseTo((24.3 / 14000) * 100, 4);
     expect(window.windowSeconds).toBeNull();
     expect(window.resetAt).toBe(Date.parse('2026-12-16T10:00:00Z'));
-    expect(window.value).toEqual({ kind: 'spend', spent: 24.3, limit: 14000 });
+    expect(window.value).toBeUndefined();
+    expect(window.credits).toEqual({ used: 24.3, limit: 14000 });
+    expect(window.valueLabel).toBe('24.3 of 14,000 credits');
   });
 
   it('surfaces per-model caps as model windows', async () => {
@@ -115,7 +117,8 @@ describe('NaN Builders quota provider', () => {
 
     expect(Object.keys(result.usage.models).sort()).toEqual(['claude-opus-5-5', 'gpt-6.1-sol']);
     expect(result.usage.models['gpt-6.1-sol'].windows.billing_cycle.usedPercent).toBeCloseTo((545.3 / 10000) * 100, 4);
-    expect(result.usage.models['gpt-6.1-sol'].windows.billing_cycle.value).toEqual({ kind: 'spend', spent: 545.3, limit: 10000 });
+    expect(result.usage.models['gpt-6.1-sol'].windows.billing_cycle.credits).toEqual({ used: 545.3, limit: 10000 });
+    expect(result.usage.models['gpt-6.1-sol'].windows.billing_cycle.value).toBeUndefined();
     expect(result.usage.models['claude-opus-5-5'].windows.billing_cycle.usedPercent).toBe(100);
   });
 
@@ -130,9 +133,8 @@ describe('NaN Builders quota provider', () => {
 
     const window = result.usage.windows.billing_cycle;
     expect(window.usedPercent).toBeCloseTo((24.3 / 14000) * 100, 4);
-    expect(window.value.kind).toBe('spend');
-    expect(window.value.spent).toBeCloseTo(24.3, 5);
-    expect(window.value.limit).toBe(14000);
+    expect(window.credits.used).toBeCloseTo(24.3, 5);
+    expect(window.credits.limit).toBe(14000);
   });
 
   it('marks a frozen billing period as 100%', async () => {

@@ -126,12 +126,20 @@ export const fetchQuota = async () => {
             ? Math.max(0, Math.min(100, (spent / allowance) * 100))
             : null);
 
-      if (spent !== null || allowance !== null) {
+      if (spent !== null && allowance !== null) {
         windows.billing_cycle = toUsageWindow({
           usedPercent,
           windowSeconds: null,
           resetAt,
-          value: { kind: 'spend', spent, limit: allowance }
+          valueLabel: `${formatCredits(spent)} of ${formatCredits(allowance)} credits`,
+          credits: { used: spent, limit: allowance }
+        });
+      } else if (spent !== null || allowance !== null) {
+        windows.billing_cycle = toUsageWindow({
+          usedPercent,
+          windowSeconds: null,
+          resetAt,
+          valueLabel: `${formatCredits(spent ?? allowance ?? 0)} credits`
         });
       }
 
@@ -163,7 +171,8 @@ export const fetchQuota = async () => {
               usedPercent: percent,
               windowSeconds: null,
               resetAt,
-              value: { kind: 'spend', spent: usedCredits, limit }
+              valueLabel: `${formatCredits(usedCredits)} of ${formatCredits(limit)} credits`,
+              credits: { used: usedCredits, limit }
             })
           }
         };

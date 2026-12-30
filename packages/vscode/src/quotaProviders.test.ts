@@ -4277,8 +4277,12 @@ describe('NaN Builders quota provider (VS Code parity)', () => {
     });
     assert.equal(result.ok, true);
     assert.equal(result.usage?.windows.billing_cycle?.usedPercent, 26);
+    assert.equal(result.usage?.windows.billing_cycle?.value, undefined);
+    assert.deepEqual(result.usage?.windows.billing_cycle?.credits, { used: 26, limit: 100 });
+    assert.equal(result.usage?.windows.billing_cycle?.valueLabel, '26 of 100 credits');
     assert.equal(result.usage?.windows.purchased_credits?.valueLabel, '12.5 credits');
     assert.equal(result.usage?.models?.['glm-4.7']?.windows.billing_cycle?.usedPercent, 20);
+    assert.deepEqual(result.usage?.models?.['glm-4.7']?.windows.billing_cycle?.credits, { used: 10, limit: 50 });
   });
 
   test('ignores a model_limits that is not a list instead of losing the read', async () => {
