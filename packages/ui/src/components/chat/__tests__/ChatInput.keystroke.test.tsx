@@ -90,7 +90,8 @@ const { setLanguageContext } = await import('../composer/editor/composerLanguage
 const { I18nProvider } = await import('@/lib/i18n');
 const { ThemeSystemProvider } = await import('@/contexts/ThemeSystemContext');
 const { RuntimeAPIContext } = await import('@/contexts/runtimeAPIContext');
-const { ChatInput } = await import('../ChatInput');
+const { withActivityRow } = await import('@/test/withActivityRow');
+const ChatInput = withActivityRow((await import('../ChatInput')).ChatInput);
 const { SyncProvider } = await import('@/sync/sync-context');
 const { useDirectoryStore, ensureHomeDirectoryResolved } = await import('@/stores/useDirectoryStore');
 const { updateDesktopSettings } = await import('@/lib/persistence');
@@ -133,6 +134,8 @@ const { useServerAvailabilityStore } = await import('@/lib/serverAvailability');
 const { waitForConnectionOrThrow } = await import('@/sync/session-actions');
 const { opencodeClient } = await import('@/lib/opencode/client');
 const { stopCurrentOperation } = await import('@/sync/prompt-take-back');
+const { useUIStore } = await import('@/stores/useUIStore');
+const { observeNativeKeyboardHeight } = await import('@/lib/hardwareKeyboard');
 
 // Stands in for the window keydown listener that useKeyboardShortcuts installs
 // for search_prompt_history: the combo match is the dispatcher's job, and the
@@ -882,6 +885,103 @@ test('an outage blocks Enter and preserves the draft but the shared Stop path st
     useSessionUIStore.setState({ sendMessage });
     useConfigStore.setState({ isConnected: config.isConnected, connectionPhase: config.connectionPhase, currentProviderId: config.currentProviderId, currentModelId: config.currentModelId });
   }
+});
+
+type PhoneFollowUp = {
+  tap: (label: string, msAfterLastTap?: number) => Promise<void>;
+  aborts: () => number;
+  sent: { content: string; delivery: string | undefined }[];
+  queued: string[];
+};
+
+let lastTapAt = 0;
+
+const withPhoneFollowUp = async (
+  { box, followUpBehavior = 'queue' }: { box: 'closed' | 'open'; followUpBehavior?: 'queue' | 'steer' },
+  check: (phone: PhoneFollowUp) => Promise<void>,
+) => {
+  const { sendMessage } = useSessionUIStore.getState();
+  const config = useConfigStore.getState();
+  const { isMobile } = useUIStore.getState();
+  const previousBehavior = useMessageQueueStore.getState().followUpBehavior;
+  const sent: PhoneFollowUp['sent'] = [];
+  const queued: string[] = [];
+  const add = spyOn(useMessageQueueStore.getState(), 'addToQueue').mockImplementation(async (_target, message) => { queued.push(message.content); });
+  useSessionUIStore.setState({
+    sendMessage: async (...args) => { sent.push({ content: args[0], delivery: args[9]?.delivery }); },
+  });
+  useConfigStore.setState({ currentProviderId: 'provider', currentModelId: 'model', isConnected: true, hasEverConnected: true });
+  const viewport = { width: browser.innerWidth, height: browser.innerHeight };
+  browser.happyDOM.setViewport({ width: 390, height: 844 });
+  const abort = spyOn(opencodeClient, 'abortSession').mockResolvedValue(true);
+  const composer = await mountComposer('Focus on the tests');
+  const directory = getSyncChildStores().ensureChild('/workspace', { bootstrap: false });
+  const { session_status } = directory.getState();
+  const button = (label: string) => composer.container.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
+  try {
+    await act(async () => {
+      directory.setState({ session_status: { ...session_status, [SEARCH_SESSION_ID]: { type: 'busy' } } });
+      useMessageQueueStore.setState({ followUpBehavior });
+      // A hardware keyboard keeps the phone's box open without focus.
+      if (box === 'open') observeNativeKeyboardHeight(50);
+      useUIStore.setState({ isMobile: true });
+    });
+    await flushFrames();
+    expect(composer.container.querySelector('.cm-content') !== null).toBe(box === 'open');
+    await check({
+      tap: async (label, msAfterLastTap = 1000) => {
+        const target = button(label);
+        if (!target) throw new Error(`No "${label}" button to tap`);
+        const click = new MouseEvent('click', { bubbles: true, cancelable: true, clientX: 300, clientY: 800, detail: 1 });
+        lastTapAt += msAfterLastTap;
+        Object.defineProperty(click, 'timeStamp', { value: lastTapAt });
+        await act(async () => { target.dispatchEvent(click); });
+        await flushFrames();
+      },
+      aborts: () => abort.mock.calls.length,
+      sent,
+      queued,
+    });
+  } finally {
+    await unmountComposer(composer);
+    observeNativeKeyboardHeight(0);
+    browser.happyDOM.setViewport(viewport);
+    useUIStore.setState({ isMobile });
+    directory.setState({ session_status });
+    add.mockRestore();
+    abort.mockRestore();
+    useMessageQueueStore.setState({ followUpBehavior: previousBehavior });
+    useSessionUIStore.setState({ sendMessage });
+    useConfigStore.setState({
+      currentProviderId: config.currentProviderId, currentModelId: config.currentModelId,
+      isConnected: config.isConnected, hasEverConnected: config.hasEverConnected,
+    });
+  }
+};
+
+for (const box of ['closed', 'open'] as const) {
+  for (const [followUpBehavior, send] of [['queue', 'Queue message'], ['steer', 'Send message']] as const) {
+    test(`a double tap on "${send}" in the ${box} phone box sends once and leaves Stop alone`, async () => {
+      await withPhoneFollowUp({ box, followUpBehavior }, async (phone) => {
+        await phone.tap(send);
+        expect(phone.sent.length + phone.queued.length).toBe(1);
+        await phone.tap('Stop generating', 150);
+        expect(phone.aborts()).toBe(0);
+        await phone.tap('Stop generating');
+        expect(phone.aborts()).toBe(1);
+      });
+    });
+  }
+}
+
+test('on desktop a click on Stop right after sending stops the run', async () => {
+  await withPhoneFollowUp({ box: 'open' }, async (composer) => {
+    await act(async () => { useUIStore.setState({ isMobile: false }); });
+    await composer.tap('Queue message');
+    expect(composer.queued).toEqual(['Focus on the tests']);
+    await composer.tap('Stop generating', 150);
+    expect(composer.aborts()).toBe(1);
+  });
 });
 
 test('a /btw question and a pinned comment recognize the snippets of the directory they send from', async () => {

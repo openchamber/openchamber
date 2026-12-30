@@ -123,6 +123,8 @@ import { tooltipsChatI18n } from './tooltips-chat.i18n';
 
 export const dict: Record<I18nKey, string> = {
   'chat.activity.title': '工作階段動態',
+  'chat.activity.titleMore': '工作階段動態，還有 {count} 項',
+  'chat.activity.status': '狀態詳情',
   'chat.activity.permission': '權限',
   'chat.activity.question': '問題',
   'chat.activity.queue': '{count} 則排隊中',
@@ -1987,6 +1989,9 @@ export const dict: Record<I18nKey, string> = {
   'chat.prWatch.status.failed': '有檢查失敗',
   'chat.prWatch.status.waking': '正在喚醒代理',
   'chat.prWatch.actions.stop': '停止關注',
+  'chat.prWatch.status.open': '無檢查結果',
+  'chat.prWatch.status.unknown': '正在等待第一個結果',
+  'chat.prWatch.actions.stopOne': '停止關注 {reference}',
   'chat.prWatch.actions.stopAll': '全部停止',
   'chat.prWatch.toast.stopFailed': '無法連線至伺服器以停止監看。請再試一次。',
   'chat.extensionWait.title': '正在等待 {title}',

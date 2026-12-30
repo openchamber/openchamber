@@ -123,6 +123,8 @@ import { tooltipsChatI18n } from './tooltips-chat.i18n';
 
 export const dict: Record<I18nKey, string> = {
   'chat.activity.title': 'نشاط الجلسة',
+  'chat.activity.titleMore': 'نشاط الجلسة، {count} أخرى',
+  'chat.activity.status': 'تفاصيل الحالة',
   'chat.activity.permission': 'إذن',
   'chat.activity.question': 'سؤال',
   'chat.activity.queue': 'في الانتظار: {count}',
@@ -1823,6 +1825,9 @@ export const dict: Record<I18nKey, string> = {
   'chat.prWatch.status.failed': 'فشل أحد الفحوصات',
   'chat.prWatch.status.waking': 'يوقظ الوكيل',
   'chat.prWatch.actions.stop': 'إيقاف المتابعة',
+  'chat.prWatch.status.open': 'لا توجد نتائج فحوصات',
+  'chat.prWatch.status.unknown': 'بانتظار أول نتيجة',
+  'chat.prWatch.actions.stopOne': 'إيقاف متابعة {reference}',
   'chat.prWatch.actions.stopAll': 'إيقاف الكل',
   'chat.prWatch.toast.stopFailed': 'تعذّر الوصول إلى الخادم لإيقاف المتابعة. حاول مرة أخرى.',
   'chat.extensionWait.title': 'بانتظار {title}',

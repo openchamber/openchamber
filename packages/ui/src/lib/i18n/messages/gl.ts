@@ -123,6 +123,8 @@ import { tooltipsChatI18n } from './tooltips-chat.i18n';
 
 export const dict: LocaleDictionary = {
   'chat.activity.title': 'Actividade da sesión',
+  'chat.activity.titleMore': 'Actividade da sesión, {count} máis',
+  'chat.activity.status': 'Detalles do estado',
   'chat.activity.permission': 'Permiso',
   'chat.activity.question': 'Pregunta',
   'chat.activity.queue': '{count} na cola',
@@ -1989,6 +1991,9 @@ export const dict: LocaleDictionary = {
   "chat.prWatch.status.failed": "fallou unha comprobación",
   "chat.prWatch.status.waking": "espertando o axente",
   "chat.prWatch.actions.stop": "Deixar de seguir",
+  "chat.prWatch.status.open": "sen resultados de comprobacións",
+  "chat.prWatch.status.unknown": "agardando polo primeiro resultado",
+  "chat.prWatch.actions.stopOne": "Deixar de seguir {reference}",
   "chat.prWatch.actions.stopAll": "Deter todas",
   "chat.prWatch.toast.stopFailed": "Non se puido contactar co servidor para deixar de seguilo. Téntao de novo.",
   "chat.extensionWait.title": "Agardando {title}",

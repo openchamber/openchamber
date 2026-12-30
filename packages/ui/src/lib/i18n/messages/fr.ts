@@ -123,6 +123,8 @@ import { tooltipsChatI18n } from './tooltips-chat.i18n';
 
 export const dict: LocaleDictionary = {
   'chat.activity.title': 'Activité de la session',
+  'chat.activity.titleMore': 'Activité de la session, {count} de plus',
+  'chat.activity.status': 'Détails du statut',
   'chat.activity.permission': 'Autorisation',
   'chat.activity.question': 'Question',
   'chat.activity.queue': '{count} en attente',
@@ -1771,6 +1773,9 @@ export const dict: LocaleDictionary = {
   'chat.prWatch.status.failed': 'une vérification a échoué',
   'chat.prWatch.status.waking': 'réveille l\'agent',
   'chat.prWatch.actions.stop': 'Ne plus suivre',
+  'chat.prWatch.status.open': 'aucun résultat de vérification',
+  'chat.prWatch.status.unknown': 'en attente du premier résultat',
+  'chat.prWatch.actions.stopOne': 'Ne plus suivre {reference}',
   'chat.prWatch.actions.stopAll': 'Tout arrêter',
   'chat.prWatch.toast.stopFailed': 'Impossible de joindre le serveur pour arrêter le suivi. Réessayez.',
   'chat.extensionWait.title': 'En attente de {title}',

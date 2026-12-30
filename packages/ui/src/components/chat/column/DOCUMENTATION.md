@@ -204,11 +204,11 @@ Read-only banners, mobile comment composers, and morph-pinned inline heights can
 
 ### Why anchor composer riders together and not position them independently
 
-A shared zero-height anchor on the slot's top edge makes the status row and scroll button follow keyboard movement and the mobile pill morph without jumps. The status row shares the pill's column and distance from the input; its glass chip lives inside `StatusRow` because the size-container root cannot shrink-wrap.
+A shared zero-height anchor on the slot's top edge makes the status row and scroll button follow keyboard movement and the mobile pill morph without jumps. The status row shares the pill's column and distance from the input; its glass chip lives inside `StatusRow` because the size-container root cannot shrink-wrap. The riders also hold `StatusRuler`, an unseen line whose widths decide how the status and the session activity pill share the row (*How the row above the input shares its width* in `../composer/DOCUMENTATION.md`).
 
 ### Why reserve status height before measurement and not only after it appears
 
-A fixed minimum reserve keeps the transcript end stationary when the status row appears a commit after opening. Measurement only extends that reserve and includes the external 8 px margin that the node's box omits.
+A fixed minimum reserve keeps the transcript end stationary when the status row appears a commit after opening. Measurement only extends that reserve and includes the external 8 px margin that the node's box omits. Touch layouts reserve more because their status chip is 38 px high.
 
 ### Why a hidden desktop timeline is only clipped
 

@@ -1,30 +1,23 @@
 import React from 'react';
-import { useI18n, type Locale } from '@/lib/i18n';
 import { agentStatusSignature, type AgentStatus } from '@/lib/agentStatus';
 import { useAgentStatusLabel } from '@/hooks/useAgentStatusLabel';
 import { ProviderLogo } from '@/components/ui/ProviderLogo';
 import { ShimmerText } from '@/components/ui/shimmer-text';
-import { formatRetryCountdown, toRetryTargetTimestamp } from '@/lib/retryCountdown';
+import { useDropModelWhenCut } from '@/hooks/useActivityRow';
+import { useRetryText, type RetryInfo } from '@/hooks/useRetryText';
 
 interface WorkingPlaceholderProps {
   isWorking: boolean;
   status: AgentStatus | null;
   isGenericStatus?: boolean;
   isWaitingForPermission?: boolean;
-  retryInfo?: { attempt?: number; next?: number; resetsAt?: number } | null;
+  retryInfo?: RetryInfo | null;
   agentName?: string;
   modelName?: string | null;
   providerId?: string | null;
 }
 
 const STATUS_DISPLAY_TIME_MS = 1200;
-
-const formatLimitReset = (t: ReturnType<typeof useI18n>['t'], locale: Locale, at: number): string => {
-  const date = new Date(at);
-  const time = date.toLocaleTimeString(locale, { hour: 'numeric', minute: '2-digit' });
-  if (date.toDateString() === new Date().toDateString()) return t('chat.agentStatus.limit.today', { time });
-  return t('chat.agentStatus.limit.later', { date: date.toLocaleDateString(locale, { month: 'short', day: 'numeric' }), time });
-};
 
 export function WorkingPlaceholder({
   isWorking,
@@ -35,7 +28,6 @@ export function WorkingPlaceholder({
   modelName,
   providerId,
 }: WorkingPlaceholderProps) {
-  const { t, locale } = useI18n();
   const [displayedText, setDisplayedText] = React.useState<AgentStatus | null>(null);
   const [displayedPermission, setDisplayedPermission] = React.useState<boolean>(false);
   const displayedTextRef = React.useRef(displayedText);
@@ -48,26 +40,9 @@ export function WorkingPlaceholder({
   const queuedStatusRef = React.useRef<{ text: AgentStatus; permission: boolean } | null>(null);
   const processQueueTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const [retryCountdown, setRetryCountdown] = React.useState<number | null>(null);
-
-  React.useEffect(() => {
-    const rawNext = retryInfo?.next;
-    if (!rawNext || rawNext <= 0) {
-      setRetryCountdown(null);
-      return;
-    }
-
-    const retryTargetAt = toRetryTargetTimestamp(rawNext);
-
-    const update = () => {
-      const remaining = Math.max(0, retryTargetAt - Date.now());
-      setRetryCountdown(Math.ceil(remaining / 1000));
-    };
-
-    update();
-    const id = setInterval(update, 500);
-    return () => clearInterval(id);
-  }, [retryInfo?.next, retryInfo?.attempt]);
+  const retry = useRetryText(retryInfo);
+  const statusRef = React.useRef<HTMLDivElement>(null);
+  useDropModelWhenCut(statusRef, modelName && !retry ? displayedLabel : null);
 
   const clearTimers = React.useCallback(() => {
     if (processQueueTimerRef.current) {
@@ -164,28 +139,16 @@ export function WorkingPlaceholder({
     <ProviderLogo providerId={providerId} alt="" fallback={null} className="h-4 w-4 shrink-0 p-[1.3px] me-1.5" />
   ) : null;
 
-  if (retryInfo) {
-    const attempt = retryInfo.attempt && retryInfo.attempt > 1 ? retryInfo.attempt : null;
-    const time = retryCountdown !== null && retryCountdown > 0 ? formatRetryCountdown(retryCountdown, locale) : null;
-    const retrying = time && attempt ? t('chat.agentStatus.retry.inAttempt', { time, attempt })
-      : time ? t('chat.agentStatus.retry.in', { time })
-        : attempt ? t('chat.agentStatus.retry.attempt', { attempt })
-          : t('chat.agentStatus.retry');
-    const resetsAt = retryInfo.resetsAt;
-    const retryTargetAt = retryInfo.next ? toRetryTargetTimestamp(retryInfo.next) : Date.now();
-    const retryText = resetsAt !== undefined && resetsAt > retryTargetAt
-      ? `${formatLimitReset(t, locale, resetsAt)} · ${retrying}`
-      : retrying;
-
+  if (retry) {
     return (
       <div
-        className="flex h-full items-center text-muted-foreground"
+        className="flex h-full min-w-0 items-center text-muted-foreground"
         role="status"
         aria-live="polite"
-        aria-label={retryText}
+        aria-label={retry.sentence}
       >
         {providerLogo}
-        <span className="typography-ui-header">{retryText}</span>
+        <span className="min-w-0 truncate text-[0.8125rem] leading-5 tabular-nums">{retry.text}</span>
       </div>
     );
   }
@@ -198,8 +161,9 @@ export function WorkingPlaceholder({
 
   return (
     <div
+      ref={statusRef}
       className={
-        'flex h-full items-center text-muted-foreground'
+        'flex h-full min-w-0 items-center text-muted-foreground'
       }
       role="status"
       aria-live={displayedPermission ? 'assertive' : 'polite'}
@@ -207,7 +171,7 @@ export function WorkingPlaceholder({
       data-waiting={displayedPermission ? 'true' : undefined}
     >
       {providerLogo}
-      <ShimmerText still={displayedPermission || isWaitingForPermission} className="text-[0.8125rem] leading-4">{label}</ShimmerText>
+      <ShimmerText still={displayedPermission || isWaitingForPermission} className="min-w-0 truncate text-[0.8125rem] leading-5">{label}</ShimmerText>
     </div>
   );
 }

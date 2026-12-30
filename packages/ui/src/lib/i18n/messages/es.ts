@@ -123,6 +123,8 @@ import { tooltipsChatI18n } from './tooltips-chat.i18n';
 
 export const dict: Record<I18nKey, string> = {
   'chat.activity.title': 'Actividad de la sesión',
+  'chat.activity.titleMore': 'Actividad de la sesión, {count} más',
+  'chat.activity.status': 'Detalles del estado',
   'chat.activity.permission': 'Permiso',
   'chat.activity.question': 'Pregunta',
   'chat.activity.queue': '{count} en cola',
@@ -1989,6 +1991,9 @@ export const dict: Record<I18nKey, string> = {
   'chat.prWatch.status.failed': 'falló una comprobación',
   'chat.prWatch.status.waking': 'despertando al agente',
   'chat.prWatch.actions.stop': 'Dejar de seguir',
+  'chat.prWatch.status.open': 'sin resultados de comprobaciones',
+  'chat.prWatch.status.unknown': 'esperando el primer resultado',
+  'chat.prWatch.actions.stopOne': 'Dejar de seguir {reference}',
   'chat.prWatch.actions.stopAll': 'Detener todos',
   'chat.prWatch.toast.stopFailed': 'No se pudo contactar con el servidor para dejar de seguirlo. Inténtalo de nuevo.',
   'chat.extensionWait.title': 'Esperando {title}',
