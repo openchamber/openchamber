@@ -65,7 +65,7 @@ const group = (sessions: SessionGroup['sessions'] = []): SessionGroup => ({
 });
 
 const noop = () => undefined;
-const row = (detailed: boolean, sessions?: SessionGroup['sessions']) => (
+const row = (detailed: boolean, sessions?: SessionGroup['sessions'], collapsed = true) => (
   <I18nProvider>
     <WorktreeWorkRow
       group={group(sessions)}
@@ -75,7 +75,7 @@ const row = (detailed: boolean, sessions?: SessionGroup['sessions']) => (
       detailed={detailed}
       mixed={false}
       inPinnedZone={false}
-      collapsed
+      collapsed={collapsed}
       empty={!sessions?.length}
       alwaysShowActions={false}
       mobileVariant={false}
@@ -326,3 +326,30 @@ test("a collapsed work row counts the time of a child session's running /btw", a
   await act(async () => applyGlobalSessionStatusEvent(WORKTREE, { type: 'session.idle', properties: { sessionID: 'ses_btw' } }));
   expect(duration()).toBeNull();
 });
+
+for (const detailed of [false, true]) {
+  test(`an open work row leaves the running mark and timer to its session rows (detailed: ${detailed})`, async () => {
+    const sessions: SessionGroup['sessions'] = [{
+      session: {
+        id: 'ses_root', projectID: 'project-a', title: 'ses_root', directory: WORKTREE, cost: 0,
+        tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+        time: { created: 1, updated: 1 },
+      },
+      children: [],
+      worktree: null,
+    }];
+    const duration = () => host.querySelector('[aria-label^="Active for"]');
+    const running = () => host.querySelector('[data-session-activity-indicator="running"]');
+    await act(async () => root.render(row(detailed, sessions)));
+    await act(async () => applyGlobalSessionStatusEvent(WORKTREE, {
+      type: 'session.status',
+      properties: { sessionID: 'ses_root', status: { type: 'busy' }, turnStart: { at: Date.now() - 5000, source: 'host' } },
+    }));
+    expect(duration()).not.toBeNull();
+    expect(running()).not.toBeNull();
+
+    await act(async () => root.render(row(detailed, sessions, false)));
+    expect(duration()).toBeNull();
+    expect(running()).toBeNull();
+  });
+}
