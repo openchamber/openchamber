@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { createHash } from 'node:crypto';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { chmod, copyFile, mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -22,8 +23,10 @@ const STT_ARCHIVE = Buffer.from('QlpoOTFBWSZTWYnMogsAATrZgcqQRgv/wH9730AAAwgIMAE
 const TTS_ARCHIVE = Buffer.from('QlpoOTFBWSZTWVojbVMAAPH/gcqQEABAA++QIAACAOet38AAAYgIMADYBjRo0AyZDRiNNA0wMaNGgGTIaMRpoGmAkkFT9MSTTxCZNo1A9J+qPU2tXXcYRHDUGQk6SBIYyd9rIlUUd3BlK5MgQwLMcGtNOgfEFBdws90nr1KLrg5JRTCS455QSWLonMYkZ8CvldC5os8gOHHYO4Yh1CC9wz+g6OT+IaczxQYOWJq8LLUnYLFQxBnbye88YBpYNpq9TC8pRM965RmrsaKJe+qqfq/ttsA9JBKp7IQf4u5IpwoSC0RtqmA=', 'base64');
 const TRUNCATED_TAR_ARCHIVE = Buffer.from('QlpoOTFBWSZTWVw6dJwAADvZgMqARAPfwH5r30AIACAAdBqnoTJo0NGmmgDJkGhTJkNNGgA0aA9pCAnHJ84W01gwDHbG4yVmyrIPmvMhByAhBCCskazdBCnwaDyacypBwRE/FPIxnjDlFRmD4XCcxYnMlrImUIywxNCOH/i7kinChILh06Tg', 'base64');
 const MISSING_FILES_ARCHIVE = Buffer.from('QlpoOTFBWSZTWX2dSkYAAI55gMqQEABEA9/Af2vfQAgIIACUhpMUanqBtQ2gCDTan6UGiTRtQAAGgGgPvZQogQDFkCBCc3UoGRG+ACBgNUID7SPFy2wpkO6XuIS5mCEjILauTW5q/HOIScUN8x4C1brT1sN9L2jhPSsksH4dAzCFfZ0IB1DY4pxHV+0qJULMSIgPxdyRThQkH2dSkYA=', 'base64');
+const sha256 = (buffer) => createHash('sha256').update(buffer).digest('hex');
 
 const installerScript = `
+  import { createHash } from 'node:crypto';
   import { readdir, readFile, stat } from 'node:fs/promises';
   import path from 'node:path';
   import sevenZip from '7zip-bin';
@@ -38,7 +41,10 @@ const installerScript = `
   let modelDir = null;
   let error = null;
   try {
-    modelDir = await ensureLocalSttModel({ modelsDir, modelId });
+    const spec = getLocalSttModelSpec(modelId);
+    const archivePath = path.join(modelsDir, '.downloads', path.basename(new URL(spec.archiveUrl).pathname));
+    const archiveSha256 = createHash('sha256').update(await readFile(archivePath)).digest('hex');
+    modelDir = await ensureLocalSttModel({ modelsDir, modelId, spec: { ...spec, archiveSha256 } });
   } catch (failure) {
     error = failure.message;
   }
@@ -140,12 +146,29 @@ it('downloads a Node fetch body through fromWeb and reports byte progress', asyn
     const modelDir = await ensureLocalSttModel({
       modelsDir: root,
       modelId,
+      spec: { ...spec, archiveSha256: sha256(STT_ARCHIVE) },
       onProgress: (downloadedBytes, totalBytes) => progress.push([downloadedBytes, totalBytes]),
     });
     expect(modelDir).toBe(path.join(root, spec.extractedDir));
     expect(await isLocalSttModelInstalled(root, modelId)).toBe(true);
     expect(progress.at(-1)).toEqual([STT_ARCHIVE.length, null]);
     expect(fetchMock).toHaveBeenCalledExactlyOnceWith(spec.archiveUrl);
+  } finally {
+    fetchMock.mockRestore();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+it('refuses an archive entry without a configured checksum before downloading', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'oc-model-no-checksum-'));
+  const modelId = 'parakeet-tdt-0.6b-v3-int8';
+  const spec = { ...getLocalSttModelSpec(modelId) };
+  delete spec.archiveSha256;
+  const fetchMock = vi.spyOn(globalThis, 'fetch');
+  try {
+    await expect(ensureLocalSttModel({ modelsDir: root, modelId, spec })).rejects.toThrow(/No checksum is configured/);
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(await isLocalSttModelInstalled(root, modelId)).toBe(false);
   } finally {
     fetchMock.mockRestore();
     await rm(root, { recursive: true, force: true });

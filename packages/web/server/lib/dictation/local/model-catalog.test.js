@@ -47,6 +47,7 @@ describe('local STT catalog', () => {
         continue;
       }
       expect(spec.archiveUrl, id).toMatch(/^https:\/\/github\.com\/(k2-fsa\/sherpa-onnx|openchamber\/openchamber)\/releases\/download\/asr-models\//);
+      expect(spec.archiveSha256, id).toMatch(/^[a-f0-9]{64}$/);
     }
   });
 
@@ -111,6 +112,7 @@ describe('local TTS catalog', () => {
       } else {
         expect(spec.archiveUrl, id).toMatch(/^https:\/\/github\.com\/k2-fsa\/sherpa-onnx\/releases\/download\/tts-models\//);
       }
+      if ('archiveUrl' in spec) expect(spec.archiveSha256, id).toMatch(/^[a-f0-9]{64}$/);
       const resolved = getLocalSttModelSpec(id);
       expect(resolved.requiredFiles, id).toContain(spec.files.model);
       for (const key of spec.lexicon ?? []) {
