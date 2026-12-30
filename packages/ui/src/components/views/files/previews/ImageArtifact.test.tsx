@@ -42,6 +42,37 @@ const pressRight = async (target: Element) => {
   });
 };
 
+type Point = { clientX: number; clientY: number };
+
+const finger = (clientX: number, clientY: number): Point[] => [{ clientX, clientY }];
+
+const touch = async (target: Element, kind: string, points: Point[]) => {
+  const event = Object.assign(new Event(kind, { bubbles: true, cancelable: true }), { touches: points, changedTouches: points });
+  await act(async () => { target.dispatchEvent(event); });
+  return event;
+};
+
+const openScroller = async () => {
+  await render(<ImageArtifact src="blob:a" name="a.png" sizeBytes={null} />);
+  const scroller = container?.querySelector<HTMLElement>('.overlay-scrollbar-container');
+  if (!scroller) throw new Error('Expected the image scroller');
+  Object.defineProperties(scroller, {
+    clientWidth: { configurable: true, value: 400 },
+    clientHeight: { configurable: true, value: 700 },
+    scrollWidth: { configurable: true, value: 1000 },
+    scrollHeight: { configurable: true, value: 1000 },
+  });
+  return scroller;
+};
+
+const dragTo = async (scroller: HTMLElement, path: ReadonlyArray<[number, number]>) => {
+  const prevented: boolean[] = [];
+  for (const [x, y] of path) {
+    prevented.push((await touch(scroller, 'touchmove', finger(x, y))).defaultPrevented);
+  }
+  return prevented;
+};
+
 afterEach(async () => {
   await act(async () => reactRoot?.unmount());
   container?.remove();
@@ -96,5 +127,55 @@ describe('ImageArtifact', () => {
     if (!panel) throw new Error('no panel');
     await pressRight(panel);
     expect(docked.next).toHaveBeenCalledTimes(1);
+  });
+
+  test('a finger left on the image after a pinch scrolls it when the browser does not', async () => {
+    const scroller = await openScroller();
+    await touch(scroller, 'touchstart', [...finger(100, 200), ...finger(200, 200)]);
+    expect((await touch(scroller, 'touchmove', [...finger(100, 200), ...finger(240, 200)])).defaultPrevented).toBe(true);
+    await touch(scroller, 'touchend', finger(100, 200));
+
+    expect(await dragTo(scroller, [[95, 190], [70, 170]])).toEqual([false, true]);
+    expect([scroller.scrollLeft, scroller.scrollTop]).toEqual([30, 30]);
+  });
+
+  test('a pinch whose other finger started on the toolbar hands the finger on the image to the image', async () => {
+    const scroller = await openScroller();
+    await touch(scroller, 'touchstart', [...finger(100, 200), ...finger(200, 200)]);
+
+    expect(await dragTo(scroller, [[200, 200], [200, 190], [200, 170]])).toEqual([false, false, true]);
+    expect([scroller.scrollLeft, scroller.scrollTop]).toEqual([0, 30]);
+  });
+
+  test('a third finger ends the pinch, so the finger left after it is not handed off', async () => {
+    const scroller = await openScroller();
+    await touch(scroller, 'touchstart', [...finger(100, 200), ...finger(200, 200)]);
+    await touch(scroller, 'touchstart', [...finger(100, 200), ...finger(200, 200), ...finger(300, 200)]);
+    await touch(scroller, 'touchend', [...finger(200, 200), ...finger(300, 200)]);
+    await touch(scroller, 'touchend', finger(300, 200));
+
+    expect(await dragTo(scroller, [[300, 190], [300, 170]])).toEqual([false, false]);
+    expect([scroller.scrollLeft, scroller.scrollTop]).toEqual([0, 0]);
+  });
+
+  test('a pinch goes on when a finger lifts and two others stay down', async () => {
+    const scroller = await openScroller();
+    await touch(scroller, 'touchstart', [...finger(100, 200), ...finger(200, 200)]);
+    await touch(scroller, 'touchend', [...finger(100, 200), ...finger(200, 200)]);
+
+    expect((await touch(scroller, 'touchmove', [...finger(100, 200), ...finger(240, 200)])).defaultPrevented).toBe(true);
+  });
+
+  test('a new touch on the image ends the hand-off', async () => {
+    const scroller = await openScroller();
+    await touch(scroller, 'touchstart', [...finger(100, 200), ...finger(200, 200)]);
+    await touch(scroller, 'touchend', finger(100, 200));
+    await dragTo(scroller, [[95, 190], [70, 170]]);
+    await touch(scroller, 'touchend', []);
+    await touch(scroller, 'touchstart', finger(300, 400));
+    const start = [scroller.scrollLeft, scroller.scrollTop];
+
+    expect(await dragTo(scroller, [[300, 380], [300, 350]])).toEqual([false, false]);
+    expect([scroller.scrollLeft - start[0], scroller.scrollTop - start[1]]).toEqual([0, 0]);
   });
 });
