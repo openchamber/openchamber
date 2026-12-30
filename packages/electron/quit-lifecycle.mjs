@@ -138,6 +138,8 @@ export const createQuitLifecycle = ({
   } = {}) => {
     const osShuttingDown = Boolean(systemShutdown?.isActive?.());
     if (state.updateInstallPending) {
+      if (!relaunch || osShuttingDown) state.packageInstall?.quit.abort();
+      else if (state.packageInstall) state.packageInstall.relaunch = true;
       if (!osShuttingDown) {
         log?.info?.('[electron] quit suppressed: update install owns the exit');
         return;

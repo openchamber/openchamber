@@ -34,18 +34,38 @@ export const buildPackageInstallCommand = ({ packageType, file, downgrade = fals
   return isRoot ? command : ['pkexec', '--disable-internal-agent', ...command];
 };
 
-const execFileAsync = (file, args) => new Promise((resolve, reject) => {
-  execFile(file, args, { maxBuffer: 16 * 1024 * 1024 }, (error, stdout, stderr) => {
+const execFileAsync = (file, args, signal) => new Promise((resolve, reject) => {
+  const child = execFile(file, args, { maxBuffer: 16 * 1024 * 1024 }, (error, stdout, stderr) => {
     if (error) {
-      reject(new Error(`${file} exited with code ${error.code}: ${String(stderr).trim().slice(-2000)}`));
+      reject(new Error(String(stderr).trim() || error.message));
     } else {
       resolve(stdout);
     }
   });
+  // external: https://polkit.pages.freedesktop.org/polkit/pkexec.1.html Once authorized, pkexec runs the package manager as root, so the kill fails; child.kill() would report that as an error that ends execFile and closes the manager's output.
+  if (file === 'pkexec') signal?.addEventListener('abort', () => {
+    try {
+      process.kill(child.pid);
+    } catch {
+    }
+  }, { once: true });
 });
 
-export const installLinuxPackage = async ({ packageType, file, downgrade = false, run = execFileAsync }) => {
+const quoteShellArgument = (value) => (/^[\w@%+=:,./-]+$/.test(value) ? value : `'${value.replaceAll("'", "'\\''")}'`);
+
+export const installLinuxPackage = async ({ packageType, file, downgrade = false, signal, run = execFileAsync }) => {
   if (!file) throw new Error('The downloaded update file is missing.');
   const [command, ...args] = buildPackageInstallCommand({ packageType, file, downgrade });
-  await run(command, args);
+  try {
+    await run(command, args, signal);
+  } catch (error) {
+    const detail = error.message.split('\n')
+      .map((line) => line.replace('Error executing command as another user:', '').trim())
+      .filter(Boolean)
+      .slice(-3)
+      .map((line) => (/[.!?]$/.test(line) ? line : `${line}.`))
+      .join(' ');
+    const terminalCommand = ['sudo', ...buildPackageInstallCommand({ packageType, file, downgrade, isRoot: true })];
+    throw new Error(`Package install failed: ${detail}\n${terminalCommand.map(quoteShellArgument).join(' ')}`);
+  }
 };
