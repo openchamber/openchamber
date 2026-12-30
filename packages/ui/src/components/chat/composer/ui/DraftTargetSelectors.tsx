@@ -224,7 +224,7 @@ function DraftTargetSelectorsView(props: DraftTargetProps) {
         handleProjectChange(projectId);
     };
 
-    const machineState = useAutoMachineTarget(openPicker === 'machine', selectedProject.kind === 'chat' ? null : normalizePath(selectedProject.path), onDirectoryChange);
+    const machineState = useAutoMachineTarget(Boolean(onMachineChange && machineOptions.some(option => !option.isLocal && !option.unavailable)), selectedProject.kind === 'chat' ? null : normalizePath(selectedProject.path), onDirectoryChange);
 
     const handleMachineChange = (machineId: string) => {
         onMachineChange?.(machineId);
@@ -558,7 +558,7 @@ export function MobileDraftTargetSheets(
 
     const [branchQuery, setBranchQuery] = React.useState('');
     const orderedProjects = useProjectsInSidebarOrder(projects, openPicker === 'project');
-    const machineState = useAutoMachineTarget(openPicker === 'machine', selectedProject.kind === 'chat' ? null : normalizePath(selectedProject.path), onDirectoryChange);
+    const machineState = useAutoMachineTarget(Boolean(onMachineChange && machineOptions.some(option => !option.isLocal && !option.unavailable)), selectedProject.kind === 'chat' ? null : normalizePath(selectedProject.path), onDirectoryChange);
     const {
         selectedMachineValue,
         selectedMachineOption,

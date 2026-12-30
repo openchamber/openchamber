@@ -25,6 +25,9 @@ const patchSchema = z.object({ name: z.string().trim().min(1).max(80).optional()
 const linkSchema = z.object({ id: z.string().regex(NODE_ID).optional() });
 
 const autoSchema = z.object({ directory: z.string().min(1).max(4_096), model: z.string().min(1).max(300).nullable().optional() });
+const confirmSchema = autoSchema.extend({
+  selected: z.object({ id: z.union([z.literal('local'), z.string().regex(NODE_ID)]), directory: z.string().min(1).max(4_096) }),
+});
 
 const previewSchema = z.object({ directory: z.string().min(1).max(4_096), port: z.number().int().min(1).max(65_535) });
 
@@ -78,7 +81,7 @@ export function registerNodesRoutes(app: Application, { express, getHost, blocke
   domainPreviews: ReturnType<typeof createDomainPreviews>;
   isHubCaller: (req: Request) => Promise<boolean>;
   localActivity?: () => Promise<ReturnType<typeof activityOf>>;
-  chooseAuto: (directory: string, model: string | null) => Promise<AutoChoice>;
+  chooseAuto: (directory: string, model: string | null, selected?: z.infer<typeof confirmSchema>['selected']) => Promise<AutoChoice>;
   isHubComputer: (req: Request) => Promise<boolean>;
   renewAccountNode?: ((id: string, serverId: string) => ReturnType<NodesHost['retry']>) | undefined;
 }) {
@@ -96,8 +99,8 @@ export function registerNodesRoutes(app: Application, { express, getHost, blocke
 
   const nodeIdOf = (value: string | undefined) => (value && NODE_ID.test(value) ? value : null);
 
-  app.get(NODES_ROUTE, (_req, res) => withHost(res, async (host) => {
-    res.json({ nodes: await host.list(), localActivity: await localActivity?.() });
+  app.get(NODES_ROUTE, (req, res) => withHost(res, async (host) => {
+    res.json({ nodes: await host.list(req.query.reported === '1'), localActivity: await localActivity?.() });
   }));
 
   app.post(NODES_ROUTE, express.json({ limit: '64kb' }), (req, res) => withHost(res, async (host) => {
@@ -165,6 +168,16 @@ export function registerNodesRoutes(app: Application, { express, getHost, blocke
       return;
     }
     res.json(await chooseAuto(parsed.data.directory, parsed.data.model ?? null));
+  }));
+
+  app.post(`${NODES_ROUTE}/auto/confirm`, express.json({ limit: '16kb' }), (req, res) => withHost(res, async () => {
+    const parsed = confirmSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Name the project and selected machine folder', code: 'invalid_request' });
+      return;
+    }
+    const { directory, model, selected } = parsed.data;
+    res.json(await chooseAuto(directory, model ?? null, selected));
   }));
 
   app.patch(`${NODES_ROUTE}/:id`, express.json({ limit: '8kb' }), (req, res) => withHost(res, async (host) => {

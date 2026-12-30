@@ -1,4 +1,5 @@
 import os from 'node:os';
+import { stat } from 'node:fs/promises';
 import { marksHubRoute } from './policy.js';
 import path from 'node:path';
 import type { IncomingMessage } from 'node:http';
@@ -45,7 +46,7 @@ import { createUpgradeAuthorizer } from '../upstreams/sockets.js';
 import type { HubCandidate } from '../upstreams/own-origin.js';
 import type { MergedSessionList } from '../upstreams/session-index.js';
 import { createResourceReader, activityOf } from '../node-self/resources.js';
-import { autoCandidates } from './auto.js';
+import { createDraftChooser } from './draft-chooser.js';
 import { createDelegation } from './delegation.js';
 import { createDelegations } from './delegations.js';
 import { createNodeDispatcher } from './dispatcher.js';
@@ -72,7 +73,6 @@ import { trackFinalWrite } from './final-writes.js';
 import { createNodeRegistry } from './registry.js';
 import { createMachineWork, MACHINE_ACTIONS } from './machine-work.js';
 import { createOutboxReader } from './outbox-reader.js';
-import { nodeKeyOf } from './paths.js';
 import { machineProjectName } from './project-name.js';
 import { projectDelegatedEvent, projectDelegatedParent } from './projection.js';
 import { createResultDelivery } from './result-delivery.js';
@@ -133,8 +133,8 @@ const catalogModelSchema = z.object({ providerID: z.string().min(1), id: z.strin
 const cached = <Value,>(ttlMs: number, read: () => Promise<Value>) => {
   let value: { at: number; data: Value } | null = null;
   let pending: Promise<Value> | null = null;
-  return () => {
-    if (value && Date.now() - value.at < ttlMs) return Promise.resolve(value.data);
+  return (confirm = false) => {
+    if (!confirm && value && Date.now() - value.at < ttlMs) return Promise.resolve(value.data);
     pending ??= read().then((data) => {
       value = { at: Date.now(), data };
       return data;
@@ -364,6 +364,7 @@ export function createMachinesRuntime<Settings>({ dataDir, pendingWorkflowNodes,
     nodes: {
       isKnown: host.isKnown,
       reachOf: host.reachOf,
+      checkReach: host.checkReach,
       capabilitiesOf: async (nodeId) => host.liveOf(nodeId).status?.capabilities ?? (await host.known()).find((node) => node.id === nodeId)?.last?.capabilities ?? [],
       tokenOf: host.tokenOf,
       want: host.want,
@@ -433,8 +434,8 @@ export function createMachinesRuntime<Settings>({ dataDir, pendingWorkflowNodes,
       const answer = await delegation.callJson(nodeId, { method: 'GET', path: '/api/openchamber/node/status', timeoutMs });
       return host.acceptStatus(nodeId, answer) ? host.liveOf(nodeId).status : null;
     },
-    local: async () => {
-      const [settings, load, resources, models] = await Promise.all([readMachineSettings(readSettings), status.readLoad(), readResources(), readModels().catch(() => null)]);
+    local: async (confirm = false) => {
+      const [settings, load, resources, models] = await Promise.all([readMachineSettings(readSettings), status.readLoad(), readResources(confirm), readModels(confirm).catch(() => null)]);
       return { included: settings.autoIncludesLocal !== false, ...load, resources, models };
     },
   };
@@ -586,14 +587,10 @@ export function createMachinesRuntime<Settings>({ dataDir, pendingWorkflowNodes,
     return z.object({ machinePreviewDomain: z.string() }).safeParse(settings).data?.machinePreviewDomain;
   });
 
-  const chooseAuto = async (project: string, model: string | null) => {
-    const identity = await delegation.callerIdentity(project);
-    const { candidates: [first], reason, passed } = await autoCandidates({ ...autoSources, nodes: host.known, liveOf: host.liveOf }, { identity, model, localName: readServerLabel() });
-    if (!first) return { target: null, passed };
-    if (first.kind === 'local') return { target: { kind: 'local' as const }, directory: project, reason, passed };
-    const folder = host.liveOf(first.node.id).projects?.find((entry) => entry.identity === identity);
-    return { target: { kind: 'node' as const, nodeId: first.node.id, name: first.node.name }, directory: folder ? nodeKeyOf(first.node.id, folder.directory) : null, reason, passed };
-  };
+  const chooseAuto = createDraftChooser({
+    ...autoSources, host, nodes: registry.list, identity: delegation.callerIdentity, localName: readServerLabel,
+    localProjects: hubProjects.read, exists: directory => stat(directory).then(info => info.isDirectory(), () => false),
+  });
 
   let workflowAgents: ReturnType<typeof registerNodeWorkflowAgents> | undefined;
   const registerRoutes = (app: Application, express: ExpressFactory, tunnelScope: { classifyRequestScope: (req: Request) => string }, workflow: Pick<NodeWorkflowAgentsOptions, 'sessions' | 'schemaEnabled' | 'holdAnswer' | 'poolMailbox' | 'syncTeam'>) => {

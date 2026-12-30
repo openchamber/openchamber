@@ -1,5 +1,5 @@
 import React from 'react';
-import { chooseAutoTarget, listMachines, MachineRequestError, type AutoChoice, type Machine, type MachineActivity } from '@/lib/locations/nodes-api';
+import { listMachines, MachineRequestError, type Machine, type MachineActivity } from '@/lib/locations/nodes-api';
 import { captureRuntimeInstance } from '@/lib/runtime-switch';
 import { everyDelay } from '@/lib/timing/everyDelay';
 import { useEnterprisePolicyStore } from '@/stores/useEnterprisePolicyStore';
@@ -8,10 +8,9 @@ type MachineList = {
   machines: Machine[] | null;
   localActivity?: MachineActivity;
   error: Error | null;
-  preview?: { directory: string; model: string | null; choice: AutoChoice; current: () => boolean } | undefined;
 };
 
-export function useMachineList(enabled = true, directory: string | null = null, model: string | null = null) {
+export function useMachineList(enabled = true) {
   const [list, setList] = React.useState<MachineList>({ machines: null, error: null });
   const activeRequest = React.useRef<AbortController | null>(null);
   const mounted = React.useRef(false);
@@ -21,21 +20,17 @@ export function useMachineList(enabled = true, directory: string | null = null, 
     const request = new AbortController();
     activeRequest.current = request;
     try {
-      const [{ nodes: machines, localActivity }, choice] = await Promise.all([
-        listMachines(request.signal),
-        directory ? chooseAutoTarget(directory, model, request.signal).catch(() => null) : null,
-      ]);
-      const preview = directory && choice ? { directory, model, choice, current: isCurrentRuntime } : undefined;
-      if (!request.signal.aborted && isCurrentRuntime()) setList({ machines, localActivity, preview, error: null });
+      const { nodes: machines, localActivity } = await listMachines(request.signal);
+      if (!request.signal.aborted && isCurrentRuntime()) setList({ machines, localActivity, error: null });
     } catch (error) {
       if (!request.signal.aborted && isCurrentRuntime()) {
-        setList((current) => ({ ...current, preview: undefined, error: error instanceof Error ? error : new Error('Machine list request failed') }));
+        setList((current) => ({ ...current, error: error instanceof Error ? error : new Error('Machine list request failed') }));
         if (error instanceof MachineRequestError && error.code === 'enterprise_mode') void useEnterprisePolicyStore.getState().load();
       }
     } finally {
       if (activeRequest.current === request) activeRequest.current = null;
     }
-  }, [directory, model]);
+  }, []);
 
   React.useEffect(() => {
     if (!enabled) {

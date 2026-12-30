@@ -828,7 +828,7 @@ describe('Auto candidates', () => {
 
     expect(candidates.map((candidate) => (candidate.kind === 'local' ? 'laptop' : candidate.node.name))).toEqual(['desk', 'island', 'full', 'laptop']);
     expect(passed).toEqual([
-      { name: 'quiet', reason: 'did not answer within 5 seconds' },
+      { name: 'quiet', reason: 'no current machine or project report' },
       { name: 'other-models', reason: 'does not offer a/b' },
       { name: 'manual', reason: 'excluded from auto machine selection' },
     ]);

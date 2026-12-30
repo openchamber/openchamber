@@ -89,8 +89,8 @@ export async function request<T>(path: string, schema: z.ZodType<T>, init?: Requ
 
 export const machinePath = (id: string) => `${nodesPath}/${encodeURIComponent(id)}`;
 
-export async function listMachines(signal: AbortSignal) {
-  return request(nodesPath, z.object({ nodes: z.array(machine), localActivity: activity }), { signal });
+export async function listMachines(signal: AbortSignal, reportedOnly = false) {
+  return request(reportedOnly ? `${nodesPath}?reported=1` : nodesPath, z.object({ nodes: z.array(machine), localActivity: activity }), { signal });
 }
 
 export function addMachine(input: AddMachineRequest) {
@@ -128,6 +128,10 @@ const autoChoice = z.object({
 export type AutoChoice = z.infer<typeof autoChoice>;
 export function chooseAutoTarget(directory: string, model: string | null, signal?: AbortSignal) {
   return request(`${nodesPath}/auto`, autoChoice, { method: 'POST', body: JSON.stringify({ directory, model }), signal });
+}
+
+export function confirmAutoTarget(directory: string, model: string | null, selected: { id: string; directory: string }, signal: AbortSignal) {
+  return request(`${nodesPath}/auto/confirm`, autoChoice, { method: 'POST', body: JSON.stringify({ directory, model, selected }), signal });
 }
 
 const satelliteAnswer = z.object({ satellite: z.array(satelliteProject) });

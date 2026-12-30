@@ -29,10 +29,22 @@ it('shares the real volume sample and reports only three resource numbers', asyn
   const read = createResourceReader(async () => process.cwd());
   const [first, second] = await Promise.all([read(), read()]);
   expect(second).toBe(first);
+  expect(await read(true)).not.toBe(first);
   expect(first).toEqual({
     cpuLoad: process.platform === 'win32' ? null : expect.any(Number),
     memoryAvailable: expect.any(Number), diskFree: expect.any(Number),
   });
+});
+
+it('bypasses both cached readings when a draft confirms its destination', async () => {
+  const reader = createNodeStatusReader({
+    readServerId: async () => 'desk', readName: () => 'Desk', version: '1', platform: 'linux',
+    readSessionStates: () => ({}), readSessionParent: async () => null,
+    readResources: async confirm => resources(.1, 16, confirm ? 2 : 20),
+    readModels: async confirm => confirm ? ['p/new'] : ['p/old'],
+  });
+  expect(await reader.read()).toMatchObject({ models: ['p/old'], resources: { diskFree: 20 * gb } });
+  expect(await reader.read(true)).toMatchObject({ models: ['p/new'], resources: { diskFree: 2 * gb } });
 });
 
 it('uses inclusive CPU and exclusive RAM and disk thresholds', () => {

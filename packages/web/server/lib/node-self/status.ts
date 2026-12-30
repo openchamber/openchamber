@@ -45,7 +45,7 @@ export interface NodeStatus {
 const BUSY_STATES = new Set(['busy', 'retry']);
 
 export interface NodeStatusDependencies {
-  readResources?: () => Promise<Resources>;
+  readResources?: (confirm?: boolean) => Promise<Resources>;
   readIcon?: () => Promise<MachineIcon | undefined>;
   readServerId: () => Promise<string | null>;
   readName: () => string;
@@ -53,7 +53,7 @@ export interface NodeStatusDependencies {
   platform: string;
   readSessionStates: () => Readonly<Record<string, { status: string }>>;
   readSessionParent: (sessionId: string) => Promise<string | null>;
-  readModels: () => Promise<string[]>;
+  readModels: (confirm?: boolean) => Promise<string[]>;
   readSatellite?: () => SatelliteStatus[];
   readAgentsOff?: () => Promise<string[]>;
   reservations?: PendingStarts;
@@ -92,8 +92,8 @@ export function createNodeStatusReader(dependencies: NodeStatusDependencies) {
     return { running: roots.size, load: roots.size + reservations.outstanding(roots) };
   };
 
-  const read = async (): Promise<NodeStatus> => {
-    const [{ running, load }, resources] = await Promise.all([readLoad(), dependencies.readResources?.().catch(() => undefined)]);
+  const read = async (confirm = false): Promise<NodeStatus> => {
+    const [{ running, load }, resources] = await Promise.all([readLoad(), dependencies.readResources?.(confirm).catch(() => undefined)]);
     return {
       resources,
       v: 1,
@@ -105,7 +105,7 @@ export function createNodeStatusReader(dependencies: NodeStatusDependencies) {
       capabilities: [...NODE_CAPABILITIES],
       running,
       slots: { busy: load, total: load + 1, free: 1 },
-      models: await dependencies.readModels().catch(() => []),
+      models: await dependencies.readModels(confirm).catch(() => []),
       satellite: dependencies.readSatellite?.() ?? [],
       agentsOff: (await dependencies.readAgentsOff?.()) ?? [],
     };

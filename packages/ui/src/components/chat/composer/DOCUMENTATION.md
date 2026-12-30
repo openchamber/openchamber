@@ -2180,10 +2180,19 @@ command can leave the queue untouched and delivery can take only part of it.
   two seconds. The branch list's 30-second window has no timer of its own, so
   without these triggers a branch changed outside the app stayed on screen
   until the project changed.
-- Auto previews with the displayed model. A pending answer belongs to the
-  draft and target selection that asked for it. A later manual choice replaces
-  that selection. While the menu is open, Auto previews the machine with the most headroom
-  and explains the choice. A click uses the displayed destination. A draft does not count as a pending start.
+- Visible drafts with a machine picker read machine activity and the Auto
+  preview independently on mount and every five seconds. Drafts share one
+  activity read and one preview per project and displayed model. Reopening
+  shows the last result while refreshing, even after 30 seconds. A runtime
+  switch discards both. A skeleton means the first read is pending. Unknown
+  means the reading failed, is unavailable or is older than 30 seconds on
+  the hub. A new list invalidates a missing or offline Auto destination.
+  Auto confirms the displayed destination on click and names the machine
+  actually chosen in the row and toast. Send checks that machine again and
+  never switches to another. A draft does not count as a pending start.
+  No usable remote or a known policy prohibition disables these reads.
+  A policy refusal pauses both reads until the policy changes or the draft
+  reopens.
 - In a project draft, the project name in the heading opens the picker.
   The branch trigger sits below the heading. `input/ComposerDraftTitle.tsx`
   keeps both controls with the composer and portals them into the same

@@ -75,7 +75,7 @@ const refusedResult = (entry: OutboxEntry): OutboxEntry[] => {
 
 export function registerNodeSelfRoutes(app: Application, { readStatus, readProjects, readSidebar, chatsRoots = () => [], isActiveClientToken, hubOf, agentsOff, outbox, writeIcon }: {
   writeIcon: (icon: MachineIcon) => Promise<void>;
-  readStatus: () => Promise<NodeStatus>;
+  readStatus: (confirm?: boolean) => Promise<NodeStatus>;
   readProjects: () => Promise<NodeProject[]>;
   readSidebar: () => Promise<NodeSidebar>;
   chatsRoots?: () => readonly string[];
@@ -108,7 +108,7 @@ export function registerNodeSelfRoutes(app: Application, { readStatus, readProje
     if (await refusesBearer(req, res)) return;
     try {
       res.setHeader('Cache-Control', 'no-store');
-      res.json(await readStatus());
+      res.json(await readStatus(req.query.confirm === '1'));
     } catch (error) {
       res.status(500).json({ error: error instanceof Error ? error.message : 'The status could not be read' });
     }

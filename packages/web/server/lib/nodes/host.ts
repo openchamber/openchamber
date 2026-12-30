@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { activityOf } from '../node-self/resources.js';
 import type { MachineIcon } from '../node-self/machine-icon.js';
-import { statusSchema } from './live-status.js';
+import { ONLINE_INTERVAL_MS, staleReport, statusSchema } from './live-status.js';
 
 import { createNodeEnrollment, readRelayCandidate, revokeOnNode } from './enroll.js';
 import type { EnrollRequest, HubIdentity } from './enroll.js';
@@ -18,7 +18,7 @@ import { bindingsOf, satelliteViewsOf } from './satellites.js';
 import type { SatelliteView } from './satellites.js';
 import { createRelayTunnels } from './routes/relay.js';
 import type { RelayTunnels } from './routes/relay.js';
-import { nodeRequestSignal, openRouteConnection, parseJsonAnswer, sendToNode } from './transport.js';
+import { nodeRequestSignal, nodeTimedOut, openRouteConnection, parseJsonAnswer, sendToNode, withinDeadline } from './transport.js';
 import type { SocketTarget } from './upstream-socket.js';
 import type { DesktopForward, RouteConnection, RouteContext, StreamRequest } from './transport.js';
 
@@ -28,7 +28,6 @@ export const NODE_SESSION_READ_TIMEOUT_MS = 30_000;
 const ROUTE_DEADLINE_MS = NODE_SESSION_READ_TIMEOUT_MS - PROBE_TIMEOUT_MS;
 const RELAY_RECHECK_MS = 5 * 60_000;
 const PROJECTS_TIMEOUT_MS = 15_000;
-const ONLINE_INTERVAL_MS = 10_000;
 const HEALTH_INTERVAL_MS = 60_000;
 const WANT_HOLD_MS = 5 * 60_000;
 const KNOWN_TTL_MS = 2_000;
@@ -58,8 +57,9 @@ interface NodeState {
   errorCode: string | null;
   failures: number;
   checkedAt: number | null;
+  probeStartedAt?: number;
   timer: ReturnType<typeof setTimeout> | null;
-  probing: Promise<void> | null;
+  probing: Promise<boolean> | null;
   connections: Map<string, RouteConnection>;
   controlConnected: boolean;
   wantedAt: number;
@@ -111,21 +111,6 @@ const routeLabel = (route: NodeRoute) => {
 
 const isRelay = (route: NodeRoute) => route.kind === 'relay';
 export const publicKind = (kind: NodeRoute['kind']) => (kind === 'forward' ? 'ssh' : kind);
-const nodeTimedOut = () => new NodeError('node_unreachable', 'The machine did not answer in time');
-
-const withinDeadline = async <Result,>(signal: AbortSignal, work: () => Promise<Result>) => {
-  if (signal.aborted) throw nodeTimedOut();
-  let abort = () => {};
-  const expiry = new Promise<never>((_, reject) => {
-    abort = () => reject(nodeTimedOut());
-    signal.addEventListener('abort', abort, { once: true });
-  });
-  try {
-    return await Promise.race([work(), expiry]);
-  } finally {
-    signal.removeEventListener('abort', abort);
-  }
-};
 
 export function createNodesHost({ registry, hubIdentity, controlDirectory, installSpec, relayClient, relay: givenRelay, forward = null, headstart, now = Date.now, logger = console, isBlocked, satelliteView = (node, status) => satelliteViewsOf(bindingsOf(node), status) }: {
   installSpec: () => string;
@@ -228,7 +213,7 @@ export function createNodesHost({ registry, hubIdentity, controlDirectory, insta
     state.timer.unref?.();
   };
 
-  const probeRoute = async (node: NodeRecord, state: NodeState, route: NodeRoute, token: string | null, signal?: AbortSignal) => {
+  const probeRoute = async (node: NodeRecord, state: NodeState, route: NodeRoute, token: string | null, signal?: AbortSignal, confirm = false) => {
     const connection = connectionFor(state, route, node.serverId);
     const timeoutMs = isRelay(route) ? RELAY_PROBE_TIMEOUT_MS : PROBE_TIMEOUT_MS;
     const health = await sendToNode(connection, { path: '/health', timeoutMs, signal });
@@ -237,7 +222,7 @@ export function createNodesHost({ registry, hubIdentity, controlDirectory, insta
     if (parsed.serverId !== node.serverId) throw new NodeError('server_mismatch', 'A different OpenChamber answers on this route now');
     if (!isLive(node.id, state) || isBlocked()) throw new NodeError('node_unreachable', 'The machine is unavailable');
     if (!token) throw new NodeError('node_refused', 'The hub holds no token for this machine');
-    const answer = await sendToNode(connection, { path: '/api/openchamber/node/status', headers: { authorization: `Bearer ${token}` }, timeoutMs, signal });
+    const answer = await sendToNode(connection, { path: confirm ? '/api/openchamber/node/status?confirm=1' : '/api/openchamber/node/status', headers: { authorization: `Bearer ${token}` }, timeoutMs, signal });
     if (answer.status === 404) return { connection, status: null, reach: 'needs_update' as const };
     if (answer.status === 401 || answer.status === 403) throw new NodeError('node_refused', 'The machine no longer accepts the hub\'s token; add it again');
     const status = answer.status === 200 ? parseJsonAnswer(answer, statusSchema) : null;
@@ -246,8 +231,8 @@ export function createNodesHost({ registry, hubIdentity, controlDirectory, insta
     return { connection, status, reach: 'online' as const };
   };
 
-  const readProjects = async (connection: RouteConnection, token: string, previous: NodeProjectEntry[] | null) => {
-    const answer = await sendToNode(connection, { path: '/api/openchamber/node/projects', headers: { authorization: `Bearer ${token}` }, timeoutMs: PROJECTS_TIMEOUT_MS });
+  const readProjects = async (connection: RouteConnection, token: string, previous: NodeProjectEntry[] | null, signal?: AbortSignal) => {
+    const answer = await sendToNode(connection, { path: '/api/openchamber/node/projects', headers: { authorization: `Bearer ${token}` }, timeoutMs: PROJECTS_TIMEOUT_MS, signal });
     const report = answer.status === 200 ? parseJsonAnswer(answer, projectsSchema) : null;
     if (!report) return null;
     const projects = report.projects.map((project) => {
@@ -331,7 +316,7 @@ export function createNodesHost({ registry, hubIdentity, controlDirectory, insta
       if (!isLive(nodeId, state)) return;
       if (!isRelay(winner.route)) schedule(nodeId, state.controlConnected ? HEALTH_INTERVAL_MS : ONLINE_INTERVAL_MS);
       else if (hasNonRelay) schedule(nodeId, RELAY_RECHECK_MS);
-      return;
+      return result.reach === 'online' && !verified;
     }
     if (wasOnRelay && !includeRelay) {
       schedule(nodeId, RELAY_RECHECK_MS);
@@ -355,8 +340,10 @@ export function createNodesHost({ registry, hubIdentity, controlDirectory, insta
     const state = stateOf(nodeId);
     if (demand) state.demandRelay = true;
     if (!state.probing) {
-      state.probing = Promise.resolve().then(() => probeOnce(nodeId, state, demand, verified)).catch((error) => {
+      state.probeStartedAt = now();
+      state.probing = Promise.resolve().then(() => probeOnce(nodeId, state, demand, verified)).then(Boolean).catch((error) => {
         logger.warn?.(`[nodes] probing machine ${nodeId} failed: ${failureCode(error) ?? 'error'}`);
+        return false;
       }).finally(() => { state.probing = null; state.demandRelay = false; });
     }
     return state.probing;
@@ -502,16 +489,21 @@ export function createNodesHost({ registry, hubIdentity, controlDirectory, insta
   const needsDemandProbe = (node: NodeRecord) => {
     if (!node.routes.some(isRelay)) return false;
     const state = states.get(node.id);
-    if (!state) return true;
-    if (state.probing || (state.route !== null && state.route !== 'relay')) return false;
-    return state.checkedAt === null || now() - state.checkedAt >= ONLINE_INTERVAL_MS;
+    return !state || (!state.probing && (!state.route || state.route === 'relay') &&
+      (state.checkedAt === null || now() - state.checkedAt >= ONLINE_INTERVAL_MS));
   };
 
-  const list = async () => {
-    const machines = await registry.machines();
-    const nodes = machines.filter(isHubLinked);
-    if (!isBlocked()) for (const node of nodes) if (needsDemandProbe(node)) void probe(node.id, true);
-    return machines.map((node) => (isHubLinked(node) ? view(node) : pendingView(node)));
+  const list = async (draft = false) => {
+    return (await registry.machines()).map(node => {
+      if (!isHubLinked(node)) return pendingView(node);
+      const result = view(node);
+      const state = states.get(node.id);
+      if (draft && staleReport(state?.checkedAt ?? null, now())) result.activity = activityOf(null);
+      const pollJitterMs = 100;
+      const due = draft ? now() - (state?.probeStartedAt ?? state?.checkedAt ?? -Infinity) >= ONLINE_INTERVAL_MS - pollJitterMs : needsDemandProbe(node);
+      if (due && !isBlocked()) void probe(node.id, true);
+      return result;
+    });
   };
 
   const add = (request: EnrollRequest) => oneChangeAtATime(async () => {
@@ -765,13 +757,35 @@ export function createNodesHost({ registry, hubIdentity, controlDirectory, insta
     return signal.aborted ? null : liveOf(nodeId).status;
   };
 
+  const checkReach = (nodeId: string) => withinDeadline(AbortSignal.timeout(PROBE_TIMEOUT_MS), async () => {
+    const state = stateOf(nodeId);
+    const online = await probe(nodeId, true);
+    return online && isLive(nodeId, state) && !isBlocked() && state.reach === 'online' && state.status !== null;
+  }).catch(() => false);
+
+  const confirmDraft = (node: NodeRecord, signal: AbortSignal) => withinDeadline(signal, async () => {
+    const state = states.get(node.id);
+    const route = state && verifiedRoute(node, state);
+    if (!state || !route || state.reach !== 'online' || isBlocked()) return null;
+    const token = await registry.tokenOf(node.id);
+    if (!token || signal.aborted) return null;
+    const result = await probeRoute(node, state, route, token, signal, true);
+    if (!result.status || signal.aborted) return null;
+    const report = await readProjects(result.connection, token, null, signal);
+    const latest = (await registry.list()).find(entry => entry.id === node.id);
+    if (!report || !latest?.auto || latest.serverId !== node.serverId || latest.clientId !== node.clientId ||
+      !verifiedRoute(latest, state) || signal.aborted || !isLive(node.id, state) || isBlocked() || state.reach !== 'online'
+      || verifiedRoute(node, state) !== route) return null;
+    return { reach: state.reach, route: route.kind, status: result.status, projects: report.projects, checkedAt: now() };
+  }).catch(() => null);
+
   const onChange = (listener: (nodeId: string, reread: boolean) => void) => {
     listeners.add(listener);
     return () => { listeners.delete(listener); };
   };
 
   return {
-    start, list, add, link, retry, rename, setAuto, setAgents, remove, close,
+    start, list, add, link, retry, rename, setAuto, setAgents, remove, close, checkReach, confirmDraft,
     extensionChatPermissions, setExtensionChatPermission,
     known: readKnown,
     isKnown: async (nodeId: string) => (await readKnown()).some((entry) => entry.id === nodeId),

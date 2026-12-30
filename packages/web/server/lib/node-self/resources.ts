@@ -59,9 +59,9 @@ export function createResourceReader(root: () => Promise<string>) {
     ]);
     return { ...metrics, diskFree };
   };
-  return () => {
+  return (confirm = false) => {
     const at = Date.now();
-    if (!last || at - last.at >= 2000) last = { at, reading: read() };
+    if (confirm || !last || at - last.at >= 2000) last = { at, reading: read() };
     return last.reading;
   };
 }
