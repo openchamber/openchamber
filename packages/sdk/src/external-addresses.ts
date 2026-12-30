@@ -7,9 +7,9 @@ const RESERVED_URL_SCHEMES: readonly string[] = [
   'javascript', 'data', 'vbscript', 'blob', 'filesystem', 'about',
   'chrome', 'chrome-extension', 'devtools', 'moz-extension', 'ms-browser-extension',
   'file',
-  'ws', 'wss', 'ftp', 'ftps',
+  'ws', 'wss', 'ftp', 'ftps', 'smb', 'cifs',
   'intent',
-  'ms-msdt', 'search-ms', 'search', 'shell',
+  'ms-msdt', 'ms-officecmd', 'search-ms', 'search', 'shell',
   'openchamber', 'openchamber-ui', 'capacitor',
 ];
 

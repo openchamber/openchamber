@@ -16,7 +16,6 @@ import { useOpenRemoteInstancesSettings } from './useOpenRemoteInstancesSettings
 import { useConfigStore } from '@/stores/useConfigStore';
 import { useI18n } from '@/lib/i18n';
 import {
-  desktopHostProbe,
   desktopHostsGet,
   desktopHostsSet,
   desktopLocalClientTokenGet,
@@ -30,6 +29,7 @@ import {
   type WindowChoice,
   type HostProbeResult,
 } from '@/lib/desktopHosts';
+import { probeSavedDesktopHost } from '@/lib/savedHostProbe';
 import {
   LOCAL_HOST_ID,
   getLocalDesktopOrigin,
@@ -70,6 +70,7 @@ import { DesktopHostMenuHeader } from './DesktopHostMenuHeader';
 import { DesktopWindowChoices } from './DesktopWindowChoices';
 import { getSshStatusById, loadDesktopChoices } from './loadDesktopChoices';
 import { useHostMachines } from './useHostMachines';
+import { HostMachineDetails } from './HostMachineDetails';
 import { finishSshWindowConnect, finishWindowOpen, hasPendingSshWindowConnect, isWindowOpenPending, startWindowOpen, usePendingWindowOpens } from './desktopWindowOpens';
 
 type HostStatus = DesktopHostStatus;
@@ -286,7 +287,7 @@ export function DesktopHostSwitcherDialog({
   }, [open, allHosts]);
 
   const plainHosts = React.useMemo(() => allHosts.filter((host) => !sshHostIds[host.id] && !host.relay), [allHosts, sshHostIds]);
-  const machineOfHost = useHostMachines(open);
+  const { lookup: machineOfHost, localActivity } = useHostMachines(open);
   const pollSshStatuses = React.useCallback(async () => setSshStatusesById(await getSshStatusById()), []);
   useHostSwitcherRechecks(open ? plainHosts : null, open ? pollSshStatuses : null);
 
@@ -380,11 +381,7 @@ export function DesktopHostSwitcherDialog({
     let finalStatus: HostStatus = { status: 'unreachable', latencyMs: 0 };
     let transport: 'direct' | 'relay' | null = null;
     if (apiOrigin) {
-      const probe = await desktopHostProbe(apiOrigin, {
-        clientToken: clientToken || null,
-        requestHeaders: host.requestHeaders || null,
-        expectedServerId: host.relay?.serverId ?? null,
-      }).catch((): HostProbeResult => ({ status: 'unreachable', latencyMs: 0 }));
+      const probe = await probeSavedDesktopHost(host, apiOrigin, clientToken);
       finalStatus = { status: probe.status, latencyMs: probe.latencyMs };
       if (!isBlockedHostStatus(probe.status)) transport = 'direct';
     }
@@ -645,9 +642,7 @@ export function DesktopHostSwitcherDialog({
                             {!embedded && viaRelay && ` · ${t('settings.remoteInstances.clientAuth.state.viaRelay')}`}
                           </div>
                         )}
-                        <div dir="auto" title={embedded ? displayUrl : undefined} className={cn('typography-micro text-muted-foreground truncate', !embedded && 'font-mono')}>
-                          {embedded ? detail : displayUrl}
-                        </div>
+                        <HostMachineDetails machine={hostMachine} current={isActive ? localActivity : undefined} embedded={embedded} address={displayUrl} detail={detail} />
                       </div>
                       {embedded && latency !== null && (
                         <span dir="auto" className="shrink-0 whitespace-nowrap typography-micro tabular-nums text-muted-foreground">

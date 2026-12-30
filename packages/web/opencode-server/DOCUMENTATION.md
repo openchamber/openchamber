@@ -25,7 +25,7 @@ The web server owns starting and stopping it. `lib/opencode/env-runtime.js` reso
 ## Invariants
 
 - It behaves as `opencode serve` does for the managed lifecycle: `--version` prints the bare version, `serve` prints `server listening on <url>` (`{"url":"<url>"}` with `--stdio`) on stdout, takes its password from `OPENCODE_PASSWORD` or `OPENCODE_SERVER_PASSWORD`, and with `--stdio` exits when stdin closes, which is how Windows stops it.
-- `server.mjs` maps the environment to server options exactly as OpenCode's `packages/cli/src/server-process.ts` does for those two modes, and runs on the `latest` channel: the same `opencode.db`, `opencode.log` and data folders as the user's own release CLI. A bump of OpenCode diffs that file between the old and new tag (the `opencode-v2` skill, *Bumping the pinned OpenCode*).
+- `server.mjs` maps the environment to server options exactly as OpenCode's `packages/cli/src/server-process.ts` does for those two modes, and runs on the `latest` channel: the same `opencode.db`, `opencode.log` and data folders as the user's own release CLI. A bump of OpenCode diffs that file between the old and new tag (see [OpenCode 2.x](../../../.agents/skills/openchamber-change-discipline/references/opencode-v2.md), *Version changes*).
 - It imports OpenCode 1.x sessions the way the CLI does. `@opencode/core` maps its 1.x import (`#v1-migration`) to a no-op under the `node` condition, so the bundle resolves it to the Bun build, `v1-migration.bun.js`, with `bun:sqlite` served by `bun-sqlite.mjs` and `Bun.CryptoHasher` rewritten to `node:crypto`. Measured on 2.3.2: the same 1.x database imported by the bundle and by the CLI gives identical `session_v2`, `session_message` and `event_sequence` rows, `opencode-next.db` included.
 - It removes `ELECTRON_RUN_AS_NODE` from its environment before anything starts: tools, MCP servers and shells inherit it, and an Electron app they launch would otherwise start as plain Node.
 - Its environment keeps the user's own `NODE_ENV`, or none, however many npm plugins it loads: tools, MCP servers and shells inherit it (see *Why the bundle reads `NODE_ENV` at runtime and not a constant*).
@@ -69,6 +69,25 @@ Rejected alternatives:
 - **Compressing SQLite pages** (a custom VFS) would give a file that the user's own CLI cannot open at all.
 - **Recompressing PNGs** needs the original deflate stream back. Node's zlib reproduced none of 249 sampled images. Keeping pixels instead saves about half of their size, but costs about 23 ms of blocked server time per image on every read.
 - **Text blocks shared by neighbouring sessions** took 15 to 20% less space at 8 MB on a 420 MB sample and took three to five times longer to decode. Deleting one session would also mean rewriting blocks its neighbours use. Sessions keep their own blocks, so deleting one deletes its text.
+
+### Lead sessions
+
+`leadPolicyPlugin` applies `server/lib/session-lead/lead-policy.ts` to tool
+selection and permission checks in OpenCode. Filtering the tool snapshot
+removes direct creation from both Code Mode discovery and direct tools.
+Execution checks the current session again, including for `opencode://`
+requests, so a role change applies to a call from an older snapshot.
+The Code Mode loader also handles `create` and `fork` through `unlisted`.
+The inventory is shared, so only the active `Run` looks up the caller.
+An external OpenCode server retains its native unknown-tool diagnostic.
+
+The internal HTTP handler sets `@opencode/server/InternalRequest` for
+`opencode://` requests. The session handlers use that context to validate
+the decoded payload before any side effects. The projector preserves the
+stored `openchamber` value on replacement, including concurrent changes,
+and excludes it from new script-created sessions. Normal HTTP and internal
+subagent operations retain their original behavior. On upgrades verify the
+context reference, handler schemas, projector and Code Mode route list.
 
 ### Why Code Mode publishes a child ID before the tool returns
 
@@ -124,17 +143,9 @@ The bundle carries the JavaScript of `@parcel/watcher` and `@ff-labs/fff-node` f
 
 `ffi-rs`, FFF's binary finder, photon's wasm loader and Turndown look for files next to their own package at run time, which a bundle no longer has; `jsonc-parser`'s `main` is a UMD build that requires its parts at run time. The plugin in `prepare-opencode-server.mjs` makes the same rewrites as OpenCode's Node build (`packages/cli/vite.node.config.ts`) and takes `jsonc-parser`'s ESM entry, so each loader reads the staged file or bundled module instead.
 
-### Why a declared interim note waits in an agent-run parent's inbox
+### Why the bundle holds one copy of OpenCode's core
 
-OpenCode reports to the parent every time a subagent goes idle and wakes it for a model turn, also when the subagent only said "the build is running" and its own command will wake it again. The parent has nothing to act on, so that turn is wasted. `quietSubagentReportPlugin` changes `deliverReport` so that such a report is admitted to the parent's inbox without a wake; the parent reads it with whatever wakes it next, normally the subagent's final report.
-
-The report itself cannot say which kind it is: it carries the last text, the status and the list of running work, the same for a progress note, for a question asked while a command runs and for a finished task that leaves a dev server up. An earlier version held every report with running work and delivered questions and finished results up to 10 minutes late. Guessing from the text was rejected, since a wrong guess hides a question. So the subagent says it: it calls `openchamber_interim` (`server/lib/agent-tool/interim-note.ts`) before it ends a turn only to wait, and `quiet-subagent-report.mjs` holds only a report declared that way. A subagent that forgets costs its parent one turn, as upstream; nothing else is delayed.
-
-A declared note is still delivered at once when nothing is left running, when the report failed or was cancelled, under `subagent_join` (which holds reports itself), and for every parent that is not a top-level session another agent runs with `ownWork` (`metadata.openchamber.kind` `operator-child`). In an ordinary chat a user is watching, and workflow agents and Squad workers have their own stop rules.
-
-A held note has two limits. After 10 minutes the timer wakes the parent if the note is still unread and the work still runs; stopped work stays silent, like a stopped session. The timer is lost when OpenCode restarts, and `server.mjs` starts OpenCode without a `lifecycle`, so OpenCode does not recover sessions at boot. The wait check-ins of `server/lib/dispatch-results` cover that: the restart also ended the subagent's command, the check sees that and wakes the parent within about a minute, and the parent reads the note then.
-
-Bundling fails when one of the three rewritten places in `deliverReport` is gone. Drop the patch, the module and the tool once OpenCode stops waking a parent for such a note, or `subagent_join` becomes the default. External OpenCode binaries keep the upstream behavior and get no tool.
+`@opencode/simulation`, a dependency of `@opencode/server`, can resolve to a second installed copy of `@opencode/core`: Bun keeps one copy per set of peer versions. Bundled twice, a patch finds each of its places twice, and the server would hold two copies of the core's module state. `singleCorePlugin` in `prepare-opencode-server.mjs` resolves every `@opencode/core/...` import from another package to the copy `@opencode/server` uses. The size checks of the patches fail when a second copy gets in.
 
 ### Why the retry hook gets the request kind
 
@@ -173,6 +184,16 @@ both removal paths. External OpenCode binaries do not use this bundle.
 ### Why the server closes a Windows folder watch itself
 
 On Windows, `fs.watch` on a folder that is then deleted reports the folder's own absolute path without end, in Node and in Bun, and takes a whole core, mostly in the kernel (measured on 2026-11-25: Node 24.20, Bun 1.4.3, OpenCode 2.3.0). OpenCode watches `.git` and the parents of its config files this way, so deleting a project or worktree it has open was enough. `windows-folder-watch.mjs` wraps `fs.watch` before OpenCode loads and closes the watch at the first such event; ordinary events carry a relative name. A folder recreated at the same path is not watched again by that subscription, which matches a deleted folder on other platforms. Turning OpenCode's watcher off instead (`OPENCODE_DISABLE_FILEWATCHER`) would lose live config, skill and branch updates. The wrapper works on Node, which runs the bundle, and leaves watches with a non-UTF-8 encoding alone, where a relative name can decode to an absolute-looking one. An OpenCode the app does not bundle, including the Bun CLI, is not covered.
+
+### Why the server checks for a free inotify instance on Linux
+
+Linux gives each user a fixed number of inotify instances (`fs.inotify.max_user_instances`, often 128). With none left, `@parcel/watcher` (2.5.1, unchanged in 2.6.0) blocks the calling thread for ever: `Backend::run()` waits for a start signal that `InotifyBackend::start()` skips when `inotify_init1` fails (parcel-bundler/watcher#159). In OpenCode that is the main thread, so it stops answering and ignores SIGTERM, and its own 10 second limit on the call never fires.
+
+`guardOpenCodeWatcher` (`server/lib/inotify.ts`) replaces `subscribe` on the loaded binding before OpenCode uses it. It asks for a new instance in a short-lived worker thread, because `fs.watch` on the main thread reuses the instance its event loop already has. On Bun, which can run the app server, all threads share one, so the check there starts a short process. Without a free one the subscription is rejected, which OpenCode logs before it goes on without live updates of that folder. The next subscription checks again.
+
+The native watcher drops its instance with its last subscription, and every new start could freeze again. The guard therefore starts it with the server and keeps one watch on the binding's own folder until the server ends. Another program can still take the last instance between that check and the start. Only a native fix closes this gap. `server.mjs` releases the watch in its outermost finalizer, since `process.exit` with a live subscription aborts in the 2.5.1 binding (`double free`). Drop the guard when OpenCode ships a watcher that reports the failed start.
+
+An OpenCode the app does not bundle has no guard. When no instance is free at its launch, `launch-notices.ts` starts it with `OPENCODE_FILEWATCHER_DISABLE=1`. It can still freeze if the instances run out later.
 
 ### Why an unchanged `HEAD` is not reported on Windows
 

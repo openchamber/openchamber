@@ -9,7 +9,8 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createRequire } from 'node:module';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { mintOutsideFileGrant, registerFsRoutes } from './routes.js';
+import { mintOutsideFileGrant } from './outside-file-grants.js';
+import { registerFsRoutes } from './routes.js';
 import { killCommandTree, runCommandInDirectory } from './exec-command.js';
 import { createProjectDirectoryRuntime } from '../projects/project-directory-runtime.js';
 

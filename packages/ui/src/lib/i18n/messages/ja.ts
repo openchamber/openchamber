@@ -75,6 +75,7 @@ import { sidebarSectionsI18n } from './sidebar-sections.i18n';
 import { worktreeArchiveI18n } from './worktree-archive.i18n';
 import { operatorChildrenI18n } from './operator-children.i18n';
 import { leadI18n } from './lead.i18n';
+import { leadBoardI18n } from './leadBoard.i18n';
 import { squadI18n } from './squad.i18n';
 import { syncedItemsI18n } from './synced-items.i18n';
 import { omniSearchI18n } from './omni-search.i18n';
@@ -121,6 +122,15 @@ import { tooltipsPanelI18n } from './tooltips-panel.i18n';
 import { tooltipsChatI18n } from './tooltips-chat.i18n';
 
 export const dict: Record<I18nKey, string> = {
+  'chat.activity.title': 'セッションのアクティビティ',
+  'chat.activity.titleMore': 'セッションのアクティビティ、ほか{count}件',
+  'chat.activity.status': 'ステータスの詳細',
+  'chat.activity.permission': '許可',
+  'chat.activity.question': '質問',
+  'chat.activity.queue': '{count} 件待機中',
+  'chat.activity.jobs': '{count} 件実行中',
+  'chat.activity.done': '完了したようです',
+  'chat.activity.review': 'レビュー可能',
   'agents.builtin.build': '開発',
   'agents.builtin.plan': '計画',
   'agents.builtin.general': '汎用',
@@ -321,6 +331,7 @@ export const dict: Record<I18nKey, string> = {
   ...worktreeArchiveI18n.ja,
   ...operatorChildrenI18n.ja,
   ...leadI18n.ja,
+  ...leadBoardI18n.ja,
   ...squadI18n.ja,
   ...syncedItemsI18n.ja,
   ...omniSearchI18n.ja,
@@ -498,8 +509,6 @@ export const dict: Record<I18nKey, string> = {
   'mobile.menu.terminal': 'ターミナル',
   'mobile.menu.update': '更新',
   'mobile.menu.settings': '設定',
-  'mobile.sessions.empty.noProjectsTitle': 'まだプロジェクトがありません',
-  'mobile.sessions.empty.noProjectsDescription': 'プロジェクトを追加してコードとチャットを始めましょう。',
   'mobile.sessions.newChat': '新しいチャット',
   'mobile.sessions.editOrder': 'プロジェクトの並び替え',
   'mobile.sessions.doneEditing': '完了',
@@ -746,8 +755,7 @@ export const dict: Record<I18nKey, string> = {
   'sessions.sidebar.footer.actions.updateApp': 'アプリを更新',
   'sessions.sidebar.empty.noSessions.title': 'まだセッションがありません',
   'sessions.sidebar.empty.noSessions.description': '最初のセッションを作成してコーディングを始めましょう。',
-  'sessions.sidebar.empty.noProjects.title': 'プロジェクトはまだありません',
-  'sessions.sidebar.empty.noProjects.description': 'プロジェクトを追加してコーディングを始めましょう。',
+  'sessions.sidebar.empty.noProjects.description': 'コードが入ったフォルダを選択してください。',
   'sessions.sidebar.empty.noMatches.title': '一致するセッションがありません',
   'sessions.sidebar.empty.noMatches.description': '別のタイトルまたはブランチをお試しください。',
   'sessions.sidebar.activity.chatsTitle': 'チャット',
@@ -1968,6 +1976,9 @@ export const dict: Record<I18nKey, string> = {
   'chat.prWatch.status.failed': 'チェックが失敗しました',
   'chat.prWatch.status.waking': 'エージェントを起こしています',
   'chat.prWatch.actions.stop': '監視をやめる',
+  'chat.prWatch.status.open': 'チェック結果なし',
+  'chat.prWatch.status.unknown': '最初の結果を待っています',
+  'chat.prWatch.actions.stopOne': '{reference} の監視をやめる',
   'chat.prWatch.actions.stopAll': 'すべて停止',
   'chat.prWatch.toast.stopFailed': '監視を停止するためにサーバーへ接続できませんでした。もう一度お試しください。',
   'chat.extensionWait.title': '{title} を待機中',
@@ -3566,6 +3577,7 @@ export const dict: Record<I18nKey, string> = {
   'chat.permissionCard.summary.grep': "ファイル内容を検索",
   'chat.permissionCard.summary.webfetch': "Webページを開く",
   'chat.permissionCard.summary.websearch': "Webを検索",
+  'chat.tool.readSkill': 'スキルを読む',
   'chat.permissionCard.summary.skill': "スキルを読み込む",
   'chat.permissionCard.summary.tool': "{tool} を使用",
   'chat.permissionCard.summary.inPath': "場所: {path}",

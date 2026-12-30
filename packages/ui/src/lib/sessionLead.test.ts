@@ -24,7 +24,7 @@ const question = (id: string): Metadata => ({
 });
 
 describe('lead digest', () => {
-  test('reads question cards, tracks and dated news, and hides the answered revision of a question and dismissed suggestions', () => {
+  test('hides legacy news, answered revisions and dismissed suggestions', () => {
     const metadata = lead({
       questions: [question('relay'), question('license')],
       tracks: [{ id: 'sync', title: 'Sync', line: 'tests running', sessionId: 'ses_child' }],
@@ -37,13 +37,12 @@ describe('lead digest', () => {
     expect(getLeadDigest(session(metadata))).toEqual({
       questions: [question('relay')],
       tracks: [{ id: 'sync', title: 'Sync', line: 'tests running', sessionId: 'ses_child' }],
-      news: [{ text: 'Merged the fix', at: 9 }],
       suggestions: ['Speed up CI'],
       updatedAt: 10,
     });
   });
 
-  test('reads a digest stored before question cards: ids the server derives the same way, lines as tracks, news dated by the digest', () => {
+  test('reads a digest stored before question cards with matching ids and lines as tracks', () => {
     const metadata = lead({
       needsYou: ['Keep the old relay?', { question: 'Which license?', options: ['MIT', 'Apache'], recommended: 'MIT' }],
       now: ['relay: waiting on CI'], news: ['Merged the fix'], suggestions: [], updatedAt: 5,
@@ -54,7 +53,6 @@ describe('lead digest', () => {
         { id: 'q-1yr8pw2', title: 'Which license?', about: '', question: '', options: [{ label: 'MIT' }, { label: 'Apache' }], recommended: 'MIT', sessionId: undefined, at: 5 },
       ],
       tracks: [{ id: 's-1', title: '', line: 'relay: waiting on CI', sessionId: undefined }],
-      news: [{ text: 'Merged the fix', at: 5 }],
       suggestions: [],
       updatedAt: 5,
     });

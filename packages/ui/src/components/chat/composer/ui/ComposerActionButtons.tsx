@@ -6,6 +6,7 @@ import { Icon } from '@/components/icon/Icon';
 import { StopIcon } from '@/components/icons/StopIcon';
 import { isVSCodeRuntime } from '@/lib/desktop';
 import { useI18n } from '@/lib/i18n';
+import { swallowRepeatTap } from '@/lib/swallowRepeatTap';
 import { cn } from '@/lib/utils';
 import { useMessageQueueStore } from '@/stores/messageQueueStore';
 import { useUIStore } from '@/stores/useUIStore';
@@ -100,6 +101,7 @@ export const ComposerActionButtons = React.memo(function ComposerActionButtons(p
                 }
 
                 event.preventDefault();
+                if (isMobile) swallowRepeatTap(event);
                 onPrimaryAction();
             }}
             className={cn(actionSlotClass, isMobile && mobileSendTarget)}

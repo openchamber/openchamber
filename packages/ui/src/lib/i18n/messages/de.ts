@@ -74,6 +74,7 @@ import { sidebarSectionsI18n } from './sidebar-sections.i18n';
 import { worktreeArchiveI18n } from './worktree-archive.i18n';
 import { operatorChildrenI18n } from './operator-children.i18n';
 import { leadI18n } from './lead.i18n';
+import { leadBoardI18n } from './leadBoard.i18n';
 import { squadI18n } from './squad.i18n';
 import { syncedItemsI18n } from './synced-items.i18n';
 import { omniSearchI18n } from './omni-search.i18n';
@@ -120,6 +121,15 @@ import { tooltipsPanelI18n } from './tooltips-panel.i18n';
 import { tooltipsChatI18n } from './tooltips-chat.i18n';
 
 export const dict = {
+  'chat.activity.title': 'Sitzungsaktivität',
+  'chat.activity.titleMore': 'Sitzungsaktivität, {count} weitere',
+  'chat.activity.status': 'Statusdetails',
+  'chat.activity.permission': 'Berechtigung',
+  'chat.activity.question': 'Frage',
+  'chat.activity.queue': 'Warteschlange: {count}',
+  'chat.activity.jobs': 'Aktiv: {count}',
+  'chat.activity.done': 'Scheint erledigt',
+  'chat.activity.review': 'Bereit zur Prüfung',
   'agents.builtin.build': 'Entwicklung',
   'agents.builtin.plan': 'Planung',
   'agents.builtin.general': 'Allgemein',
@@ -320,6 +330,7 @@ export const dict = {
   ...worktreeArchiveI18n.de,
   ...operatorChildrenI18n.de,
   ...leadI18n.de,
+  ...leadBoardI18n.de,
   ...squadI18n.de,
   ...syncedItemsI18n.de,
   ...omniSearchI18n.de,
@@ -457,8 +468,6 @@ export const dict = {
   'mobile.menu.instances': 'Maschinen',
   'mobile.menu.update': 'Aktualisieren',
   'mobile.menu.settings': 'Einstellungen',
-  'mobile.sessions.empty.noProjectsTitle': 'Noch keine Projekte',
-  'mobile.sessions.empty.noProjectsDescription': 'Füge ein Projekt hinzu, um mit deinem Code zu chatten.',
   'mobile.sessions.newChat': 'Neuer Chat',
   'mobile.sessions.editOrder': 'Projekte neu anordnen',
   'mobile.sessions.doneEditing': 'Fertig',
@@ -699,8 +708,7 @@ export const dict = {
   'sessions.sidebar.footer.actions.updateApp': 'App aktualisieren',
   'sessions.sidebar.empty.noSessions.title': 'Noch keine Sitzungen',
   'sessions.sidebar.empty.noSessions.description': 'Erstellen Sie Ihre erste Sitzung, um zu coden.',
-  'sessions.sidebar.empty.noProjects.title': 'Noch keine Projekte',
-  'sessions.sidebar.empty.noProjects.description': 'Fügen Sie ein Projekt hinzu, um loszulegen.',
+  'sessions.sidebar.empty.noProjects.description': 'Wählen Sie einen Ordner mit Ihrem Code.',
   'sessions.sidebar.empty.noMatches.title': 'Keine passenden Sitzungen',
   'sessions.sidebar.empty.noMatches.description': 'Versuchen Sie einen anderen Titel oder Branch.',
   'sessions.sidebar.activity.chatsTitle': 'Chats',
@@ -1711,6 +1719,9 @@ export const dict = {
   'chat.prWatch.status.failed': 'eine Prüfung ist fehlgeschlagen',
   'chat.prWatch.status.waking': 'weckt den Agenten',
   'chat.prWatch.actions.stop': 'Nicht mehr beobachten',
+  'chat.prWatch.status.open': 'keine Prüfergebnisse',
+  'chat.prWatch.status.unknown': 'wartet auf das erste Ergebnis',
+  'chat.prWatch.actions.stopOne': '{reference} nicht mehr beobachten',
   'chat.prWatch.actions.stopAll': 'Alle stoppen',
   'chat.prWatch.toast.stopFailed': 'Der Server ist nicht erreichbar, um die Beobachtung zu beenden. Versuche es erneut.',
   'chat.extensionWait.title': 'Wartet auf {title}',
@@ -3564,6 +3575,7 @@ export const dict = {
   'chat.permissionCard.summary.grep': "Dateiinhalte durchsuchen",
   'chat.permissionCard.summary.webfetch': "Webseite öffnen",
   'chat.permissionCard.summary.websearch': "Im Web suchen",
+  'chat.tool.readSkill': 'Skill lesen',
   'chat.permissionCard.summary.skill': "Skill laden",
   'chat.permissionCard.summary.tool': "{tool} verwenden",
   'chat.permissionCard.summary.inPath': "in {path}",

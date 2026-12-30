@@ -14,34 +14,35 @@
       "ink"
     ]
   },
+  "windowTint": "#0e0d0ca6",
   "colors": {
     "primary": {
-      "base": "#da7c47",
-      "hover": "#eb8c57",
-      "active": "#fd9b66",
-      "muted": "#da7c4780"
+      "base": "#ee8041",
+      "hover": "#f89055",
+      "active": "#ffa36c",
+      "muted": "#ee804180"
     },
     "surface": {
-      "background": "#120f0e",
-      "foreground": "#ebe7dc",
-      "muted": "#0e0c0b",
-      "mutedForeground": "#9a978d",
-      "elevated": "#1b1918",
-      "subtle": "#171616"
+      "background": "#11100f",
+      "foreground": "#f5f3ee",
+      "muted": "#0e0d0c",
+      "mutedForeground": "#a6a39c",
+      "elevated": "#161514",
+      "subtle": "#181717"
     },
     "interactive": {
       "border": "#242323bf",
-      "selection": "#c8c6c52b",
+      "selection": "#f5f3ee21",
       "borderHover": "#504e4c",
-      "focusRing": "#da7c4755",
+      "focusRing": "#ee804155",
       "hover": "#ffffff0f",
       "active": "#ffffff1a"
     },
     "status": {
-      "error": "#da5b4a",
-      "warning": "#c67f13",
-      "success": "#76ad4f",
-      "info": "#479fe6"
+      "error": "#f1614e",
+      "warning": "#e79612",
+      "success": "#83c74a",
+      "info": "#39aaff"
     },
     "syntax": {
       "base": {
@@ -70,29 +71,29 @@
     },
     "pr": {
       "open": "#93a233",
-      "blocked": "#da7c47",
+      "blocked": "#ee8041",
       "merged": "#9988e5"
     },
     "chat": {
-      "userMessageBackground": "#2d1c12",
+      "userMessageBackground": "#2b1e16",
       "divider": "#302e2b",
-      "background": "#120f0e"
+      "background": "#11100f"
     },
     "markdown": {
       "link": "#5d99a9",
       "linkHover": "#6ba7b8",
       "inlineCode": "#99b985",
-      "inlineCodeBackground": "#171616",
+      "inlineCodeBackground": "#181717",
       "blockquote": "#949187",
       "blockquoteBorder": "#302e2b",
       "listMarker": "#4d934e99",
-      "italic": "#ebe7dc"
+      "italic": "#f5f3ee"
     },
     "tools": {
       "border": "#302e2b73",
       "icon": "#949187",
-      "title": "#ebe7dc",
-      "description": "#949187",
+      "title": "#f5f3ee",
+      "description": "#a6a39c",
       "edit": {
         "addedBackground": "#4d934e25",
         "removedBackground": "#e0605c25",
@@ -100,6 +101,7 @@
       }
     }
   },
+  "parts": { "composer": { "background": "#181716" } },
   "config": {
     "transitions": {
       "fast": "150ms ease",

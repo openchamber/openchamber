@@ -65,6 +65,7 @@ export function AccountMachineRow({ accountWindow, account, ...link }: AccountMa
             {machine.state === 'connecting' && <Spinner aria-hidden className="size-3.5" />}
           </div>
           <AccountMachineState {...link} />
+          <span className="block typography-micro text-muted-foreground">{t('settings.machines.unknown')}</span>
           <AccountWindowNotice action={accountWindow} name={machine.name} />
         </div>
         <AccountMachineConnect {...link} />

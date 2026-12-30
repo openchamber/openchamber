@@ -2,7 +2,8 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import * as vscode from 'vscode';
-import { BUILT_IN_SKILL_LOCATION, type DiscoveredSkill, type SkillScope, type SkillSource } from './opencodeConfig';
+import { BUILT_IN_SKILL_LOCATION, type DiscoveredSkill } from './discovered-skills';
+import type { SkillScope, SkillSource } from './opencodeConfig';
 import { checkOpenCodeDirectoryTrust, openCodeTrust, type OpenCodeTrustGuard } from './opencodeTrust';
 import type { BridgeContext } from './bridge';
 import { filterPersistableSettingsChanges, withoutSecretSettings } from './settings-registry-gate';
@@ -190,8 +191,11 @@ export const fetchOpenCodeSkillsFromApi = async (
         if (!name || !location) {
           return null;
         }
+        const guidance = typeof item.description === 'string' && item.autoinvoke !== false
+          ? { modelSkillId: String(item.id || name) } : {};
         if (location === BUILT_IN_SKILL_LOCATION) {
           return {
+            ...guidance,
             id: String(item?.id || name),
             name,
             path: location,
@@ -203,6 +207,7 @@ export const fetchOpenCodeSkillsFromApi = async (
         }
         const inferred = inferSkillScopeAndSourceFromLocation(location, workingDirectory);
         return {
+          ...guidance,
           name,
           path: location,
           scope: inferred.scope,

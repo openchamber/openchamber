@@ -10,6 +10,14 @@ describe('tool rendering classification', () => {
         expect(isExpandableTool('skill')).toBe(false);
     });
 
+    test('exposes the error body for failed navigation calls only', () => {
+        for (const tool of ['read', 'runtime.read:2', 'skill', 'runtime.skill:2']) {
+            expect(isExpandableTool(tool, 'error')).toBe(true);
+            expect(isExpandableTool(tool, 'running')).toBe(false);
+            expect(isExpandableTool(tool, 'completed')).toBe(false);
+        }
+    });
+
     test('expands built-in tools without direct navigation', () => {
         expect(isExpandableTool('grep')).toBe(true);
         expect(isExpandableTool('webfetch')).toBe(true);

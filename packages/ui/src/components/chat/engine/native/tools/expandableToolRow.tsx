@@ -13,6 +13,7 @@ import {
 } from '@/lib/opencode/tools';
 import { cn } from '@/lib/utils';
 import { dispatchRowExpand } from '../../../lib/scroll/timelineScrollIntent';
+import { toolChangeMetadata } from '../../../lib/toolChanges';
 import { isToolExpandedInCache, readExpandedToolsCache, writeExpandedToolsCache } from '../../../message/expandedToolsCache';
 import { scheduleDeferredToolBodyMount } from '../../../message/parts/toolRow/deferredExpandedContent';
 import { formatDuration } from '../../../message/parts/toolRow/formatDuration';
@@ -22,7 +23,7 @@ import { FOLD_DURATION_S, HeightMotion, prefersReducedMotion } from '../../heigh
 import { subtaskAgentLabel } from '../../../message/parts/toolRow/useOpenSubtask';
 import { parseDiffStats, parseWriteLineCount } from '../../../message/parts/toolRow/toolChangeSummary';
 import {
-    describeOpencodeRow, describeOpenChamberRow, getToolDescription, getToolDescriptionPath, toolDisplayName,
+    describeOpencodeRow, describeOpenChamberRow, getToolDescription, getToolDescriptionPath, toolRowName, toolStatusDetail,
 } from '../../../message/parts/toolRow/toolDescriptions';
 import { TOOL_COMMAND_CLASS, TOOL_ICON_ACTION_CLASS, TOOL_PART_ERROR_CLASS, TOOL_ROW_DESCRIPTION_CLASS, TOOL_ROW_TITLE_CLASS } from '../../../message/parts/toolRow/toolRowStyles';
 import type { ToolPartProps, ToolRowContentProps, ToolStateWithMetadata } from '../../../message/parts/toolRow/types';
@@ -295,23 +296,22 @@ export function createExpandableToolRow(input: ExpandableToolRowInput, context: 
         const { start, end } = timing(part.id, state.time, isFinal);
         multi = isPatchTool(tool) && Array.isArray(metadata?.files) && metadata.files.length > 1;
         const script = scriptPresentation(part, directory, t, nextContext.agents);
-        const rowTool = script?.tool ?? (tool || part.tool);
-        const normalized = tool === part.tool ? part : { ...part, tool };
-        const descriptionPath = script ? null : getToolDescriptionPath(normalized, state, directory);
-        const plainDescription = script?.detail ?? getToolDescription(normalized, state, directory, t, nextContext.agents);
+        const descriptionPath = script ? null : getToolDescriptionPath(part, state, directory);
+        const plainDescription = script?.detail ?? getToolDescription(part, state, directory, t, nextContext.agents);
         const output = state.output;
         const guest = presentation ? renderGuestToolHeader(presentation, { input: toolInput, output, metadata }) : null;
-        const detail = guest?.subtitle ?? describeOpenChamberRow(normalized, toolInput, output, t)
+        const detail = guest?.subtitle ?? describeOpenChamberRow(part, toolInput, output, t)
             ?? describeOpencodeRow(part, plainDescription, t) ?? plainDescription;
-        const displayName = guest?.title ?? script?.title ?? toolDisplayName(rowTool, t);
+        const displayName = guest?.title ?? script?.title ?? toolRowName(part.tool, t);
         const inputDescription = descriptionString.safeParse(toolInput?.description).data;
         const justification = !guest?.subtitle && !isShellTool(tool) && !isPatchTool(tool)
             && !(descriptionPath && (isEditTool(tool) || isWriteTool(tool)))
             && inputDescription?.trim() ? inputDescription : undefined;
         const shellTitle = isShellTool(tool) && !guest?.subtitle ? shellTitleFromCallInput(toolInput) : undefined;
-        const failureDetail = script?.issue || (isError && !expanded ? current.failureReason : undefined);
+        const statusDetail = toolStatusDetail(part, t, script?.issue || (isError && !expanded ? current.failureReason : undefined));
+        const changes = toolChangeMetadata(part);
         action = createToolRowOpenActions({
-            part, normalizedPartTool: tool, input: toolInput, metadata, currentDirectory: directory, isTaskTool, onToggle,
+            part, normalizedPartTool: tool, input: toolInput, metadata: changes, currentDirectory: directory, isTaskTool, onToggle,
         }, nextContext.toolRows?.runtime ?? null, nextContext.toolRows?.mobileActions ?? null);
         stop = header?.stop?.onStop;
 
@@ -331,7 +331,7 @@ export function createExpandableToolRow(input: ExpandableToolRowInput, context: 
         const chosenIcon = multi ? patchIconNode : iconNode;
         syncClass(chosenIcon, `absolute inset-0 flex items-center justify-center transition-opacity ${iconOpacity}`);
         syncColor(chosenIcon, isError ? ERROR_COLOR : ICON_COLOR);
-        (multi ? patchIcon : icon).update(rowTool, presentation, nextContext.islands);
+        (multi ? patchIcon : icon).update(script?.tool ?? part.tool, presentation, nextContext.islands, Boolean(script));
         syncClass(chevronContainer, `absolute inset-0 transition-opacity flex items-center justify-center ${chevronOpacity}`);
         busy.update(isActive && !isError, cn(TOOL_ROW_TITLE_CLASS, 'flex-shrink-0', shellTitle && SHELL_DESCRIBED_NAME_CLASS), 300,
             nextContext.toolRows?.clockPaused || nextContext.toolRows?.callsAwaitingPermission?.has(part.callID));
@@ -393,12 +393,12 @@ export function createExpandableToolRow(input: ExpandableToolRowInput, context: 
                 progress.sync(`${t('gitView.operation.state.running')} ×${script.running}`, 'oc-late-appear shrink-0 text-[var(--status-info)]');
                 descriptions.push(progress.node);
             }
-            if (failureDetail) {
+            if (statusDetail) {
                 if (justification || detail) descriptions.push(failureSeparator);
-                failure.sync(failureDetail, cn('max-w-[50%] flex-shrink-0 truncate text-[var(--status-error)]', TOOL_ROW_DESCRIPTION_CLASS), undefined, failureDetail);
+                failure.sync(statusDetail, cn('max-w-[50%] flex-shrink-0 truncate text-[var(--status-error)]', TOOL_ROW_DESCRIPTION_CLASS), undefined, statusDetail);
                 descriptions.push(failure.node);
             }
-            const stats = script || isEditTool(tool) || isPatchTool(tool) ? parseDiffStats(metadata) : null;
+            const stats = script || isEditTool(tool) || isPatchTool(tool) ? parseDiffStats(changes) : null;
             const write = isWriteTool(tool) ? parseWriteLineCount(toolInput) : null;
             if (stats) {
                 const counts = diff(stats.added, stats.removed);

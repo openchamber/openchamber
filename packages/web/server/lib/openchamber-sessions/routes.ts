@@ -37,6 +37,7 @@ import { createSessionMetadataStore, createOpenCodeSessionMetadata, isSessionNot
 import { compareAndSetSessionMetadata, registerConditionalMetadataRoute, setSessionMetadata } from './session-metadata-route.js';
 import { createSession, type CreateSessionOptions } from './create-session.js';
 import { dispatchInitialPrompt, promptReceipt, type InitialPromptResult } from './initial-prompt.js';
+import { dispatchExistingPrompt } from './existing-prompt.js';
 import { mayBeReloading, readCatalogListing } from './catalog-reload.js';
 import { findCatalogModel, isMissingFromCatalog, isModelHidden, requireListedDefault, resolveFallbackModel } from './catalog-models.js';
 import type { ModelSelection } from './catalog-models.js';
@@ -105,9 +106,8 @@ interface SessionProject { id: string; path: string }
 type MetadataStore = ReturnType<typeof createSessionMetadataStore>;
 type FeatureRoutesRuntime = ReturnType<typeof createFeatureRoutesRuntime>;
 type BootstrapStore = ReturnType<typeof createWorktreeBootstrapStore>;
-type Message = Awaited<ReturnType<SessionClient['message']['list']>>['data'][number];
 
-export interface SessionServiceDependencies {
+export interface SessionServiceDependencies extends Pick<CreateSessionOptions, 'indexCreated'> {
   getSessionDirectoryCanonicalizer?: SessionDirectoryCanonicalizer | null;
   chatsScope?: ReturnType<typeof createChatsScope> | null;
   readSettingsFromDiskMigrated: () => Promise<SessionSettings | null>;
@@ -218,7 +218,7 @@ export interface ExistingResult extends CreateResult {
   resumedOwnWork?: true;
   model: ModelSelection;
 }
-type CreateOptions = Pick<CreateSessionOptions, 'titleByUser' | 'startedByExtension' | 'operatorParentId' | 'remoteOwner' | 'remoteHubLabel' | 'chosenByAuto' | 'lead'> & { beforePrompt?: (sessionId: string) => Promise<void> };
+type CreateOptions = Pick<CreateSessionOptions, 'titleByUser' | 'startedByExtension' | 'operatorParentId' | 'authority' | 'remoteOwner' | 'remoteHubLabel' | 'chosenByAuto' | 'lead'> & { beforePrompt?: (sessionId: string) => Promise<void> };
 interface ProjectFields { id?: unknown; path?: unknown; defaultAgent?: unknown; defaultModel?: unknown; defaultVariant?: unknown }
 interface ServiceErrorBody extends Pick<ControlErrorDetails, 'partial' | 'partialAction' | 'sessionId' | 'directory'> { error: string }
 interface SetupInput { startCommand?: string; createCommand?: string }
@@ -449,41 +449,6 @@ const forkSession = async ({ client, sessionID, messageID }: { client: SessionCl
   const session = await client.session.fork(input);
   if (!asNonEmptyString(session?.id)) throw new Error('failed to fork session');
   return session;
-};
-
-const listMessages = async ({ client, sessionID, limit }: { client: SessionClient; sessionID: string; limit: number }) => {
-  const response = await client.message.list({ sessionID, limit, order: 'desc' });
-  return asList(response?.data);
-};
-
-const latestCompletedAssistantMessageID = async ({ client, sessionID }: { client: SessionClient; sessionID: string }) => {
-  let messages;
-  try {
-    messages = await listMessages({ client, sessionID, limit: 100 });
-  } catch {
-    return null;
-  }
-  let latest: Message | null = null;
-  for (const message of messages) {
-    if (message?.type !== 'assistant' || !Number.isFinite(message?.time?.completed)) continue;
-    if (!latest || (message.time.created || 0) >= (latest.time?.created || 0)) latest = message;
-  }
-  return asNonEmptyString(latest?.id);
-};
-
-const latestIdleRecordID = async ({ client, sessionID }: { client: SessionClient; sessionID: string }) => {
-  let messages;
-  try {
-    messages = await listMessages({ client, sessionID, limit: 100 });
-  } catch {
-    return undefined;
-  }
-  let latest: Message | null = null;
-  for (const message of messages) {
-    if (message?.type !== 'idle' || !asNonEmptyString(message?.id)) continue;
-    if (!latest || (message.time?.created || 0) >= (latest.time?.created || 0)) latest = message;
-  }
-  return latest ? latest.id : null;
 };
 
 const MAX_ARCHIVE_BATCH = 500;
@@ -1016,7 +981,7 @@ export const createOpenChamberSessionService = (dependencies: SessionServiceDepe
     return sessionArchive.unarchive(parsed.ids);
   };
 
-  const createInDirectory = async (payload: SessionPayload, { titleByUser = false, startedByExtension = null, operatorParentId = null, remoteOwner = null, remoteHubLabel = null, chosenByAuto, lead = false, beforePrompt }: CreateOptions = {}, onCreated = () => {}) => {
+  const createInDirectory = async (payload: SessionPayload, { titleByUser = false, startedByExtension = null, operatorParentId = null, authority, remoteOwner = null, remoteHubLabel = null, chosenByAuto, lead = false, beforePrompt }: CreateOptions = {}, onCreated = () => {}) => {
     const title = asNonEmptyString(payload.title);
     const prompt = asNonEmptyString(payload.prompt);
     const goalInput = resolveGoalInput(payload, prompt);
@@ -1158,7 +1123,7 @@ export const createOpenChamberSessionService = (dependencies: SessionServiceDepe
     const createInput: Parameters<typeof createSession>[0] = {
       client,
       directory: sessionDirectory,
-      titleByUser, startedByExtension, operatorParentId, remoteOwner, remoteHubLabel, lead,
+      titleByUser, startedByExtension, operatorParentId, authority, remoteOwner, remoteHubLabel, lead,
     };
     if (chosenByAuto) createInput.chosenByAuto = true;
     if (!prompt) {
@@ -1166,7 +1131,7 @@ export const createOpenChamberSessionService = (dependencies: SessionServiceDepe
       createInput.variant = selection.variant ?? null;
     }
     if (title) createInput.title = title;
-    const sessionID = await createSession(createInput);
+    const sessionID = await createSession({ ...createInput, indexCreated: dependencies.indexCreated });
     onCreated();
 
     const dispatch = await dispatchInitialPrompt(selection, beforePrompt && (() => beforePrompt(sessionID)),
@@ -1246,7 +1211,7 @@ export const createOpenChamberSessionService = (dependencies: SessionServiceDepe
     }
   };
 
-  const runExisting = async (action: 'send' | 'fork', sourceSessionId: string | undefined, payload: SessionPayload | null = {}, senderSessionId: string | null = null) => {
+  const runExisting = async (action: 'send' | 'fork', sourceSessionId: string | undefined, payload: SessionPayload | null = {}, senderSessionId: string | null = null, beforePrompt?: (sessionId: string) => void) => {
     const sourceSessionID = asNonEmptyString(sourceSessionId);
     if (payload === null) throw new TypeError("Cannot read properties of null (reading 'prompt')");
     const prompt = asNonEmptyString(payload.prompt);
@@ -1295,13 +1260,7 @@ export const createOpenChamberSessionService = (dependencies: SessionServiceDepe
         });
       }
 
-      const baselineAssistantMessageId = await latestCompletedAssistantMessageID({
-        client,
-        sessionID: targetSessionID,
-      });
-      const baselineIdleRecordId = await latestIdleRecordID({ client, sessionID: targetSessionID });
-
-      const dispatch = await dispatchPrompt({
+      const { dispatch, baselineAssistantMessageId, baselineIdleRecordId } = await dispatchExistingPrompt(dispatchPrompt, beforePrompt, {
         client,
         sessionID: targetSessionID,
         directory,
@@ -1444,7 +1403,7 @@ export const createOpenChamberSessionService = (dependencies: SessionServiceDepe
     getMetadata,
     setSessionLinks,
     send: (sessionID: string | undefined, payload: SessionPayload | null | undefined, senderSessionId?: string) => runExisting('send', sessionID, payload, senderSessionId),
-    fork: (sessionID: string | undefined, payload: SessionPayload | null | undefined) => runExisting('fork', sessionID, payload),
+    fork: (sessionID: string | undefined, payload: SessionPayload | null | undefined, beforePrompt?: (sessionId: string) => void) => runExisting('fork', sessionID, payload, null, beforePrompt),
     moveToWorktree,
   };
 };

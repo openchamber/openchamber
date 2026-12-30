@@ -17,6 +17,7 @@ const asText = (value: WorkNameInput['title']) => textSchema.parse(value);
 
 interface NamingSession {
   id: string;
+  parentID?: string;
   metadata?: SessionInfo['metadata'];
   location?: { directory?: string };
   directory?: string;
@@ -109,7 +110,7 @@ export const createWorkNamer = ({
     if (!session) throw createError(`Session not found: ${sessionId}`, 404);
     const directory = directoryOf(session);
 
-    if (readLead(session.metadata) && renameSession) {
+    if (readLead(session.metadata, session.parentID) && renameSession) {
       if (readWorkTitle(session)?.by === 'user') {
         return { task: 'lead', sessionId: session.id, title: asText(session.title), named: false, reason: 'The user named this lead; keep their name.' };
       }

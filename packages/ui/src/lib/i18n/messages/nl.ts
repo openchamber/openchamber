@@ -75,6 +75,7 @@ import { sidebarSectionsI18n } from './sidebar-sections.i18n';
 import { worktreeArchiveI18n } from './worktree-archive.i18n';
 import { operatorChildrenI18n } from './operator-children.i18n';
 import { leadI18n } from './lead.i18n';
+import { leadBoardI18n } from './leadBoard.i18n';
 import { squadI18n } from './squad.i18n';
 import { syncedItemsI18n } from './synced-items.i18n';
 import { omniSearchI18n } from './omni-search.i18n';
@@ -121,6 +122,15 @@ import { tooltipsPanelI18n } from './tooltips-panel.i18n';
 import { tooltipsChatI18n } from './tooltips-chat.i18n';
 
 export const dict: LocaleDictionary = {
+  'chat.activity.title': 'Sessieactiviteit',
+  'chat.activity.titleMore': 'Sessieactiviteit, nog {count}',
+  'chat.activity.status': 'Statusdetails',
+  'chat.activity.permission': 'Toestemming',
+  'chat.activity.question': 'Vraag',
+  'chat.activity.queue': '{count} in de wachtrij',
+  'chat.activity.jobs': '{count} actief',
+  'chat.activity.done': 'Lijkt klaar',
+  'chat.activity.review': 'Klaar voor beoordeling',
   'agents.builtin.build': 'Ontwikkeling',
   'agents.builtin.plan': 'Planning',
   'agents.builtin.general': 'Algemeen',
@@ -321,6 +331,7 @@ export const dict: LocaleDictionary = {
   ...worktreeArchiveI18n.nl,
   ...operatorChildrenI18n.nl,
   ...leadI18n.nl,
+  ...leadBoardI18n.nl,
   ...squadI18n.nl,
   ...syncedItemsI18n.nl,
   ...omniSearchI18n.nl,
@@ -498,8 +509,6 @@ export const dict: LocaleDictionary = {
   'mobile.menu.instances': 'Machines',
   'mobile.menu.update': 'Bijwerken',
   'mobile.menu.settings': 'Instellingen',
-  'mobile.sessions.empty.noProjectsTitle': 'Nog geen projecten',
-  'mobile.sessions.empty.noProjectsDescription': 'Voeg een project toe om met uw code te chatten.',
   'mobile.sessions.newChat': 'Nieuwe chat',
   'mobile.sessions.editOrder': 'Projecten herschikken',
   'mobile.sessions.doneEditing': 'Klaar',
@@ -746,8 +755,7 @@ export const dict: LocaleDictionary = {
   'sessions.sidebar.footer.actions.updateApp': 'App bijwerken',
   'sessions.sidebar.empty.noSessions.title': 'Nog geen sessies',
   'sessions.sidebar.empty.noSessions.description': 'Maak uw eerste sessie om te beginnen met programmeren.',
-  'sessions.sidebar.empty.noProjects.title': 'Nog geen projecten',
-  'sessions.sidebar.empty.noProjects.description': 'Voeg een project toe om te beginnen.',
+  'sessions.sidebar.empty.noProjects.description': 'Kies een map met uw code.',
   'sessions.sidebar.empty.noMatches.title': 'Geen overeenkomende sessies',
   'sessions.sidebar.empty.noMatches.description': 'Probeer een andere titel of branch.',
   'sessions.sidebar.activity.chatsTitle': 'Gesprekken',
@@ -1960,6 +1968,9 @@ export const dict: LocaleDictionary = {
   'chat.prWatch.status.failed': 'een controle is mislukt',
   'chat.prWatch.status.waking': 'wekt de agent',
   'chat.prWatch.actions.stop': 'Niet meer volgen',
+  'chat.prWatch.status.open': 'geen controleresultaten',
+  'chat.prWatch.status.unknown': 'wacht op het eerste resultaat',
+  'chat.prWatch.actions.stopOne': '{reference} niet meer volgen',
   'chat.prWatch.actions.stopAll': 'Alles stoppen',
   'chat.prWatch.toast.stopFailed': 'Kan de server niet bereiken om het volgen te stoppen. Probeer het opnieuw.',
   'chat.extensionWait.title': 'Wacht op {title}',
@@ -3556,6 +3567,7 @@ export const dict: LocaleDictionary = {
   'chat.permissionCard.summary.grep': "Inhoud van bestanden doorzoeken",
   'chat.permissionCard.summary.webfetch': "Een webpagina openen",
   'chat.permissionCard.summary.websearch': "Het web doorzoeken",
+  'chat.tool.readSkill': 'Skill lezen',
   'chat.permissionCard.summary.skill': "Een skill laden",
   'chat.permissionCard.summary.tool': "{tool} gebruiken",
   'chat.permissionCard.summary.inPath': "in {path}",

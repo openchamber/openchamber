@@ -1,13 +1,13 @@
+import { MachineStateLine } from '@/components/machine-work/MachineStateLine';
+import { machineActivity } from '@/hooks/useMachineList';
 import React from 'react';
 import { Icon } from '@/components/icon/Icon';
-import { SETTINGS_NUMBER_INPUT_CLASS } from '@/components/sections/shared/SettingsSection';
 import { Button } from '@/components/ui/button';
 import { BusyButton } from '@/components/sections/BusyButton';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { machineGuestChatPermissions, setMachineGuestChatPermission } from '@/lib/guests/machine-client';
 import { Input } from '@/components/ui/input';
-import { NumberInput } from '@/components/ui/number-input';
 import { toast } from '@/components/ui';
 import { useDeviceInfo } from '@/lib/device';
 import { useI18n } from '@/lib/i18n';
@@ -74,10 +74,9 @@ export function MachineRow({ machine, controls = [], listedOnOtherServer, onChan
   const { t } = useI18n();
   const { isMobile } = useDeviceInfo();
   const addressLabelId = React.useId();
-  const [dialog, setDialog] = React.useState<'rename' | 'remove' | 'remove-connection' | 'slots' | null>(null);
+  const [dialog, setDialog] = React.useState<'rename' | 'remove' | 'remove-connection' | null>(null);
   const [busy, setBusy] = React.useState(false);
   const [name, setName] = React.useState('');
-  const [slotCount, setSlotCount] = React.useState(1);
   const menuRead = React.useRef(0);
   const [chatPermissions, setChatPermissions] = React.useState<Awaited<ReturnType<typeof machineGuestChatPermissions>>>({});
   const hub = machine?.linked ? machine : null;
@@ -196,12 +195,6 @@ export function MachineRow({ machine, controls = [], listedOnOtherServer, onChan
         return (previous) => previous;
       });
     }
-    if (dialog === 'slots' && machine) {
-      void run(async () => {
-        await updateMachine(machine.id, { slots: slotCount });
-        return (previous) => previous && { ...previous, slots: previous.slots && { ...previous.slots, total: slotCount, free: Math.max(0, slotCount - previous.slots.busy) } };
-      });
-    }
     if (dialog === 'rename' && machine && name.trim()) {
       void run(async () => {
         const next = name.trim();
@@ -214,11 +207,9 @@ export function MachineRow({ machine, controls = [], listedOnOtherServer, onChan
   const visibleLinkedCheckouts = Array.from(checkoutByDirectory).filter(([directory]) => !keptDirectories.has(normalizePath(machinePathOf(directory))));
   const visibleUnlinkedProjects = projects.filter((project) => !linkedProjectPaths.has(normalizePath(project.directory)));
   const hasVisibleProjects = visibleLinkedCheckouts.length > 0 || visibleUnlinkedProjects.length > 0;
-  const slots = online ? hub?.slots : undefined;
   const removing = dialog === 'remove' || dialog === 'remove-connection';
   const dialogTitle = {
     rename: t('settings.machines.rename'),
-    slots: t('settings.machines.slotsEditTitle', { name: displayName }),
     remove: listedOnOtherServer === undefined ? t('settings.machines.removeTitle', { name: displayName }) : t('settings.machines.removeFromTitle', { name: displayName, computer: listedOnOtherServer }),
     'remove-connection': t('settings.machines.window.removeTitle', { name: displayName }),
   };
@@ -344,9 +335,6 @@ export function MachineRow({ machine, controls = [], listedOnOtherServer, onChan
                 </span>
               </DropdownMenuCheckboxItem>
             )}
-            {hub && (
-              <DropdownMenuItem disabled={!online || !hub.slots} onClick={() => { setSlotCount(hub.slots?.total ?? 1); setDialog('slots'); }}>{t('settings.machines.slotsEdit')}</DropdownMenuItem>
-            )}
             {hubId && Object.keys(chatPermissions).length > 0 && (
               <DropdownMenuSub>
                 <DropdownMenuSubTrigger>{t('chat.modelControls.permissions')}</DropdownMenuSubTrigger>
@@ -400,7 +388,7 @@ export function MachineRow({ machine, controls = [], listedOnOtherServer, onChan
           )}
         </div>
       )}
-      {slots && <SlotMeter slots={slots} />}
+      <MachineStateLine activity={online ? machineActivity(hub) : undefined} />
       {expandable && hub && hasVisibleProjects && (
         <div className="flex flex-wrap items-center gap-1.5">
           {visibleLinkedCheckouts.map(([directory, project]) => (
@@ -434,12 +422,8 @@ export function MachineRow({ machine, controls = [], listedOnOtherServer, onChan
             <DialogTitle>{dialogTitle[dialog ?? 'rename']}</DialogTitle>
             {dialog === 'remove' && <DialogDescription>{t(primary ? 'settings.machines.removeDescriptionWindow' : 'settings.machines.removeDescription')}</DialogDescription>}
             {dialog === 'remove-connection' && <DialogDescription>{t('settings.machines.window.removeDescription', { name: displayName, computer: listedOnOtherServer ?? '' })}</DialogDescription>}
-            {dialog === 'slots' && <DialogDescription>{t('settings.machines.slotsEditInfo', { name: displayName })}</DialogDescription>}
           </DialogHeader>
           <form className="space-y-4" onSubmit={submit}>
-            {dialog === 'slots' && (
-              <NumberInput value={slotCount} min={1} max={64} disabled={busy} aria-label={t('settings.machines.slots.labelPlain')} className={SETTINGS_NUMBER_INPUT_CLASS} onValueChange={(value) => setSlotCount(Math.round(value))} />
-            )}
             {dialog === 'rename' && (
               <Input value={name} onChange={(event) => setName(event.target.value)} aria-label={t('settings.machines.name')} maxLength={80} required disabled={busy} />
             )}
@@ -452,22 +436,6 @@ export function MachineRow({ machine, controls = [], listedOnOtherServer, onChan
           </form>
         </DialogContent>
       </Dialog>
-    </div>
-  );
-}
-
-function SlotMeter({ slots }: { slots: NonNullable<Machine['slots']> }) {
-  const { t } = useI18n();
-  if (slots.busy === 0) {
-    return <div className="typography-meta text-muted-foreground">{t('settings.machines.slots.idle', { total: slots.total })}</div>;
-  }
-  const busyShare = Math.min(1, slots.busy / slots.total);
-  return (
-    <div className="flex items-center gap-2 typography-meta text-muted-foreground">
-      <span className="oc-tile-inset relative h-1.5 w-16 shrink-0 overflow-hidden rounded-full" aria-hidden="true">
-        <span className="absolute inset-y-0 start-0 w-full origin-left rounded-full bg-[var(--status-info)] rtl:origin-right" style={{ transform: `scaleX(${busyShare})` }} />
-      </span>
-      <span className="tabular-nums">{t('settings.machines.slots.running', { busy: slots.busy, total: slots.total })}</span>
     </div>
   );
 }

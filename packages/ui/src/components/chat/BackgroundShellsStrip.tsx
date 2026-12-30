@@ -1,6 +1,8 @@
 import React from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { Icon } from '@/components/icon/Icon';
+import { ActivityItem } from './composer/ui/SessionActivity';
+import { useSessionActivity } from './composer/ui/activityDisclosure';
 import { Button, ButtonFeedback } from '@/components/ui/button';
 import { toast } from '@/components/ui';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
@@ -270,6 +272,7 @@ export const BackgroundShellsStrip: React.FC<BackgroundShellsStripProps> = React
   const shells = useSessionTreeShells(sessionId ?? '');
   const images = useSessionTreeImages(sessionId ?? '');
   const [expanded, setExpanded] = React.useState(false);
+  const activity = useSessionActivity();
   const [expandedShellIds, setExpandedShellIds] = React.useState<ReadonlySet<string>>(() => new Set());
   const listId = React.useId();
   const { stoppingIds, stop } = useStopShells(sessionId ?? '', directory);
@@ -307,8 +310,25 @@ export const BackgroundShellsStrip: React.FC<BackgroundShellsStripProps> = React
     ...images.map((job) => <MediaRow key={job.id} job={job} directory={directory} fromSubagent={job.sessionID !== sessionId} />),
   ];
 
+  const stopAll = shells.length > 0 && count > 1 ? (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <span className="inline-flex shrink-0">
+          <Button type="button" variant="destructive" size="sm" disabled={stoppingAll} aria-busy={stoppingAll}
+            onClick={() => stop(shells)} onMouseDown={(event) => event.preventDefault()} className={STOP_BUTTON_CLASS}>
+            <ButtonFeedback state={stoppingAll ? 'pending' : null}>{t('chat.backgroundShells.stopAll')}</ButtonFeedback>
+          </Button>
+        </span>
+      </TooltipTrigger>
+      <TooltipContent side="top" sideOffset={6}>{t('contextTooltips.chat.shellStopAll')}</TooltipContent>
+    </Tooltip>
+  ) : null;
+  const wrap = (children: React.ReactNode) => (
+    <ActivityItem kind="jobs" icon={shells.length ? 'terminal-box' : images.some(job => job.kind === 'video') ? 'file-video' : 'image'}
+      groupAction={stopAll} count={count} title={ariaLabel} label={t('chat.activity.jobs', { count })}>{children}</ActivityItem>
+  );
   if (count === 1) {
-    return (
+    return wrap(
       <div role="group" className="@container/jobs border-b border-edge" aria-label={ariaLabel}>
         <ScrollableOverlay outerClassName={listHeight} disableHorizontal preventOverscroll>
           {rows}
@@ -317,9 +337,9 @@ export const BackgroundShellsStrip: React.FC<BackgroundShellsStripProps> = React
     );
   }
 
-  return (
+  return wrap(
     <div role="group" className="@container/jobs border-b border-edge" aria-label={ariaLabel}>
-      <div className="flex oc-composer-row items-center gap-2 ps-3 pe-1.5">
+      {!activity && <div className="flex oc-composer-row items-center gap-2 ps-3 pe-1.5">
         <Tooltip>
           <TooltipTrigger asChild>
             <Button
@@ -343,29 +363,9 @@ export const BackgroundShellsStrip: React.FC<BackgroundShellsStripProps> = React
           </TooltipTrigger>
           <TooltipContent side="top" sideOffset={6}>{t(expanded ? 'contextTooltips.chat.shellsHide' : 'contextTooltips.chat.shellsShow')}</TooltipContent>
         </Tooltip>
-        {shells.length > 0 ? (
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <span className="inline-flex shrink-0">
-                <Button
-                  type="button"
-                  variant="destructive"
-                  size="sm"
-                  disabled={stoppingAll}
-                  aria-busy={stoppingAll}
-                  onClick={() => stop(shells)}
-                  onMouseDown={(event) => event.preventDefault()}
-                  className={STOP_BUTTON_CLASS}
-                >
-                  <ButtonFeedback state={stoppingAll ? 'pending' : null}>{t('chat.backgroundShells.stopAll')}</ButtonFeedback>
-                </Button>
-              </span>
-            </TooltipTrigger>
-            <TooltipContent side="top" sideOffset={6}>{t('contextTooltips.chat.shellStopAll')}</TooltipContent>
-          </Tooltip>
-        ) : null}
-      </div>
-      {expanded ? (
+        {stopAll}
+      </div>}
+      {expanded || activity ? (
         <ScrollableOverlay id={listId} outerClassName={listHeight} disableHorizontal preventOverscroll>
           {rows}
         </ScrollableOverlay>

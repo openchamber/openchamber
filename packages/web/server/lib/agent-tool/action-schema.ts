@@ -1,5 +1,10 @@
 import { bareActionAliases } from '../openchamber-control/actions.js';
 
+export const CONTROL_TOOL_DESCRIPTION = "OpenChamber projects, sessions and worktrees. One action per call; projectId or directory scope it, default this session's directory. "
+  + "Delegate with outcome and authority. Smaller pieces go to the subagent tool. A dispatch returns at once. Use returnResult for a reply from someone else’s session. Leads read lead.board and wake once per assignment unless wakeOnDone:false. Other owners can defer reports with watch.start. "
+  + "Use a worktree when requested or to prevent independent edits overwriting each other. Say when you create one. session.moveToWorktree takes this session and carry files to a new branch from the default branch. "
+  + "This tool cannot delete sessions or worktrees.";
+
 export interface ActionDefinition {
   action: string;
   description: string;
@@ -11,12 +16,13 @@ export const multiActionSchema = (definitions: readonly ActionDefinition[]) => {
   return {
     property: {
       type: 'string',
-      enum: [...actions, ...Object.keys(aliases)],
+      ...(!actions.includes('session.create') && { enum: [...actions, ...Object.keys(aliases)] }),
       description: `OpenChamber action to perform (${definitions.map((entry) => `${entry.action}: ${entry.description}`).join('; ')})`,
     },
     required: ['action'],
     normalize: String.raw`        const actionAliases = ${JSON.stringify(aliases)}
         if (Object.hasOwn(actionAliases, args.action)) args.action = actionAliases[args.action]
+${actions.includes('session.status') ? `        if (args.action === "status" && args.sessionId) args.action = "session.status"` : ''}
 `,
   };
 };

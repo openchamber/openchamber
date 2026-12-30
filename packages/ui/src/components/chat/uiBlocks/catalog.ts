@@ -4,6 +4,7 @@ import type { GuestBlockContribution } from '@openchamber/sdk';
 import { isRecord } from '@/lib/utils';
 import { STRAY_QUOTE_ERROR, escapeStrayQuotes } from './strayQuote';
 import { closeDanglingCalls } from './danglingCall';
+import { recoverReply } from './recoverReply';
 import { protectLiteralExtensionArgs } from './literalExtensionArgs';
 
 
@@ -287,17 +288,40 @@ export type UiBlockParse =
   | { kind: 'ready'; root: BlockValue; dropped: string[]; unused: string[] }
   | { kind: 'invalid'; errors: string[] };
 
+function displaySignature(component: string) {
+  const name = blockName.safeParse(component);
+  return name.success && !ANSWER_COMPONENTS.has(component) ? blockProps[name.data].keyof().options : undefined;
+}
+
 export function parseUiBlock(source: string, complete: boolean, salvage = false, extensions: ExtensionBlocks = NO_EXTENSION_BLOCKS): UiBlockParse {
   const parsed = parseProgram(source, complete, salvage, extensions);
+  if (!complete) return parsed;
   const errors = parseProblems(parsed);
-  const closed = complete && errors.includes(INCOMPLETE_ERROR) && withoutComments(source) !== null ? closeDanglingCalls(source.trimEnd()) : null;
+  const closed = errors.includes(INCOMPLETE_ERROR) && withoutComments(source) !== null ? closeDanglingCalls(source.trimEnd()) : null;
   if (closed !== null) {
     const repaired = parseProgram(closed, complete, salvage, extensions);
     if (repaired.kind === 'ready' && !repaired.dropped.length) return repaired;
   }
-  const escaped = complete && errors.length ? escapeStrayQuotes(source) : null;
-  if (escaped === null) return parsed;
-  const remaining = parseProblems(parseProgram(escaped, complete, salvage, extensions));
+  const checkObject = salvage && source.includes('{') && source.includes(':') && withoutComments(source) === null;
+  const escaped = errors.length || checkObject ? escapeStrayQuotes(source) : null;
+  const quoteResult = escaped ? parseProgram(escaped.source, true, salvage, extensions) : null;
+  if (salvage && (errors.length || escaped?.paired)) {
+    const candidate = escaped?.paired ? escaped.source : source;
+    const normalized = errors.length && (candidate.includes('"title:') || withoutComments(candidate) !== null)
+      ? recoverReply(candidate, displaySignature) : null;
+    const checked = normalized ?? candidate;
+    if (withoutComments(checked) !== null && !asksSomething(checked)) {
+      const result = normalized ? parseProgram(normalized, true, false, extensions) : escaped?.paired ? quoteResult : null;
+      if (result?.kind === 'ready' && !result.dropped.length && !result.unused.length && !answeringFrame(result.root, extensions)) {
+        return result;
+      }
+    }
+  }
+  if (!errors.length && checkObject && quoteResult?.kind === 'ready' && !quoteResult.dropped.length) {
+    return { kind: 'invalid', errors: [STRAY_QUOTE_ERROR] };
+  }
+  if (!quoteResult || !errors.length) return parsed;
+  const remaining = parseProblems(quoteResult);
   if (remaining.includes(INCOMPLETE_ERROR)) return parsed;
   const unmatched = [...remaining];
   const unchanged = errors.every((error) => {

@@ -36,9 +36,21 @@ Theme CSS reached the markup through selectors, so every theme would break when 
 
 A `.octheme` file is a stored or deflated zip with one top-level theme JSON and the picture and fonts it names (`theme-package.ts` on the server, `themePackage.ts` and `useThemePackageInstaller.tsx` here). Installing takes two requests. The first (`mode=inspect`) parses the package without writing anything and returns the theme JSON as it would be written, the package's SHA-256 and the installed theme it would replace, with a revision (the SHA-256 of its `<id>.json`). The UI checks that JSON with `themeSchema`, which is stricter than the server's loader, asks before a replacement, checks that the same server is still connected, and only then sends the package again with the digest and the id it agreed to replace. The server refuses a package whose digest changed (`changed`, a link that serves other bytes the second time), a replacement of a theme that changed since the prompt (`changed`, another window replaced it meanwhile), and a replacement that was not agreed (`conflict`). The UI runs one install at a time, prompt included, so two queued links never answer each other's prompt.
 
+An export removes hidden data from the picture (`image-metadata.ts` on the server): GPS, camera, dates, comments, embedded originals. Pixels, the colour profile and EXIF orientation stay. A picture it cannot parse fails the export rather than leaving with its data. The gallery repo holds a copy of that file and refuses pictures it would change, so change both together.
+
 Writing is serialized with deletes and exports, and the theme JSON is the commit point; the install returns the theme as committed, read inside the same turn. Pictures and fonts get content-hashed names owned by the theme id (`<id>-background|ui|code-<hash8>.<ext>`), so a new generation never overwrites the files the current JSON points at. A file already under that name is reused only when it holds exactly the expected bytes, otherwise it is rewritten. They are written first, then the JSON through a temporary file and a rename. A failure before the JSON lands removes only the files this attempt created, and the installed theme stays whole. After the commit, owned files the new JSON does not name are removed, never a file another theme names; names compare without case, as the default macOS and Windows file systems resolve them. A theme whose id lives in a file of another name, or whose `<id>.json` holds another theme, cannot be replaced from the UI (`locked`): writing there would list an id twice or overwrite an unrelated theme.
 
-Installs by link (`openchamber://themes/install?url=`, desktop) are downloaded by the server, only from `openchamber.dev` and its subdomains over https with each redirect checked again: the link comes from any web page, and an open host list would let a page make the server fetch addresses on the user's network. Links that arrive before the UI is up are queued and each gets its own prompt. Nothing in a package reaches the network on use: a theme is values, never code or CSS.
+Installs by link (`openchamber://themes/install?url=`, desktop) are downloaded by the server, only from `openchamber.dev` itself and the gallery's published packages (`api.openchamber.dev/v1/gallery/themes/<id>/install|download.octheme`) over https with each redirect checked again: the link comes from any web page, and an open host list would let a page make the server fetch addresses on the user's network. Other API paths are refused because anyone can upload a gallery draft there before review. Links that arrive before the UI is up are queued and each gets its own prompt. Nothing in a package reaches the network on use: a theme is values, never code or CSS.
+
+### Publishing to the gallery
+
+The dialog suggests the cached public GitHub username for the current runtime if available.
+The user can change the nickname before transfer and again before submission. It travels
+in the URL fragment. The gallery does not sign the author in or verify the nickname.
+
+**Publish to gallery** hands the exported `.octheme` bytes to openchamber.dev (`galleryHandoff.ts`, `useThemeGalleryPublisher.tsx`). After the user agrees, the renderer encrypts them with a fresh AES-256-GCM key and posts only the ciphertext, tag appended, without credentials. The website keeps it for 15 minutes. The key and IV travel in the fragment of the gallery link, which browsers never send to a server, so that link must stay out of logs, storage and error text. Web Crypto needs a secure page: plain HTTP on a network address gets an explanation.
+
+The transfer reads the enterprise policy again right before it starts and refuses when the mode is on or the policy cannot be read. A server switch before the upload cancels it. Desktop opens the browser right after the upload. Elsewhere the dialog asks for one more click, since a browser silently blocks a window opened long after the click that asked for it.
 
 ### Why theme fonts are files and not `@font-face`
 
@@ -66,7 +78,7 @@ retain their exact authored background. Bodies and gutters use the same fill.
 
 `color.ts` owns alpha composition and readable text selection. A solid status foreground is not the text for a tinted alert. `readableColors.ts` computes the palette used by both `cssGenerator.ts` and the extension host snapshot, including the corrected selection foreground. The SDK receives the computed text colors as required fields and applies them directly, without a second color algorithm. Color calculations run when the theme changes, not on each button render or session update.
 
-For authoring and supported fields, see `docs/CUSTOM_THEMES.md`. Surface semantics belong to `.agents/skills/theme-system/references/tokens-and-examples.md`.
+For authoring and supported fields, see `docs/CUSTOM_THEMES.md`. Surface semantics belong to `.agents/skills/openchamber-ui-guidance/references/theme-system/tokens-and-examples.md`.
 
 ### Why native backdrops tint the workspace once
 
@@ -194,13 +206,14 @@ no `markdown.bold`. Catppuccin keeps its official Text.
 An earlier band capped dark body text at 13.6:1 and light near 9:1, with bold a
 step brighter, against after-images on near-black canvases; beside T3 Code it
 read dim and the light themes read grey, so the maintainer chose T3 Code's level.
-Built-in themes tint selected session rows in the left sidebar and active
-session tabs in the header with the surface foreground over the actual
-surface (7% in light themes, 13% in dark themes). Both use the session row's selected title colour. An opaque selection painted
-on the chat canvas can match the desktop showing through the glass. Other
-lists keep their selection pair, as do imported themes, even with the same ID.
+All themes tint the open session row and its header tab with the surface
+foreground over the window (7% in light themes, 13% in dark themes).
+`parts.sessionRow.selectedBackground` and `selectedForeground` override both,
+including in state variants. The edge and activity marks stay on the row.
+Built-in palettes also tint multi-selected rows. Custom themes keep their
+list selection colours for multi-selection.
 
-These authored choices apply to built-ins, not to existing custom theme files.
+The following palette checks apply to built-ins.
 Every built-in text role stays at 4.5:1 or more: body and secondary text on
 the canvas, sidebar and elevated surfaces, and markdown links, link hover and
 quote text on the canvas. `definition.test.ts` checks each palette. A colour

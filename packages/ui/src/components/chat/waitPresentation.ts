@@ -29,6 +29,11 @@ export const waitSubject = (wait: NamedWait, t: Translate): string => {
   return wait.label ? `${wait.title} (${wait.label})` : wait.title;
 };
 
+export const textAroundWaitSubject = (t: Translate) => {
+  const [before, after] = t('chat.extensionWait.title', { title: '\0' }).split('\0');
+  return { before, after };
+};
+
 export const timerMinutesLeft = (wait: NamedWait & { startedAt: number }, now: number): number | undefined => {
   const minutes = wait.args?.minutes;
   if (wait.source !== TIMER_SOURCE || minutes === undefined) return undefined;

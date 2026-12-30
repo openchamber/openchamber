@@ -80,7 +80,7 @@ it('delivers the PIN to pill agreement once and lets the auditor inspect every r
   expect(store.details('owner', pool.poolId, undefined, undefined, undefined, true).messages).toEqual(call(auditor, 'squad.messages').messages);
 });
 
-it('batches only new facts and gives two requests one separate standby reply without replacing the named worker', async () => {
+it('batches new facts and stores messages without launching a standby worker', async () => {
   vi.useFakeTimers();
   for (const text of ['First', 'Second', 'First']) call(api, 'squad.knowledge', { knowledge: [text] });
   await vi.advanceTimersByTimeAsync(2100);
@@ -97,18 +97,9 @@ it('batches only new facts and gives two requests one separate standby reply wit
   expect(notices).toHaveLength(2);
   for (const text of ['Question A', 'Question B']) call(api, 'squad.message', { to: { agent: 'frontend' }, text });
   const resumed = read();
-  expect(resumed.tasks).toHaveLength(4);
-  const next = claim(resumed, new Map(), () => store.latest(pool.poolId));
-  expect(next).toMatchObject({ replyTo: 'ui', replyAttempt: 1 });
-  expect(next.attempt.sessionId).toBeUndefined();
-  expect(next.attempt.prompt).toContain('ui passed');
-  expect(next.attempt.prompt).toMatch(/Question A.*Question B/);
-  expect(next.attempt.prompt).toContain('Fourth');
-  expect(resumed.messages.every(m => !m.pending.length)).toBe(true);
-  const bindings = structuredClone(resumed.bindings);
-  next.attempt.sessionId = 'ses_standby';
-  finish(resumed, next);
-  expect(resumed.bindings).toEqual(bindings);
+  expect(resumed.tasks).toHaveLength(3);
+  expect(resumed.messages.map(m => m.text)).toEqual(['Question A', 'Question B']);
+  expect(resumed.bindings).toEqual(state.bindings);
 });
 
 it('checks the destination machine, session, hub and attempt on a live steer', async () => {
@@ -267,26 +258,12 @@ it('targets only the selected parallel tasks and answers for a finished unnamed 
   finish(state, state.tasks[0]);
   finish(state, state.tasks[1]);
   save(state);
-  call(sender, 'squad.message', { to: { task: 'pin' }, text: 'Which label did you choose?' });
-  const waiting = read();
-  const original = structuredClone(waiting.bindings);
-  const reply = start(waiting);
-  expect(reply).toMatchObject({ replyTo: 'pin', replyAttempt: 1 });
-  expect(reply.attempt.sessionId).not.toBe('ses_pin');
-  expect(reply.attempt.prompt).toContain('no memory');
-  expect(reply.attempt.prompt).toContain(text);
-  expect(reply.attempt.prompt).toContain('pin passed');
-  expect(reply.attempt.prompt).not.toContain('pill passed');
-  save(waiting);
-  expect(() => call(reply, 'squad.message', { to: { task: 'pill' }, text: 'Wake again' })).toThrow(/No other/);
-  call(reply, 'squad.message', { to: { task: 'api' }, text: 'Pill, from the saved decision' });
-  await vi.waitFor(() => expect(notices.at(-1).session).toBe('ses_api'));
+  expect(() => call(sender, 'squad.message', { to: { task: 'pin' }, text: 'Which label did you choose?' })).toThrow(/pin complete/);
   const answered = read();
-  finish(answered, answered.tasks.at(-1));
-  expect(answered.bindings).toEqual(original);
-  expect(answered.tasks).toHaveLength(5);
+  expect(answered.tasks).toHaveLength(4);
   mutate(answered, 'squad.rework', { key: 'pin', reason: 'Update the label' });
   const retry = start(answered);
+  expect(retry.attempt.prompt).not.toContain('Which label did you choose?');
   expect(retry.attempt.sessionId).toBe('ses_pin');
   settle(answered, retry, JSON.stringify({ summary: 'Corrected', outcome: 'pass', evidence: ['Pill tested'] }));
   save(answered);

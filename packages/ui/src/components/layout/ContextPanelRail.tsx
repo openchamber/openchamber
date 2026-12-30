@@ -104,8 +104,7 @@ import { changeRequestCopy } from '@/lib/source-control/changeRequestCopy';
 import { useSubagentsSurfaceShown } from '@/components/chat/subagents/panel';
 import { useLeadView } from '@/hooks/useLeadView';
 import { useSessionUIStore } from '@/sync/session-ui-store';
-import { useLeadSessionSelector } from '@/sync/live-session-hooks';
-import { getLeadDigest } from '@/lib/sessionLead';
+import { useNeedsYou } from '@/hooks/useNeedsYou';
 import { useWorkflowsSurfaceShown } from '@/lib/workflows/panel';
 
 const RAIL_TOOLTIP_DELAY_MS = 150;
@@ -113,7 +112,6 @@ const RAIL_SCROLL_FADE_PX = 24;
 const RAIL_DRAG_OUT_PX = 16;
 const RAIL_NUMBER_HOLD_DELAY_MS = 500;
 const EMPTY_TABS: never[] = [];
-const countLeadQuestions = (session: Parameters<typeof getLeadDigest>[0]) => getLeadDigest(session)?.questions.length ?? 0;
 
 type RailItemProps = {
   surface: ContextSurfaceDescriptor;
@@ -359,7 +357,8 @@ export const ContextPanelRail: React.FC = () => {
   const subagentsShown = useSubagentsSurfaceShown();
   const currentId = useSessionUIStore((state) => state.currentSessionId);
   const { key: lead } = useLeadView(currentId, effectiveDirectory || undefined);
-  const waiting = useLeadSessionSelector(currentId, effectiveDirectory || undefined, countLeadQuestions);
+  const { count } = useNeedsYou(currentId, effectiveDirectory || undefined, lead);
+  const waiting = lead ? count : 0;
   const shownModes = React.useMemo(
     () => shownContextModes(panelState, contextSurfaceZones),
     [contextSurfaceZones, panelState],

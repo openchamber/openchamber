@@ -36,7 +36,7 @@ type Dependencies = {
     isLocalPrompt: boolean;
     editorState: Pick<ReturnType<typeof useComposerEditorState>, 'composerRef'>;
     i18n: Pick<ReturnType<typeof useI18n>, 't'>;
-    preferences: Pick<ReturnType<typeof useComposerPreferences>, 'isMobile' | 'chatInputRadius'>;
+    preferences: Pick<ReturnType<typeof useComposerPreferences>, 'isMobile' | 'isTabletLayout' | 'hasHardwareKeyboard' | 'chatInputRadius'>;
     inlineContext: Pick<ReturnType<typeof useComposerInlineContext>, 'hasDrafts' | 'inlineDraftTarget'>;
     referenceActions: Pick<ReturnType<typeof useComposerReferenceActions>, 'openAttachmentByName'>;
     sendAvailability: Pick<ReturnType<typeof useComposerSendAvailability>, 'hasContent' | 'pendingFirstSend' | 'isPageWaiting'>;
@@ -57,7 +57,7 @@ export function useComposerRows({
 }: Dependencies) {
     const { composerRef } = editorState;
     const { t } = i18n;
-    const { isMobile } = preferences;
+    const { isMobile, isTabletLayout, hasHardwareKeyboard } = preferences;
     const { hasDrafts, inlineDraftTarget } = inlineContext;
     const { openAttachmentByName } = referenceActions;
     const { hasContent, pendingFirstSend, isPageWaiting } = sendAvailability;
@@ -97,22 +97,23 @@ export function useComposerRows({
     const creatingSession = Boolean(pendingFirstSend && !pendingFirstSend.sessionCreated && !worktreeSetupPending);
 
     const creatingSessionRow = useShownAfter(creatingSession, CREATING_SESSION_LINE_DELAY_MS)
-        ? <ComposerStatusStrip icon="loader-4" spin text={t('chat.draft.creatingSession')} />
+        ? <ComposerStatusStrip kind="create" icon="loader-4" spin text={t('chat.draft.creatingSession')} />
         : null;
 
     const spaceWaitRow = showDraftTargetSelectors && messageWaitsForSpace
-        ? <ComposerStatusStrip icon="time" text={t('spaces.draft.queued')} />
+        ? <ComposerStatusStrip kind="space" icon="time" text={t('spaces.draft.queued')} />
         : null;
 
     const draftAttachmentNotesRow = newSessionDraftOpen && !currentSessionId && !isBtwActive ? <DraftAttachmentNotes /> : null;
 
     const machineUnavailableRow = showDraftTargetSelectors && unavailableDraftMachine !== null
-        ? <ComposerStatusStrip icon="alert" text={t('chat.chatInput.machines.unavailable', { machine: unavailableDraftMachine })} />
+        ? <ComposerStatusStrip kind="machine" icon="alert" text={t('chat.chatInput.machines.unavailable', { machine: unavailableDraftMachine })} />
         : null;
 
     let agentStatusText: string | undefined;
     const { promptAgent, recordedAgent, pickedAgent, reconcilingAgent, routedByAuto, catalog } = agentStatus;
-    if (showAgentStatus && inputMode === 'normal' && promptAgent && recordedAgent && promptAgent !== recordedAgent && !reconcilingAgent) {
+    const agentChanges = Boolean(promptAgent && recordedAgent && promptAgent !== recordedAgent && !reconcilingAgent);
+    if (!isMobile && showAgentStatus && inputMode === 'normal' && promptAgent && agentChanges) {
         const queuesFollowUp = followUpBehavior === 'queue' && !isBtwActive && hasContent && !isPageWaiting
             && !isLocalPrompt && (currentSessionPhase !== 'idle' || autoReviewRunning);
         if (!queuesFollowUp || (pickedAgent === promptAgent && currentProviderId && currentModelId)) {
@@ -123,6 +124,9 @@ export function useComposerRows({
         }
     }
     const composerSession = { sessionId: currentSessionId, directory: currentSessionDirectoryForSync ?? currentDirectory, draftOpen: newSessionDraftOpen };
+
+    const pillFolds = isMobile && !isTabletLayout && !hasHardwareKeyboard;
+    const draftWaits = hasContent || attachedFiles.length > 0;
 
     const videoOffer = useComposerVideoOffer(composerRef, videoDraftKey(sessionScope.chatDraftIdentity, newSessionDraftOpen ? sessionScope.newSessionDraft.draftId : null));
     const composerTopRows = (
@@ -152,7 +156,7 @@ export function useComposerRows({
     );
 
     const mobileModelAgentRow = isMobile ? (
-        <div className="flex items-center justify-between gap-x-2 px-3.5 pb-2 pt-0.5">
+        <div className="flex items-center justify-between gap-x-2 px-3.5 pb-2 pt-0.5 text-[length:var(--text-meta)]">
             {isBtwActive ? (
                 <ModelControls
                     sessionId={btwComposerSessionId}
@@ -177,5 +181,6 @@ export function useComposerRows({
 
     return {
         composerTopRows, contextRows, sessionContextRows, mobileModelAgentRow, videoPending: videoOffer !== undefined,
+        modelLineMayRest: pillFolds && !newSessionDraftOpen && !draftWaits && (!agentChanges || routedByAuto),
     };
 }

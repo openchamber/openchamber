@@ -1,160 +1,152 @@
 import React from 'react';
 import { SimpleMarkdownRenderer } from '@/components/chat/MarkdownRenderer';
 import { Icon } from '@/components/icon/Icon';
+import type { IconName } from '@/components/icon/icons';
 import { Button } from '@/components/ui/button';
 import { ResizableSidebarColumn } from '@/components/ui/ResizableSidebarColumn';
 import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
 import { Spinner } from '@/components/ui/spinner';
+import { useTeamWork } from './useTeamWork';
+import { useSquadQueue } from '@/hooks/usePoolDetails';
 import { useWidthAtLeast } from '@/hooks/useWidthAtLeast';
-import { useI18n } from '@/lib/i18n';
-import { cn } from '@/lib/utils';
-import { useUIStore } from '@/stores/useUIStore';
-import { LeadFooter } from './LeadFooter';
-import { LeadBrief } from './LeadBrief';
-import { LeadResults } from './LeadResults';
+import { useLeadNavigation } from '@/hooks/useLeadNavigation';
 import { LeadPageValues, useLeadPages } from '@/hooks/useLeadPages';
-import type { SquadPage } from './LeadPool';
-import { LeadSection } from './LeadSection';
+import { isVSCodeRuntime } from '@/lib/desktop';
+import { useI18n } from '@/lib/i18n';
+import { locationOf } from '@/lib/locations/location';
+import { useNodeMark } from '@/lib/locations/nodes-store';
+import { useSpaceNameOf } from '@/lib/spaces/space-mark';
+import { useUIStore } from '@/stores/useUIStore';
+import { LeadBoard, LeadTotal } from './LeadBoard';
+import type { BoardNeeds } from './overviewWork';
+import { LeadBrief } from './LeadBrief';
+import type { SubagentRow } from '../work-status/useSubagentRows';
+import { LeadReview } from './LeadReview';
+import { LeadResults } from './LeadResults';
+import { openLeadLink } from './openLeadSession';
+import { LeadSidebar, type LeadPage } from './LeadSidebar';
 import { useLeadDate } from './useLeadDate';
-import { directionLabel, leadPresentation } from './leadPresentation';
-import { useDirection, type DirectionPreview, type OverviewState } from './useOverview';
+import type { OverviewState } from './useOverview';
 
-type Selection = 'overview' | 'questions' | 'brief' | { id: string } | SquadPage;
-const clampWidth = (value: number) => Math.max(200, Math.min(360, value));
-const row = 'flex min-h-8 w-full min-w-0 items-center gap-1.5 rounded-md px-2 py-1 text-start typography-meta text-foreground/80 transition-colors hover:bg-interactive-hover/50 hover:text-foreground aria-[current=page]:bg-interactive-selection aria-[current=page]:text-interactive-selection-foreground pointer-coarse:min-h-11';
+const SIDEBAR_PX = 244;
+const clampSidebar = (value: number) => Math.max(200, Math.min(360, value));
+const NO_SQUADS: NonNullable<OverviewState['data']>['pools'] = [];
 
-function Directions({ directions, selected, select, list = false, intro }: {
-  intro?: string;
-  directions: DirectionPreview[]; selected?: string; select: (next: Selection) => void; list?: boolean;
-}) {
+function PageLink({ icon, title, onClick, ...rest }: { icon: IconName; title: string; onClick: () => void; 'data-lead-brief'?: string }) {
+  return <button type="button" {...rest} onClick={onClick}
+    className="group/lead-link flex min-h-[2.55rem] w-full items-center gap-2 rounded-md px-2 text-start typography-meta text-[var(--oc-text-intermediate)] transition-colors hover:text-foreground focus-visible:text-foreground pointer-coarse:min-h-11">
+    <Icon name={icon} className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+    <span className="font-medium">{title}</span>
+    <Icon name="arrow-right-s" aria-hidden="true" className="ms-auto size-4 shrink-0 text-muted-foreground transition-colors group-hover/lead-link:text-foreground" />
+  </button>;
+}
+
+function SummarySettings({ directory }: { directory: string }) {
   const { t } = useI18n();
-  return (['active', 'closed'] as const).map((state) => {
-    const rows = directions.filter((item) => item.state === state);
-    if (!rows.length) return null;
-    const closed = state === 'closed';
-    const buttons = () => rows.map((item) => {
-          const label = directionLabel(item);
-          const line = item.line.trim();
-          return (
-            <button type="button" key={item.id} aria-current={selected === item.id ? 'page' : undefined}
-              data-lead-direction={item.id} onClick={() => select({ id: item.id })} className={cn(row, !list && 'items-start py-1.5')}>
-              <Icon name={closed ? 'checkbox-circle' : 'record-circle'} aria-hidden="true"
-                className={cn('size-3 shrink-0', !list && 'mt-1', closed ? 'text-[var(--status-success)]' : 'text-[var(--status-info)]')} />
-              <span className="min-w-0 flex-1">
-                <bdi className="line-clamp-2 oc-ui-start-align" title={label}>{label}</bdi>
-                {!list && line && line !== label && line !== intro ? <bdi className="line-clamp-2 oc-ui-start-align text-muted-foreground">{line}</bdi> : null}
-              </span>
-              {!list ? <Icon name="arrow-right-s" className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" /> : null}
-            </button>
-          );
-        });
-    if (closed && !list) return <LeadSection key={state} kind="completed" count={rows.length}>{buttons}</LeadSection>;
-    return (
-      <section key={state}>
-        <h3 className="flex items-center gap-1.5 px-2 pb-1 typography-meta text-muted-foreground">
-          {t(closed ? 'lead.completedDirections' : 'chat.leadDigest.now')}
-          {list ? <span className="ms-auto typography-micro tabular-nums">{rows.length}</span> : null}
-        </h3>
-        {buttons()}
-      </section>
-    );
-  });
+  const location = locationOf(directory);
+  const machine = useNodeMark(location.kind === 'node' ? location.nodeId : null);
+  const space = useSpaceNameOf(directory);
+  if (location.kind !== 'local') {
+    const name = location.kind === 'node' ? machine?.name || location.nodeId : space || location.spaceId;
+    return <span className="break-words">{t('chat.leadDigest.summary.remoteSettings', { machine: `\u2068${name}\u2069` })}</span>;
+  }
+  return <Button variant="link" size="xs" className="h-auto min-h-6 px-0 pointer-coarse:min-h-9"
+    onClick={() => useUIStore.getState().openSettingsAt('sessions', 'sessions.small-model')}>
+    {t('settings.openchamber.visual.goal.checker.smallModelLink')}
+  </Button>;
 }
 
 export function LeadScope(props: React.ComponentProps<typeof LeadPages>) {
   return <LeadPages key={JSON.stringify([props.directory, props.sessionId])} {...props} />;
 }
 
-function LeadPages({ overview, sessionId, directory, onNavigate, count, questions, send, children, news, summaryTab }: {
-  directory: string;
+function LeadPages({ overview, sessionId, directory, onNavigate, needs, digestAt, sent, needsYou, suggestions, send, summaryTab, subagents }: {
+  subagents?: SubagentRow[];
+  directory: string; sessionId: string; onNavigate?: () => void;
   summaryTab: boolean;
-  overview: OverviewState; sessionId: string; onNavigate?: () => void; count: number; news: { text: string; at: number }[];
-  questions: React.ReactNode; send: React.ReactNode; children: React.ReactNode;
+  overview: OverviewState;
+  needs: BoardNeeds; digestAt?: number; sent: number;
+  needsYou: ((origins: ReadonlyMap<string, string>) => React.ReactNode) | null; suggestions: React.ReactNode; send: React.ReactNode;
 }) {
   const { t } = useI18n();
   const date = useLeadDate();
-  const [measure, wideEnough] = useWidthAtLeast<HTMLDivElement>(680, 640);
-  const mobile = useUIStore((state) => state.isMobile);
-  const [width, setWidth] = React.useState(244);
   const overviewTitle = t(summaryTab ? 'chat.questionCard.summaryTab' : 'overview.title');
-  const { current, visit, select, back, scroll } = useLeadPages<Selection>('overview', overviewTitle);
+  const [measure, roomy] = useWidthAtLeast<HTMLDivElement>(680, 640);
+  const mobile = useUIStore((state) => state.isMobile);
+  const wide = roomy && !mobile;
+  const [width, setWidth] = React.useState(SIDEBAR_PX);
+  const { current, visit, replace, select, back, scroll } = useLeadPages<LeadPage>('overview', overviewTitle);
   const { selection } = current;
-  const directions = overview.data?.directions ?? [];
-  const wide = !mobile && wideEnough;
-  const section = selection === 'overview' || selection === 'brief' || selection === 'questions' ? undefined : selection;
-  const squads = section && 'squads' in section ? section : undefined;
-  const pools = overview.data?.pools ?? [];
-  const direction = section && 'id' in section ? directions.find((item) => item.id === section.id) : undefined;
-  const { detail, failed } = useDirection(sessionId, directory, direction?.id, overview.data);
-  const needs = selection === 'questions' && count > 0;
-  const stats = direction?.stats ?? overview.data?.stats;
+  const { data } = overview;
+  const pools = data?.pools ?? NO_SQUADS;
   const brief = selection === 'brief';
-  const scopeKey = squads ? 'squads' : direction ? `direction:${direction.id}` : needs ? 'questions' : brief ? 'brief' : 'overview';
-  const overall = !needs && !direction && !brief && !squads;
-  const presentation = leadPresentation(overview.data, news);
-  const intro = presentation.summary || presentation.fallback;
-  const refreshing = overview.busy === 'refresh' || (overview.data?.refresh.running && !overview.failed);
+  const overall = selection === 'overview';
+  const review = selection === 'review';
+  const squads = brief || overall || review ? undefined : selection;
+  const entry = squads?.entry;
+  const queue = useSquadQueue({ sessionId, directory, poolId: entry?.poolId, selectedKey: entry?.key,
+    peers: entry && pools.filter(p => p.running && p.poolId !== entry.poolId).map(p => `${p.poolId}:${p.revision}`).join(','),
+    revision: pools.find(({ poolId }) => poolId === entry?.poolId)?.revision });
+  const available = !isVSCodeRuntime();
+  const showReview = available && Boolean(data?.strategy.enabled || data?.strategy.lastReviewAt != null);
+  const { board, work } = useTeamWork({ sessionId, directory, digestAt, sent, needs, pools, subagents, active: available && overall });
+  useLeadNavigation(sessionId, !!data || overview.failed, select);
+  const scopeKey = review ? 'review' : brief ? 'brief' : 'overview';
+  const intro = data?.summary.trim();
+  const refreshing = overview.busy === 'refresh' || (data?.refresh.running && !overview.failed);
+  const error = available && data?.refresh.needed && !data.refresh.running && !refreshing ? data.refresh.error : null;
+  const reason = error === 'unavailable' ? data?.refresh.reason : null;
+  const modelHint = reason === 'not-configured' ? t('chat.leadDigest.summary.noModel')
+    : reason === 'no-response' ? t('chat.leadDigest.summary.noResponse') : null;
+  const summary = intro || error ? <section data-lead-intro="" className="space-y-1.5 px-2">
+    <h3 className="flex items-center gap-2 typography-meta font-medium text-[var(--oc-text-intermediate)]">
+      {t('chat.questionCard.summaryTab')}
+      {refreshing ? <Spinner className="size-3.5 text-muted-foreground" /> : null}
+      {data?.summaryAt ? <time className="ms-auto shrink-0 typography-micro font-normal tabular-nums text-muted-foreground" dateTime={new Date(data.summaryAt).toISOString()}>
+        {data.summaryOutdated ? `${t('walkthrough.stop.staleShort')} · ` : null}{date(data.summaryAt)}
+      </time> : null}
+    </h3>
+    {intro ? <SimpleMarkdownRenderer content={intro} className="typography-meta text-foreground [overflow-wrap:anywhere] [&_p]:my-0 [&_p]:leading-relaxed" enableFileReferences={false} /> : null}
+    {error ? <div role="status" className="typography-meta text-muted-foreground">
+      {intro ? t('chat.leadDigest.summary.updateFailed') : modelHint ?? t('chat.leadDigest.summary.failed')}
+      {intro && modelHint ? ` ${modelHint}` : null}
+      {error === 'unavailable' ? <> <SummarySettings directory={directory} /></> : null}
+    </div> : null}
+  </section> : null;
+  const shown = overall && board.failed ? { ...overview, failed: false, data: data && { ...data, stale: false } } : overview;
   return (
-    <div ref={measure} className="flex min-h-0 min-w-0 flex-1">
-      {wide ? <ResizableSidebarColumn width={width} onWidthChange={setWidth} clamp={clampWidth} defaultWidth={244}
+    <div ref={measure} onClickCapture={(event) => openLeadLink(event, onNavigate)} className="flex min-h-0 min-w-0 flex-1">
+      {wide ? <ResizableSidebarColumn width={width} onWidthChange={setWidth} clamp={clampSidebar} defaultWidth={SIDEBAR_PX}
         minWidth={200} minContentWidth={400} label={t('walkthrough.toc.resize')}
         className="shadow-[inset_-0.5px_0_0_0_var(--oc-edge-strong)] rtl:shadow-[inset_0.5px_0_0_0_var(--oc-edge-strong)]">
-        <ScrollableOverlay outerClassName="min-h-0 flex-1" className="px-1.5 py-2" disableHorizontal>
-          <nav className="space-y-4" aria-label={t('lead.directions')}>
-            <div>
-              <button type="button" onClick={() => select('overview')} aria-current={overall ? 'page' : undefined} className={row}>
-                <Icon name="stack" className="size-3.5 shrink-0" />{overviewTitle}
-              </button>
-              <button type="button" data-lead-brief="" onClick={() => select('brief')} aria-current={brief ? 'page' : undefined} className={row}>
-                <Icon name="file-text" className="size-3.5 shrink-0" />{t('lead.brief')}
-              </button>
-              {pools.length ? <button type="button" data-lead-squads="" onClick={() => select({ squads: true })} aria-current={squads ? 'page' : undefined} className={row}>
-                <Icon name="group" className="size-3.5 shrink-0" />{t('lead.squad.title')}
-                <span className="ms-auto tabular-nums">{pools.length}</span>
-              </button> : null}
-              {count > 0 ? <button type="button" onClick={() => select('questions')} aria-current={needs ? 'page' : undefined} className={row}>
-                <Icon name="question" className="size-3.5 shrink-0 text-status-warning" />
-                {t('chat.leadDigest.needsYou')}<span className="ms-auto text-status-warning">{count}</span>
-              </button> : null}
-            </div>
-            <Directions directions={directions} select={select} selected={direction?.id} list />
-          </nav>
-        </ScrollableOverlay>
+        <LeadSidebar title={overviewTitle} page={selection} work={work} queue={queue} brief={available} review={showReview} select={select} />
       </ResizableSidebarColumn> : null}
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-        {!overall && (!wide || squads) ? <div className="shrink-0 px-2 pt-1">
-          <Button size="sm" variant="ghost" data-squad-back={squads ? '' : undefined} className="max-w-full pointer-coarse:min-h-9" onClick={back}>
-            <Icon name="arrow-left" className="size-4 shrink-0" /><bdi className="truncate">{current.back}</bdi>
-          </Button>
-        </div> : null}
-        <ScrollableOverlay ref={scroll} key={squads?.entry ? `pool:${squads.entry.poolId}` : `${scopeKey}:${current.key}`} outerClassName="min-h-0 flex-1" className="px-3 py-3 [overflow-wrap:anywhere]" disableHorizontal>
-          <LeadPageValues.Provider value={current.values}>
-          <div className="space-y-4">
-          {overall && intro ? <section data-lead-intro="" className="oc-tile space-y-2 rounded-[0.65rem] px-4 py-[0.9rem]">
-            <h3 className="flex items-center gap-2 typography-meta">
-              <span className={summaryTab && presentation.summary ? 'sr-only' : 'font-medium'}>{t(presentation.summary ? 'chat.questionCard.summaryTab' : presentation.at ? 'gitView.stashes.latestLabel' : 'lead.results')}</span>
-              {refreshing ? <Spinner className="size-3.5 text-muted-foreground" /> : null}
-              {presentation.at ? <time className="ms-auto shrink-0 typography-micro tabular-nums text-muted-foreground" dateTime={new Date(presentation.at).toISOString()}>
-                {date(presentation.at)}
-              </time> : null}
-            </h3>
-            <SimpleMarkdownRenderer content={intro} className="typography-ui text-foreground [&_p]:my-0 [&_p]:leading-relaxed" enableFileReferences={false} />
-          </section> : null}
-          {brief ? <LeadBrief key={sessionId} sessionId={sessionId} directory={directory} /> : null}
-          {!direction && !brief && !squads ? questions : null}
-          {overall ? children : null}
-          {direction && !detail && !failed ? <Spinner className="size-4" /> : null}
-          {!needs && !brief && (!direction || detail || failed) ? <LeadResults sessionId={sessionId} directory={directory}
-            overview={direction && failed ? { ...overview, failed: true, data: detail ? overview.data : undefined } : overview}
-            direction={detail} presentation={presentation} onNavigate={onNavigate} squads={squads}
-            showSquads={(page, from) => visit(page, from || (direction ? directionLabel(direction) : overviewTitle))}>
-            {overall && directions.length ? <Directions directions={directions} select={select} intro={intro} /> : null}
-          </LeadResults> : null}
+      {!overall && !wide ? <div className="shrink-0 px-2 pt-1">
+        <Button size="sm" variant="ghost" data-squad-back={squads ? '' : undefined} className="max-w-full pointer-coarse:min-h-9" onClick={back}>
+          <Icon name="arrow-left" className="size-4 shrink-0" /><bdi className="truncate">{current.back}</bdi>
+        </Button>
+      </div> : null}
+      <ScrollableOverlay ref={scroll} key={squads ? `pool:${squads.entry.poolId}` : `${scopeKey}:${current.key}`} outerClassName="min-h-0 flex-1" className="px-3 py-3 [overflow-wrap:anywhere]" disableHorizontal>
+        <LeadPageValues.Provider value={current.values}>
+          <div ref={overall ? overview.summaryRef : undefined} data-lead-page="" className="@container mx-auto max-w-3xl space-y-4">
+            {overall ? <LeadBoard state={board} needs={needs} needsYou={needsYou?.(work.origins)} summary={summary} work={work} sessionId={sessionId} directory={directory} onNavigate={onNavigate}
+              openSquad={(poolId) => visit({ squads: true, entry: { poolId, view: 'tasks' } }, overviewTitle)}
+              openTask={({ poolId, key }) => visit({ squads: true, entry: { poolId, view: 'tasks', key } }, overviewTitle)} /> : null}
+            {overall ? suggestions : null}
+            {brief ? <LeadBrief key={sessionId} sessionId={sessionId} directory={directory} /> : null}
+            {review && available && data ? <LeadReview sessionId={sessionId} directory={directory} strategy={data.strategy} onNavigate={onNavigate} /> : null}
+            {!brief && !review ? <LeadResults sessionId={sessionId} directory={directory} overview={shown}
+              onNavigate={onNavigate} squads={squads} queue={queue} replaceSquads={replace}
+              showSquads={(page, from) => visit(page, from || overviewTitle)}>
+              {overall && available && !wide ? <PageLink icon="file-text" title={t('lead.brief')} data-lead-brief="" onClick={() => select('brief')} /> : null}
+              {overall && showReview && !wide ? <PageLink icon="compass-3" title={t('lead.review')} data-lead-review="" onClick={() => select('review')} /> : null}
+            </LeadResults> : null}
+            {overall && board.data ? <LeadTotal spend={board.data.spend} /> : null}
           </div>
-          </LeadPageValues.Provider>
-        </ScrollableOverlay>
-        {!direction && !brief && !squads ? send : null}
-        {stats && !squads ? <LeadFooter key={`footer:${scopeKey}`} stats={stats} /> : null}
+        </LeadPageValues.Provider>
+      </ScrollableOverlay>
+      {overall ? send : null}
       </div>
     </div>
   );

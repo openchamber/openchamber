@@ -118,6 +118,13 @@ const createPersistedScheduleService = async (schedule) => {
 };
 
 describe('persisted schedule.update patches', () => {
+  it('finds the project by task id without caller scope', async () => {
+    const fixture = await createPersistedScheduleService({ kind: 'daily', times: ['09:00'] });
+    try {
+      await fixture.update({ projectId: undefined, name: 'Located' });
+      expect((await fixture.stored()).name).toBe('Located');
+    } finally { await fixture.cleanup(); }
+  });
   it('turns permission auto-accept on and off through schedule.update and refuses a non-boolean', async () => {
     const fixture = await createPersistedScheduleService({ kind: 'daily', times: ['09:00'] });
     try {
@@ -533,6 +540,36 @@ const createService = (overrides = {}) => {
   return { service, client, sessionService, scheduledTaskService };
 };
 
+it('routes a check back to its lead or owner only on change', async () => {
+  for (const kind of ['lead', 'parent', 'operator-child']) {
+    const { service, scheduledTaskService } = createService({
+      poolRuntime: { readCaller: async () => ({ metadata: { openchamber: kind === 'lead' ? { lead: { at: 1 } } : { kind, parentID: 'ses_parent' } } }) },
+      dispatchResults: { pending: () => kind === 'parent' ? [{ parentSessionId: 'ses_me', follow: true }] : [] },
+    });
+    scheduledTaskService.upsert.mockImplementation(async (_project, task) => ({ task }));
+    const create = input => service.execute('schedule.create', { name: 'CI', prompt: 'Tell me', daily: '09:00', ...input }, '/repo', { contextSessionId: 'ses_me' });
+    expect((await create({ check: 'echo ok' })).task).toMatchObject({ targetSessionId: 'ses_me', execution: { checkOnChange: true } });
+    for (const defaults of [{ runInWorktree: false }, { cleanupWorktree: true }, { runInWorktree: false, cleanupWorktree: true, baseBranch: '', permissionAutoAccept: false }]) {
+      expect((await create({ check: 'echo ok', ...defaults })).task).toEqual((await create({ check: 'echo ok' })).task);
+    }
+    expect((await create({ check: 'echo ok', checkOnChange: false })).task.execution.checkOnChange).toBeFalsy();
+    expect((await create({ model: 'p/m' })).task.targetSessionId).toBeUndefined();
+  }
+});
+
+it('infers quota and batch and refuses an ambiguous stop', async () => {
+  const execute = vi.fn(async (_owner, action, input) => action === 'watch.list' ? { subscriptions: [{ watchId: 'one' }, { watchId: 'two' }] } : input);
+  const { service } = createService({ watchRuntime: { execute },
+    readSettingsFromDiskMigrated: async () => ({ agentUsageToolEnabled: true }),
+    loadQuota: async () => ({ listUsagePageProviders: () => [{ providerId: 'p' }], fetchQuotaForProvider: async () => ({ ok: true, usage: { windows: { day: {} } } }) }),
+  });
+  const run = (action, input) => service.execute(action, input, '/repo', { contextSessionId: 'ses_me' });
+  expect(await run('watch.start', {})).toMatchObject({ mode: 'batch', minutes: 5 });
+  expect(await run('watch.start', { providerId: 'p', reset: true })).toMatchObject({ mode: 'quota', window: 'day' });
+  await expect(run('watch.stop', {})).rejects.toThrow(/one.*two.*all/);
+  expect(await run('watch.stop', { all: true })).toEqual({});
+});
+
 describe('OpenChamber control service', () => {
   it('omits empty answer messages and forwards nonempty messages unchanged', async () => {
     const { service, client } = createService();
@@ -778,7 +815,7 @@ describe('OpenChamber control service', () => {
       id: 'task-1',
       name: 'Nightly',
       enabled: true,
-      schedule: { kind: 'cron', cron: '0 * * * *' },
+      schedule: { kind: 'cron', cron: '0 * * * *', timezone: 'UTC' },
       execution: { prompt: 'New', providerID: 'b', modelID: 'n', agent: 'build' },
     });
     // No state in the patch: the stored run history is kept.
@@ -1052,7 +1089,7 @@ describe('OpenChamber control service', () => {
       ],
       limit: 2,
       directory: null,
-      archived: 'excluded',
+      archived: 'excluded', cursor: null,
     });
     expect(client.session.list).toHaveBeenNthCalledWith(2, { parentID: null, cursor: 'page-2' });
   });
@@ -1133,7 +1170,7 @@ describe('OpenChamber control service', () => {
       ],
       limit: 10,
       directory: null,
-      archived: 'excluded',
+      archived: 'excluded', cursor: null,
     });
   });
 
@@ -1146,7 +1183,7 @@ describe('OpenChamber control service', () => {
       sessions: [{ id: 'ses_active', directory: '/repo', ...NOT_IN_WORK, status: { type: 'unknown' } }],
       limit: 10,
       directory: null,
-      archived: 'excluded',
+      archived: 'excluded', cursor: null,
     });
   });
 
@@ -1451,7 +1488,7 @@ describe('OpenChamber control service', () => {
         ], cursor: { next: 'page-3' } })
         .mockResolvedValueOnce({ data: [], cursor: {} });
 
-      const result = await service.execute('session.list', { inWork: true }, '/repo');
+      const result = await service.execute('session.list', { inWork: true, allProjects: true }, '/repo');
 
       expect(result.sessions.map(({ id, inWork, doneSuggested }) => [id, inWork, doneSuggested])).toEqual([
         ['working', true, false],
@@ -1459,8 +1496,7 @@ describe('OpenChamber control service', () => {
         ['stale-hint', true, false],
         ['elsewhere', true, false],
       ]);
-      expect(result).toMatchObject({ limit: null, directory: null });
-      // Unscoped means every project: the caller's directory is not a filter.
+      expect(result).toMatchObject({ limit: 10, directory: null });
       expect(client.session.list).toHaveBeenNthCalledWith(1, { parentID: null, limit: 200 });
       expect(client.session.list).toHaveBeenCalledTimes(3);
     });
@@ -1522,7 +1558,19 @@ describe('OpenChamber control service', () => {
       expect(client.session.list).toHaveBeenCalledTimes(1);
     });
 
-    it('marks the leads and lists only them, in every project', async () => {
+    it('bounds filtered lists in the current folder and continues after the last match', async () => {
+      const { service, client } = createService();
+      const data = Array.from({ length: 13 }, (_, i) => session(`lead${i}`, { metadata: { openchamber: { lead: { at: 1 } } } }));
+      client.session.list.mockResolvedValue({ data });
+      const first = await service.execute('session.list', { leads: true }, '/repo');
+      expect(first.sessions).toHaveLength(10);
+      expect(first.cursor).toBeTruthy();
+      const second = await service.execute('session.list', { leads: true, cursor: first.cursor }, '/repo');
+      expect(second.sessions.map(row => row.id)).toEqual(['lead10', 'lead11', 'lead12']);
+      expect(second.cursor).toBeNull();
+    });
+
+    it('marks the leads and lists only them in the caller directory', async () => {
       const { service, client } = createService();
       const lead = { openchamber: { lead: { at: 1 } } };
       client.session.list.mockResolvedValue({ data: [session('lead', { metadata: lead }), session('plain'), session('copy', { parentID: 'lead', metadata: lead })] });
@@ -1530,7 +1578,7 @@ describe('OpenChamber control service', () => {
       expect(everything.sessions.map(({ id, lead: marked }) => [id, marked])).toEqual([['lead', true], ['plain', undefined]]);
       const leads = await service.execute('session.list', { leads: true }, '/repo');
       expect(leads.sessions.map(({ id }) => id)).toEqual(['lead']);
-      expect(client.session.list.mock.calls.at(-1)[0]).not.toHaveProperty('directory');
+      expect(client.session.list.mock.calls.at(-1)[0].directory).toBe('/repo');
     });
 
     it('lists a child its peers: the other sessions of the agent that runs it', async () => {
@@ -1567,6 +1615,13 @@ describe('OpenChamber control service', () => {
       archiveClient.session.get.mockImplementation(async ({ sessionID }) => records.find((record) => record.id === sessionID));
       await expect(archiving.execute('session.archive', { sessionId: 'theirs' }, '/repo', { contextSessionId: 'ses_lead' })).rejects.toMatchObject({ statusCode: 403 });
       await expect(archiving.execute('session.archive', { sessionId: 'plain' }, '/repo', { contextSessionId: 'ses_lead' })).rejects.toMatchObject({ statusCode: 403 });
+      expect(archive).not.toHaveBeenCalled();
+      archiveClient.session.interrupt = vi.fn(async () => ({ interrupted: true }));
+      for (const sessionId of ['theirs', 'plain', 'sub']) {
+        await expect(archiving.execute('session.stop', { sessionId }, '/repo', { contextSessionId: 'ses_lead' })).rejects.toMatchObject({ statusCode: 403 });
+      }
+      expect(await archiving.execute('session.stop', { sessionId: 'mine' }, '/repo', { contextSessionId: 'ses_lead' })).toEqual({ sessionId: 'mine', stopped: true });
+      expect(archiveClient.session.interrupt).toHaveBeenCalledExactlyOnceWith({ sessionID: 'mine' });
       expect(archive).not.toHaveBeenCalled();
       expect(await archiving.execute('session.archive', { sessionId: 'mine' }, '/repo', { contextSessionId: 'ses_lead' })).toEqual({ sessionId: 'mine', archived: true });
       expect(archive).toHaveBeenCalledWith({ ids: ['mine'] });
@@ -2572,6 +2627,18 @@ describe('returning a dispatched session result', () => {
     return { ...created, dispatchResults };
   };
 
+  it('registers a lead’s completion request with the dispatch and keeps its note out of the child prompt', async () => {
+    const watchRuntime = { started: vi.fn(), cursor: () => 0 };
+    const poolRuntime = { readCaller: async () => ({ metadata: { openchamber: { lead: { at: 1 } } } }) };
+    const { service, dispatchResults, sessionService } = createReturningService({ watchRuntime, poolRuntime });
+    const result = await service.execute('session.send', { sessionId: 'ses_child', prompt: 'Check the build', wakeOnDone: { note: 'Compare against main' } }, '/repo', { contextSessionId: 'ses_parent' });
+    expect(dispatchResults.register).toHaveBeenCalledOnce();
+    expect(watchRuntime.started).toHaveBeenCalledWith('ses_parent', [{ item: 'ses_child', choice: { note: 'Compare against main' } }]);
+    expect(result.resultDelivery.note).toContain('lead.board');
+    expect(sessionService.send.mock.calls[0][1]).toMatchObject({ prompt: 'Check the build' });
+    expect(sessionService.send.mock.calls[0][1]).not.toHaveProperty('wakeOnDone');
+  });
+
   it('returns at once and registers the delivery to the calling session', async () => {
     const { service, dispatchResults, client } = createReturningService();
     const result = await service.execute('session.create', { prompt: 'Check the build', returnResult: true }, '/repo', { contextSessionId: 'ses_parent' });
@@ -2581,6 +2648,19 @@ describe('returning a dispatched session result', () => {
     expect(result.resultDelivery.note).toContain('Do not poll');
     // Nothing waits: no status or message reads happen for the dispatch.
     expect(client.session.active).not.toHaveBeenCalled();
+  });
+
+  it('preserves the owned session authority when a follow-up only sends text', async () => {
+    const { service, dispatchResults, sessionService, client } = createReturningService();
+    client.session.get.mockResolvedValue({ id: 'ses_child', metadata: { openchamber: {
+      kind: 'operator-child', parentID: 'ses_parent', authority: 'No publishing',
+    } } });
+    sessionService.send.mockResolvedValue({ action: 'send', sessionId: 'ses_child', directory: '/repo', promptDispatched: true, assignmentId: 'msg_followup' });
+    await service.execute('session.send', { sessionId: 'ses_child', prompt: 'Check again', returnResult: true }, '/repo', { contextSessionId: 'ses_parent' });
+    expect(dispatchResults.register.mock.lastCall[0].handoff).toMatchObject({ text: 'Check again', authority: 'No publishing' });
+    client.session.get.mockResolvedValueOnce({ id: 'ses_child' });
+    await service.execute('session.send', { sessionId: 'ses_child', prompt: 'Check the docs' }, '/repo', { contextSessionId: 'ses_parent' });
+    expect(dispatchResults.noteParentMessage.mock.lastCall[0].handoff).toMatchObject({ text: 'Check the docs', authority: 'No publishing' });
   });
 
   it('hands the end-of-run baseline and the original Auto choice to a later result delivery', async () => {
@@ -2680,16 +2760,40 @@ describe('returning a dispatched session result', () => {
     const result = await service.execute('session.create', { prompt: 'Fix the parser', ownWork: true }, '/repo', { contextSessionId: 'ses_parent' });
 
     expect(sessionService.create).toHaveBeenCalledWith(expect.objectContaining({ prompt: 'Fix the parser' }), { operatorParentId: 'ses_parent' });
-    expect(dispatchResults.register).toHaveBeenCalledWith({ parentSessionId: 'ses_parent', sessionId: 'ses_child', dispatchedAt: 1_000 });
+    expect(dispatchResults.register).toHaveBeenCalledWith({ parentSessionId: 'ses_parent', sessionId: 'ses_child', dispatchedAt: 1_000,
+      handoff: expect.objectContaining({ text: 'Fix the parser', directory: '/repo' }) });
     expect(result.resultDelivery.status).toBe('pending');
   });
 
-  it('keeps an ownWork session quiet when the agent turns its answer off', async () => {
+  it('registers delegated creation even with the legacy opt-out', async () => {
     const { service, sessionService, dispatchResults } = createReturningService();
     await service.execute('session.create', { prompt: 'Fix the parser', ownWork: true, returnResult: false }, '/repo', { contextSessionId: 'ses_parent' });
 
     expect(sessionService.create).toHaveBeenCalledWith(expect.anything(), { operatorParentId: 'ses_parent' });
-    expect(dispatchResults.register).not.toHaveBeenCalled();
+    expect(dispatchResults.register).toHaveBeenCalledOnce();
+  });
+
+  it('infers ownership and registers only own follow-ups without a flag', async () => {
+    const { service, sessionService, client, dispatchResults } = createReturningService();
+    const caller = { contextSessionId: 'ses_parent' };
+    await service.execute('session.create', { outcome: 'Find cause', authority: 'Choose tests' }, '/repo', caller);
+    expect(sessionService.create).toHaveBeenCalledWith(expect.objectContaining({ prompt: 'Outcome: Find cause\n\nYou decide: Choose tests' }),
+      expect.objectContaining({ operatorParentId: 'ses_parent', authority: 'Choose tests' }));
+    client.session.get.mockImplementation(async ({ sessionID }) => ({ id: sessionID, metadata: { openchamber: {
+      kind: 'operator-child', parentID: sessionID === 'ses_child' ? 'ses_parent' : 'ses_other',
+    } } }));
+    await service.execute('session.send', { sessionId: 'ses_child', prompt: 'Again' }, '/repo', caller);
+    await service.execute('session.send', { sessionId: 'ses_else', prompt: 'FYI' }, '/repo', caller);
+    expect(dispatchResults.register).toHaveBeenCalledTimes(2);
+  });
+
+  it('recovers registration from the dispatched receipt without dispatching twice', async () => {
+    const { service, sessionService, dispatchResults } = createReturningService();
+    dispatchResults.register.mockRejectedValueOnce(new Error('busy disk'));
+    const result = await service.execute('session.create', { ownWork: true, prompt: 'Run' }, '/repo', { contextSessionId: 'ses_parent' });
+    expect(result.resultDelivery.status).toBe('pending');
+    expect(dispatchResults.register.mock.calls[1]).toEqual(dispatchResults.register.mock.calls[0]);
+    expect(sessionService.create).toHaveBeenCalledOnce();
   });
 
   it('leaves a session without ownWork to the user', async () => {
@@ -2864,6 +2968,21 @@ describe('pr.unwatch', () => {
       }
     });
 
+    it('renews a pull request wait under its own id, and an empty waitId replaces nothing', async () => {
+      const extensionWaits = fakeExtensionWaits();
+      const { run, watched, cleanup } = await createWatching({ extensionWaits });
+      try {
+        await run('wait.start', { source: 'pr', url: URL_8, waitId: URL_8 });
+        for (const waitId of ['', null]) await run('wait.start', { source: 'pr', url: URL_9, waitId });
+        expect(watched()).toEqual([7, 8, 9]);
+        expect(extensionWaits.stopWaits).not.toHaveBeenCalled();
+        await run('wait.start', { source: 'pr', url: URL_9, waitId: URL_7 });
+        expect(watched()).toEqual([8, 9]);
+      } finally {
+        await cleanup();
+      }
+    });
+
     it('lists pull requests beside the timer and extension waits, with pr as a source after the timer', async () => {
       const { run, cleanup } = await createWatching({ extensionWaits: fakeExtensionWaits() });
       try {
@@ -2924,10 +3043,11 @@ describe('pr.unwatch', () => {
       }
     });
 
-    it('stops every wait of the session, pull requests included, without a waitId', async () => {
+    it('stops every wait of the session, pull requests included, only with all:true', async () => {
       const { run, watched, cleanup } = await createWatching({ extensionWaits: fakeExtensionWaits() });
       try {
-        await expect(run('wait.stop', {})).resolves.toEqual({ waiting: [], stopped: 3 });
+        await expect(run('wait.stop', {})).rejects.toThrow(/wait_t.*pull\/7.*pull\/8.*all:true/);
+        await expect(run('wait.stop', { all: true })).resolves.toEqual({ waiting: [], stopped: 3 });
         expect(watched()).toEqual([]);
       } finally {
         await cleanup();

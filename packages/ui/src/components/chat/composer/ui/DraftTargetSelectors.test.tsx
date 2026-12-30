@@ -1,6 +1,6 @@
 import React, { act } from 'react';
 import { Window } from 'happy-dom';
-import { describe, expect, spyOn, test } from 'bun:test';
+import { describe, expect, jest, spyOn, test } from 'bun:test';
 import { createRoot } from 'react-dom/client';
 
 import { I18nProvider } from '@/lib/i18n';
@@ -19,12 +19,19 @@ import { DraftTitleProvider } from '../../column/DraftTitleProvider';
 import { useSessionFoldersStore } from '@/stores/useSessionFoldersStore';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import { useConfigStore } from '@/stores/useConfigStore';
+import { useEnterprisePolicyStore } from '@/stores/useEnterprisePolicyStore';
+import { getRuntimeKey, switchRuntimeEndpoint } from '@/lib/runtime-switch';
 
 const project: DraftTargetProject = { id: 'p1', path: '/repo', label: 'repo', kind: 'project' };
+const island = {
+    id: 'f0f00f5875a1', name: 'island', serverId: 'island', source: 'pairing', routes: [], auto: true,
+    addedAt: '', lastSeenAt: null, last: null, reach: 'online', route: 'relay', error: null, slots: null, projects: [], checkedAt: null,
+};
+const islandChoice = { target: { kind: 'node', nodeId: island.id, name: island.name }, reason: 'headroom', directory: `/nodes/${island.id}/repo`, passed: [] };
 
 const renderBranchSheet = (onCreateCustomWorktree?: () => void) => renderSheet('branch', onCreateCustomWorktree);
 
-const renderSheet = async (openPicker: 'project' | 'branch' | 'machine', onCreateCustomWorktree?: () => void, onDirectoryChange = (_directory: string) => {}) => {
+const renderSheet = async (openPicker: 'project' | 'branch' | 'machine' | null, onCreateCustomWorktree?: () => void, onDirectoryChange = (_directory: string) => {}, unavailable = false) => {
     const win = new Window({ url: 'http://localhost' });
     const values = {
         window: win,
@@ -53,8 +60,8 @@ const renderSheet = async (openPicker: 'project' | 'branch' | 'machine', onCreat
                 projectRootBranchOption={{ value: '/repo', label: 'main' }}
                 worktreeBranchOptions={[]}
                 spaceBranchOptions={[]} machineBranchOptions={[{ value: '/nodes/f0f00f5875a1/repo', label: 'island' }]}
-                machineOptions={[{ id: 'local', label: 'This computer', isLocal: true }, { id: 'f0f00f5875a1', label: 'island' }]}
-                onMachineChange={() => {}}
+                machineOptions={[{ id: 'local', label: 'This computer', isLocal: true }, { id: island.id, label: island.name, ...(unavailable && { unavailable: true }) }]}
+                onMachineChange={openPicker === 'machine' || openPicker === null ? () => {} : undefined}
                 branchItems={[{ value: '/repo', label: 'main' }]}
                 showBranchSelector
                 onProjectChange={() => {}}
@@ -92,38 +99,216 @@ describe('draft worktree actions', () => {
 });
 
 describe('draft machine targets', () => {
-    test('Auto previews the selected model and ignores its result after a manual draft choice', async () => {
+    test('a saved unavailable machine alone does not start polling', async () => {
+        const previous = globalThis.fetch;
+        let calls = 0;
+        let sheet: Awaited<ReturnType<typeof renderSheet>> | undefined;
+        try {
+            globalThis.fetch = async () => { calls++; return Response.json({}); };
+            sheet = await renderSheet(null, undefined, undefined, true);
+            expect(calls).toBe(0);
+        } finally {
+            await act(async () => sheet?.root.unmount());
+            globalThis.fetch = previous;
+        }
+    });
+    for (const reach of ['removed', 'unreachable']) test(`drops a cached Auto destination once the list says ${reach}`, async () => {
+        const previousFetch = globalThis.fetch;
+        let reopening = false;
+        let sheet: Awaited<ReturnType<typeof renderSheet>> | undefined;
+        try {
+            globalThis.fetch = async input => {
+                if (String(input).endsWith('/auto')) return reopening ? new Promise<Response>(() => {}) : Response.json(islandChoice);
+                return Response.json({ nodes: !reopening ? [island] : reach === 'removed' ? [] : [{ ...island, reach }] });
+            };
+            sheet = await renderSheet('machine');
+            expect(sheet.button('Autoisland · most headroom')).not.toBeNull();
+            await act(async () => sheet?.root.unmount());
+            reopening = true;
+            sheet = await renderSheet('machine');
+            expect(sheet.button('Auto')?.disabled).toBe(true);
+            expect(sheet.button('Autoisland · most headroom')).toBeNull();
+        } finally {
+            await act(async () => sheet?.root.unmount());
+            globalThis.fetch = previousFetch;
+        }
+    });
+
+    test('stops on an enterprise refusal and stays stopped under a known prohibition', async () => {
+        const previousFetch = globalThis.fetch;
+        const previous = useEnterprisePolicyStore.getState();
+        let sheet: Awaited<ReturnType<typeof renderSheet>> | undefined;
+        let calls = 0;
+        const load = spyOn(previous, 'load').mockResolvedValue(null);
+        jest.useFakeTimers();
+        try {
+            globalThis.fetch = async () => {
+                calls++;
+                return Response.json({ code: 'enterprise_mode', error: 'Disabled' }, { status: 403 });
+            };
+            sheet = await renderSheet(null);
+            await act(async () => { jest.advanceTimersByTime(15_000); });
+            expect(calls).toBe(2);
+            expect(load).toHaveBeenCalledTimes(1);
+            await act(async () => sheet?.root.unmount());
+            useEnterprisePolicyStore.setState({ status: 'known', remoteMachines: false });
+            sheet = await renderSheet(null);
+            expect(calls).toBe(2);
+            await act(async () => useEnterprisePolicyStore.setState({ remoteMachines: true }));
+            expect(calls).toBe(4);
+        } finally {
+            await act(async () => sheet?.root.unmount());
+            load.mockRestore();
+            useEnterprisePolicyStore.setState(previous);
+            globalThis.fetch = previousFetch;
+            jest.useRealTimers();
+        }
+    });
+    test('loads before opening the picker and reuses the result before the next request finishes', async () => {
+        const previousFetch = globalThis.fetch;
+        let calls = 0;
+        let sheet: Awaited<ReturnType<typeof renderSheet>> | undefined;
+        try {
+            globalThis.fetch = async (input) => {
+                if (++calls > 2) return new Promise<Response>(() => {});
+                return Response.json(String(input).endsWith('/auto')
+                    ? { target: { kind: 'local' }, reason: 'only', directory: '/repo', passed: [] }
+                    : { nodes: [], localActivity: { kind: 'idle' } });
+            };
+            sheet = await renderSheet(null);
+            expect(calls).toBe(2);
+            await act(async () => sheet?.root.unmount());
+            const clock = spyOn(Date, 'now').mockReturnValue(Date.now() + 35_000);
+            try {
+                sheet = await renderSheet('machine');
+            } finally {
+                clock.mockRestore();
+            }
+            expect(sheet.button('This computerIdle')).not.toBeNull();
+            expect(document.body.textContent).toContain('AutoThis computer');
+            expect(calls).toBe(4);
+        } finally {
+            await act(async () => sheet?.root.unmount());
+            globalThis.fetch = previousFetch;
+        }
+    });
+    test('refreshes a visible draft with the picker closed, then stops when the draft closes', async () => {
+        const previousFetch = globalThis.fetch;
+        const requests: string[] = [];
+        let sheet: Awaited<ReturnType<typeof renderSheet>> | undefined;
+        jest.useFakeTimers();
+        try {
+            globalThis.fetch = async input => {
+                requests.push(String(input));
+                return Response.json(String(input).endsWith('/auto') ? { target: null, passed: [] } : { nodes: [] });
+            };
+            sheet = await renderSheet(null);
+            expect(requests).toHaveLength(2);
+            await act(async () => { jest.advanceTimersByTime(5_000); });
+            expect(requests).toHaveLength(4);
+            await act(async () => sheet?.root.unmount());
+            sheet = undefined;
+            await act(async () => { jest.advanceTimersByTime(5_000); });
+            expect(requests).toHaveLength(4);
+        } finally {
+            await act(async () => sheet?.root.unmount());
+            jest.useRealTimers();
+            globalThis.fetch = previousFetch;
+        }
+    });
+    test('shows placeholders until reports arrive, then keeps both readings across draft mounts', async () => {
+        const previousFetch = globalThis.fetch;
+        const runtimeKey = getRuntimeKey();
+        let resolveList!: (value: Response) => void;
+        let resolveAuto!: (value: Response) => void;
+        const list = new Promise<Response>(resolve => { resolveList = resolve; });
+        const auto = new Promise<Response>(resolve => { resolveAuto = resolve; });
+        let sheet: Awaited<ReturnType<typeof renderSheet>> | undefined;
+        let calls = 0;
+        try {
+            switchRuntimeEndpoint({ apiBaseUrl: 'http://localhost', runtimeKey: 'picker-test' });
+            globalThis.fetch = async (input) => {
+                if (!String(input).includes('/nodes')) return Response.json({});
+                if (++calls > 2) return new Promise<Response>(() => {});
+                return String(input).endsWith('/auto') ? auto : list;
+            };
+            sheet = await renderSheet('machine');
+            expect(document.querySelectorAll('[data-slot="skeleton"]')).toHaveLength(3);
+            expect(document.body.textContent).not.toContain('Unknown');
+            await act(async () => { resolveList(Response.json({ nodes: [], localActivity: { kind: 'idle' } })); });
+            expect(document.body.textContent).toContain('This computerIdle');
+            expect(sheet.button('This computerIdle')?.getAttribute('aria-current')).toBe('true');
+            expect(sheet.button('islandUnknown')).not.toBeNull();
+            expect(sheet.button('Auto')?.disabled).toBe(true);
+            await act(async () => { resolveAuto(Response.json({ target: { kind: 'local' }, reason: 'only', directory: '/repo', passed: [] })); });
+            const text = document.body.textContent;
+            expect(text).toContain('AutoThis computer');
+            await act(async () => sheet?.root.unmount());
+            sheet = await renderSheet('machine');
+            expect(calls).toBe(4);
+            expect(document.body.textContent).toBe(text);
+            await act(async () => switchRuntimeEndpoint({ apiBaseUrl: '', runtimeKey }));
+            expect(document.querySelectorAll('[data-slot="skeleton"]')).toHaveLength(3);
+        } finally {
+            await act(async () => sheet?.root.unmount());
+            if (getRuntimeKey() !== runtimeKey) switchRuntimeEndpoint({ apiBaseUrl: '', runtimeKey });
+            globalThis.fetch = previousFetch;
+        }
+    });
+
+    for (const result of ['confirmed', 'fallback', 'draft changed']) test(`Auto confirmation: ${result}`, async () => {
+        const fallback = result === 'fallback';
+        const model = `model-${result.replace(' ', '-')}`;
         const previousDraft = useSessionUIStore.getState().newSessionDraft;
         const { currentProviderId, currentModelId } = useConfigStore.getState();
         const previousFetch = globalThis.fetch;
         const selected: string[] = [];
-        let recordBody!: (body: unknown) => void;
-        const requested = new Promise<unknown>((resolve) => { recordBody = resolve; });
+        let recordBody!: (body: string) => void;
+        const requested = new Promise<string>((resolve) => { recordBody = resolve; });
         let answerPreview!: (response: Response) => void;
         const answer = new Promise<Response>((resolve) => { answerPreview = resolve; });
-        const { root, button } = await renderSheet('machine', undefined, (directory) => selected.push(directory));
+        let requests = 0;
+        let confirmation = '';
+        let sheet: Awaited<ReturnType<typeof renderSheet>> | undefined;
         try {
-            useConfigStore.setState({ currentProviderId: 'test-provider', currentModelId: 'test-model' });
+            useConfigStore.setState({ currentProviderId: 'test-provider', currentModelId: model });
             useSessionUIStore.setState({ newSessionDraft: { ...previousDraft, open: true, directoryOverride: '/repo' } });
             globalThis.fetch = async (input, init) => {
+                if (String(input).split('?')[0].endsWith('/nodes')) return Response.json({ nodes: [island], localActivity: { kind: 'busy' } });
+                if (String(input).endsWith('/nodes/auto/confirm')) {
+                    confirmation = String(init?.body);
+                    if (result === 'draft changed') {
+                        useSessionUIStore.setState({ newSessionDraft: { ...previousDraft, open: true, directoryOverride: '/other' } });
+                    }
+                    return Response.json(fallback ? { target: { kind: 'local' }, reason: 'only', directory: '/repo', passed: [] } : islandChoice);
+                }
                 if (!String(input).endsWith('/nodes/auto')) return previousFetch(input, init);
-                recordBody(JSON.parse(String(init?.body)));
+                requests += 1;
+                recordBody(String(init?.body));
                 return answer;
             };
-            const auto = button('Least busy machine');
-            expect(auto).not.toBeNull();
-            await act(async () => { auto?.click(); });
-            expect(await requested).toEqual({ directory: '/repo', model: 'test-provider/test-model' });
-            useSessionUIStore.setState(({ newSessionDraft }) => ({ newSessionDraft: { ...newSessionDraft, directoryOverride: '/manual' } }));
+            sheet = await renderSheet('machine', undefined, (directory) => selected.push(directory));
+            expect(JSON.parse(await requested)).toEqual({ directory: '/repo', model: `test-provider/${model}` });
+            expect(sheet.button('This computerBusy')).not.toBeNull();
+            expect(sheet.button('Auto')?.disabled).toBe(true);
             await act(async () => {
-                answerPreview(Response.json({ target: { kind: 'node', nodeId: 'f0f00f5875a1', name: 'island' }, directory: '/nodes/f0f00f5875a1/repo', passed: [] }));
+                answerPreview(Response.json(islandChoice));
             });
             expect(selected).toEqual([]);
+            expect(sheet.button('This computerBusy')).not.toBeNull();
+            expect(sheet.button('islandUnknown')).not.toBeNull();
+            const auto = sheet.button('Autoisland · most headroom');
+            expect(auto).not.toBeNull();
+            await act(async () => auto?.click());
+            expect(JSON.parse(confirmation)).toEqual({ directory: '/repo', model: `test-provider/${model}`, selected: { id: island.id, directory: islandChoice.directory } });
+            expect(selected).toEqual(result === 'draft changed' ? [] : [fallback ? '/repo' : islandChoice.directory]);
+            expect(document.body.textContent).toContain(fallback ? 'AutoThis computer' : 'Autoisland');
+            expect(requests).toBe(1);
         } finally {
+            await act(async () => sheet?.root.unmount());
             globalThis.fetch = previousFetch;
             useSessionUIStore.setState({ newSessionDraft: previousDraft });
             useConfigStore.setState({ currentProviderId, currentModelId });
-            await act(async () => root.unmount());
         }
     });
 

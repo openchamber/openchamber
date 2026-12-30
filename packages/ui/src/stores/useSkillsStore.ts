@@ -19,6 +19,7 @@ import { opencodeClient } from '@/lib/opencode/client';
 import type { IntegrationPolicy } from '@/lib/opencode/projection';
 import { filterSkillsByRuntimeFlags } from './skillVisibility';
 import { mergePartialSkills } from './skillsPartialRead';
+import { parseSkillGroup, readListedSkills } from './skillListResponse';
 import { readSkillFile, skillDirectoryQuery } from './skillSupportingFile';
 import {
   applySkillSwitch,
@@ -98,29 +99,6 @@ export interface DiscoveredSkill {
   renamable?: boolean;
 }
 
-function parseSkillGroup(path: string): string | undefined {
-  const normalizedPath = path.replace(/\\/g, '/');
-  const idx = normalizedPath.lastIndexOf('/skills/');
-  if (idx === -1) return undefined;
-  const relative = normalizedPath.substring(idx + '/skills/'.length);
-  const parts = relative.split('/');
-  return parts.length >= 3 ? parts[0] : undefined;
-}
-
-interface RawSkillResponse {
-  id?: string;
-  name: string;
-  path: string;
-  scope?: SkillScope;
-  source?: SkillSource;
-  renamable?: boolean;
-  sources?: {
-    md?: {
-      description?: string;
-    };
-  };
-}
-
 interface SkillConfig {
   name: string;
   description: string;
@@ -156,6 +134,8 @@ interface SkillsStore {
   selectedSkillName: string | null;
   skills: DiscoveredSkill[];
   skillsByDirectory: Record<string, DiscoveredSkill[]>;
+  modelSkillIdsByDirectory: Record<string, string[]>;
+  skillRulesIgnoreCase: boolean;
   policiesByDirectory: Record<string, IntegrationPolicy[]>;
   skillsCompleteByDirectory: Record<string, boolean>;
   isLoading: boolean;
@@ -261,6 +241,9 @@ const removeSkillLocal = (
 };
 
 const EMPTY_SKILLS: DiscoveredSkill[] = [];
+const EMPTY_MODEL_SKILL_IDS: string[] = [];
+export const selectModelSkillIds = (state: SkillsStore, directory: string | null): string[] =>
+  state.modelSkillIdsByDirectory[getSkillsCacheKey(resolveDirectory(directory))] ?? EMPTY_MODEL_SKILL_IDS;
 
 export const selectSkillsForDirectory = (
   state: Pick<SkillsStore, 'skillsByDirectory'>,
@@ -385,6 +368,8 @@ export const useSkillsStore = create<SkillsStore>()(
         selectedSkillName: null,
         skills: [],
         skillsByDirectory: {},
+        modelSkillIdsByDirectory: {},
+        skillRulesIgnoreCase: false,
         policiesByDirectory: {},
         skillsCompleteByDirectory: {},
         isLoading: false,
@@ -394,7 +379,7 @@ export const useSkillsStore = create<SkillsStore>()(
           skillsGeneration += 1;
           skillsLastLoadedAt.clear();
           skillsLoadInFlight.clear();
-          set({ skills: [], skillsByDirectory: {}, policiesByDirectory: {}, skillsCompleteByDirectory: {}, isLoading: false });
+          set({ skills: [], skillsByDirectory: {}, modelSkillIdsByDirectory: {}, policiesByDirectory: {}, skillsCompleteByDirectory: {}, isLoading: false });
         },
 
         setSelectedSkill: (name: string | null) => {
@@ -453,17 +438,7 @@ export const useSkillsStore = create<SkillsStore>()(
                 }
 
                 const data = await response.json();
-                const rawSkills: RawSkillResponse[] = data.skills || [];
-                const configSkills: DiscoveredSkill[] = rawSkills.map((s) => ({
-                  id: s.id ?? skillIdFromPath(s.path, s.name),
-                  name: s.name,
-                  path: s.path,
-                  scope: s.scope ?? 'user',
-                  source: s.source ?? 'opencode',
-                  description: s.sources?.md?.description || '',
-                  group: parseSkillGroup(s.path),
-                  renamable: s.renamable === true,
-                }));
+                const configSkills = readListedSkills(data.skills || []);
 
                 const scannedSkills = filterSkillsByRuntimeFlags(
                   configSkills,
@@ -489,6 +464,10 @@ export const useSkillsStore = create<SkillsStore>()(
                     skillsCompleteByDirectory: { ...state.skillsCompleteByDirectory, [cacheKey]: !isPartial },
                     isLoading: false,
                   };
+                  if (Array.isArray(data.modelSkillIds)) {
+                    next.skillRulesIgnoreCase = data.skillRulesIgnoreCase === true;
+                    next.modelSkillIdsByDirectory = { ...state.modelSkillIdsByDirectory, [cacheKey]: data.modelSkillIds };
+                  }
                   if (freshPolicies) {
                     next.policiesByDirectory = { ...state.policiesByDirectory, [cacheKey]: freshPolicies };
                   }

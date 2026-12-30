@@ -2,34 +2,41 @@ import React from 'react';
 import { Icon } from "@/components/icon/Icon";
 import { GuestIcon } from '@/components/layout/GuestRailIcon';
 import { FALLBACK_GUEST_ICON, resolveGuestToolIcon, type GuestToolIcon } from '@/lib/guests/icon';
-import { opencodeNamespaceTool } from '@/lib/opencode/tools';
+import { directToolName, normalizeToolName, opencodeNamespaceTool } from '@/lib/opencode/tools';
+import { isKnownTool } from '@/lib/toolHelpers';
 import type { GuestToolRule } from '@/lib/guests/tool-presentation';
 import { getRuntimeUrlResolver } from '@/lib/runtime-url';
 import type { IconName } from '@/components/icon/icons';
 
 export const TOOL_ICON_CLASS = 'h-3.5 w-3.5 flex-shrink-0';
 
-export const resolveToolIcon = (toolName: string, presentation?: GuestToolRule | null): GuestToolIcon => {
+export const resolveToolIcon = (toolName: string, presentation?: GuestToolRule | null, scriptCall = false): GuestToolIcon => {
     if (presentation?.iconSrc) return { icon: FALLBACK_GUEST_ICON, iconSrc: presentation.iconSrc };
     const guestIcon = presentation
         ? resolveGuestToolIcon(presentation.guestId, presentation.icon, getRuntimeUrlResolver().authenticatedAsset)
         : null;
-    return guestIcon ?? { icon: getToolIconName(toolName) };
+    return guestIcon ?? { icon: getToolIconName(toolName, scriptCall) };
 };
 
-export const getToolIcon = (toolName: string, presentation?: GuestToolRule | null) => {
-    const { icon, iconSrc } = resolveToolIcon(toolName, presentation);
+export const getToolIcon = (toolName: string, presentation?: GuestToolRule | null, scriptCall = false) => {
+    const { icon, iconSrc } = resolveToolIcon(toolName, presentation, scriptCall);
     return iconSrc
         ? <GuestIcon icon={icon} iconSrc={iconSrc} className={TOOL_ICON_CLASS} />
         : <Icon name={icon} className={TOOL_ICON_CLASS} />;
 };
 
-const getToolIconName = (toolName: string): IconName => {
-    const tool = toolName.toLowerCase();
-    if (tool === 'opencode' || opencodeNamespaceTool(tool)) {
+const getToolIconName = (toolName: string, scriptCall: boolean): IconName => {
+    const name = toolName.trim().toLowerCase();
+    if (name === 'opencode' || opencodeNamespaceTool(name)) {
         return 'opencode';
     }
+    if (scriptCall) return iconForName(name);
+    const icon = iconForName(directToolName(name.replace(/:\d+$/, '')));
+    const tool = normalizeToolName(name);
+    return icon === 'tools' && isKnownTool(tool) ? iconForName(tool) : icon;
+};
 
+const iconForName = (tool: string): IconName => {
     if (tool === 'reasoning') {
         return 'brain-ai-3';
     }

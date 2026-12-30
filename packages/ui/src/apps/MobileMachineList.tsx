@@ -11,7 +11,8 @@ import { MobileSheetRow, MobileSheetSection } from '@/components/ui/MobileSheetL
 import { useAccountMachineConnect, type MachineConnectState } from '@/hooks/useAccountMachineConnect';
 import { useAccountMachineLists } from '@/hooks/useAccountMachines';
 import { useAccountStatusOnMount } from '@/hooks/useAccountOnOpen';
-import { useMachineList } from '@/hooks/useMachineList';
+import { machineActivity, useMachineList } from '@/hooks/useMachineList';
+import { MachineStateLine } from '@/components/machine-work/MachineStateLine';
 import { useWelcomeAccountLinks } from '@/hooks/useWelcomeAccountLinks';
 import type { MachineConnector } from '@/lib/account/machineConnectFlow';
 import type { AccountSummary } from '@/lib/account/status';
@@ -146,6 +147,7 @@ export const MobileMachines: React.FC<{
               >
                 <span className="block py-1.5">
                   <span dir="auto" className="oc-ui-start-align block truncate">{row.name}</span>
+                  <MachineStateLine activity={machineActivity(hubMachines?.find(machine => machine.serverId === row.key))} />
                   <span className={warning ? 'block whitespace-normal typography-micro font-normal text-[var(--status-warning)]' : 'block truncate typography-micro font-normal text-muted-foreground'}>{rowHint(t, row, own)}</span>
                 </span>
               </MobileSheetRow>

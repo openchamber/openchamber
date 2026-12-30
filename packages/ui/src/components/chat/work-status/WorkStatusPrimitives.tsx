@@ -17,13 +17,13 @@ import { WorkStatusTouchContext } from './touchContext';
 const TOUCH_SECTION_CLASS = 'flex flex-col [&:not(:first-child)]:mt-5';
 const CARD_CLASS = 'oc-tile flex flex-col rounded-xl p-1 *:shrink-0 [&:not(:first-child)]:mt-2';
 
-const HEADING_CLASS = 'text-[0.8125rem] font-medium text-[var(--oc-text-intermediate)]';
+const HEADING_CLASS = 'text-[0.8125rem] font-semibold tracking-[-0.01em] text-[var(--oc-text-intermediate)]';
 const TOUCH_HEADING_CLASS = 'typography-meta font-medium text-[var(--oc-text-intermediate)]';
 const HEADING_HOVER_CLASS = 'group-has-[>[aria-expanded]:hover]/section:text-foreground';
 const CHEVRON_CLASS = cn('shrink-0 text-muted-foreground transition-[color,transform] duration-150 motion-reduce:transition-none', HEADING_HOVER_CLASS);
 const SUMMARY_CLASS = 'min-w-0 max-w-[60%] truncate text-end tabular-nums';
 const TITLE_BESIDE_SUMMARY_CLASS = 'max-w-[60%] shrink-0';
-const SUMMARY_DESKTOP_CLASS = 'text-[0.8125rem] text-muted-foreground';
+const SUMMARY_DESKTOP_CLASS = 'typography-micro text-muted-foreground';
 const SUMMARY_TOUCH_CLASS = 'typography-meta text-muted-foreground';
 
 const TouchCard: React.FC<{ children: React.ReactNode }> = ({ children }) => (
@@ -140,7 +140,7 @@ export const WorkStatusCollapsibleSection: React.FC<{
               ) : null}
               <span className="flex-1" />
               {hasSummary ? (
-                <span id={summaryId} dir="auto" className={cn(SUMMARY_CLASS, SUMMARY_DESKTOP_CLASS)}>{summary}</span>
+                <span id={summaryId} dir="auto" className={cn(SUMMARY_CLASS, SUMMARY_DESKTOP_CLASS, id === 'recap' && 'basis-3/5')}>{summary}</span>
               ) : null}
             </div>
           </div>
@@ -179,7 +179,7 @@ export const WorkStatusCollapsibleSection: React.FC<{
             ) : null}
             <span className="flex-1" />
             {hasSummary ? (
-              <span id={summaryId} dir="auto" className={cn(SUMMARY_CLASS, SUMMARY_TOUCH_CLASS)}>{summary}</span>
+              <span id={summaryId} dir="auto" className={cn(SUMMARY_CLASS, SUMMARY_TOUCH_CLASS, id === 'recap' && 'basis-3/5')}>{summary}</span>
             ) : null}
             <Icon
               name="arrow-right-s"
@@ -246,11 +246,11 @@ export const WorkStatusRow: React.FC<RowProps> = ({
   ) : leadingNode;
   const firstLine = (
     <>
-      <span id={labelId} dir={labelDir} className={cn('min-w-0 truncate', wrapValue ? 'flex-auto' : 'flex-1', labelDir && 'oc-ui-start-align', touch ? 'typography-ui-label' : 'text-[0.8125rem]', muted && cn('text-muted-foreground transition-colors', onClick && 'group-hover/status-row:text-foreground'))}>
+      <span id={labelId} dir={labelDir} className={cn('min-w-0 truncate', wrapValue ? 'flex-auto' : 'flex-1', labelDir && 'oc-ui-start-align', touch ? 'typography-ui-label' : 'typography-meta', muted && cn('text-muted-foreground transition-colors', onClick && 'group-hover/status-row:text-foreground'))}>
         {label}
       </span>
       {value !== undefined && value !== null ? (
-        <span className={cn('flex shrink-0 items-center gap-1.5 tabular-nums text-foreground', wrapValue && 'ms-auto', touch ? 'typography-ui-label font-medium' : 'text-[0.8125rem]')}>{value}</span>
+        <span className={cn('flex shrink-0 items-center gap-1.5 tabular-nums text-foreground', wrapValue && 'ms-auto', touch ? 'typography-ui-label font-medium' : 'typography-meta font-medium')}>{value}</span>
       ) : null}
     </>
   );
@@ -274,7 +274,7 @@ export const WorkStatusRow: React.FC<RowProps> = ({
     twoLines ? 'items-start' : 'items-center',
     touch
       ? cn('min-h-11 gap-3 rounded-xl px-2.5', twoLines && 'py-1.5')
-      : cn('gap-2 rounded-md px-1.5', twoLines ? 'py-[3px]' : wrapValue ? 'min-h-[1.625rem]' : 'h-[1.625rem]'),
+      : cn('gap-2 rounded-md px-1.5', twoLines ? 'py-0.5' : 'min-h-6'),
     wrapValue && 'flex-wrap gap-y-0',
     className,
   );
@@ -315,12 +315,12 @@ const PILL_TOUCH_CLASS = 'px-2 py-0.5 typography-micro';
 
 type WorkStatusTone = 'default' | 'muted' | 'success' | 'error' | 'warning' | 'info';
 
-const TONE_COLOR: Record<Exclude<WorkStatusTone, 'default' | 'muted'>, string> = {
+const TONE_COLOR = {
   success: 'var(--status-success)',
   error: 'var(--status-error)',
   warning: 'var(--status-warning)',
   info: 'var(--status-info)',
-};
+} satisfies Record<Exclude<WorkStatusTone, 'default' | 'muted'>, string>;
 
 export const WorkStatusValue: React.FC<{
   children: React.ReactNode;

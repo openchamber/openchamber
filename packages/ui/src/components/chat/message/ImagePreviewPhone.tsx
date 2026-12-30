@@ -58,7 +58,7 @@ type ImagePreviewProps = ToolPreviewLifecycle & {
     onOpenChange: (open: boolean) => void;
 };
 
-const BAR_HEIGHT = 56;
+const BAR_HEIGHT = 44;
 const CHECKER_SQUARE = 12;
 const PAGE_GAP = 24;
 const SR_ONLY = 'sr-only';
@@ -503,7 +503,7 @@ export const ImagePreviewPhone: React.FC<ImagePreviewProps> = ({ popup, editor, 
                         ref={headerRef}
                         data-image-title-row=""
                         inert={chromeHidden}
-                        className={cn('oc-window-top absolute inset-x-0 top-0 bg-background pt-[var(--oc-safe-area-top)]', chromeClass)}
+                        className={cn('oc-window-top absolute inset-x-0 top-0 bg-background pt-[var(--oc-mobile-header-top)]', chromeClass)}
                     >
                         <div className={MOBILE_HEADER_CLASS}>
                             <button type="button" className={MOBILE_HEADER_BUTTON_CLASS} aria-label={t('chat.toolOutputDialog.image.closeAria')} onClick={close}>

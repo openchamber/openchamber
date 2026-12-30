@@ -1,3 +1,5 @@
+import { MachineStateLine } from '@/components/machine-work/MachineStateLine';
+import { useMachineList } from '@/hooks/useMachineList';
 import { MachineIcon } from '@/components/icon/MachineIcon';
 import React from 'react';
 import { Icon } from '@/components/icon/Icon';
@@ -46,6 +48,8 @@ export function SettingsMachinePicker({ area }: { area: SettingsTargetArea }) {
   const { machine, pending } = useSettingsTarget(area);
   const hasMachines = useHasPairedMachines();
   const nodes = useMachines();
+  const [opened, setOpened] = React.useState(false);
+  const { activityFor } = useMachineList(opened);
   const select = React.useContext(SettingsTargetSelection);
   if (!machine && !hasMachines) return null;
   const localName = t('settings.machines.thisComputer');
@@ -56,12 +60,12 @@ export function SettingsMachinePicker({ area }: { area: SettingsTargetArea }) {
   const option = (id: string | null, label: string, online: boolean) => (
     <DropdownMenuRadioItem key={id ?? 'local'} value={id ?? 'local'} disabled={!online} closeOnClick className="items-center pointer-coarse:min-h-11">
       <span className={cn('size-1.5 shrink-0 rounded-full', online ? 'bg-[var(--status-success)]' : 'bg-muted-foreground')} aria-hidden />
-      <span dir="auto" className="min-w-0 [overflow-wrap:anywhere]">{label}</span>
+      <span dir="auto" className="min-w-0 [overflow-wrap:anywhere]">{label}<MachineStateLine activity={online ? activityFor(id) : undefined} /></span>
       {!online && <span className="ms-auto ps-2 typography-meta text-muted-foreground">{t('settings.view.nav.machineOffline')}</span>}
     </DropdownMenuRadioItem>
   );
   return (
-    <DropdownMenu onOpenChange={(open) => { if (open && pending) void refreshRecentGlobalSessions(); }}>
+    <DropdownMenu onOpenChange={(open) => { setOpened(open); if (open && pending) void refreshRecentGlobalSessions(); }}>
       <Tooltip>
         <TooltipTrigger asChild>
           <DropdownMenuTrigger asChild>

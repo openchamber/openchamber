@@ -17,10 +17,11 @@ import { z } from 'zod';
 import type { PinCopy } from './contracts.js';
 
 import { UI_BLOCKS_ASKING_GUIDANCE, UI_BLOCKS_GUIDANCE } from './ui-blocks-guidance.js';
-import { leadBriefEntry, leadGuidance } from '../session-lead/guidance.js';
+import { leadGuidance } from '../session-lead/guidance.js';
 import { readLead } from '../session-lead/metadata.js';
 import { isActionDenied } from '../opencode/permission-rules.js';
 import { workerGuidance, workerLink } from '../pools/worker-policy.js';
+import { childOwnerOf, remoteOwnerSchema, sessionParentId } from '../session-lineage.js';
 import { createKeyedSerializer } from '../shared/keyed-serializer.js';
 
 const pinCopies = z.array(z.object({ kind: z.enum(['note', 'plan']), id: z.string(), body: z.string(), title: z.string() }));
@@ -43,6 +44,9 @@ export const KNOWLEDGE_ENTRY_KEYS = {
   extensions: 'openchamber.extensions',
   lead: 'openchamber.lead',
   leadBrief: 'openchamber.lead-brief',
+  teamRules: 'openchamber.team-rules',
+  authority: 'openchamber.authority',
+  leadDecisions: 'openchamber.lead-decisions',
 } as const;
 
 const TOOL_ENTRY_KEYS = [
@@ -59,6 +63,7 @@ const TOOL_ENTRY_KEYS = [
   KNOWLEDGE_ENTRY_KEYS.checkout,
   KNOWLEDGE_ENTRY_KEYS.lead,
   KNOWLEDGE_ENTRY_KEYS.leadBrief,
+  KNOWLEDGE_ENTRY_KEYS.leadDecisions,
 ] as const;
 
 const CONTROL_TOOL = 'openchamber';
@@ -96,7 +101,7 @@ const memoryTitleLines = (entries: MemoryTitle[]) => entries
 
 const MEMORY_SAVE_SCOPE = 'Save to it in the moment without asking: user corrections, preferences and confirmed non-obvious solutions.';
 
-const LEAD_MEMORY_SAVE_SCOPE = 'What the user says about how you lead goes in lead.brief, not here: corrections to how you run this work or report, its constraints and approvals.'
+const LEAD_MEMORY_SAVE_SCOPE = 'Keep user corrections to how you lead or report, constraints and approvals in your brief file.'
   + ' Save to memory without asking only what clearly holds outside this session: facts about the user, their general preferences and confirmed non-obvious solutions.';
 
 const memorySaveGuidance = (isLead: boolean) => `openchamber_memory persists across sessions. ${isLead ? LEAD_MEMORY_SAVE_SCOPE : MEMORY_SAVE_SCOPE}`
@@ -108,12 +113,12 @@ export const SESSION_LINK_GUIDANCE = 'For control actions use tools.openchamber 
 
 export const WORK_NAME_GUIDANCE = "Call work.name once the task is clear: up to 4 words naming the task, never a step, in the language of the user's latest message. A branch name stays in English. Rename only for a different task. Keep user names.";
 
-export const WAIT_GUIDANCE = 'Code Mode: JSON.parse openchamber results, check ok before data. Use wait.start only for pending work that will not wake you itself.'
-  + ' A background subagent or an ownWork session that reports back wakes you itself, so end your turn at dispatch and wait for that report instead of arming a timer for it.'
-  + ' Check wait.list, register {source:"script",args:{code,minutes,hours}} for one model-free check and wake, then end turn. No polling or recurring model calls. A recurring check for a duty the user gave you: schedule.create with a check command, which wakes you only on a finding.';
+export const WAIT_GUIDANCE = 'Code Mode: refusals throw. Use wait.start only for pending work that will not wake you itself.'
+  + ' A background subagent or a wake already arranged at handoff needs no timer.'
+  + ' wait.start {args:{when}} wakes once on one condition or the first of a list. wait.list shows examples. For custom conditions use {source:"script",args:{code,minutes,hours}}. End your turn when ready. No polling or recurring model calls. A recurring check for a duty the user gave you: schedule.create with a check command, which wakes you only on a finding.';
 
-export const DISPATCH_GUIDANCE = 'Small tasks: subagent tool. New chat for user interaction: session.create without ownWork. Delegate for your own result (even if user requested): nested ownership only from session.create with ownWork: true.'
-  + ' Find existing sessions by title via session.list. For a result from session.send or session.fork, pass returnResult: true with the prompt.'
+export const DISPATCH_GUIDANCE = 'Small tasks: subagent tool. session.create: prompt alone for a user chat, outcome and authority to delegate. An optional prompt adds context.'
+  + ' Find existing sessions by title via session.list. Use returnResult:true with session.send to someone else’s session or session.fork for a reply.'
   + ' Background subagents and ownWork results wake you. Keep immediate delivery unless noisy (watch.start childIds, minutes; watch.read for detail). Many similar tasks or a standing group sharing resources: weigh squad.create within the approved models, verify squad.result evidence.';
 
 export const WAKE_REPLY_GUIDANCE = 'After a background or session wake, say in your final reply what changed since your last one and repeat outstanding questions, decisions and user steps. Do not recap earlier findings.';
@@ -211,9 +216,9 @@ export const SECRET_REQUEST_GUIDANCE = 'Always request API keys, tokens, passwor
 
 export const PROJECT_ACTIONS_GUIDANCE = 'Start this app via saved actions.list then actions.run (tools.openchamber_actions in execute or direct if unavailable). Avoid duplicate shell runs.';
 
-export const MACHINES_GUIDANCE = 'machines.list: free slots and project folders. Target remote work by {kind:"node",node:"id or name"} (session.create, models.search). session.create also takes {kind:"auto"} for most slots including local. Use project-relative prompts. Missing project: project menu → Use on a machine….';
+export const MACHINES_GUIDANCE = 'machines.list: names, reach, versions and project folders. Run here unless the user requested a specific machine. For that machine use target {kind:"node",node:"id or name"} (session.create, models.search). Use project-relative prompts. Missing project: project menu → Use on a machine….';
 
-export const WORKFLOW_MACHINES_GUIDANCE = 'Workflow agent target: {kind:"node",node:"name"} or {kind:"auto"} (includes local); omit with forkFrom. Remote uses host default model, needs project there and relative paths.';
+export const WORKFLOW_MACHINES_GUIDANCE = 'For a machine the user requested, use workflow agent target {kind:"node",node:"name"}; omit with forkFrom. Remote uses host default model, needs project there and relative paths.';
 
 export const buildKnowledgeEntries = ({ notes, plans, memory, linking = false, naming = false, rendering = false, secrets = false, workflows = false, projectActions = false, machines = false, checkout = null, responseStyleInstruction, extensions, lead }: KnowledgeInput) => {
   const isLead = linking && Boolean(lead);
@@ -250,9 +255,10 @@ export const buildKnowledgeEntries = ({ notes, plans, memory, linking = false, n
   if (!linking || lead === null) {
     entries[KNOWLEDGE_ENTRY_KEYS.lead] = '';
     entries[KNOWLEDGE_ENTRY_KEYS.leadBrief] = '';
+    entries[KNOWLEDGE_ENTRY_KEYS.leadDecisions] = '';
   } else if (lead) {
     entries[KNOWLEDGE_ENTRY_KEYS.lead] = leadGuidance(lead.modelApproval);
-    if (lead.brief !== undefined) entries[KNOWLEDGE_ENTRY_KEYS.leadBrief] = leadBriefEntry(lead.brief);
+    if (lead.brief !== undefined) entries[KNOWLEDGE_ENTRY_KEYS.leadBrief] = lead.brief ?? 'This lead has no brief yet. Get its path with lead.brief.';
   }
   return entries;
 };
@@ -279,6 +285,7 @@ export const createSessionKnowledgeRuntime = (dependencies: SessionKnowledgeDepe
     readLeadBrief = null,
     isLeadModelApprovalEnabled,
     readSessionMetadata = null,
+    readTeamRules,
     persistSessionMetadata = null,
     instructionEntries = null,
   } = dependencies;
@@ -446,6 +453,21 @@ export const createSessionKnowledgeRuntime = (dependencies: SessionKnowledgeDepe
     return summary;
   };
 
+  const writeEntries = async (sessionId: string, directory: string, entries: Partial<KnowledgeEntries>, requireLead = false) => {
+    if (!instructionEntries) return false;
+    const current = await instructionEntries.list?.(sessionId, directory).catch(() => undefined);
+    const held = current && new Map(current.map(({ key, value }) => [key, value]));
+    if (requireLead && !held?.has(KNOWLEDGE_ENTRY_KEYS.lead)) return false;
+    const changed = Object.entries(entries).filter(([key, text]) =>
+      !held || (text ? held.get(key) !== text : held.has(key)));
+    const writes = await Promise.allSettled(changed.map(([key, text]) => (text
+      ? instructionEntries.put(sessionId, directory, key, text)
+      : instructionEntries.remove(sessionId, directory, key))));
+    const failed = writes.find((write) => write.status === 'rejected');
+    if (failed) console.warn('[session-knowledge] entry write failed:', failed.reason?.message || failed.reason);
+    return !failed;
+  };
+
   const syncOnce = async (sessionId: string, directory: string, responseStyleInstruction?: string | null, nextAgent?: string) => {
     if (!instructionEntries || !sessionId) return false;
     try {
@@ -466,16 +488,21 @@ export const createSessionKnowledgeRuntime = (dependencies: SessionKnowledgeDepe
       } else if (toolHost === null || (readSessionMetadata && !session)) {
         for (const key of TOOL_ENTRY_KEYS) if (toolHost === null || entries[key]) delete entries[key];
       }
-      const current = await instructionEntries.list?.(sessionId, directory).catch(() => undefined);
-      const held = current && new Map(current.map(({ key, value }) => [key, value]));
-      const changed = Object.entries(entries).filter(([key, text]) =>
-        !held || (text ? held.get(key) !== text : held.has(key)));
-      const writes = await Promise.allSettled(changed.map(([key, text]) => (text
-        ? instructionEntries.put(sessionId, directory, key, text)
-        : instructionEntries.remove(sessionId, directory, key))));
-      const failed = writes.find((write) => write.status === 'rejected');
-      if (failed) console.warn('[session-knowledge] entry write failed:', failed.reason?.message || failed.reason);
-      return !failed;
+      if (session) {
+        const child = childOwnerOf(session);
+        const worker = workerLink(session.metadata);
+        if (!worker) {
+          const authority = child && z.object({ authority: z.string() }).safeParse(session.metadata?.openchamber).data?.authority;
+          entries[KNOWLEDGE_ENTRY_KEYS.authority] = authority ? `You decide: ${authority}` : '';
+        }
+        if (!child && !worker) entries[KNOWLEDGE_ENTRY_KEYS.teamRules] = '';
+        else if (child?.kind !== 'remote' && !worker?.remoteOwner && readTeamRules) {
+          const owner = sessionParentId(session);
+          const rules = owner ? await readTeamRules(owner).catch(() => undefined) : undefined;
+          if (rules !== undefined) entries[KNOWLEDGE_ENTRY_KEYS.teamRules] = rules?.trim() ?? '';
+        }
+      }
+      return await writeEntries(sessionId, directory, entries);
     } catch (error) {
       console.warn('[session-knowledge] sync failed:', (hasMessage(error) ? error.message : undefined) || error);
       return false;
@@ -492,24 +519,37 @@ export const createSessionKnowledgeRuntime = (dependencies: SessionKnowledgeDepe
     return { brief, modelApproval };
   };
 
-  const syncLeadBrief = async (sessionId: string, directory: string, brief: string) => {
-    if (!instructionEntries) return false;
-    await instructionEntries.put(sessionId, directory, KNOWLEDGE_ENTRY_KEYS.leadBrief, leadBriefEntry(brief));
-    return true;
-  };
+  const serializeSync = createKeyedSerializer();
+  const syncLeadBrief = (sessionId: string, directory: string, decisions?: string) => serializeSync(sessionId, async () => {
+    if (!instructionEntries || !readLeadBrief) return false;
+    const { metadata } = await readStoredSession(sessionId);
+    if (!readLead(metadata) || workerLink(metadata)) return false;
+    const brief = await readLeadBrief(sessionId);
+    if (!brief) return false;
+    const entries: Partial<KnowledgeEntries> = { [KNOWLEDGE_ENTRY_KEYS.leadBrief]: brief };
+    if (decisions !== undefined) entries[KNOWLEDGE_ENTRY_KEYS.leadDecisions] = decisions;
+    return writeEntries(sessionId, directory, entries, true);
+  });
 
-  const syncTails = new Map<string, Promise<boolean>>();
-  const sync = (sessionId: string, directory: string, responseStyleInstruction?: string | null, nextAgent?: string) => {
-    if (!sessionId) return Promise.resolve(false);
-    const previous = syncTails.get(sessionId) ?? Promise.resolve(false);
-    const current = previous
-      .catch(() => false)
-      .then(() => syncOnce(sessionId, directory, responseStyleInstruction, nextAgent));
-    syncTails.set(sessionId, current);
-    return current.finally(() => {
-      if (syncTails.get(sessionId) === current) syncTails.delete(sessionId);
-    });
-  };
+  const sync = (sessionId: string, directory: string, responseStyleInstruction?: string | null, nextAgent?: string) =>
+    serializeSync(sessionId, () => syncOnce(sessionId, directory, responseStyleInstruction, nextAgent));
+
+  const syncTeam = (sessionId: string, directory: string, update: {
+    owner: string; hub?: string; rules?: string | undefined; authority?: string | undefined;
+  }) => serializeSync(sessionId, async () => {
+    const session = await readStoredSession(sessionId).catch(() => null);
+    if (!session) return false;
+    const child = childOwnerOf(session);
+    const worker = workerLink(session.metadata);
+    const remote = child?.kind === 'remote' ? child : remoteOwnerSchema.safeParse(worker?.remoteOwner).data;
+    if (update.hub) {
+      if (!remote || remote.hub !== update.hub || remote.sessionId !== update.owner) return false;
+    } else if (remote || (!child && !worker) || sessionParentId(session) !== update.owner) return false;
+    const entries: Partial<KnowledgeEntries> = {};
+    if (update.rules !== undefined) entries[KNOWLEDGE_ENTRY_KEYS.teamRules] = update.rules.trim();
+    if (update.authority !== undefined && worker) entries[KNOWLEDGE_ENTRY_KEYS.authority] = update.authority ? `You decide: ${update.authority}` : '';
+    return writeEntries(sessionId, directory, entries);
+  });
 
   const serializePin = createKeyedSerializer();
   const setPin = (sessionId: string, directory: string, kind: 'note' | 'plan', id: string, pinned: boolean, copy?: Pick<PinCopy, 'body' | 'title'>): Promise<SessionPins> => serializePin(sessionId, async () => {
@@ -537,6 +577,7 @@ export const createSessionKnowledgeRuntime = (dependencies: SessionKnowledgeDepe
     collectSummary,
     collectSummaryForSession,
     sync,
+    syncTeam,
     syncLeadBrief,
     readPins,
     setPin,

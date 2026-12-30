@@ -36,6 +36,13 @@ declare module "bun:test" {
     };
   }
   export function expect(value: unknown): ExpectResult;
+  export interface AsymmetricMatcher {
+    readonly $$typeof: symbol;
+  }
+  export namespace expect {
+    function arrayContaining(expected: readonly unknown[]): AsymmetricMatcher;
+    function stringContaining(expected: string): AsymmetricMatcher;
+  }
   export function beforeAll(fn: () => void | Promise<void>): void;
   export function beforeEach(fn: () => void | Promise<void>): void;
   export function afterEach(fn: () => void | Promise<void>): void;

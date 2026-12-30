@@ -3,7 +3,8 @@ import { toast } from 'sonner';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useI18n } from '@/lib/i18n';
 import { Icon } from '@/components/icon/Icon';
-import { selectAvailableSkillsForDirectory, selectSkillsForDirectory, useSkillsStore } from '@/stores/useSkillsStore';
+import { selectModelSkillIds, selectSkillPoliciesForDirectory, selectSkillsForDirectory, useSkillsStore } from '@/stores/useSkillsStore';
+import { findIntegrationPolicy, matchesWildcard } from '@/lib/opencode/projection';
 import { useMcpStore } from '@/stores/useMcpStore';
 import { useSession, useSessionMessagesSelector } from '@/sync/sync-context';
 import type { State } from '@/sync/types';
@@ -34,7 +35,7 @@ import { useSessionUIStore } from '@/sync/session-ui-store';
 import { useProjectsStore } from '@/stores/useProjectsStore';
 import { resolveProjectForSessionDirectory } from '@/lib/projectResolution';
 import { resolveProjectContextId, type ProjectPlanLink, type ProjectRef } from '@/lib/projectContextApi';
-import { useConfigStore } from '@/stores/useConfigStore';
+import { selectConfigAgentsForDirectory, useConfigStore } from '@/stores/useConfigStore';
 import { useOutsideRepository } from '@/components/sourceBoard/useOutsideRepository';
 import { useOpenTrackerItem } from '@/components/sourceBoard/openTrackerItem';
 import { CopyLinkedReferenceButton } from './CopyLinkedReferenceButton';
@@ -98,7 +99,17 @@ export const WorkStatusContextSection: React.FC<Props> = ({ sessionId, directory
   const availableWorktreesByProject = useSessionUIStore((state) => state.availableWorktreesByProject);
   const projects = useProjectsStore((state) => state.projects);
   const isDraft = sessionId === null && newSessionDraft.open;
-  const skills = useSkillsStore((state) => selectAvailableSkillsForDirectory(state));
+  const modelSkillIds = useSkillsStore((state) => selectModelSkillIds(state, directory));
+  const ignoreCase = useSkillsStore((state) => state.skillRulesIgnoreCase);
+  const policies = useSkillsStore((state) => selectSkillPoliciesForDirectory(state, directory));
+  const agentPermissions = useConfigStore((state) => selectConfigAgentsForDirectory(state, directory)
+    .find((agent) => agent.name === (session?.agent ?? state.currentAgentName))?.permissions);
+  const skills = React.useMemo(() => {
+    const rules = [...(agentPermissions ?? []), ...(session?.permissions ?? [])]
+      .filter((rule) => matchesWildcard('skill', rule.action, ignoreCase)).reverse();
+    return modelSkillIds.filter((id) => findIntegrationPolicy(policies ?? [], `skill:${id}`, ignoreCase)?.effect !== 'deny'
+      && rules.find((rule) => matchesWildcard(id, rule.resource, ignoreCase))?.effect !== 'deny');
+  }, [agentPermissions, ignoreCase, modelSkillIds, policies, session?.permissions]);
   const installedSkills = useSkillsStore((state) => selectSkillsForDirectory(state, directory));
   const loadedSkills = useSessionMessagesSelector(sessionId ?? '', directory ?? undefined, selectSessionLoadedSkills, sameLoadedSkills, true);
   const mcpStatus = useMcpStore(
@@ -108,8 +119,7 @@ export const WorkStatusContextSection: React.FC<Props> = ({ sessionId, directory
   const loadSkills = useSkillsStore((state) => state.loadSkills);
   const isConnected = useConfigStore((state) => state.isConnected);
   React.useEffect(() => {
-    void loadSkills();
-    if (directory) void loadSkills(directory);
+    void loadSkills(directory);
   }, [directory, isConnected, loadSkills]);
 
   const contextEntries = useProjectContextStore((state) => state.entries);
@@ -197,7 +207,7 @@ export const WorkStatusContextSection: React.FC<Props> = ({ sessionId, directory
   const runtimeApis = React.useContext(RuntimeAPIContext);
   const leaveWorkStatus = useLeaveWorkStatus();
   const openLoadedSkill = (skill: LoadedSkill) => {
-    const target = resolveLoadedSkillTarget(skill, installedSkills);
+    const target = resolveLoadedSkillTarget(skill, installedSkills, directory);
     if (target.kind === 'settings') {
       openSkillSettings(target.name, directory);
       leaveWorkStatus?.();

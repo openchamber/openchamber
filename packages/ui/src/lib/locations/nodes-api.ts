@@ -4,6 +4,12 @@ import { machineIcon, type MachineIconId } from './machine-icons';
 
 export const nodesPath = '/api/openchamber/nodes';
 const routeKind = z.enum(['direct', 'ssh', 'relay']);
+const activity = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('disk'), bytes: z.number().nonnegative() }),
+  z.object({ kind: z.literal('running'), count: z.number().int().positive() }),
+  z.object({ kind: z.enum(['idle', 'unknown', 'busy']) }),
+]).optional().catch(undefined);
+export type MachineActivity = z.infer<typeof activity>;
 const slots = z.object({
   total: z.number().int().positive(),
   busy: z.number().int().nonnegative(),
@@ -37,6 +43,8 @@ const machine = z.object({
   route: routeKind.nullable(),
   error: z.string().nullable(),
   errorCode: z.string().nullable().default(null),
+  running: z.number().int().nonnegative().nullable().optional(),
+  activity,
   slots: slots.nullable(),
   projects: z.array(z.object({
     directory: z.string(),
@@ -81,9 +89,8 @@ export async function request<T>(path: string, schema: z.ZodType<T>, init?: Requ
 
 export const machinePath = (id: string) => `${nodesPath}/${encodeURIComponent(id)}`;
 
-export async function listMachines(signal: AbortSignal): Promise<Machine[]> {
-  const result = await request(nodesPath, z.object({ nodes: z.array(machine) }), { signal });
-  return result.nodes;
+export async function listMachines(signal: AbortSignal, reportedOnly = false) {
+  return request(reportedOnly ? `${nodesPath}?reported=1` : nodesPath, z.object({ nodes: z.array(machine), localActivity: activity }), { signal });
 }
 
 export function addMachine(input: AddMachineRequest) {
@@ -93,7 +100,7 @@ export function addMachine(input: AddMachineRequest) {
   });
 }
 
-export function updateMachine(id: string, input: { name: string } | { auto: boolean } | { agents: boolean } | { slots: number } | { icon: MachineIconId }) {
+export function updateMachine(id: string, input: { name: string } | { auto: boolean } | { agents: boolean } | { icon: MachineIconId }) {
   return request(machinePath(id), z.object({ ok: z.literal(true) }), {
     method: 'PATCH',
     body: JSON.stringify(input),
@@ -108,11 +115,8 @@ export function removeMachine(id: string) {
   return request(machinePath(id), z.object({ removed: z.literal(true), revoked: z.boolean() }), { method: 'DELETE' });
 }
 
-export function readThisMachine(signal: AbortSignal) {
-  return request('/api/openchamber/node/status', z.object({ name: z.string().optional(), slots }), { signal });
-}
-
 const autoChoice = z.object({
+  reason: z.enum(['only', 'pressure', 'fewer', 'headroom', 'unknown']).optional().catch(undefined),
   target: z.discriminatedUnion('kind', [
     z.object({ kind: z.literal('local') }),
     z.object({ kind: z.literal('node'), nodeId: z.string(), name: z.string() }),
@@ -121,8 +125,13 @@ const autoChoice = z.object({
   passed: z.array(z.object({ name: z.string(), reason: z.string() })),
 });
 
+export type AutoChoice = z.infer<typeof autoChoice>;
 export function chooseAutoTarget(directory: string, model: string | null, signal?: AbortSignal) {
   return request(`${nodesPath}/auto`, autoChoice, { method: 'POST', body: JSON.stringify({ directory, model }), signal });
+}
+
+export function confirmAutoTarget(directory: string, model: string | null, selected: { id: string; directory: string }, signal: AbortSignal) {
+  return request(`${nodesPath}/auto/confirm`, autoChoice, { method: 'POST', body: JSON.stringify({ directory, model, selected }), signal });
 }
 
 const satelliteAnswer = z.object({ satellite: z.array(satelliteProject) });

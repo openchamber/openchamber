@@ -2,7 +2,9 @@ import { describe, expect, mock, test } from 'bun:test';
 import type { RelayTunnelStatus } from '@/lib/relay/tunnel-client';
 import type { AccountMachine } from '@/lib/account/machines';
 import { serveTestHttp } from '@/lib/test-http-server';
-import type { DesktopHostRelay } from './desktopHosts';
+import { encodePairingConnectionPayload } from './connectionPayload';
+import { pairingConnectOrder, type PairingEndpointCandidate } from './pairingCandidates';
+import type { DesktopHost, DesktopHostRelay } from './desktopHosts';
 import { onIdleClock } from '@/test/idle-clock';
 
 type TunnelStub = {
@@ -21,7 +23,7 @@ mock.module('@/lib/relay/tunnel-client', () => ({
   },
 }));
 
-const { desktopHostProbe, desktopHostsGet, desktopHostsPatch, desktopHostsSet, desktopHostUpdateServer, importDesktopHostFromAccount, importDesktopHostPairing, probeRelayDesktopHost, redactSensitiveUrl, resolveDesktopHostUrl, waitForDesktopHostUpdated } = await import('./desktopHosts');
+const { desktopHostProbe, desktopHostsGet, desktopHostsPatch, desktopHostsSet, desktopHostUpdateServer, importDesktopHostFromAccount, importDesktopHostPairing, probeRelayDesktopHost, redactSensitiveUrl, resolveDesktopHostUrl, upsertRedeemedHost, waitForDesktopHostUpdated } = await import('./desktopHosts');
 
 const withDesktopBridge = async <T>(handler: (cmd: string, args: Record<string, unknown>) => unknown | Promise<unknown>, run: () => Promise<T>): Promise<T> => {
   const previousWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
@@ -85,6 +87,56 @@ describe('importDesktopHostPairing', () => {
     v: 2, pairingId: 'pair_1', secret: 'secret_1', label: 'Proxied', candidates: [{ type: 'lan', url }], headers, serverId,
   })).toString('base64url')}`;
   const installIdBridge = (cmd: string) => (cmd === 'desktop_install_id_get' ? 'install-1' : null);
+
+  test('tries the addresses in the order the confirmation names them, and falls back to the next', async () => {
+    const tried: string[] = [];
+    const serve = (name: string, status: number) => serveTestHttp((_request, response) => {
+      tried.push(name);
+      response.statusCode = status;
+      response.setHeader('Content-Type', 'application/json');
+      response.end(JSON.stringify({ clientToken: 'link-token' }));
+    });
+    const first = await serve('first', 503);
+    const second = await serve('second', 200);
+    const addresses = [first, second].map((server) => server.url.origin);
+    const candidates: PairingEndpointCandidate[] = [
+      { type: 'relay', relayUrl: 'wss://relay.example/ws', serverId: 'srv', hostEncPubJwk: { kty: 'EC', crv: 'P-256', x: 'x', y: 'y' } },
+      { type: 'tunnel', url: addresses[0], priority: 20 },
+      { type: 'lan', url: addresses[1], priority: 10 },
+    ];
+    try {
+      expect(pairingConnectOrder(candidates).map((candidate) => (candidate.type === 'relay' ? 'relay' : candidate.url))).toEqual([...addresses, 'relay']);
+      const link = encodePairingConnectionPayload({ v: 2, pairingId: 'pair_1', secret: 'secret_1', candidates });
+      const imported = await withDesktopBridge(installIdBridge, () => importDesktopHostPairing(link, []));
+      expect(tried).toEqual(['first', 'second']);
+      expect(imported.hosts[0]?.url).toBe(addresses[1]);
+    } finally {
+      first.close();
+      second.close();
+    }
+  });
+
+  test('never follows a redirect with the one-time secret', async () => {
+    const reached: string[] = [];
+    const elsewhere = await serveTestHttp((request, response) => {
+      reached.push(request.url ?? '');
+      response.setHeader('Content-Type', 'application/json');
+      response.end(JSON.stringify({ clientToken: 'stolen' }));
+    });
+    const listed = await serveTestHttp((request, response) => {
+      response.statusCode = 307;
+      response.setHeader('Location', `${elsewhere.url.origin}${request.url}`);
+      response.end();
+    });
+    try {
+      const link = encodePairingConnectionPayload({ v: 2, pairingId: 'pair_1', secret: 'secret_1', candidates: [{ type: 'lan', url: listed.url.origin }] });
+      await withDesktopBridge(installIdBridge, () => importDesktopHostPairing(link, [])).catch(() => null);
+      expect(reached).toEqual([]);
+    } finally {
+      listed.close();
+      elsewhere.close();
+    }
+  });
 
   test('cancel during identity verification leaves the one-time desktop link unused', async () => {
     let active = true;
@@ -170,35 +222,47 @@ describe('importDesktopHostPairing', () => {
     }
   });
 
-  test('pairing again with a reinstalled server at the same address saves who answers there now', async () => {
-    const host = await serveTestHttp((request, response) => {
+  const pairWith = async (saved: Partial<DesktopHost>[], answer: { serverId?: string }, health: { serverId?: string } = answer, linkServerId?: string) => {
+    const server = await serveTestHttp((request, response) => {
       response.setHeader('Content-Type', 'application/json');
-      response.end(JSON.stringify(request.url === '/health' ? { serverId: 'new' } : { clientToken: 'issued-token' }));
+      response.end(JSON.stringify(request.url === '/health' ? health : { clientToken: 'issued-token', ...answer }));
     });
     try {
-      const url = host.url.toString().replace(/\/$/, '');
-      const saved = { id: 'box', label: 'Box', url, clientToken: 'refused', serverId: 'old' };
-      const imported = await withDesktopBridge(installIdBridge, () => importDesktopHostPairing(headerLink(url), [saved]));
-      expect(imported.hosts).toMatchObject([{ id: 'box', clientToken: 'issued-token', serverId: 'new' }]);
+      const url = server.url.toString();
+      const hosts = saved.map((host) => ({ id: 'box', label: 'Box', url, apiUrl: url, clientToken: 'refused', ...host }));
+      const imported = await withDesktopBridge(installIdBridge, () => importDesktopHostPairing(headerLink(url, undefined, linkServerId), hosts));
+      return imported.hosts.map(({ id, clientToken, serverId }) => ({ saved: id === imported.hostId, clientToken, serverId }));
     } finally {
-      host.close();
+      server.close();
     }
+  };
+
+  test('pairing again renews the machine saved for the same server or without an id', async () => {
+    expect(await pairWith([{ serverId: 'box' }], { serverId: 'box' })).toEqual([{ saved: true, clientToken: 'issued-token', serverId: 'box' }]);
+    expect(await pairWith([{ serverId: 'box' }], {}, { serverId: 'box' })).toEqual([{ saved: true, clientToken: 'issued-token', serverId: 'box' }]);
+    expect(await pairWith([{}], { serverId: 'box' })).toEqual([{ saved: true, clientToken: 'issued-token', serverId: undefined }]);
+  });
+
+  test('another server at the address of a saved machine is added beside it', async () => {
+    const added = [{ saved: true, clientToken: 'issued-token', serverId: undefined }, { saved: false, clientToken: 'refused', serverId: 'old' }];
+    expect(await pairWith([{ serverId: 'old' }], { serverId: 'new' })).toEqual(added);
+    expect(await pairWith([{ serverId: 'old' }], {})).toEqual(added);
+    expect(await pairWith([{ serverId: 'old' }, { id: 'unnamed' }], {})).toEqual([...added, { saved: false, clientToken: 'refused', serverId: undefined }]);
+  });
+
+  test('pairing again finds a machine saved under a path with a slash at the end', async () => {
+    const saved: DesktopHost = { id: 'box', label: 'Box', url: 'http://box.test/chamber/', clientToken: 'refused' };
+    const pairAt = (directUrl: string) => upsertRedeemedHost([saved], { directUrl, token: 'issued-token' });
+    expect((await pairAt('http://box.test/chamber')).hosts).toMatchObject([{ id: 'box', clientToken: 'issued-token' }]);
+    expect((await pairAt('http://box.test/other')).hosts).toHaveLength(2);
   });
 
   test('the token is saved for the server that issued it, whoever answers at the address afterwards', async () => {
-    const host = await serveTestHttp((request, response) => {
-      response.setHeader('Content-Type', 'application/json');
-      response.end(JSON.stringify(request.url === '/health' ? { serverId: 'next' } : { clientToken: 'issued-token', serverId: 'issuer' }));
-    });
-    try {
-      const url = host.url.toString().replace(/\/$/, '');
-      const saved = { id: 'box', label: 'Box', url, clientToken: 'refused', serverId: 'old' };
-      const pair = (link: string) => withDesktopBridge(installIdBridge, () => importDesktopHostPairing(link, [saved]));
-      expect((await pair(headerLink(url))).hosts).toMatchObject([{ id: 'box', clientToken: 'issued-token', serverId: 'issuer' }]);
-      await expect(pair(headerLink(url, undefined, 'b'.repeat(43)))).rejects.toThrow('pairing-redeem-failed');
-    } finally {
-      host.close();
-    }
+    const saved = [{ id: 'next', serverId: 'next' }, { serverId: 'issuer' }];
+    expect(await pairWith(saved, { serverId: 'issuer' }, { serverId: 'next' })).toEqual([
+      { saved: false, clientToken: 'refused', serverId: 'next' }, { saved: true, clientToken: 'issued-token', serverId: 'issuer' },
+    ]);
+    await expect(pairWith(saved, { serverId: 'issuer' }, { serverId: 'next' }, 'b'.repeat(43))).rejects.toThrow('pairing-redeem-failed');
   });
 
   test('never follows a redirect with the link headers and saves nothing', async () => {

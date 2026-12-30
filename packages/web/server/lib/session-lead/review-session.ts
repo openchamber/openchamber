@@ -2,6 +2,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { z } from 'zod';
 import { createdSessionSchema, dreamRequest, messagesSchema, readTurnFailure } from '../agent-memory/dreaming.js';
 import { reviewPage, reviewResult } from './review-contract.js';
+import { REVIEW_PAGE_LIMIT } from './review-window.js';
 import { REVIEW_AGENT, REVIEW_SYSTEM, reviewPermissions } from '../opencode/review-plugin.js';
 import { waitForPluginList } from '../opencode/location-plugins.js';
 import type { reviewContext } from './review.js';
@@ -124,7 +125,7 @@ export function createReviewSessions({ hide, ...options }: Options) {
         if (signal.aborted || delivery.result || ++calls > 8) return { accepted: false, error: 'Review closed' };
         if (tool === 'review_read') {
           const query = reviewPage.safeParse(input).data;
-          if (!query || ++reads > 5 || spent + 6500 > MAX_CHARS) return { error: 'Invalid or exhausted page request. Submit with the available evidence.' };
+          if (!query || ++reads > 5 || spent + REVIEW_PAGE_LIMIT > MAX_CHARS) return { error: 'Invalid or exhausted page request. Submit with the available evidence.' };
           const page = context.read(query);
           spent += page.length;
           return { page: z.json().parse(JSON.parse(page)), readsLeft: 5 - reads };
@@ -147,6 +148,9 @@ export function createReviewSessions({ hide, ...options }: Options) {
         if (states.data[id]) continue;
         const messages = messagesSchema.parse(await request('GET', `${route}/message`, { directory, signal }));
         if (!messages.some((message) => message.type === 'idle')) continue;
+        if (!messages.some(message => message.type === 'assistant')) {
+          throw Object.assign(new Error('Review model did not respond'), { name: 'ReviewNoResponse' });
+        }
         if (readTurnFailure(messages) || !delivery.result) throw new Error('Review did not submit');
         return delivery.result;
       }

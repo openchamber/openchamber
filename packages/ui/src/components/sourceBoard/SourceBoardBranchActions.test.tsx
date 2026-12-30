@@ -153,8 +153,9 @@ async function render(options: RenderOptions = {}) {
   return { draw };
 }
 
+const buttonLabel = (node: HTMLButtonElement) => node.getAttribute('aria-label') ?? node.textContent?.trim();
 const button = (label: string, scope: ParentNode = host) => [...scope.querySelectorAll('button')]
-  .find((node) => node.textContent?.trim() === label);
+  .find((node) => buttonLabel(node) === label);
 
 async function press(label: string) {
   const target = button(label);
@@ -201,7 +202,7 @@ describe('the branch actions in the footer', () => {
 
   test('appear only once branch writes are allowed', async () => {
     const { draw } = await render({ branchWriteAccess: true });
-    const labels = () => [...host.querySelectorAll('button')].map((node) => node.textContent?.trim());
+    const labels = () => [...host.querySelectorAll('button')].map(buttonLabel);
 
     await draw(pull, {});
     expect(labels()).not.toContain('Update branch');

@@ -1,9 +1,10 @@
 import { z } from 'zod';
 import { commandPositionSchema, type CommandPosition } from '../openchamber-sessions/command-position.js';
+import type { ReportCause } from './message.js';
 import type { DispatchEntry } from './runtime.js';
 import type { FollowedTurn } from './turns.js';
 
-export const sentPromptSchema = commandPositionSchema.partial().extend({ id: z.string().min(1).optional() });
+export const sentPromptSchema = commandPositionSchema.partial().extend({ id: z.string().min(1).optional(), now: z.literal(true).optional() });
 export type SentPrompt = z.infer<typeof sentPromptSchema>;
 
 const CLAIMED_KEPT = 20;
@@ -14,14 +15,26 @@ export const mergeAsked = (entry: DispatchEntry, asked: DispatchEntry['asked']) 
   if (asked) entry.asked = [...(entry.asked ?? []), ...asked];
 };
 
-export const sentPromptOf = ({ assignmentId, commandPosition }: { assignmentId?: string | undefined; commandPosition?: CommandPosition | undefined }): SentPrompt | undefined =>
-  (assignmentId ? { id: assignmentId } : commandPosition);
+export const sentPromptOf = ({ assignmentId, commandPosition }: { assignmentId?: string | undefined; commandPosition?: CommandPosition | undefined }, answerNow?: boolean): SentPrompt | undefined => {
+  const prompt = assignmentId ? { id: assignmentId } : commandPosition;
+  return prompt && answerNow ? { ...prompt, now: true } : prompt;
+};
 
 const rowSchema = z.object({ id: z.string(), type: z.string(), metadata: z.unknown().optional() });
 const signedByAgentSchema = z.object({ metadata: z.object({ openchamber: z.object({ promptedBy: z.object({ sessionID: z.string() }) }) }) });
 type Row = z.infer<typeof rowSchema>;
 
 const rowsOf = (items: unknown[]) => items.flatMap((item) => rowSchema.safeParse(item).data ?? []);
+
+export const hasNewAssignment = (entry: DispatchEntry, records: unknown[]) => {
+  for (const row of rowsOf(records)) {
+    if (row.id === entry.afterIdleId) break;
+    if (row.type !== 'user') continue;
+    const sender = signedByAgentSchema.safeParse(row).data?.metadata.openchamber.promptedBy.sessionID;
+    if (!sender || sender === entry.parentSessionId) return true;
+  }
+  return false;
+};
 
 const findMessage = (asked: Asked, entry: DispatchEntry, newestFirst: Row[]) => {
   if (asked.id !== undefined) return newestFirst.find(({ id }) => id === asked.id);
@@ -43,7 +56,10 @@ const place = async (asked: Asked, entry: DispatchEntry, newestFirst: Row[], { t
   if (message) {
     if (!entry.claimed?.includes(message.id)) entry.claimed = [...(entry.claimed ?? []), message.id].slice(-CLAIMED_KEPT);
     const turn = newestFirst.slice(0, newestFirst.indexOf(message)).findLast(({ type }) => type === 'idle')?.id;
-    return turn === undefined ? { id: message.id } : { id: message.id, turn };
+    const placed: Asked = { id: message.id };
+    if (turn !== undefined) placed.turn = turn;
+    if (asked.now) placed.now = true;
+    return placed;
   }
   const cursor = entry.afterIdleId ? newestFirst.findIndex(({ id }) => id === entry.afterIdleId) : -1;
   const oldestTurn = turns[0];
@@ -54,7 +70,8 @@ const place = async (asked: Asked, entry: DispatchEntry, newestFirst: Row[], { t
 
 export const placeAsked = async (entry: DispatchEntry, history: History) => {
   const missed: string[] = [];
-  if (!entry.asked) return { forgotten: false, missed };
+  let missedNow = false;
+  if (!entry.asked) return { forgotten: false, missed, missedNow };
   const newestFirst = rowsOf(history.records);
   const before = entry.asked.length;
   for (const asked of [...entry.asked]) {
@@ -63,15 +80,27 @@ export const placeAsked = async (entry: DispatchEntry, history: History) => {
   }
   const undelivered = new Set(history.turns.map(({ idleId }) => idleId));
   const kept = entry.asked.filter(({ turn }) => turn === undefined || undelivered.has(turn));
-  for (const { turn } of entry.asked) {
-    if (turn !== undefined && !undelivered.has(turn) && entry.quiet?.includes(turn) && !missed.includes(turn)) missed.push(turn);
+  for (const { turn, now } of entry.asked) {
+    if (turn === undefined || undelivered.has(turn) || !entry.quiet?.includes(turn)) continue;
+    if (now) missedNow = true;
+    if (!missed.includes(turn)) missed.push(turn);
   }
   if (kept.length > 0) entry.asked = kept;
   else delete entry.asked;
-  return { forgotten: kept.length < before, missed };
+  return { forgotten: kept.length < before, missed, missedNow };
 };
 
 export const firstAnswer = (entry: DispatchEntry, turns: FollowedTurn[]) =>
   turns.findIndex(({ idleId }) => entry.asked?.some(({ turn }) => turn === idleId));
 
 export const owesAnswerNow = (entry: DispatchEntry, turns: FollowedTurn[]) => entry.held?.asked === true || firstAnswer(entry, turns) !== -1;
+
+export const wantsAnswerNow = (entry: DispatchEntry, turns: FollowedTurn[]) => entry.held?.askedNow === true
+  || turns.some(({ idleId }) => entry.asked?.some(({ turn, now }) => now === true && turn === idleId));
+
+export const heldCause = (entry: DispatchEntry, turns: FollowedTurn[], { watch, works }: { watch?: true | undefined; works?: boolean | undefined }): ReportCause | undefined => {
+  if (wantsAnswerNow(entry, turns)) return 'answer';
+  if (watch) return 'stopped';
+  if (!works) return undefined;
+  return owesAnswerNow(entry, turns) ? 'reply' : 'works';
+};

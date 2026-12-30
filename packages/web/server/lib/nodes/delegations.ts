@@ -19,6 +19,7 @@ const delegationSchema = z.object({
   closedAt: z.string().nullable(),
   owned: z.literal(false).optional(),
   returnResult: z.literal(false).optional(),
+  deliveryProblemAt: z.number().optional(),
 });
 
 const fileSchema = z.object({ version: z.literal(1), delegations: z.array(z.unknown()) });
@@ -109,6 +110,21 @@ export function createDelegations({ directory, now = Date.now, logger = console 
 
   const find = (nodeId: string, sessionId: string) => open.get(`${nodeId}:${sessionId}`) ?? null;
 
+  const deliveryFailed = (nodeId: string, sessionId: string, parent: string) => change(current => ({
+    next: current.map(entry => entry.nodeId === nodeId && entry.sessionId === sessionId && entry.parentSessionId === parent
+      ? { ...entry, deliveryProblemAt: now() } : entry),
+    result: undefined,
+  }));
+
+  const deliveryRestored = (record: DelegationRecord) => change(current => ({
+    next: current.map(entry => {
+      if (entry !== record) return entry;
+      const { deliveryProblemAt: _, returnResult: _silent, ...rest } = entry;
+      return rest;
+    }),
+    result: undefined,
+  }));
+
   const findClosed = (nodeId: string, sessionId: string) => items.find((entry) => entry.nodeId === nodeId && entry.sessionId === sessionId
     && entry.closedAt !== null && now() - Date.parse(entry.closedAt) < CLOSED_KEEP_MS) ?? null;
 
@@ -118,6 +134,8 @@ export function createDelegations({ directory, now = Date.now, logger = console 
     close,
     reopen,
     enableDelivery,
+    deliveryFailed,
+    deliveryRestored,
     find,
     findClosed,
     team: () => team,

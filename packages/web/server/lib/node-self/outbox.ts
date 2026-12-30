@@ -4,6 +4,7 @@ import { writePrivateFileAtomic } from '../opencode/atomic-write.js';
 
 import { z } from 'zod';
 import { assignmentSchema } from '../dispatch-results/assignment.js';
+import { REPORT_CAUSES } from '../dispatch-results/message.js';
 import { waitNoteSchema } from '../dispatch-results/report.js';
 import { areRemoteMachineFilesBlocked } from '../enterprise-mode.js';
 import { isRecord } from '../shared/object-guards.js';
@@ -28,12 +29,16 @@ const outboxMetadataSchema = z.object({
   source: z.literal('openchamber-session'),
   sessionID: z.string().min(1),
   assignment: assignmentSchema.optional(),
+  lastReply: z.string().optional(),
   state: z.enum(['completed', 'error', 'cancelled']),
   status: z.enum(['done', 'waiting', 'needs-decision', 'failed']).optional(),
   title: z.string().optional(),
   origin: originSchema.optional(),
   chosenByAuto: z.literal(true).optional(),
   wakesLead: z.literal(true).optional(),
+  leftover: z.literal(true).optional(),
+  oneShot: z.literal(true).optional(),
+  cause: z.enum(REPORT_CAUSES).optional().catch(undefined),
   wait: waitNoteSchema.optional(),
   outcome: z.unknown().optional(),
 });

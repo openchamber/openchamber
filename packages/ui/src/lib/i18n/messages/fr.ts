@@ -75,6 +75,7 @@ import { sidebarSectionsI18n } from './sidebar-sections.i18n';
 import { worktreeArchiveI18n } from './worktree-archive.i18n';
 import { operatorChildrenI18n } from './operator-children.i18n';
 import { leadI18n } from './lead.i18n';
+import { leadBoardI18n } from './leadBoard.i18n';
 import { squadI18n } from './squad.i18n';
 import { syncedItemsI18n } from './synced-items.i18n';
 import { omniSearchI18n } from './omni-search.i18n';
@@ -121,6 +122,15 @@ import { tooltipsPanelI18n } from './tooltips-panel.i18n';
 import { tooltipsChatI18n } from './tooltips-chat.i18n';
 
 export const dict: LocaleDictionary = {
+  'chat.activity.title': 'Activité de la session',
+  'chat.activity.titleMore': 'Activité de la session, {count} de plus',
+  'chat.activity.status': 'Détails du statut',
+  'chat.activity.permission': 'Autorisation',
+  'chat.activity.question': 'Question',
+  'chat.activity.queue': '{count} en attente',
+  'chat.activity.jobs': '{count} en cours',
+  'chat.activity.done': 'Travail apparemment terminé',
+  'chat.activity.review': 'Prêt pour la revue',
   'agents.builtin.build': 'Développement',
   'agents.builtin.plan': 'Planification',
   'agents.builtin.general': 'Généraliste',
@@ -321,6 +331,7 @@ export const dict: LocaleDictionary = {
   ...worktreeArchiveI18n.fr,
   ...operatorChildrenI18n.fr,
   ...leadI18n.fr,
+  ...leadBoardI18n.fr,
   ...squadI18n.fr,
   ...syncedItemsI18n.fr,
   ...omniSearchI18n.fr,
@@ -627,8 +638,7 @@ export const dict: LocaleDictionary = {
   'sessions.sidebar.footer.actions.updateApp': 'Mettre à jour l’app',
   'sessions.sidebar.empty.noSessions.title': 'Aucune session pour l\'instant',
   'sessions.sidebar.empty.noSessions.description': 'Créez votre première session pour commencer à coder.',
-  'sessions.sidebar.empty.noProjects.title': 'Aucun projet pour l’instant',
-  'sessions.sidebar.empty.noProjects.description': 'Ajoutez un projet pour commencer à coder.',
+  'sessions.sidebar.empty.noProjects.description': 'Choisissez un dossier contenant votre code.',
   'sessions.sidebar.empty.noMatches.title': 'Aucune session correspondante',
   'sessions.sidebar.empty.noMatches.description': 'Essayez un autre titre ou une autre branche.',
   'sessions.sidebar.activity.chatsTitle': 'Discussions',
@@ -1763,6 +1773,9 @@ export const dict: LocaleDictionary = {
   'chat.prWatch.status.failed': 'une vérification a échoué',
   'chat.prWatch.status.waking': 'réveille l\'agent',
   'chat.prWatch.actions.stop': 'Ne plus suivre',
+  'chat.prWatch.status.open': 'aucun résultat de vérification',
+  'chat.prWatch.status.unknown': 'en attente du premier résultat',
+  'chat.prWatch.actions.stopOne': 'Ne plus suivre {reference}',
   'chat.prWatch.actions.stopAll': 'Tout arrêter',
   'chat.prWatch.toast.stopFailed': 'Impossible de joindre le serveur pour arrêter le suivi. Réessayez.',
   'chat.extensionWait.title': 'En attente de {title}',
@@ -2944,7 +2957,7 @@ export const dict: LocaleDictionary = {
   'updateDialog.desktopHostInstall': 'OpenChamber {version} est disponible. Mettez-le à jour sur l’ordinateur où il s’exécute.',
   'updateDialog.containerInstall': 'OpenChamber {version} est disponible. Ce serveur s’exécute dans un conteneur et OpenChamber ne peut pas confirmer qu’il redémarrera après une mise à jour. Mettez-le à jour depuis l’ordinateur qui exécute le conteneur : téléchargez ou construisez une image avec la nouvelle version, puis recréez le conteneur. Si OpenChamber a été installé dans le conteneur avec un gestionnaire de paquets, installez la nouvelle version avec ce gestionnaire via docker exec, puis exécutez docker restart.',
   'updateDialog.openCodeTooOld': 'OpenChamber {version} nécessite OpenCode {required}. Ce serveur a la version {current}. Mettez d’abord OpenCode à jour.',
-  'updateDialog.actions.copyCommand': 'Commande Copier',
+  'updateDialog.actions.copyCommand': 'Copier la commande',
   'updateDialog.actions.copied': 'Copié!',
   'updateDialog.actions.downloadUpdate': 'Télécharger la mise à jour',
   'updateDialog.status.downloading': 'Téléchargement...',
@@ -3175,8 +3188,6 @@ export const dict: LocaleDictionary = {
   'mobile.menu.instances': 'Machines',
   'mobile.menu.update': 'Mettre à jour',
   'mobile.menu.settings': 'Paramètres',
-  'mobile.sessions.empty.noProjectsTitle': 'Aucun projet pour le moment',
-  'mobile.sessions.empty.noProjectsDescription': 'Ajoutez un projet pour commencer à discuter avec votre code.',
   'mobile.sessions.newChat': 'Nouveau chat',
   'mobile.sessions.editOrder': 'Réordonner les projets',
   'mobile.sessions.doneEditing': 'Terminé',
@@ -3566,6 +3577,7 @@ export const dict: LocaleDictionary = {
   'chat.permissionCard.summary.grep': "Rechercher dans le contenu des fichiers",
   'chat.permissionCard.summary.webfetch': "Ouvrir une page web",
   'chat.permissionCard.summary.websearch': "Rechercher sur le web",
+  'chat.tool.readSkill': 'Lire le skill',
   'chat.permissionCard.summary.skill': "Charger un skill",
   'chat.permissionCard.summary.tool': "Utiliser {tool}",
   'chat.permissionCard.summary.inPath': "dans {path}",

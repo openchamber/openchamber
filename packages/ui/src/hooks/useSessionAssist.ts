@@ -18,11 +18,12 @@ export function useSessionAssistState(sessionId: string, directory?: string): Se
 
   const isIdle = !status || status.type === 'idle';
   const assist = isIdle ? getCurrentSessionAssist(session) : null;
+  const replies = sessionSuggestionEnabled && assist ? assist.replies : NO_REPLIES;
 
   return {
     assist,
-    replies: sessionSuggestionEnabled && assist ? assist.replies : NO_REPLIES,
-    question: sessionSuggestionEnabled && assist?.quote ? { messageId: assist.forMessageID, quote: assist.quote } : null,
+    replies,
+    question: replies.length > 0 && assist?.quote ? { messageId: assist.forMessageID, quote: assist.quote } : null,
     sessionKnown: session !== undefined && session !== null,
   };
 }

@@ -554,7 +554,7 @@ describe("resyncBlockingRequestsForDirectory", () => {
 
   test("refreshes Git once when a mutating tool settles, from a snapshot or a live transition", () => {
     const childStores = new ChildStoreManager()
-    childStores.ensureChild("/repo", { bootstrap: false })
+    const store = childStores.ensureChild("/repo", { bootstrap: false })
     const routingIndex = createEventRoutingIndex()
     const refreshes: Array<{ directory: string; paths?: string[] }> = []
     const unsubscribe = sessionEvents.onGitRefreshHint((hint) => refreshes.push(hint))
@@ -601,7 +601,10 @@ describe("resyncBlockingRequestsForDirectory", () => {
 
       // Live path: OpenCode v2 settles a running shell call through a transition.
       send(partEvent("prt_shell", "shell", "running"))
-      send(transitionEvent("prt_shell", { kind: "success", executed: true, output: "", end: 2 }))
+      send(transitionEvent("prt_shell", { kind: "success", executed: true, output: "", native: { exit: 7 }, end: 2 }))
+      expect(store.getState().part.msg_assistant?.find((part) => part.id === "prt_shell")).toMatchObject({
+        native: { exit: 7 }, state: { status: "completed" },
+      })
       settle()
       expect(refreshes).toHaveLength(2)
 

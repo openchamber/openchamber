@@ -14,7 +14,7 @@ const createClocks = () => new ClockRefresh<string>((row) => refreshed.push(row)
 const flushIdle = () => { for (const job of idle.splice(0)) job(); };
 
 const toolRows: NonNullable<NativeContext['toolRows']> = {
-    runtime: null, mobileActions: null, openChatLink: () => {}, skillsByName: new Map(), themeVariant: 'dark', resolvePresentation: () => null, clockPaused: false,
+    runtime: null, mobileActions: null, openChatLink: () => {}, skills: [], themeVariant: 'dark', resolvePresentation: () => null, clockPaused: false,
 };
 const context: Parameters<typeof onlyClockChanged>[0] = { toolRows };
 

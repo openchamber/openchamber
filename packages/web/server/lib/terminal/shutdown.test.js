@@ -99,6 +99,14 @@ test('a noncooperative workload leaves time to stop the rest within the 10 secon
   assert.deepEqual(await run.exit, { code: null, signal: 'SIGKILL' });
 });
 
+test('a shorter limit from the server shutdown wins over the grace time', { skip: process.platform === 'win32', timeout: 15_000 }, async t => {
+  const run = await fixture(t, 'ignore');
+  const start = Date.now();
+  await shutdownTerminalProcesses([run.terminal], { limitMs: 500 });
+  assert.ok(Date.now() - start < 10_000);
+  assert.deepEqual(await run.exit, { code: null, signal: 'SIGKILL' });
+});
+
 test('an idle shell closes promptly and shutdown waits for its exit', { skip: process.platform === 'win32' }, async t => {
   const child = spawn('/bin/sh', ['-i'], { detached: true, stdio: 'pipe' });
   child.stdout.resume();

@@ -14,6 +14,32 @@ published pull request snapshots, comment origins and shared diff search.
 
 ## Invariants
 
+- Publish captures the displayed result when the menu opens the dialog. The
+  desktop export menu, compact options and phone use the same dialog. The
+  default is a private one-day link. Public links require an explicit choice.
+  A publication stays tied to the directory and source across regenerations
+  and PR revisions. Only an explicit update replaces the published HTML.
+  Changing access requires cancelling the old link first. VS Code has no
+  share server and omits the action.
+
+- Story renders a separate Markdown article. Local links on phrases reveal
+  the cited hunks below their paragraph. A missing target disables that link
+  as a unit. Exports mark affected passages as stale. Citations follow diff
+  order and keep staged and working patches separate, even for the same file.
+  One diagram appears at the marker or after the article. Code owns
+  step navigation, review filters, diff search and technical notes. Results
+  without an article open in Code with a regeneration notice.
+- Story is the initial reading mode. Only the Story/Code preference persists on
+  this device. Opening a citation leaves the preference alone.
+- Questions use the active walkthrough model, the article and the full technical
+  outline. Rank current hunks from across the diff by the question, paragraph
+  and matching step notes. Reserve space for the question and fit whole hunks,
+  taking one per file before filling in additional matches. Nothing runs when
+  the field opens. Refuse a prompt over 24,000 characters and discard
+  answers to truncated input. Stale citations disable paragraph questions. Continue in
+  chat prepares a separate draft with the source and file references; only the
+  reader sends it. Questions and answers stay out of the cache and exports.
+
 - Review controls scope model and language choices to a review. A model selected
   in the blocker saves a walkthrough-task override and clears the previous
   model's level, preserving the models used for commit messages and recaps.
@@ -39,8 +65,9 @@ published pull request snapshots, comment origins and shared diff search.
   stale, blocked and mismatch banners and the warnings inside the steps
   (`fullyOutdatedView.ts`). With any other changes in the scope, or code left in
   one step, each stale step keeps its own warning.
-- Generate and Cancel share one cell, and a step's reviewed count reserves its
-  longest value, so changing state does not move their neighbours.
+- The header sizes Generate and Cancel to the visible label. Story and Code use
+  the chat strip's desktop and touch heights. A step's reviewed count reserves
+  its longest value so changing the count does not move its neighbours.
 - Readiness belongs to the complete request, including its language instruction
   and model. Changing either requires a new read. An unselected subject loads
   nothing, and a new generated result clears visited stops because it defines

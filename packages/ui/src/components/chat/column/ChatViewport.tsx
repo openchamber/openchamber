@@ -255,7 +255,6 @@ export const ChatViewport = React.memo(({
                             </ChatColumnSessionContext.Provider>
                         </ChatTranscriptContext.Provider>
                     </KeepAlive>
-                    <div aria-hidden="true" className="chat-scroll-fade chat-scroll-fade--top" />
                     <div
                         aria-hidden="true"
                         className="chat-scroll-fade chat-scroll-fade--end"

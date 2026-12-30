@@ -18,6 +18,11 @@ In work. Only the hint settings write the two hints. A yes to `waits_reader` is
 kept with the session whatever asked it (`turnSigns` under "State").
 If a notification is the only reason to classify, Jev receives the reply
 without fenced code, and no prompt, attachment or conversation history.
+For an explicit lead publication, the check reads the marked text and time
+from session metadata and verifies that its calling step belongs to the
+latest successful execution. This works even when only a background wake
+preceded the call. Both the verdict and the waiting sign name the visible
+reply. A private continuation cannot replace its text.
 
 ## Files
 
@@ -247,7 +252,7 @@ still going:
   started in this turn and running under 30 minutes: no sign is written. If
   that work ends without waking the session, or the turn it wakes does not ask
   again, there is no sign.
-- A `wait.start` timer or script, a pull request wait, or an older shell (a dev
+- A `wait.start` alarm, timer or script, a pull request wait, or an older shell (a dev
   server): the sign is written, and the sidebar and Overview keep the session
   under running until that ends. A turn it starts makes the sign stale.
 - A scheduled prompt that has not fired yet is none of these: the sign shows

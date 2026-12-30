@@ -5,6 +5,7 @@ type Script = 'hangul' | 'kana' | 'han' | 'cyrillic' | 'greek' | 'arabic' | 'heb
 export interface DetectedTextLanguage {
   language: string;
   script: Script;
+  latinEvidence?: { words: number; matches: number; marked: boolean };
 }
 
 const SCRIPT_RANGES: [Script, RegExp][] = [
@@ -161,10 +162,9 @@ export function detectTextLanguage(text: string): DetectedTextLanguage {
     && words.filter(word => /[а-яіїєґ]/.test(word)).length >= 2) {
     return { language: 'uk', script: 'cyrillic' };
   }
-  if (marked && (scores[marked] ?? 0) * 2 >= (scores[bestOf(scores, marked)] ?? 0)) {
-    return { language: marked, script };
-  }
-  return { language: bestOf(scores, 'en'), script };
+  const language = marked && (scores[marked] ?? 0) * 2 >= (scores[bestOf(scores, marked)] ?? 0)
+    ? marked : bestOf(scores, 'en');
+  return { language, script, latinEvidence: { words: words.length, matches: scores[language] ?? 0, marked: language === marked } };
 }
 
 function localePrefixesForLanguage(language: string) {

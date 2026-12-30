@@ -217,6 +217,7 @@ environment:
 - 업데이트 확인은 계속 동작하므로 보안 수정은 여전히 전달되지만, 사용 현황은 절대 보고하지 않으며 익명 설치 ID조차 보내지 않습니다.
 - [외부 터널](/ko/tunnels/)(Cloudflare, ngrok, Tailscale)은 꺼집니다. Cloudflare와 ngrok은 자신의 엣지에서 트래픽을 복호화하므로 모든 요청을 평문으로 보고, Tailscale Serve와 Funnel은 이 컴퓨터를 다른 기기에 엽니다.
 - `.drawio` 다이어그램은 XML 텍스트로 열립니다. 다이어그램 편집기는 diagrams.net의 페이지이므로, 거기서 열면 파일이 그 페이지로 넘어갑니다.
+- **설정 → 외관**에서 테마를 갤러리에 게시하는 기능은 꺼집니다. 이미지와 글꼴이 포함된 테마 파일이 openchamber.dev로 넘어가기 때문입니다. 테마를 파일로 저장하는 기능은 그대로 작동합니다.
 - 사이드바의 통합 카탈로그는 숨겨집니다. OpenChamber에 포함된 목록에서 외부 서비스를 설치하기 때문입니다. 설정에서 MCP 서버, 플러그인, 스킬을 추가하는 것은 이전처럼 동작합니다.
 - 공개 CDN에서 불러오는 인터페이스·코드 글꼴은 시스템 글꼴로 바뀝니다. 선택한 글꼴은 모드가 꺼질 때를 위해 그대로 남습니다.
 - [Private Relay](/ko/private-relay/)는 직접 운영하는 릴레이를 통해서만 동작합니다. [셀프 호스팅 릴레이](https://github.com/openchamber/openchamber-relay)를 실행하고 정책 파일의 `relayUrl`이나 `OPENCHAMBER_RELAY_URL=wss://relay.example.com/ws`로 OpenChamber가 그 릴레이를 가리키게 하세요. 공유 릴레이도 종단 간 암호화되어 있어 트래픽을 읽을 수 없지만, 직접 운영하는 릴레이는 연결 메타데이터와 이 컴퓨터로 들어오는 길을 사용자의 네트워크 안에 둡니다. 직접 운영하는 릴레이가 없으면 기기를 전혀 페어링할 수 없습니다.

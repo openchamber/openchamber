@@ -23,6 +23,8 @@ import { useAgentColors } from '@/hooks/useAgentColors';
 import { agentLabel } from '@/lib/agentLabel';
 import { useI18n } from '@/lib/i18n';
 import { Icon } from '@/components/icon/Icon';
+import { ActivityItem } from './composer/ui/SessionActivity';
+import { useSessionActivity } from './composer/ui/activityDisclosure';
 import { Button } from '@/components/ui/button';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { cn } from '@/lib/utils';
@@ -111,7 +113,7 @@ const QueuedMessageRow: React.FC<QueuedMessageRowProps> = ({ message, target, co
                                 className={ROW_ACTION_CLASS}
                             >
                                 <Icon name="edit" className="size-3.5" aria-hidden="true" />
-                                {t('chat.queuedMessage.edit')}
+                                <span className="oc-queue-action-label">{t('chat.queuedMessage.edit')}</span>
                             </Button>
                         </TooltipTrigger>
                         <TooltipContent side="top" sideOffset={6}>{t('contextTooltips.chat.queueEdit')}</TooltipContent>
@@ -128,7 +130,7 @@ const QueuedMessageRow: React.FC<QueuedMessageRowProps> = ({ message, target, co
                                 className={ROW_ACTION_CLASS}
                             >
                                 <Icon name="send-plane" className="size-3.5" aria-hidden="true" />
-                                {t(offline ? 'connection.unavailable.reconnectToSend' : 'chat.queuedMessage.send')}
+                                <span className="oc-queue-action-label">{t(offline ? 'connection.unavailable.reconnectToSend' : 'chat.queuedMessage.send')}</span>
                             </Button>
                         </TooltipTrigger>
                         <TooltipContent side="top" sideOffset={6}>{t('contextTooltips.chat.queueSend')}</TooltipContent>
@@ -203,7 +205,8 @@ const EMPTY_QUEUE: QueuedMessage[] = [];
 
 export const QueuedMessagesStrip = memo(({ target, composerAgentName, onEditMessage, onSendMessage }: QueuedMessagesStripProps) => {
     const { t } = useI18n();
-    const expanded = useUIStore((state) => state.messageQueueExpanded);
+    const activity = useSessionActivity();
+    const expanded = useUIStore((state) => state.messageQueueExpanded) || activity;
     const setMessageQueueExpanded = useUIStore((state) => state.setMessageQueueExpanded);
     const listId = React.useId();
     const queueKey = target ? getMessageQueueKey(target) : null;
@@ -257,8 +260,12 @@ export const QueuedMessagesStrip = memo(({ target, composerAgentName, onEditMess
 
     if (!target || queuedMessages.length === 0) return null;
 
+    const wrap = (children: React.ReactNode) => (
+        <ActivityItem kind="queue" icon="list-indefinite" label={t('chat.activity.queue', { count: queuedMessages.length })}
+            title={t('chat.queuedMessage.title')} count={queuedMessages.length}>{children}</ActivityItem>
+    );
     if (queuedMessages.length === 1) {
-        return (
+        return wrap(
             <div role="group" className={cn(ROW_CLASS, 'border-b border-edge')} aria-label={t('chat.queuedMessage.title')}>
                 <QueuedMessageRow
                     message={queuedMessages[0]}
@@ -272,9 +279,9 @@ export const QueuedMessagesStrip = memo(({ target, composerAgentName, onEditMess
         );
     }
 
-    return (
+    return wrap(
         <div role="group" className="border-b border-edge" aria-label={t('chat.queuedMessage.title')}>
-            <div className="flex oc-composer-row items-center ps-3 pe-3">
+            {!activity && <div className="flex oc-composer-row items-center ps-3 pe-3">
                 <Tooltip>
                     <TooltipTrigger asChild>
                         <Button
@@ -296,7 +303,7 @@ export const QueuedMessagesStrip = memo(({ target, composerAgentName, onEditMess
                     </TooltipTrigger>
                     <TooltipContent side="top" sideOffset={6}>{t(expanded ? 'contextTooltips.chat.queueHide' : 'contextTooltips.chat.queueShow')}</TooltipContent>
                 </Tooltip>
-            </div>
+            </div>}
             {expanded ? (
                 <DndContext
                     key={queueKey}

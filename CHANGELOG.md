@@ -2,6 +2,100 @@
 
 <!-- Legacy copy for app versions up to 1.22.1, which fetch this file for their update notes. Generated from changelog/*.md while it exists; delete it after 2026-09-19 and nothing will recreate it. -->
 
+## [2.12.1] - 2026-12-26
+
+### New
+
+- Files: open the current file's menu to reveal it in the file manager, rename it or delete it (thanks to @gaojunran).
+
+### Improvements
+
+- **Performance across the app:** Chats open faster and scroll more smoothly. The sidebar stays responsive with many agents running, large Git diffs reopen faster and the server does less work when idle.
+- **Suggested replies:** Chat highlights the agent's question and offers up to 3 replies. Click one to send it immediately. You can turn suggestions off in Settings.
+- **Video in chat:** Click a preview in a sent message to play the clip. Before you send, you can compress large videos on your device in supported browsers (thanks to @mv2sa).
+- Chat: switching back takes you to the message you were reading. If you were at the bottom, you'll see the latest reply, even if it finished while you were away.
+- Chat: find the latest session recap in a collapsible section of Work status. It stays there after the suggested replies disappear.
+- Chat: a running script shows its current action on one line. Expand it to follow individual calls. It stays open when the script finishes.
+- Chat: the input clears sooner after you send a message. The sidebar highlights the session you pick right away.
+- Changes: long file lists open faster. Reopening a diff or a side chat soon after closing it brings it back with your scroll position intact.
+- Files: both file trees now offer the same actions for the same file. Reveal in Finder only appears for files on this Mac (thanks to @gaojunran).
+- Chat: check whether the model can take a video before sending it. If the agent gets a file path, the message includes clip details (thanks to @mv2sa).
+- Mobile: autocorrect works in notes and other prose fields. Command templates keep exactly what you type (thanks to @rmk40).
+- Machines: the address used by the current window is marked in the list (thanks to @dancvv).
+- Providers: open your saved OpenCode accounts from OpenCode Go (thanks to @dancvv).
+- Sessions: Rename with AI is available when the session's own model can write the title.
+- Desktop: the first update check no longer holds up the app while it looks for your package manager (thanks to @IbrahimKhan12).
+- Server: startup is faster on the web and from the CLI. The server does less work when idle, and Relay uses less bandwidth when several sessions are active.
+
+### Fixes
+
+- Linux: when the system runs out of file watchers, OpenCode keeps responding. The app shows how to raise the limit while live file updates are unavailable.
+- Chat: switching sessions mid-reply could briefly show blank space, replay text or leave a question from the previous session on screen. Side chats now keep their own session and reading position.
+- Files: unfinished comments survive switching files, views and chats. Sending while you're still editing a comment includes the latest text (thanks to @euandalley).
+- Changes: when an agent edits a file, the open diff and comment stay in place. A file with an unfinished comment stays listed even if its last change disappears.
+- Chat: you can rewind just the conversation even if subagents ran after the message (thanks to @BryanTheLai).
+- Chat: dropping a folder from your file manager mentions its path. Links to changed files outside the worktree open again.
+- Chat: local and private video clips play over Relay and through mobile connections (thanks to @mv2sa).
+- Chat: reverting a turn clears its recap, and a fork no longer shows the parent session's recap.
+- Desktop: the progress indicator could keep the CPU busy at fractional display scales (thanks to @KonTy).
+- Desktop: dictation and live updates in extension panels work through the desktop proxy again (thanks to @moynzzz).
+- Desktop: the command palette opens in the separate Tools window (thanks to @Hritik-Kumar-dev).
+- Desktop: copying images works inside sandboxed frames and frames from another site (thanks to @KonTy).
+- Desktop: a failed update no longer marks the version as skipped. On macOS, a failed notification no longer blocks later ones.
+- Mobile: the app reconnects after the desktop restarts and keeps trying if the server comes back after the initial checks.
+- Mobile: on iPhone and iPad you can scroll through every page of a PDF. Pinching to zoom no longer redraws the pages twice (thanks to @KonTy).
+- Mobile: tap a line number once to start a comment. You can also choose a custom project color on your phone.
+- Mobile: collapsing `/btw` no longer leaves the bottom of the chat covered (thanks to @Naputt1).
+- Android: the launch screen matches your theme. Downloads with long names in non-Latin scripts now save correctly (thanks to @KonTy).
+- Secrets: typed secrets require HTTPS, a local connection or Relay. On plain HTTP, a paired phone or desktop can send the value through Relay (thanks to @JosueGalRe).
+- Machines: signing in, pairing and renewing access stay with the server you chose, even with several windows open. Provider account changes apply to the machine shown in Settings.
+- Desktop: if a different server ID answers at a saved address, the machine list asks you to sign in again and keeps the saved token on your device.
+- Machines: pairing the same machine again updates its saved entry without adding a duplicate.
+- Machines: sessions on another machine show a warning when a safety check fails (thanks to @sergiopadure).
+- Machines: on Windows and macOS, a difference in capitalization no longer prevents a project folder from matching. The sidebar names projects found only on another machine (thanks to @KrishnDhola).
+- Sessions: automatic cleanup runs separately on each host and leaves sessions on added machines alone (thanks to @sergiopadure).
+- Sessions: archiving a session while it works no longer loses its answer. If you give it more work, it reports back again (thanks to @sergiopadure).
+- Squads: interrupted commands no longer leave work claimed indefinitely. Stopped checks and disconnected workers show their current status.
+- Notifications: goal updates respect your notification settings. Squad workers stay silent and remote subagents follow the subagent switch.
+- Notifications: deleting a session clears its pending push notification records (thanks to @heyitsmass).
+- Overview: a session could appear twice while the list was changing, and section headings could shift in height (thanks to @sergiopadure).
+- Git: Changes shows files even while an agent keeps editing them. Tab reaches files outside the visible list, and focus moves to the next file when a row disappears.
+- Git: opening a bare repository explains why there's no checkout instead of checking forever (thanks to @KonTy).
+- Git: remote commands over SSH work again on Windows (thanks to @KrishnDhola).
+- Git: commit diffs show the previous version of renamed images. Code after a multiline string gets the right colors even when the string starts above the diff.
+- Git: history actions and integration accept full commit IDs in SHA-256 repositories.
+- Source control: issue and pull request links open beside the chat even in folders without a Git remote (thanks to @ekisu).
+- Reviews: editing a pending GitLab comment works again. Gitea finds a pending review beyond the first page. Walkthroughs can open linked pull requests from unrelated repositories.
+- GitHub: repository names match regardless of capitalization. Hitting a rate limit on one Enterprise host no longer pauses requests to other hosts.
+- Providers: a failed summary only counts against the account that tried to generate it (thanks to @KrishnDhola).
+- Usage: Cursor shows the reset time. Errors identify which service timed out or needs you to sign in again. Credential checks use your saved proxy.
+- Voice: muting the microphone lets the agent finish speaking. Local read-aloud respects the CPU thread count you set (thanks to @MerlinB).
+- Browser: an action that timed out could still run later (thanks to @KonTy).
+- Browser: custom viewport sizes stay editable. Retrying a failed tunnel acts on that tunnel, and closing a preview while it connects stops the connection.
+- Tunnels: configuration paths can contain spaces. Starting another tunnel no longer stops the current one if the new request fails. ngrok links point to the requested port.
+- Workflows: after the computer sleeps through several scheduled runs, the workflow runs once. Queued one-time tasks respect the concurrency limit.
+- Settings: switching projects keeps unfinished edits and shows the right worktrees. Renaming an agent preserves its mode, and duplicating a skill copies its contents.
+- Settings: the MCP editor keeps saved secrets hidden and preserves OAuth fields. Plugin edits stay open when the identifier changes, and cleared options stay cleared.
+- Settings: permission counts include global `opencode.jsonc` rules. Plugins installed from SSH, `owner/repo` or `file:` addresses are recognized.
+- Extensions: signing in no longer discards settings you edited while waiting. You can save a corrected sign-in client.
+- Passkeys: you can cancel setup from the unlock screen. On plain HTTP, the app explains why you need HTTPS.
+- Projects: folders whose names differ only in capitalization can be added separately on case-sensitive filesystems. File operations preserve leading and trailing spaces.
+- Project knowledge: a memory correction goes to the project where you typed it, even if you switch projects before it saves.
+- Isolated spaces: chats survive a gatekeeper shutdown. Moving a session between machines also handles unusual file names.
+- Windows: the terminal opens in folders with dollar signs or curly quotes. The app finds development servers listening only on IPv6 localhost.
+- Linux: desktop shortcuts preserve special characters in paths. The "Open in" menu lists only installed editors.
+- OpenCode: shell commands containing many asterisks could freeze the server (thanks to @nieuwoudtza).
+- OpenCode: agent shell commands no longer inherit OpenChamber's `NODE_ENV` setting (thanks to @KonTy).
+
+### SDK
+
+- Panel controls: `mountList` clears selections for removed rows. `mountTextField` shows its helper text again when you clear an error.
+- Guest panels: `check-guest` checks page entry points without mistaking file patterns or display text for pages.
+
+### Misc
+
+- Bundled OpenCode: `OPENCHAMBER_HISTORY_PACK=1` compresses inactive session history. It's off by default. Other OpenCode clients see placeholders for compressed content until you unpack it.
+
 ## [2.12.0] - 2026-12-24
 
 ### New
