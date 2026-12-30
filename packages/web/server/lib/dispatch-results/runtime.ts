@@ -674,7 +674,7 @@ export function createDispatchResultsRuntime({
     const at = parsedData(timeSchema.safeParse(dispatchedAt));
     if (at === null) throw new TypeError('dispatchedAt must be a timestamp');
     await load();
-    const entry: DispatchEntry = { id: `dispatch-${now()}-${Math.random().toString(36).slice(2, 9)}`, parentSessionId: parent, sessionId: watched, dispatchedAt: at, awaitingTurn: true };
+    const entry: DispatchEntry = { id: `dispatch-${now()}-${Math.random().toString(36).slice(2, 9)}`, parentSessionId: parent, sessionId: watched, dispatchedAt: at, awaitingTurn: follow && !prompt ? undefined : true };
     if (remoteOwner) entry.remoteOwner = remoteEntryOwnerSchema.parse(remoteOwner);
     if (follow) entry.follow = true;
     if (chosenByAuto) entry.chosenByAuto = true;

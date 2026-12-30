@@ -124,7 +124,8 @@ until a load succeeds; one malformed entry is dropped alone. At most 200
 entries. A registration that finds 200 frees the place of the follower that
 has been idle longest (oldest cursor, `afterIdleId`; message ids rise with
 time) and owes nothing: its answer went out (`awaitingTurn` is set at registration
-and on every new prompt to the pair, and cleared when a turn is delivered),
+when the dispatch starts a turn and on every new prompt to the pair, and cleared
+when a turn is delivered; a handover of an existing session does not set it),
 nothing of it is held, minted or waiting, a check-in is not out, OpenCode does
 not list it as running, and no timer or tick of this server is on it. With no
 such follower, or when the running sessions cannot be read, the registration

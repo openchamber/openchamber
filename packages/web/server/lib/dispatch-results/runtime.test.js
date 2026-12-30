@@ -500,6 +500,18 @@ describe('a lead that chooses when to read reports', () => {
     await vi.waitFor(() => expect(sent).toHaveLength(1));
   });
 
+  it('flushes the batch when a handed-over session is idle and no turn is coming', async () => {
+    const { openCode, sent, runtime, child, end, reported } = await start();
+    openCode.state.sessions.ses_idle = { id: 'ses_idle', metadata: { openchamber: { kind: 'operator-child', parentID: 'ses_parent' } } };
+    openCode.state.records.ses_idle = [];
+    await runtime.register({ parentSessionId: 'ses_parent', sessionId: 'ses_idle', dispatchedAt: 20, follow: true });
+    await child('ses_one');
+    end('ses_one');
+    await reported(1);
+    await runtime.checkTeam('ses_parent');
+    await vi.waitFor(() => expect(sent).toHaveLength(1));
+  });
+
   it('ignores leftovers after done, including another question, until a new user assignment', async () => {
     const { sent, child, end, reported, openCode, emit, runtime } = await start();
     await child('ses_one');
