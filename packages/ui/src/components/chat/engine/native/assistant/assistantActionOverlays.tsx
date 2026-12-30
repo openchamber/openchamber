@@ -8,6 +8,7 @@ import { MobileOverlayPanel } from '@/components/ui/MobileOverlayPanel';
 import { MobileSheetRow } from '@/components/ui/MobileSheetList';
 import type { Session } from '@/lib/opencode/model';
 import { buildFooterSheetActions, type FooterSheetAction } from '../../../message/body/useFooterSheetActions';
+import { attachFooterMenu, type MenuOpenKey } from '../../../message/body/compactFooterMenu';
 import type { I18nValue } from '../types';
 import type { NativeAssistantEnvironment } from './assistantEnvironment';
 import { pressOnAnchor } from '../overlayDismiss';
@@ -15,8 +16,7 @@ import { ForkDialog, PlanDialog, type DialogArgs } from './AssistantActionDialog
 
 type Environment = NativeAssistantEnvironment['controls'];
 type ActionParams = Omit<Parameters<typeof buildFooterSheetActions>[0], 'extraActions'>;
-type MenuKind = 'branch' | 'more' | 'guests' | 'sheet';
-export type MenuOpenKey = 'ArrowDown' | 'ArrowUp';
+type MenuKind = 'branch' | 'more' | 'guests' | 'sheet' | 'all';
 
 export function assistantActionOverlay(kind: MenuKind, anchor: HTMLElement, close: (restore?: boolean) => void, key: MenuOpenKey | undefined, data: {
     t: I18nValue['t']; timestamp: string | null;
@@ -52,22 +52,15 @@ export function assistantActionOverlay(kind: MenuKind, anchor: HTMLElement, clos
     if (data.canAsk) multiRunItems.push({ id: 'ask', label: t('chat.messageBody.actions.askOtherModels'), icon: <ArrowsMerge className="h-3.5 w-3.5" />, onSelect: data.ask });
     if (data.canMultiRun) multiRunItems.push({ id: 'multirun', label: t('chat.messageBody.actions.startNewMultiRun'), icon: <ArrowsMerge className="h-3.5 w-3.5" />, onSelect: data.multiRun });
     const items = kind === 'branch' ? [...actions.filter(({ id }) => id === 'fork-from-here' || id === 'fork'), ...multiRunItems]
-        : kind === 'guests' ? extraActions : actions.filter((action) => !action.onPointerRow);
+        : kind === 'guests' ? extraActions : kind === 'all' ? actions : actions.filter((action) => !action.onPointerRow);
     return (
         <DropdownMenu defaultOpen onOpenChange={(open, details) => {
             if (open || pressOnAnchor(anchor, details)) return;
             close(details.reason !== 'outside-press' && details.reason !== 'focus-out');
         }}>
             <DropdownMenuContent anchor={anchor} align="end" finalFocus={false} aria-label={anchor.getAttribute('aria-label') ?? undefined}
-                ref={(popup) => {
-                    if (!popup?.id || anchor.getAttribute('aria-controls') === popup.id) return;
-                    anchor.setAttribute('aria-controls', popup.id);
-                    if (key) queueMicrotask(() => {
-                        if (!popup.isConnected) return;
-                        const items = popup.querySelectorAll<HTMLElement>('[role="menuitem"]:not([aria-disabled="true"])');
-                        items[key === 'ArrowUp' ? items.length - 1 : 0]?.focus({ preventScroll: true });
-                    });
-                }} onPointerDown={(event) => event.stopPropagation()}>
+                ref={(popup) => attachFooterMenu(anchor, popup, key)} onPointerDown={(event) => event.stopPropagation()}>
+                {kind === 'all' && timestamp ? <div className="px-2 py-1 typography-meta text-muted-foreground">{timestamp}</div> : null}
                 {items.map((action: FooterSheetAction) => (
                     <DropdownMenuItem key={action.id} className="typography-meta" disabled={action.disabled}
                         onSelect={() => { action.onSelect(); close(); }}>

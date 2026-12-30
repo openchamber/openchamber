@@ -233,6 +233,11 @@ Three ways to put React into the transcript, chosen by what the piece is:
    inside the overlay, moves it back to `anchor`. Opening is always a user
    action; nothing is mounted for a closed overlay, and a view closes the
    overlays it opened in `dispose()`.
+
+   On convertible PCs Electron can report a coarse pointer and no hover even
+   during a mouse click. The compact assistant footer uses the activation event
+   to open a dropdown for mouse and keyboard or a sheet for touch. Both show
+   all actions because the compact footer has no separate copy or fork buttons.
 3. **List singletons**: one React component per list for behavior every row
    shares, driven by DOM attributes and delegated listeners on the list root:
    - Tooltips: `MessageList` mounts one `DelegatedTooltip`
