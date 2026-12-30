@@ -506,4 +506,31 @@ describe('rows and columns', () => {
     const session = await open(xlsx('<row r="1"><c r="A1"><f t="array" ref="A1:A2">B1:B2*2</f><v>1</v></c></row>'));
     expect(session.canRestructure(0)).toBe(false);
   });
+
+  test('reads and edits rows and cells without r attributes without dropping other rows', async () => {
+    const book = pack({
+      '[Content_Types].xml': '<Types/>',
+      'xl/workbook.xml': '<x:workbook xmlns:x="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="r"><x:sheets><x:sheet name="Data" r:id="rId1"/></x:sheets></x:workbook>',
+      'xl/_rels/workbook.xml.rels': rels([{ id: 'rId1', target: 'worksheets/sheet1.xml' }]),
+      'xl/worksheets/sheet1.xml': `<x:worksheet xmlns:x="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><x:sheetData>
+        <x:row><x:c><x:v>10</x:v></x:c><x:c><x:v>20</x:v></x:c></x:row>
+        <x:row><x:c><x:v>30</x:v></x:c></x:row>
+        <x:row><x:c/><x:c><x:v>40</x:v></x:c></x:row>
+        <x:row><x:c t="inlineStr"><x:is><x:t>keep</x:t></x:is></x:c></x:row>
+      </x:sheetData></x:worksheet>`,
+    });
+    const session = await open(book);
+    const grid = sheetGrid(session.document.sheets[0], 100, false);
+    expect(grid.totalRows).toBe(4);
+    expect(grid.rows).toEqual([['10', '20'], ['30', ''], ['', '40'], ['keep', '']]);
+
+    const { bytes } = await edit(session, 1, 0, '99');
+    const reopened = await open(bytes);
+    expect(sheetGrid(reopened.document.sheets[0], 100, false).rows).toEqual([
+      ['99', '20'],
+      ['30', ''],
+      ['', '40'],
+      ['keep', ''],
+    ]);
+  });
 });
