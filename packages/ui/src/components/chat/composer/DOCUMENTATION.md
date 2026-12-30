@@ -75,6 +75,12 @@ editors, history search, message selection and BTW keep their
 inline rows and separate docks. Files, upload progress, video choices,
 inline comments and draft notes always belong to the editor.
 
+"Next message goes to" (the `agent` entry) is for the desktop composer, where
+Tab switches the agent. The touch composer, on phones and tablets, has no such
+entry: its model line names the agent whenever the next message would go to
+another one, collapsed or open, so the entry would repeat it. With Auto
+selected the line names Auto, which decides the agent of each message.
+
 ### Request panels
 
 `ComposerFloatingPanel` is the shared frame for `BtwPanel`, `PermissionDock`
@@ -652,6 +658,26 @@ and hides when there are none. A count that includes an image reads "In the
 background", and expanding a command in a mixed list leaves the image rows in
 place.
 
+On a phone the collapsed composer is one line: it hides the model line when the
+next send holds no surprise (`state/useModelLineRests.ts`), and the open composer
+always shows it. Tablets and a phone with a hardware keyboard always show it.
+The line stays in the collapsed composer for a waiting draft, for a new chat
+until its first turn ends or a second prompt goes out, for a model, effort or
+agent that was picked and not sent yet, and for one that is unavailable. It also
+stays when the model recorded on the session is gone from the catalog, because a
+send then switches to the model shown (`shownModelFallback` in
+`sync/DOCUMENTATION.md`), and when the next message goes to another agent than
+the one recorded on the session without a pick. Auto picks an agent per message,
+so there only a pick counts. A ready reply sends from the collapsed composer with
+one tap, so an agent or model that nobody used yet has to be in view there.
+
+### Why the collapsed composer hides the model line
+
+At rest the line costs 36px of the transcript and repeats what the reply footers
+above it already name. The name matters when a message is about to go out, and
+that starts with the tap that opens the composer. A line that always stays would
+show the model at a glance, at the price of that height in every chat.
+
 ### Why a command row takes the shell call description and opens output in place
 
 The shell service exposes only the command and the call id, and OpenCode sets
@@ -746,6 +772,9 @@ still grown (work started by something else) gets the full gap. The rule and the
 height per column live in `state/composerTailInset.ts`; the mobile morph uses
 the same rule to announce how far the transcript's end moves, which is less
 than the slot's height change whenever part of it is taken from the gap.
+A closed phone composer that hides its model line is 36px shorter. Once it grows,
+that line counts as part of the resting height. Without it, opening alone would use
+up the growth allowance and the activity pill above the box would cover the last row.
 Only the composer itself at its natural height sets
 the resting height: what stands in for it in the slot (a subagent's read-only
 banner, the mobile comment composer) carries `data-composer-transient`, and a
@@ -2797,7 +2826,9 @@ verification on real hardware.
 in the native iOS shell only. The swap commits synchronously (`flushSync`); the box
 (`data-composer-box`) is then frozen at its old height and animated to the
 new one (WAAPI) with its rows anchored to the bottom edge, so the footer and
-model/agent rows stay where the pill's rows were; the prompt
+model/agent rows stay where the pill's rows were. When only one of the two
+shows the model line, the rows start that much lower or higher and glide to
+their place, so the icons never jump; the prompt
 (`data-composer-morph-prompt`: the pill's text line or the editor block)
 travels from its old position to its new one, gained editor lines unfurl
 beneath it, and footer controls that exist only expanded fade in over the
