@@ -1393,6 +1393,8 @@ export const settingsDict = {
   'settings.openchamber.keyboardShortcuts.category.session': 'التحكم في الجلسة',
   'settings.openchamber.keyboardShortcuts.category.models': 'النماذج والوكلاء',
   'settings.openchamber.keyboardShortcuts.category.panels': 'اللوحات والأدوات',
+  'settings.openchamber.keyboardShortcuts.category.panelTabs': 'علامات تبويب اللوحة اليمنى',
+  'settings.openchamber.keyboardShortcuts.panelTabView': '{tab}: {view}',
   'settings.openchamber.keyboardShortcuts.category.navigation': 'التنقل',
   'settings.openchamber.keyboardShortcuts.category.application': 'التطبيق',
   'settings.openchamber.keyboardShortcuts.actions.edit': 'تعديل',

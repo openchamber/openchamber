@@ -1,7 +1,9 @@
 import { directoryMayHaveActiveProjectAction, useTerminalStore } from '@/stores/useTerminalStore';
 import { clearGuestPendingItem } from '@/lib/guests/item-store';
 import { isPluginContextPanelMode, pluginIdFromMode } from '@/lib/surfaces/modes';
+import { isContextWindow } from '@/lib/contextWindow/role';
 import { useFilesViewTabsStore } from '../useFilesViewTabsStore';
+import { isSourceControlKnownDisconnected, useSourceControlAuthStore } from '../useSourceControlAuthStore';
 import { isVSCodeRuntime } from '@/lib/desktop';
 import { discardFileDrafts, readFileDraft } from '@/lib/fileDrafts';
 import { commentComparisonScope } from '@/lib/commentLocation';
@@ -136,6 +138,11 @@ export const createContextTabActions: UIStoreSlice<
     if (zoneView?.isOpen && activeTab?.mode === mode) {
       clearTerminalTarget();
       state.closeContextZone(normalizedDirectory, zone);
+      return;
+    }
+
+    if (mode === 'pr' && isContextWindow() && !tabs.some((tab) => tab.mode === 'pr' && tab.targetPath)
+      && isSourceControlKnownDisconnected(useSourceControlAuthStore.getState(), normalizedDirectory)) {
       return;
     }
 

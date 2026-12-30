@@ -19,15 +19,16 @@ import {
   type ShortcutCombo,
   type CustomizableShortcutAction,
 } from '@/lib/shortcuts';
+import { usePanelTabShortcuts, useShortcutActionLabel } from '@/hooks/usePanelTabShortcuts';
 import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
-import { shortcutSearchItemId } from '@/lib/settings/search';
+import { shortcutSearchItemId } from '@/lib/settings/search-shortcuts';
 import { getDesktopMiniChatGlobalShortcut, getDesktopQuakeMode, setDesktopMiniChatGlobalShortcut, setDesktopQuakeModeShortcut } from '@/lib/desktop';
 import { useConfirmDialog } from '@/components/ui/confirm-dialog';
 import { ShortcutRecordingDialog, updateShortcutRecordingState } from './ShortcutRecordingDialog';
 
 
-const CATEGORIES = ['session', 'models', 'panels', 'navigation', 'application'] as const;
+const CATEGORIES = ['session', 'models', 'panels', 'panelTabs', 'navigation', 'application'] as const;
 
 const persistShortcutOverrides = (nextOverrides: Record<string, ShortcutCombo>) => {
   void updateDesktopSettings({ shortcutOverrides: nextOverrides });
@@ -100,32 +101,37 @@ export const KeyboardShortcutsSettings: React.FC = () => {
     refreshGlobalQuakeCombo();
   }, [refreshGlobalQuakeCombo]);
 
-  const actions = React.useMemo(
-    () => getCustomizableShortcutActions().filter((action) => isShortcutAvailable(action, overviewFeatureAvailable)),
-    [overviewFeatureAvailable],
-  );
-  if (editingAction && !actions.includes(editingAction)) {
+  const panelTabs = usePanelTabShortcuts();
+  const actionLabel = useShortcutActionLabel();
+  const actions = React.useMemo<CustomizableShortcutAction[]>(() => [
+    ...getCustomizableShortcutActions()
+      .filter((action) => action.category !== 'panelTabs' && isShortcutAvailable(action, overviewFeatureAvailable)),
+    ...panelTabs.map((tab) => tab.action),
+  ], [overviewFeatureAvailable, panelTabs]);
+  if (editingAction && !actions.some((action) => action.id === editingAction.id)) {
     setEditingAction(null);
   }
 
   const save = (
     actionId: ShortcutActionId,
     combo: ShortcutCombo,
-    replaceActionId?: ShortcutActionId,
+    replaceActionIds: readonly ShortcutActionId[] = [],
   ) => {
     const nextOverrides = { ...shortcutOverrides, [actionId]: combo };
     setShortcutOverride(actionId, combo);
-    if (replaceActionId === 'mini_chat_global') {
-      void setDesktopMiniChatGlobalShortcut(null).then((status) => {
-        if (status) setGlobalMiniChatCombo(status.combo);
-      });
-    } else if (replaceActionId === 'quake_mode_global') {
-      void setDesktopQuakeModeShortcut(UNASSIGNED_SHORTCUT).then((status) => {
-        if (status) setGlobalQuakeCombo(status.combo);
-      });
-    } else if (replaceActionId) {
-      nextOverrides[replaceActionId] = UNASSIGNED_SHORTCUT;
-      setShortcutOverride(replaceActionId, UNASSIGNED_SHORTCUT);
+    for (const replaceActionId of replaceActionIds) {
+      if (replaceActionId === 'mini_chat_global') {
+        void setDesktopMiniChatGlobalShortcut(null).then((status) => {
+          if (status) setGlobalMiniChatCombo(status.combo);
+        });
+      } else if (replaceActionId === 'quake_mode_global') {
+        void setDesktopQuakeModeShortcut(UNASSIGNED_SHORTCUT).then((status) => {
+          if (status) setGlobalQuakeCombo(status.combo);
+        });
+      } else {
+        nextOverrides[replaceActionId] = UNASSIGNED_SHORTCUT;
+        setShortcutOverride(replaceActionId, UNASSIGNED_SHORTCUT);
+      }
     }
     persistShortcutOverrides(nextOverrides);
   };
@@ -166,12 +172,12 @@ export const KeyboardShortcutsSettings: React.FC = () => {
       if (assignmentFilter === 'unassigned' && assigned) return false;
       if (keyFilter && !shortcutMatchesRecordedCombo(action, keyFilter, shortcutOverrides)) return false;
       if (!needle) return true;
-      const label = t(action.settingsLabelKey).toLowerCase();
+      const label = actionLabel(action).toLowerCase();
       const idText = action.id.replace(/_/g, ' ');
       const combo = assigned ? getEffectiveShortcutBinding(action, shortcutOverrides).toLowerCase() : '';
       return label.includes(needle) || idText.includes(needle) || combo.includes(needle);
     });
-  }, [actions, assignmentFilter, isAssigned, keyFilter, query, shortcutOverrides, t]);
+  }, [actionLabel, actions, assignmentFilter, isAssigned, keyFilter, query, shortcutOverrides]);
 
   const hasVisibleActions = visibleActions.length > 0;
   const activeFilterLabel = keyFilter
@@ -314,7 +320,7 @@ export const KeyboardShortcutsSettings: React.FC = () => {
           >
             <div>
               {categoryActions.map((action) => (
-                <SettingsFieldRow key={action.id} label={t(action.settingsLabelKey)} settingsItem={shortcutSearchItemId(action.id)} controlClassName="flex-wrap">
+                <SettingsFieldRow key={action.id} label={actionLabel(action)} settingsItem={shortcutSearchItemId(action.id)} controlClassName="flex-wrap">
                   <kbd
                     className="min-w-32 oc-tile-inset rounded-md px-2 py-1 text-center typography-meta text-foreground"
                   >

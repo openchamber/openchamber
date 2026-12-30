@@ -1,12 +1,12 @@
 # Registration boundary
 
-Application commands use `useKeybind(actionId, handler)` or `useKeybinds(bindings)`. Both accept only action IDs derived from `SHORTCUT_SCHEMA`. Batch registration also rejects undeclared keys in prebuilt objects, including objects that mix valid and misspelled IDs. Both hooks use the shared `shortcutRegistry`, so components never receive a registry. Registrations for one action ID are asked in the order they were made: the first one handles the key, and when it returns `false` the next one is asked. Several retained surfaces can therefore register one contextual command (`find_in_file` in Files, Changes and the walkthrough), each declining while it does not own the key. A component-local interaction, such as editor navigation or an open menu, remains local event handling rather than a registered application command.
+Application commands use `useKeybind(actionId, handler)` or `useKeybinds(bindings)`. Both accept only action IDs derived from `SHORTCUT_SCHEMA` and the `panel_tab:` IDs of panel tabs. Batch registration also rejects undeclared keys in prebuilt objects, including objects that mix valid and misspelled IDs. Both hooks use the shared `shortcutRegistry`, so components never receive a registry. Registrations for one action ID are asked in the order they were made: the first one handles the key, and when it returns `false` the next one is asked. Several retained surfaces can therefore register one contextual command (`find_in_file` in Files, Changes and the walkthrough), each declining while it does not own the key. A component-local interaction, such as editor navigation or an open menu, remains local event handling rather than a registered application command.
 
 Do not add a component-level `window` or `document` keydown listener for an application command. Declare the action in `config.ts`, then register its handler near the state or UI it owns. This keeps definitions and dispatch centralized without lifting component state or passing callbacks through unrelated components.
 
 # Schema contract
 
-`config.ts` is the declaration-only source for application commands. It organizes entries into `session`, `models`, `panels`, `navigation`, and `application` groups, then explicitly concatenates them into `SHORTCUT_SCHEMA`. Every entry declares an ID, default binding, and whether users can customize it. Customizable entries also declare their Settings translation key, so Settings must not maintain an action-ID switch or English fallback labels. The i18n tests fail when a customizable entry's label is missing from the English dictionary, and the locale parity test fails when another locale lacks it.
+`config.ts` is the declaration-only source for application commands. It organizes entries into `session`, `models`, `panels`, `panelTabs`, `navigation`, and `application` groups, then explicitly concatenates them into `SHORTCUT_SCHEMA`. Every entry declares an ID, default binding, and whether users can customize it. Customizable entries also declare their Settings translation key, so Settings must not maintain an action-ID switch or English fallback labels. The `panelTabs` group is the exception: `useShortcutActionLabel` names those rows after the tab they open, and their `settingsLabelKey` serves Help and searches without a tab list. The i18n tests fail when a customizable entry's label is missing from the English dictionary, and the locale parity test fails when another locale lacks it.
 
 Palette commands name their shortcut by schema ID (`shortcutId` is typed as `ShortcutActionId`), so a misspelled ID fails type-check instead of silently showing no shortcut. A command's handler still registers beside its owner; the schema does not hold handlers, so a new command is complete only once its handler exists.
 
@@ -29,10 +29,24 @@ Component interaction keys that are not application commands, such as list navig
 
 Settings, Settings search and Help use the server's Overview flag to decide whether to show the shortcut. Disabling Overview closes its recorder and discards the unsaved edit. A saved binding stays in the override map, so it works again when the feature returns, but its handler is unregistered while Overview is off: its keys pass through, and a pending Overview sequence is dropped because the dispatcher clears a prefix no registered sequence still starts with. The hidden binding still counts as a conflict in the recorder. An exact conflict and a prefix conflict (`hidden-prefix`) with it both show the replacement warning naming Overview, and Confirm takes the keys and unassigns Overview; Cancel keeps it. A prefix conflict with a visible action stays blocked, because the user can edit that row instead.
 
+# Panel tab shortcuts
+
+Every tab of the context panel rail has one shortcut, listed under Right panel tabs in Settings by the tab's own name. Tabs come and go with extensions, so most of these actions are not in the schema: `panelTabs.ts` derives `panel_tab:<surface id>` (`panel_tab:editor`, `panel_tab:plugin:incidents`) from the surface registry. They have no default binding.
+
+- Five schema actions in the `panelTabs` group already belong to a tab and stay its only shortcut: `show_context_usage`, `open_git_panel`, `toggle_terminal`, `open_notes` and `open_todos`. The last two open two views of Project knowledge. `panelTabOfAction` rejects a `panel_tab:` ID for such a tab.
+- A press opens the tab and the next one closes it (`openContextSurface`). The command palette's Show Context Usage only opens.
+- The binding belongs to the surface ID, so the rail's order does not matter and a tab hidden from the rail still opens. A tab that Settings does not list (extension off or removed) has no handler, so its keys pass through. A listed tab that is not available here (extension limited to another folder, no side chat) declines: a single chord passes through, while a sequence still takes its first chord.
+- While the panel is in its own window, this window does not know that window's tabs. Side chat and Tracker keys are then forwarded without a check. `openContextSurface` in the panel window ignores them when no side chat is open there, or no tracker item and every account was checked and none is connected. Until that check, a key pressed while the window starts opens the Tracker.
+- Only a saved override can give one of these actions a key, so conflict checks read the override map and need no list of installed extensions. A disabled or removed extension keeps its binding. Such a binding is a hidden conflict, as with Overview below: the recorder names every such binding and Confirm takes all their keys.
+- Settings rows and Settings search come from `hooks/usePanelTabShortcuts.ts`, which lists extensions of every folder.
+- `open_git_panel` is a native menu key on desktop. `withoutMenu` also offers it in the web app, unassigned there because browsers use its default.
+- An extension's page is a sandboxed frame that keeps its key presses, so while it has focus no in-app shortcut works, its own tab's included. In a focused terminal only the terminal's listed shortcuts work.
+
 # Module roles
 
 - `index.ts` is the only public import surface, exposed as `@/lib/shortcuts`.
 - `config.ts` owns grouped declarations and the final `SHORTCUT_SCHEMA`.
+- `panelTabs.ts` maps panel tabs to their actions and derives the actions of tabs the schema does not declare.
 - `schema.ts` derives action and category types and provides schema lookup and effective binding resolution.
 - `bindings.ts` owns chord parsing, normalization, display, browser-risk checks, and conflict rules.
 - `registry.ts` owns the active handler for each action ID and stack-safe temporary suspension of all application handlers.
@@ -101,7 +115,7 @@ Local key handling remains appropriate for text editing, IME composition, menu a
 
 - Import production APIs only from `@/lib/shortcuts`; deep imports are reserved for files and tests inside this module.
 - Keep `config.ts` declarative and grouped. Do not add helpers there for querying state or executing behavior.
-- Every application command must appear exactly once in `SHORTCUT_SCHEMA`, including internal and debug commands. Component-only editing and navigation keys stay local and out of the schema.
+- Every application command must appear exactly once in `SHORTCUT_SCHEMA`, including internal and debug commands. Panel tabs are the exception (*Panel tab shortcuts*). Component-only editing and navigation keys stay local and out of the schema.
 - Avoid exact default-binding conflicts. When runtime-exclusive commands intentionally share one, document the reason beside both declarations and make each handler return `false` outside its runtime.
 - Persist bindings as normalized strings. Never change the `Record<string, string>` override contract without an explicit migration and compatibility tests.
 - Preserve the two-chord maximum in configuration, recording UI, parsing, conflict detection, display, and tests.

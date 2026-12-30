@@ -1394,6 +1394,8 @@ export const settingsDict = {
   "settings.openchamber.keyboardShortcuts.category.session": "Керування сесією",
   "settings.openchamber.keyboardShortcuts.category.models": "Моделі й агенти",
   "settings.openchamber.keyboardShortcuts.category.panels": "Панелі та інструменти",
+  "settings.openchamber.keyboardShortcuts.category.panelTabs": "Вкладки правої панелі",
+  "settings.openchamber.keyboardShortcuts.panelTabView": "{tab}: {view}",
   "settings.openchamber.keyboardShortcuts.category.navigation": "Навігація",
   "settings.openchamber.keyboardShortcuts.category.application": "Застосунок",
   "settings.openchamber.keyboardShortcuts.actions.edit": "Редагувати",

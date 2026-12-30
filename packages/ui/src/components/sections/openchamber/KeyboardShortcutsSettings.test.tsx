@@ -1,6 +1,7 @@
 import { afterAll, afterEach, beforeEach, expect, test } from 'bun:test';
 import React, { act } from 'react';
 import { Window } from 'happy-dom';
+import type { InstalledGuest } from '@/lib/guests/types';
 
 const browser = new Window({ url: 'http://localhost' });
 const descriptors = new Map<string, PropertyDescriptor | undefined>();
@@ -32,6 +33,7 @@ const { I18nProvider } = await import('@/lib/i18n');
 const { getEffectiveShortcutCombo, shortcutRegistry, ShortcutDispatcher, UNASSIGNED_SHORTCUT } = await import('@/lib/shortcuts');
 const { isMacOS } = await import('@/lib/utils');
 const { useUIStore } = await import('@/stores/useUIStore');
+const { useGuestsStore } = await import('@/lib/guests/store');
 const { KeyboardShortcutsSettings } = await import('./KeyboardShortcutsSettings');
 
 type KeyOptions = { key: string; code?: string; ctrlKey?: boolean; metaKey?: boolean; altKey?: boolean; shiftKey?: boolean };
@@ -258,6 +260,56 @@ test('a prefix of a hidden Overview sequence replaces it on Save and leaves it o
     expect(dialogButton('Confirm').disabled).toBe(true);
   } finally {
     await act(async () => useUIStore.setState({ overviewFeatureAvailable, shortcutOverrides }));
+  }
+});
+
+test('an extension tab gets a row by its name, and its key stays reserved after the extension is turned off', async () => {
+  const { shortcutOverrides } = useUIStore.getState();
+  const previousGuests = useGuestsStore.getState();
+  const incidents: InstalledGuest = {
+    id: 'incidents', name: 'Incidents', icon: 'apps', entry: 'panel/index.html', capabilities: { requested: [], granted: [] },
+  };
+  const row = (action: string) => document.querySelector(`[data-settings-item="shortcuts.action.${action}"]`);
+  const confirm = () => {
+    const found = [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')]
+      .find((candidate) => candidate.textContent?.trim() === 'Confirm');
+    if (!found) throw new Error('Confirm button missing');
+    return found;
+  };
+  const record = async (actionId: string) => {
+    await openRecorder(actionId);
+    await act(async () => {
+      document.querySelector('[role="dialog"] [tabindex="0"]')
+        ?.dispatchEvent(new KeyboardEvent('keydown', { key: 'F8', code: 'F8', bubbles: true, cancelable: true }));
+    });
+    await click(confirm());
+  };
+  try {
+    useUIStore.setState({ shortcutOverrides: {} });
+    useGuestsStore.setState({ guests: [incidents] });
+    await renderPage();
+    expect(row('panel_tab:plugin:incidents')?.textContent).toContain('IncidentsUnassigned');
+    expect(row('panel_tab:editor')?.textContent).toContain('FilesUnassigned');
+    expect(row('open_notes')?.textContent).toContain('Project knowledge: Notes');
+    expect(visibleRows().filter((id) => id === 'toggle_terminal')).toHaveLength(1);
+    expect(visibleRows()).not.toContain('panel_tab:terminal');
+
+    await record('panel_tab:plugin:incidents');
+    expect(useUIStore.getState().shortcutOverrides).toEqual({ 'panel_tab:plugin:incidents': 'f8' });
+
+    await act(async () => useGuestsStore.setState({ guests: [{ ...incidents, enabled: false }] }));
+    expect(visibleRows()).not.toContain('panel_tab:plugin:incidents');
+    await record('panel_tab:editor');
+    expect(document.querySelector('[role="dialog"]')?.textContent).toContain('already used by Incidents');
+    expect(useUIStore.getState().shortcutOverrides).toEqual({ 'panel_tab:plugin:incidents': 'f8' });
+    await click(confirm());
+    expect(useUIStore.getState().shortcutOverrides)
+      .toEqual({ 'panel_tab:editor': 'f8', 'panel_tab:plugin:incidents': UNASSIGNED_SHORTCUT });
+  } finally {
+    await act(async () => {
+      useUIStore.setState({ shortcutOverrides });
+      useGuestsStore.setState(previousGuests, true);
+    });
   }
 });
 

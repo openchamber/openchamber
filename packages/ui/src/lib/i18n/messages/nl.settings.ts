@@ -1395,6 +1395,8 @@ export const settingsDict = {
   'settings.openchamber.keyboardShortcuts.category.session': 'Sessiebediening',
   'settings.openchamber.keyboardShortcuts.category.models': 'Modellen en agents',
   'settings.openchamber.keyboardShortcuts.category.panels': 'Panelen en tools',
+  'settings.openchamber.keyboardShortcuts.category.panelTabs': 'Tabbladen in het rechterpaneel',
+  'settings.openchamber.keyboardShortcuts.panelTabView': '{tab}: {view}',
   'settings.openchamber.keyboardShortcuts.category.navigation': 'Navigatie',
   'settings.openchamber.keyboardShortcuts.category.application': 'Toepassing',
   'settings.openchamber.keyboardShortcuts.actions.edit': 'Bewerken',

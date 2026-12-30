@@ -17,6 +17,8 @@ export type { ShortcutCombo } from './bindings';
 export { ShortcutDispatcher } from './dispatcher';
 export { shortcutRegistry } from './registry';
 export type { ShortcutHandler } from './registry';
+export { panelTabActionIds, panelTabOfAction, savedPanelTabActionIds } from './panelTabs';
+export type { PanelTabActionId } from './panelTabs';
 export {
   getCustomizableShortcutActions,
   getShortcutBindingConflicts,

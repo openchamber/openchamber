@@ -256,7 +256,7 @@ export const CommandPalette: React.FC = () => {
         shortcutId: 'toggle_terminal',
         searchText: t('commandPalette.item.toggleTerminal'),
         onSelect: run(() => {
-          if (currentDirectory) openContextSurface(currentDirectory, 'terminal');
+          if (effectiveDirectory) openContextSurface(effectiveDirectory, 'terminal');
         }),
       },
       {
@@ -472,7 +472,7 @@ export const CommandPalette: React.FC = () => {
     toggleSidebar,
     setSidebarOpen,
     openContextSurface,
-    currentDirectory,
+    currentDirectory, effectiveDirectory,
     setSettingsDialogOpen,
     activeProject?.id,
     activeProject?.path,

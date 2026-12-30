@@ -10,6 +10,7 @@ import { guardGuestPageLeave } from '@/lib/guests/page-dirty';
 import { toggleExpandedContextZone } from '@/lib/workspace/toggleExpandedZone';
 import { useUpdateStore } from '@/stores/useUpdateStore';
 import { useThemeSystem } from '@/contexts/useThemeSystem';
+import { resolveEffectiveDirectory } from '@/hooks/useEffectiveDirectory';
 import { sessionEvents } from '@/lib/sessionEvents';
 import { createWorktreeSession } from '@/lib/worktreeSessionCreator';
 import { machineProjectInView } from '@/lib/worktrees/machineProjectInView';
@@ -213,35 +214,35 @@ export const useMenuActions = (
           break;
 
         case 'toggle-right-sidebar': {
-          const directory = useDirectoryStore.getState().currentDirectory;
+          const directory = resolveEffectiveDirectory();
           if (!directory) break;
           useUIStore.getState().toggleContextPanel(normalizeContextPanelDirectoryKey(directory));
           break;
         }
 
         case 'open-right-sidebar-git': {
-          const directory = useDirectoryStore.getState().currentDirectory;
+          const directory = resolveEffectiveDirectory();
           if (!directory) break;
           useUIStore.getState().openContextSurface(normalizeContextPanelDirectoryKey(directory), 'git');
           break;
         }
 
         case 'open-right-sidebar-files': {
-          const directory = useDirectoryStore.getState().currentDirectory;
+          const directory = resolveEffectiveDirectory();
           if (!directory) break;
           useUIStore.getState().openContextSurface(normalizeContextPanelDirectoryKey(directory), 'file');
           break;
         }
 
         case 'toggle-terminal': {
-          const directory = useDirectoryStore.getState().currentDirectory;
+          const directory = resolveEffectiveDirectory();
           if (!directory) break;
           useUIStore.getState().openContextSurface(normalizeContextPanelDirectoryKey(directory), 'terminal');
           break;
         }
 
         case 'toggle-context-panel-expanded':
-          toggleExpandedContextZone(useDirectoryStore.getState().currentDirectory);
+          toggleExpandedContextZone(resolveEffectiveDirectory() ?? null);
           break;
 
         case 'copy': {

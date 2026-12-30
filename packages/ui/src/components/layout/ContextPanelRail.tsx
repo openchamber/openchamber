@@ -69,6 +69,7 @@ import {
   getEffectiveShortcutCombo,
   getEffectiveShortcutPrefix,
   isShortcutPrefixHeld,
+  panelTabActionIds,
   UNASSIGNED_SHORTCUT,
 } from '@/lib/shortcuts';
 import { cn } from '@/lib/utils';
@@ -149,6 +150,9 @@ const ContextPanelRailItem = React.memo<RailItemProps>(({
   const surfaceShortcut = surfacePrefix && surfacePrefix !== UNASSIGNED_SHORTCUT && orderNumber != null && orderNumber <= 10
     ? formatShortcutForDisplay(`${surfacePrefix}+${orderNumber === 10 ? '0' : orderNumber}`)
     : undefined;
+  const ownShortcut = panelTabActionIds(surface.id)
+    .map((actionId) => getEffectiveShortcutCombo(actionId, shortcutOverrides))
+    .find(Boolean);
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
     id: surface.id,
   });
@@ -215,7 +219,7 @@ const ContextPanelRailItem = React.memo<RailItemProps>(({
         </TooltipTrigger>
         <TooltipContent side={tooltipSide} sideOffset={8} className="max-w-72 break-words">
           <div className="flex flex-col gap-0.5">
-            <TooltipLabelWithShortcut label={label} shortcut={surface.id === 'terminal' ? formatShortcutForDisplay(getEffectiveShortcutCombo('toggle_terminal', shortcutOverrides), '') : surfaceShortcut} />
+            <TooltipLabelWithShortcut label={label} shortcut={ownShortcut ? formatShortcutForDisplay(ownShortcut) : surfaceShortcut} />
             <span className="typography-micro text-muted-foreground">{description}</span>
             {badgeDescription ? (
               <span className="typography-micro text-muted-foreground">{badgeDescription}</span>

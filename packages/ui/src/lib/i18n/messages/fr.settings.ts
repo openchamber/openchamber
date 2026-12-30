@@ -1313,6 +1313,8 @@ export const settingsDict = {
   'settings.openchamber.keyboardShortcuts.category.session': 'Commandes de session',
   'settings.openchamber.keyboardShortcuts.category.models': 'Modèles et agents',
   'settings.openchamber.keyboardShortcuts.category.panels': 'Panneaux et outils',
+  'settings.openchamber.keyboardShortcuts.category.panelTabs': 'Onglets du panneau droit',
+  'settings.openchamber.keyboardShortcuts.panelTabView': '{tab} : {view}',
   'settings.openchamber.keyboardShortcuts.category.navigation': 'Navigation',
   'settings.openchamber.keyboardShortcuts.category.application': 'Application',
   'settings.openchamber.keyboardShortcuts.actions.edit': 'Modifier',

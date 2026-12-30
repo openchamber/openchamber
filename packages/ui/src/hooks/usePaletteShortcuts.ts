@@ -15,8 +15,8 @@ import {
   pinCurrentSession,
   reloadUi,
   restartOpenCode,
-  showContextUsage,
   showDiagnosticTimeline,
+  toggleContextTab,
   toggleReasoningTraces,
   toggleSessionGoal,
   toggleWorkCurrentSession,
@@ -36,7 +36,7 @@ export function usePanelPaletteShortcuts(): void {
       if (state.isCommandPaletteOpen) state.setCommandPaletteOpen(false);
       state.setFileContentSearchOpen(true);
     },
-    show_context_usage: showContextUsage,
+    show_context_usage: toggleContextTab,
     open_notes: openNotes,
     open_todos: openTodos,
   });

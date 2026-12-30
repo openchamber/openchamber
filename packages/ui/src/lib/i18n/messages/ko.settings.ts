@@ -1394,6 +1394,8 @@ export const settingsDict = {
   'settings.openchamber.keyboardShortcuts.category.session': '세션 제어',
   'settings.openchamber.keyboardShortcuts.category.models': '모델 및 에이전트',
   'settings.openchamber.keyboardShortcuts.category.panels': '패널 및 도구',
+  'settings.openchamber.keyboardShortcuts.category.panelTabs': '오른쪽 패널 탭',
+  'settings.openchamber.keyboardShortcuts.panelTabView': '{tab}: {view}',
   'settings.openchamber.keyboardShortcuts.category.navigation': '탐색',
   'settings.openchamber.keyboardShortcuts.category.application': '애플리케이션',
   'settings.openchamber.keyboardShortcuts.actions.edit': '편집',

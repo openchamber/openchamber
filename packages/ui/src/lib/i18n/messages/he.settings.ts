@@ -1393,6 +1393,8 @@ export const settingsDict = {
   'settings.openchamber.keyboardShortcuts.category.session': 'שליטה בהפעלות',
   'settings.openchamber.keyboardShortcuts.category.models': 'מודלים וסוכנים',
   'settings.openchamber.keyboardShortcuts.category.panels': 'חלוניות וכלים',
+  'settings.openchamber.keyboardShortcuts.category.panelTabs': 'כרטיסיות החלונית הימנית',
+  'settings.openchamber.keyboardShortcuts.panelTabView': '{tab}: {view}',
   'settings.openchamber.keyboardShortcuts.category.navigation': 'ניווט',
   'settings.openchamber.keyboardShortcuts.category.application': 'אפליקציה',
   'settings.openchamber.keyboardShortcuts.actions.edit': 'ערוך',

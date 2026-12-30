@@ -1394,6 +1394,8 @@ export const settingsDict = {
   "settings.openchamber.keyboardShortcuts.category.session": "Controles de sessão",
   "settings.openchamber.keyboardShortcuts.category.models": "Modelos e agentes",
   "settings.openchamber.keyboardShortcuts.category.panels": "Painéis e ferramentas",
+  "settings.openchamber.keyboardShortcuts.category.panelTabs": "Abas do painel direito",
+  "settings.openchamber.keyboardShortcuts.panelTabView": "{tab}: {view}",
   "settings.openchamber.keyboardShortcuts.category.navigation": "Navegação",
   "settings.openchamber.keyboardShortcuts.category.application": "Aplicação",
   "settings.openchamber.keyboardShortcuts.actions.edit": "Editar",

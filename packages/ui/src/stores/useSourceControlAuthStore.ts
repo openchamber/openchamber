@@ -57,6 +57,13 @@ type SourceControlAuthStore = {
   resetForRuntimeSwitch: () => void;
 };
 
+export const isSourceControlKnownDisconnected = (
+  { identities, identitiesLoaded, entries }: Pick<SourceControlAuthStore, 'identities' | 'identitiesLoaded' | 'entries'>,
+  directory: string,
+): boolean => identitiesLoaded
+  && identities.every((identity) => entries[getSourceControlAuthKey({ ...identity, directory })]?.hasChecked)
+  && !hasConnectedSourceControlAccount(entries, directory);
+
 const inFlight = new Map<string, Promise<SourceControlAuthStatus | null>>();
 const queuedRechecks = new WeakSet<Promise<SourceControlAuthStatus | null>>();
 const inFlightTokens = new Map<string, symbol>();

@@ -37,6 +37,8 @@ const { createWebAPIs } = await import('../../../../web/src/api');
 const { shortcutRegistry } = await import('@/lib/shortcuts');
 const { usePaletteShortcuts } = await import('@/hooks/usePaletteShortcuts');
 const { useContextWindowStore } = await import('@/lib/contextWindow/store');
+const { useSourceControlAuthStore } = await import('@/stores/useSourceControlAuthStore');
+const { shownContextModes } = await import('@/lib/workspace/zones');
 const { useProjectsStore } = await import('@/stores/useProjectsStore');
 const { useUIStore } = await import('@/stores/useUIStore');
 const { ContextWindowLayout } = await import('./ContextWindowLayout');
@@ -125,6 +127,49 @@ test('the panel window registers only the palette shortcuts that open in it', as
   expect(paletteActions.filter((id) => registered.has(id)).sort()).toEqual([
     'find_in_files', 'open_notes', 'open_todos', 'show_context_usage',
   ]);
+});
+
+test('a forwarded Tracker key opens Tracker until every account is known to be missing', () => {
+  const account = { provider: 'github', instance: 'github.com' };
+  const auth = useSourceControlAuthStore.getState();
+  const shownAfterKey = () => {
+    useUIStore.setState({ contextPanelByDirectory: {} });
+    useUIStore.getState().openContextSurface('/repo', 'pr');
+    const state = useUIStore.getState();
+    return [...shownContextModes(state.contextPanelByDirectory['/repo'], state.contextSurfaceZones)];
+  };
+  try {
+    auth.resetForRuntimeSwitch();
+    expect(shownAfterKey()).toEqual(['pr']);
+    useSourceControlAuthStore.setState({ identities: [account], identitiesLoaded: true });
+    expect(shownAfterKey()).toEqual(['pr']);
+    auth.setStatus(account, { ...account, status: 'disconnected', connected: false, accounts: [] });
+    expect(shownAfterKey()).toEqual([]);
+    auth.setStatus(account, { ...account, status: 'connected', connected: true, user: { ...account, id: '1', username: 'user' }, accounts: [] });
+    expect(shownAfterKey()).toEqual(['pr']);
+  } finally {
+    auth.resetForRuntimeSwitch();
+  }
+});
+
+test('a forwarded Tracker key without an account leaves the panel alone, and toggles an open item', () => {
+  useSourceControlAuthStore.setState({ identities: [], identitiesLoaded: true, entries: {} });
+  useUIStore.setState({ contextPanelByDirectory: {} });
+  const ui = useUIStore.getState();
+  const shown = () => {
+    const state = useUIStore.getState();
+    return [...shownContextModes(state.contextPanelByDirectory['/repo'], state.contextSurfaceZones)];
+  };
+  ui.openContextSurface('/repo', 'git');
+  ui.openContextSurface('/repo', 'pr');
+  expect(shown()).toEqual(['git']);
+
+  ui.openTrackerItem('/repo', { key: 'linear:ENG-1', url: 'https://linear.app/acme/issue/ENG-1', label: 'ENG-1', targetDirectory: null });
+  expect(shown()).toEqual(['pr']);
+  ui.openContextSurface('/repo', 'pr');
+  expect(shown()).toEqual([]);
+  ui.openContextSurface('/repo', 'pr');
+  expect(shown()).toEqual(['pr']);
 });
 
 test('find in files opens over the panel window and a match opens at its line there', async () => {

@@ -13,7 +13,6 @@ import {
   getShortcutBindingConflicts,
   isMenuAcceleratorCombo,
   isRiskyBrowserShortcut,
-  isShortcutAvailable,
   keyToShortcutToken,
   resolveShortcutEventKey,
   normalizeCombo,
@@ -22,7 +21,8 @@ import {
   type ShortcutCombo,
   type CustomizableShortcutAction,
 } from '@/lib/shortcuts';
-import { useI18n } from '@/lib/i18n';
+import { usePanelTabShortcuts, useShortcutActionLabel } from '@/hooks/usePanelTabShortcuts';
+import { getCurrentIntlLocale, useI18n } from '@/lib/i18n';
 import { isMacOS } from '@/lib/utils';
 import { useUIStore } from '@/stores/useUIStore';
 
@@ -53,7 +53,7 @@ interface ShortcutRecordingDialogProps {
   onSave: (
     actionId: ShortcutActionId,
     combo: ShortcutCombo,
-    replaceActionId?: ShortcutActionId,
+    replaceActionIds: readonly ShortcutActionId[],
   ) => void;
   onOpenChange: (open: boolean) => void;
   maxChords?: number;
@@ -194,7 +194,8 @@ export const ShortcutRecordingDialog: React.FC<ShortcutRecordingDialogProps> = (
 }) => {
   const { t } = useI18n();
   const overviewFeatureAvailable = useUIStore((state) => state.overviewFeatureAvailable);
-  const actionLabel = (shortcut: CustomizableShortcutAction) => t(shortcut.settingsLabelKey);
+  const actionLabel = useShortcutActionLabel();
+  const panelTabs = usePanelTabShortcuts();
   const [recording, setRecording] = React.useState<ShortcutRecordingState>({ chords: [], livePreview: null, settled: false });
   const recordingRef = React.useRef<HTMLDivElement>(null);
   const isPrefixStyleAction = Boolean(action && 'prefixStyle' in action && action.prefixStyle);
@@ -218,17 +219,16 @@ export const ShortcutRecordingDialog: React.FC<ShortcutRecordingDialogProps> = (
 
   const combo = normalizeCombo(recording.chords.join(' '));
   const conflicts = React.useMemo(
-    () => action && combo ? getShortcutBindingConflicts(action.id, combo, overrides, overviewFeatureAvailable) : [],
-    [action, combo, overrides, overviewFeatureAvailable],
+    () => action && combo ? getShortcutBindingConflicts(
+      action.id, combo, overrides, overviewFeatureAvailable,
+      (id) => panelTabs.some((tab) => tab.action.id === id),
+    ) : [],
+    [action, combo, overrides, overviewFeatureAvailable, panelTabs],
   );
   const protectedConflict = conflicts.find((conflict) => !conflict.action.customizable);
   const customizableConflicts = conflicts.filter(isCustomizableConflict);
-  const hiddenPrefixConflict = customizableConflicts.find((conflict) => conflict.kind === 'hidden-prefix');
-  const exactConflict = customizableConflicts.find((conflict) => conflict.kind === 'exact');
-  const replacedConflict = exactConflict ?? hiddenPrefixConflict;
-  const prefixConflict = customizableConflicts.find((conflict) => (
-    conflict.kind === 'prefix' || (conflict.kind === 'hidden-prefix' && conflict !== replacedConflict)
-  ));
+  const replacedConflicts = customizableConflicts.filter((conflict) => conflict.kind !== 'prefix');
+  const prefixConflict = customizableConflicts.find((conflict) => conflict.kind === 'prefix');
 
   const unsupportedMenuKey = Boolean(action && 'nativeMenu' in action && combo && !isMenuAcceleratorCombo(combo));
 
@@ -236,10 +236,10 @@ export const ShortcutRecordingDialog: React.FC<ShortcutRecordingDialogProps> = (
   const confirm = () => {
     if (!recording.settled) {
       setRecording(settleShortcutRecordingState);
-      if (replacedConflict && !isShortcutAvailable(replacedConflict.action, overviewFeatureAvailable)) return;
+      if (replacedConflicts.some((conflict) => conflict.hidden)) return;
     }
     if (!action || !combo || protectedConflict || prefixConflict || unsupportedMenuKey) return;
-    onSave(action.id, combo, replacedConflict?.action.id);
+    onSave(action.id, combo, replacedConflicts.map((conflict) => conflict.action.id));
     close();
   };
   const handleRecordingEvent = (event: React.KeyboardEvent<HTMLDivElement>, phase: 'keydown' | 'keyup') => {
@@ -328,9 +328,12 @@ export const ShortcutRecordingDialog: React.FC<ShortcutRecordingDialogProps> = (
             {t('settings.openchamber.keyboardShortcuts.error.prefixConflict', { action: actionLabel(prefixConflict.action) })}
           </p>
         ) : null}
-        {recording.settled && replacedConflict && !protectedConflict && !prefixConflict ? (
+        {recording.settled && replacedConflicts.length > 0 && !protectedConflict && !prefixConflict ? (
           <p className="typography-meta text-[var(--status-warning)]">
-            {t('settings.openchamber.keyboardShortcuts.error.exactConflict', { action: actionLabel(replacedConflict.action) })}
+            {t('settings.openchamber.keyboardShortcuts.error.exactConflict', {
+              action: new Intl.ListFormat(getCurrentIntlLocale(), { type: 'conjunction' })
+                .format(replacedConflicts.map((conflict) => actionLabel(conflict.action))),
+            })}
           </p>
         ) : null}
         {recording.settled && combo && isRiskyBrowserShortcut(combo) ? (
