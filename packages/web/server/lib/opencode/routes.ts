@@ -31,6 +31,7 @@ import { discoverProviderModels } from './model-discovery.js';
 import { renewProviderAccount } from './login-exchange.js';
 import { registeredProviderProjects, registerMachineProviderSetup } from './machine-provider-setup.js';
 import { checkProviderRemoval, readDisabledProviders, setProviderDisabled } from './providers.js';
+import { isNewProvider, refuseProviderCreate } from './provider-create-guard.js';
 import { registerSettingsProjections } from './settings-projections.js';
 import { isHubRequest } from '../upstreams/own-origin.js';
 import { vcsInitRefusal, vcsInitRefusalBody } from '../git/repository-root.js';
@@ -453,6 +454,15 @@ export const registerOpenCodeRoutes = <Settings extends { opencodeBinary?: unkno
       }
 
       const { getProviderAuth } = await getAuthLibrary();
+      const { sources } = getProviderSources(providerID, directory);
+      const refusal = await refuseProviderCreate({
+        providerId: providerID,
+        scope,
+        sources,
+        disabledProviders: readDisabledProviders(directory),
+        hasSavedCredential: async (id) => Boolean(await getProviderAuth(id)),
+      });
+      if (refusal) return res.status(409).json(refusal);
       const hasStoredAuth = body?.hasCredential === true || Boolean(await getProviderAuth(providerID));
       const upsertResult = upsertProviderConfig(providerID, config, directory, scope, { hasStoredAuth });
 
@@ -463,6 +473,7 @@ export const registerOpenCodeRoutes = <Settings extends { opencodeBinary?: unkno
         providerId: upsertResult.providerId,
         path: upsertResult.path,
         config: upsertResult.config,
+        created: isNewProvider(sources),
       });
     } catch (error) {
       const failure = optionalErrorFields(error);

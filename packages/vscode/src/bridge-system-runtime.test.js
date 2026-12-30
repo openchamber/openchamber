@@ -732,6 +732,23 @@ describe('VS Code system bridge vscode:openExternalUrl', () => {
 
 const { removeProviderConfig } = await import('./opencodeConfig');
 
+describe('VS Code system bridge api:provider:upsert', () => {
+  test('answers a refused save without writing or restarting', async () => {
+    const config = await import('./opencodeConfig');
+    const auth = await import('./opencodeAuth');
+    const absent = { exists: false };
+    config.getProviderSources.mockReturnValueOnce({ user: absent, project: absent, custom: absent });
+    auth.getProviderAuth.mockResolvedValueOnce({ type: 'api', key: 'sk-other' });
+    const restart = mock(async () => {});
+    const response = await handleSystemBridgeMessage({
+      id: 'save', type: 'api:provider:upsert', payload: { providerID: 'company', config: {}, scope: 'project', directory: '/workspace' },
+    }, { manager: { restart } }, deps);
+    expect(response.data).toMatchObject({ success: false, code: 'provider_key_shared' });
+    expect(config.upsertProviderConfig).not.toHaveBeenCalled();
+    expect(restart).not.toHaveBeenCalled();
+  });
+});
+
 describe('VS Code system bridge api:provider:remove', () => {
   beforeEach(() => removeProviderConfig.mockReset());
 

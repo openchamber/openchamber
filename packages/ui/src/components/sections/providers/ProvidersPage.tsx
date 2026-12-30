@@ -67,6 +67,7 @@ import { providerCreationAttempt } from './provider-creation-attempt';
 import { useMachineProviderLogo } from '@/hooks/useMachineProviderLogo';
 import { providerLogoUploadSupported } from '@/lib/customProviderLogos';
 import { persistCustomProvider } from './custom-provider-persistence';
+import { discardNewProvider } from './discardNewProvider';
 
 import { ProviderAuthMethodCards } from './ProviderAuthMethodCards';
 import { ProviderAuthMethodsLoading } from './ProviderAuthMethodsLoading';
@@ -192,7 +193,7 @@ export const ProvidersPage: React.FC = () => {
   const [editingCustomFormInitial, setEditingCustomFormInitial] = React.useState<CustomProviderFormState | null>(null);
   const [editingCustomScope, setEditingCustomScope] = React.useState<ProviderConfigScope | null>(null);
   const [customAuthFailureHint, setCustomAuthFailureHint] = React.useState<string | null>(null);
-  const [lastCustomPersistId, setLastCustomPersistId] = React.useState<string | null>(null);
+  const [createdProviderId, setCreatedProviderId] = React.useState<string | null>(null);
   const isAddMode = selectedProviderId === ADD_PROVIDER_ID;
   const isCustomCreateMode = isAddMode && candidateProviderId === CUSTOM_PROVIDER_ID;
   const isCustomEditMode = Boolean(
@@ -295,10 +296,9 @@ export const ProvidersPage: React.FC = () => {
 
   const { logoBusyId, applyLogoPlan } = useLocalProviderLogoPlan();
 
-  const handleSaveCustomProvider = async (plan: CustomProviderPersistPlan, onConfigWritten: () => void, createScope: CustomProviderCreateScope) => {
+  const handleSaveCustomProvider = async (plan: CustomProviderPersistPlan, onConfigWritten: (confirmed: boolean) => void, createScope: CustomProviderCreateScope) => {
     const current = captureRuntimeInstance();
     setAuthBusyKey(`custom:${plan.providerID}`);
-    setLastCustomPersistId(plan.providerID);
     setCustomAuthFailureHint(null);
 
     try {
@@ -308,7 +308,13 @@ export const ProvidersPage: React.FC = () => {
           ? { scope: editingCustomScope, sources: providerSources[editingCustomProviderId] } : null),
       }, {
         t, setCustomProviderIcon, applyLogoPlan, onConfigWritten,
-        onKeyFailure: () => setCustomAuthFailureHint(t('settings.providers.page.custom.authFailure.keyAfterConfig')),
+        onKeyFailure: (created) => {
+          const isNew = !editingCustomProviderId && (created || createdProviderId === plan.providerID);
+          setCreatedProviderId(isNew ? plan.providerID : null);
+          setCustomAuthFailureHint(t(isNew
+            ? 'settings.providers.page.custom.authFailure.keyAfterConfig'
+            : 'settings.providers.page.custom.authFailure.keyAfterUpdate'));
+        },
         onSaved: (finishAttempt) => {
           toast.success(t('settings.providers.page.toast.customProviderSaved', { provider: plan.name }));
           setCandidateProviderId('');
@@ -316,7 +322,7 @@ export const ProvidersPage: React.FC = () => {
           setEditingCustomFormInitial(null);
           setEditingCustomScope(null);
           setCustomAuthFailureHint(null);
-          setLastCustomPersistId(null);
+          setCreatedProviderId(null);
           finishAttempt();
           markAuthWriteSucceeded(plan.providerID);
         },
@@ -357,7 +363,6 @@ export const ProvidersPage: React.FC = () => {
     setEditingCustomFormInitial(null);
     setEditingCustomScope(null);
     setCustomAuthFailureHint(null);
-    setLastCustomPersistId(null);
     setCandidateProviderId('');
   };
 
@@ -369,6 +374,24 @@ export const ProvidersPage: React.FC = () => {
     refreshProviderSources();
     refreshIntegrations();
     void loadProviders({ directory: settingsDirectory, source: 'settings:providers', fresh: true });
+  };
+
+  const handleDiscardNewProvider = async (providerId: string) => {
+    const current = captureRuntimeInstance();
+    setAuthBusyKey(`custom:${providerId}`);
+    try {
+      const removed = await discardNewProvider(providerId, settingsDirectory, t('settings.providers.remove.toast.failed', { provider: providerId }), current);
+      if (removed === null || !current()) return;
+      setCandidateProviderId('');
+      setCustomAuthFailureHint(null);
+      setCreatedProviderId(null);
+      handleRemoveSettled(removed);
+    } catch (error) {
+      console.error('Failed to remove the new provider:', error);
+      toast.error(error instanceof Error ? error.message : String(error));
+    } finally {
+      setAuthBusyKey(null);
+    }
   };
 
   const {
@@ -451,12 +474,12 @@ export const ProvidersPage: React.FC = () => {
               authFailureHint={customAuthFailureHint}
               onCancel={() => {
                 setCandidateProviderId('');
+                setCreatedProviderId(null);
                 setCustomAuthFailureHint(null);
-                setLastCustomPersistId(null);
               }}
               onDisconnect={
-                customAuthFailureHint && lastCustomPersistId
-                  ? () => void handleDisconnectCustomProvider(lastCustomPersistId)
+                customAuthFailureHint && createdProviderId
+                  ? () => void handleDiscardNewProvider(createdProviderId)
                   : undefined
               }
               onSubmit={handleSaveCustomProvider}
@@ -600,12 +623,12 @@ export const ProvidersPage: React.FC = () => {
           allowExistingAuth={hasCredentials || !sourcesLoaded}
           busy={authBusyKey?.startsWith('custom:') ?? false}
           authFailureHint={customAuthFailureHint}
+          savedKeyWithheld={hasCredentials && Boolean(selectedSources?.project.exists && !selectedSources.user.exists && !selectedSources.custom?.exists)}
           onCancel={() => {
             setEditingCustomProviderId(null);
             setEditingCustomFormInitial(null);
             setEditingCustomScope(null);
             setCustomAuthFailureHint(null);
-            setLastCustomPersistId(null);
           }}
           onDisconnect={() => void handleDisconnectCustomProvider(selectedProvider.id)}
           onSubmit={handleSaveCustomProvider}

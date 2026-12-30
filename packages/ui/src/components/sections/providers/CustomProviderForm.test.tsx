@@ -231,7 +231,7 @@ test('a rename is sent again until the config is written, and never after that',
       ] }}
       onSubmit={(plan, onConfigWritten) => {
         renames.push(Object.fromEntries(Object.entries(plan.config.models).map(([id, entry]) => [id, entry.renamedFrom])));
-        if (configWritten) onConfigWritten();
+        if (configWritten) onConfigWritten(true);
       }} />,
   );
   const save = () => act(async () => buttonByText(container, 'Update provider').click());
@@ -344,7 +344,7 @@ test('a listed ID is refused as a duplicate unless this form wrote it, so a retr
     const [ids, setIds] = React.useState<ReadonlySet<string>>(new Set());
     return (
       <CustomProviderForm directory="/work/app" existingProviderIDs={ids} catalogProviders={catalog} initialValues={{ ...savedProvider, apiKey: 'sk-test' }}
-        onSubmit={(plan, onConfigWritten) => { saved.push(plan.providerID); if (saved.length > 1) onConfigWritten(); setIds(new Set([plan.providerID])); }} />
+        onSubmit={(plan, onConfigWritten) => { saved.push(plan.providerID); if (saved.length > 1) onConfigWritten(true); setIds(new Set([plan.providerID])); }} />
     );
   };
   const container = await render(<Page />);
@@ -362,11 +362,32 @@ test('a listed ID is refused as a duplicate unless this form wrote it, so a retr
   expect(saved).toEqual(['campus-llm', 'written', 'campus-llm', 'campus-llm']);
 });
 
+test('an unconfirmed save locks the scope and keeps the form as typed', async () => {
+  const container = await render(
+    <CustomProviderForm directory="/work/app" existingProviderIDs={new Set()} catalogProviders={catalog}
+      initialValues={{ ...savedProvider, apiKey: 'sk-test' }} onSubmit={(_plan, onConfigWritten) => { onConfigWritten(false); }} />,
+  );
+  await act(async () => buttonByText(container, 'Save provider').click());
+  expect(scopeTrigger().hasAttribute('data-disabled')).toBe(true);
+  expect(container.querySelector<HTMLInputElement>('input[aria-label="Provider ID"]')?.value).toBe('campus-llm');
+});
+
+test('Find models asks for the key again only while a withheld saved key is not typed', async () => {
+  const note = 'The saved key is not used to find models';
+  const edit = (apiKey: string, savedKeyWithheld: boolean) => render(
+    <CustomProviderForm directory="/work/app" existingProviderIDs={new Set()} catalogProviders={catalog} mode="edit"
+      initialValues={{ ...savedProvider, apiKey }} savedKeyWithheld={savedKeyWithheld} onSubmit={() => {}} />,
+  );
+  expect((await edit('', true)).textContent).toContain(note);
+  expect((await edit('sk-test', true)).textContent).not.toContain(note);
+  expect((await edit('', false)).textContent).not.toContain(note);
+});
+
 test('the scope locks once the config is written, whatever fails afterwards, and editing never offers it', async () => {
   let configSaved = false;
   const container = await render(
     <CustomProviderForm directory="/work/app" existingProviderIDs={new Set()} catalogProviders={catalog}
-      initialValues={{ ...savedProvider, apiKey: 'sk-test' }} onSubmit={(_plan, onConfigWritten) => { if (configSaved) onConfigWritten(); }} />,
+      initialValues={{ ...savedProvider, apiKey: 'sk-test' }} onSubmit={(_plan, onConfigWritten) => { if (configSaved) onConfigWritten(true); }} />,
   );
   const save = () => act(async () => buttonByText(container, 'Save provider').click());
   await save();

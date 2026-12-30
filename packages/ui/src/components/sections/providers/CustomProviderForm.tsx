@@ -70,7 +70,8 @@ type CustomProviderFormProps = {
   initialValues?: CustomProviderFormState;
   allowExistingAuth?: boolean;
   authFailureHint?: string | null;
-  onSubmit: (plan: CustomProviderPersistPlan, onConfigWritten: () => void, createScope: CustomProviderCreateScope) => void | Promise<void>;
+  savedKeyWithheld?: boolean;
+  onSubmit: (plan: CustomProviderPersistPlan, onConfigWritten: (confirmed: boolean) => void, createScope: CustomProviderCreateScope) => void | Promise<void>;
   onCancel?: () => void;
   onDisconnect?: () => void | Promise<void>;
   onOpenSavedProvider?: (id: string) => void;
@@ -85,6 +86,7 @@ export const CustomProviderForm: React.FC<CustomProviderFormProps> = ({
   initialValues,
   allowExistingAuth = false,
   authFailureHint = null,
+  savedKeyWithheld = false,
   onSubmit,
   onCancel,
   onDisconnect,
@@ -278,8 +280,9 @@ export const CustomProviderForm: React.FC<CustomProviderFormProps> = ({
       return;
     }
     const writtenIDs = new Map(form.models.map((model) => [model.row, model.id.trim()]));
-    await onSubmit(output.result, () => {
+    await onSubmit(output.result, (confirmed) => {
       setWrittenID(output.result?.providerID ?? null);
+      if (!confirmed) return;
       setForm((previous) => ({
         ...previous,
         models: previous.models.map((model) => ({ ...model, savedID: writtenIDs.get(model.row) ?? model.savedID })),
@@ -541,6 +544,7 @@ export const CustomProviderForm: React.FC<CustomProviderFormProps> = ({
             </Button>
             <SettingsInfoHint>{t('settings.providers.page.custom.discovery.info')}</SettingsInfoHint>
           </div>
+          {savedKeyWithheld && !form.apiKey.trim() ? <p className={SETTINGS_HELPER_CLASS}>{t('settings.providers.page.custom.discovery.projectKey')}</p> : null}
           {discoveryError ? <p className="typography-meta text-[var(--status-error)]" role="alert">{discoveryError}</p> : null}
           {discoveredModels ? (
             <CustomProviderModelDiscovery

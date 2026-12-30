@@ -59,8 +59,8 @@ export async function handleProviderBridgeRequest(
           ?? (body && typeof body === 'object' && typeof body.directory === 'string' ? body.directory : undefined),
       });
       if (data && typeof data === 'object' && 'success' in data && (data as { success?: boolean }).success === false) {
-        const message = (data as { error?: string }).error || 'Failed to save provider config';
-        return new Response(JSON.stringify({ error: message }), { status: 400, headers: { 'Content-Type': 'application/json' } });
+        const { error, code } = data as { error?: string; code?: string };
+        return new Response(JSON.stringify({ error: error || 'Failed to save provider config', code }), { status: code ? 409 : 400, headers: { 'Content-Type': 'application/json' } });
       }
       return new Response(JSON.stringify((data as { data?: unknown })?.data ?? data), {
         status: 200,

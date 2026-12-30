@@ -120,6 +120,36 @@ describe('the stored credential list', () => {
   });
 });
 
+describe('PUT /api/provider', () => {
+  let project;
+  beforeEach(() => { project = fs.mkdtempSync(path.join(os.tmpdir(), 'openchamber-provider-save-')); });
+  afterEach(() => {
+    configureOpenCodeCredentials(null);
+    fs.rmSync(project, { recursive: true, force: true });
+  });
+
+  it('writes nothing when the ID already has a key saved from another project', async () => {
+    configureOpenCodeCredentials({
+      list: async () => [{ integrationID: 'company', active: true, value: { type: 'key', key: 'sk-other' } }],
+    });
+    const absent = { exists: false, path: null };
+    const app = express();
+    app.use(express.json());
+    registerOpenCodeRoutes(app, {
+      resolveProjectDirectory: vi.fn(async () => ({ directory: project })),
+      getProviderSources: () => ({ sources: { user: absent, project: absent, custom: absent }, config: null }),
+    });
+    const response = await request(app).put('/api/provider').send({
+      providerID: 'company', scope: 'project', hasCredential: true,
+      config: { name: 'Company', settings: { baseURL: 'https://llm.example.com/v1' }, models: { m: { name: 'M' } } },
+    });
+    expect(response.status).toBe(409);
+    expect(response.body.code).toBe('provider_key_shared');
+    expect(JSON.stringify(response.body)).not.toContain('sk-other');
+    expect(fs.readdirSync(project)).toEqual([]);
+  });
+});
+
 describe('GET /api/provider/:providerId/source', () => {
   // The auth source reads OpenCode's stored credentials; this one has none.
   beforeEach(() => configureOpenCodeCredentials({ list: async () => [] }));

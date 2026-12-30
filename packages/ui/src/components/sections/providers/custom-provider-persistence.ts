@@ -1,3 +1,4 @@
+import { z } from 'zod';
 import { toast } from '@/components/ui';
 import { writeMachineProviderIcon } from '@/lib/customProviderIcons';
 import { uploadProviderLogo } from '@/lib/customProviderLogos';
@@ -24,12 +25,19 @@ type PersistenceTarget = {
 
 type PersistenceFeedback = {
   t: ReturnType<typeof useI18n>['t'];
-  onConfigWritten: () => void;
-  onKeyFailure: () => void;
+  onConfigWritten: (confirmed: boolean) => void;
+  onKeyFailure: (created: boolean) => void;
   onSaved: (finishAttempt: () => void) => void;
   setCustomProviderIcon: ReturnType<typeof useUIStore.getState>['setCustomProviderIcon'];
   applyLogoPlan: ReturnType<typeof useLocalProviderLogoPlan>['applyLogoPlan'];
 };
+
+const REFUSALS = {
+  provider_disabled: 'settings.providers.page.custom.error.providerID.disabled',
+  provider_key_shared: 'settings.providers.page.custom.error.providerID.keyShared',
+  provider_key_unknown: 'settings.providers.page.toast.customProviderSaveFailed',
+} as const;
+const refusalSchema = z.object({ code: z.enum(['provider_disabled', 'provider_key_shared', 'provider_key_unknown']) });
 
 export async function persistCustomProvider(
   plan: CustomProviderPersistPlan,
@@ -48,19 +56,25 @@ export async function persistCustomProvider(
       'Content-Type': 'application/json',
     },
     body: JSON.stringify(remote ? { ...upsertBody, attempt: attempt?.begin(), key: keyRequest?.key } : upsertBody),
+  }).catch((error: unknown) => {
+    if (current()) onConfigWritten(false);
+    throw error;
   });
   const payload = await response.json().catch(() => null);
   if (!response.ok) {
     if (response.status === 410 || payload?.attemptRetired === true) attempt?.finish();
+    if (response.status >= 500 && current()) onConfigWritten(false);
+    const refusal = refusalSchema.safeParse(payload).data;
+    if (refusal) throw new Error(t(REFUSALS[refusal.code], { provider: plan.providerID }));
     throw new Error(payload?.error || t('settings.providers.page.toast.customProviderSaveFailed'));
   }
   if (!current()) return;
-  onConfigWritten();
+  onConfigWritten(true);
   if (keyRequest && !remote) {
     try {
       await storeCustomProviderKey(directory, keyRequest);
     } catch (error) {
-      onKeyFailure();
+      onKeyFailure(payload?.created === true);
       throw error;
     }
   }
