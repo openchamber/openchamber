@@ -142,6 +142,7 @@ export function publicProviderDescriptor(descriptor: ProviderDescriptor, order: 
   if (capabilities.reviewModel !== undefined) published.features.reviewModel = capabilities.reviewModel;
   if (capabilities.revisions !== undefined) published.features.revisions = capabilities.revisions;
   if (capabilities.createVia !== undefined) published.features.createByPush = capabilities.createVia === 'push';
+  if (!capabilities.issues) published.features.issues = false;
   if (capabilities.discussions !== undefined) {
     published.features.discussions = capabilities.discussions;
     if (presentation.urls.discussion) published.urls.discussion = [...presentation.urls.discussion];

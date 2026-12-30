@@ -116,6 +116,7 @@ const descriptorSchema = z.object({
     submitRequirements: z.boolean().default(false).catch(false),
     createByPush: z.boolean().default(false).catch(false),
     branchHeads: z.boolean().default(true).catch(true),
+    issues: z.boolean().default(true).catch(true),
     discussions: z.boolean().default(false).catch(false),
     advancedSearch: z.boolean().default(false).catch(false),
     commentEdit: z.boolean().default(false).catch(false),
@@ -177,7 +178,7 @@ export const unknownProviderDescriptor = (id: string): SourceControlProviderDesc
       startThread: false, reviewDrafts: false, reviewDraftFileComments: false, reviews: false, authorCanReview: false, projectUploads: false, absoluteProjectUploads: false, issueCloseReason: false,
       issueAssignees: false, issueCloseReasonWrite: false, issueEdit: false, baseChange: false, updateBranch: false, rebase: false, changeRequestEdit: false,
       changeRequestTemplates: [], changeRequestPatch: false, reviewModel: 'verdict', revisions: false,
-      submitRequirements: false, createByPush: false, branchHeads: true, discussions: false, advancedSearch: false, commentEdit: false,
+      submitRequirements: false, createByPush: false, branchHeads: true, issues: true, discussions: false, advancedSearch: false, commentEdit: false,
     },
   };
   unknownDescriptors.set(id, descriptor);

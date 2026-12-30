@@ -512,6 +512,7 @@
         "reviewModel": "votes",
         "revisions": true,
         "createByPush": true,
+        "issues": false,
         "commentEdit": false
       },
       "capabilities": {

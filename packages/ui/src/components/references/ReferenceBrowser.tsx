@@ -43,7 +43,7 @@ const NO_PULLS_KEYS = {
 export const ReferenceBrowserTabs: React.FC<{ browser: ReferenceBrowser }> = ({ browser }) => {
     const { t } = useI18n();
     if (browser.source !== 'repository') return null;
-    const tabs = repositoryKindTabs(t, browser.term, browser.discussions)
+    const tabs = repositoryKindTabs(t, browser.term, browser)
         .map((tab) => ({ ...tab, icon: <Icon name={tab.icon} className="size-3.5" /> }));
     return (
         <div className={cn(browser.isMobile ? 'w-full' : tabs.length > 2 ? 'w-[24rem]' : 'w-[16rem]')}>

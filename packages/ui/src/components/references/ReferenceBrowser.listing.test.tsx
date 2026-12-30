@@ -14,6 +14,7 @@ import type {
   RuntimeAPIs,
   SourceControlBindingRead,
 } from '@/lib/api/types';
+import type { SourceControlProviderDescriptor } from '@/lib/source-control/providers/descriptor';
 
 const browser = new Window({ url: 'http://localhost/' });
 
@@ -78,6 +79,8 @@ type IssuePage = { items: ReturnType<typeof issue>[]; hasMore: boolean };
 let answer: (page: number, labels: string[]) => IssuePage;
 /** Every list read, oldest first: its page and `label` params. */
 let reads: Array<{ page: number; labels: string[] }> = [];
+/** The kinds asked for, by whichever list route serves them. */
+let askedKinds = new Set<string>();
 
 let root: Root;
 let host: HTMLDivElement;
@@ -88,12 +91,15 @@ beforeEach(() => {
   document.body.append(host);
   root = createRoot(host);
   reads = [];
+  askedKinds = new Set();
   shown = null;
   localStorage.clear();
   const realFetch = globalThis.fetch;
   globalThis.fetch = Object.assign(async (input: RequestInfo | URL) => {
     const url = new URL(String(input), 'http://localhost');
+    if (url.pathname.endsWith('/pulls/list')) askedKinds.add('pull');
     if (url.pathname.endsWith('/issues/list')) {
+      askedKinds.add('issue');
       const page = Number(url.searchParams.get('page') ?? '1');
       const labels = url.searchParams.getAll('label');
       reads.push({ page, labels });
@@ -120,8 +126,14 @@ const flush = async () => {
 };
 
 /** `directory` keeps each test's lists apart: the list cache outlives a mount. */
-const show = async (directory: string, { isMobile = false, view }: { isMobile?: boolean; view?: React.ReactNode } = {}): Promise<void> => {
-  const [{ useReferenceBrowser }, { ReferenceBrowserList, ReferenceBrowserSearch }, { I18nProvider }, { RuntimeAPIContext }, { createWebAPIs }, { useSourceControlProviderRegistry }, { githubLikeDescriptor }] = await Promise.all([
+type ShowOptions = {
+  isMobile?: boolean;
+  view?: React.ReactNode;
+  features?: Partial<SourceControlProviderDescriptor['features']>;
+  acrossFolders?: boolean;
+};
+const show = async (directory: string, { isMobile = false, view, features = {}, acrossFolders = false }: ShowOptions = {}): Promise<void> => {
+  const [{ useReferenceBrowser }, { ReferenceBrowserList, ReferenceBrowserSearch, ReferenceBrowserTabs }, { I18nProvider }, { RuntimeAPIContext }, { createWebAPIs }, { useSourceControlProviderRegistry }, { githubLikeDescriptor }] = await Promise.all([
     import('./useReferenceBrowser'),
     import('./ReferenceBrowser'),
     import('@/lib/i18n'),
@@ -130,7 +142,8 @@ const show = async (directory: string, { isMobile = false, view }: { isMobile?: 
     import('@/lib/source-control/providers/registry'),
     import('@/lib/source-control/providers/descriptor.fixture'),
   ]);
-  const descriptor = githubLikeDescriptor();
+  const served = githubLikeDescriptor();
+  const descriptor = { ...served, features: { ...served.features, ...features } };
   const state = { ordered: [descriptor], byId: new Map([[descriptor.id, descriptor]]), status: 'ready' as const, holdsList: true };
   useSourceControlProviderRegistry.setState(state);
   Object.assign(useSourceControlProviderRegistry.getInitialState(), state);
@@ -142,14 +155,20 @@ const show = async (directory: string, { isMobile = false, view }: { isMobile?: 
       ...base.sourceControl,
       repositoryBinding: async () => bindingRead,
       referenceLabels: async () => LABELS,
+      referencesAcross: (_contexts, query) => {
+        askedKinds.add(query.kind);
+        return new Promise(() => {});
+      },
     },
   };
 
+  const directories = acrossFolders ? [directory] : null;
   const Harness: React.FC = () => {
-    const referenceBrowser = useReferenceBrowser({ source: 'repository', directory, directories: null, isMobile });
+    const referenceBrowser = useReferenceBrowser({ source: 'repository', directory, directories, isMobile });
     shown = referenceBrowser;
     return (
       <>
+        <ReferenceBrowserTabs browser={referenceBrowser} />
         <ReferenceBrowserSearch browser={referenceBrowser} onKeyDown={() => undefined} />
         <ReferenceBrowserList browser={referenceBrowser} label="Issues" multiselectable={false} onOpenSettings={() => undefined} />
       </>
@@ -226,6 +245,41 @@ describe('pages a label filter leaves empty', () => {
     // The end of the list never left view; nothing was scrolled or reopened.
     expect(reads.map((read) => read.page)).toEqual([1, 2, 3]);
     expect(listed()).toEqual(['#9 bug,docs']);
+  });
+});
+
+describe('a host that keeps no issues', () => {
+  const tabs = () => [...host.querySelectorAll('[role="tab"]')].map((tab) => tab.textContent);
+
+  test('the browser opens on change requests, offers no Issues tab and never asks for issues', async () => {
+    answer = () => ({ items: [], hasMore: false });
+    await show('/work/no-issues', { features: { issues: false, discussions: false } });
+    expect(browserShown().repositoryKind).toBe('pull');
+    expect(tabs()).toEqual(['Pull requests']);
+    expect([...askedKinds]).toEqual(['pull']);
+  });
+
+  test('across repositories it lists change requests and never asks for issues', async () => {
+    await show('/work/no-issues-across', { features: { issues: false, discussions: false, referencesAcross: true }, acrossFolders: true });
+    expect(browserShown().repositoryKind).toBe('pull');
+    expect([...askedKinds]).toEqual(['pull']);
+  });
+
+  test('a Discussions choice the host cannot serve reads as change requests, not issues', async () => {
+    await show('/work/no-discussions', { features: { issues: false, discussions: false } });
+    await act(async () => browserShown().selectRepositoryKind('discussion'));
+    await flush();
+    expect(browserShown().repositoryKind).toBe('pull');
+    await act(async () => browserShown().selectRepositoryKind('issue'));
+    expect([...askedKinds]).toEqual(['pull']);
+  });
+
+  test('a host with issues still opens on them and reads change requests in the background', async () => {
+    answer = () => ({ items: [], hasMore: false });
+    await show('/work/with-issues', { features: { discussions: false } });
+    expect(browserShown().repositoryKind).toBe('issue');
+    expect(tabs()).toEqual(['Issues', 'Pull requests']);
+    expect([...askedKinds].sort()).toEqual(['issue', 'pull']);
   });
 });
 

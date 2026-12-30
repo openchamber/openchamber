@@ -429,7 +429,8 @@ Invariants:
   missing or unknown value as the behavior every older host has:
   `reviewModel: 'verdict'`, `revisions`, `submitRequirements` and
   `createByPush` off, `branchHeads` on. A bad value in one of them never
-  drops the provider.
+  drops the provider. `features.issues` reads the same way: on unless the server
+  publishes `false`.
 - `SourceControlProvider` is that open id, not a list of known providers.
   Persisted values that name a provider (the change-request status cache,
   comment drafts, message context parts, the remembered repository provider,
