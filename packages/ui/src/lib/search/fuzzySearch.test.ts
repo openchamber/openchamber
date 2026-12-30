@@ -29,6 +29,16 @@ describe('rankByQuery', () => {
     expect(rank(items, '--')).toEqual([]);
   });
 
+  test('letters outside a-z count as letters, not as punctuation', () => {
+    const items = ['Release 2', 'План 2', 'Задача 2'];
+    expect(rankByQuery(items, 'задача-2', (item) => [item], { fuzzy: false })).toEqual(['Задача 2']);
+    expect(rank(['Префикс', 'Мой новый фикс'], 'фикс')).toEqual(['Мой новый фикс', 'Префикс']);
+  });
+
+  test('a match after a vowel sign ranks as mid-word', () => {
+    expect(rank(['हिन्दी', 'abc न्दी'], 'न्दी')).toEqual(['abc न्दी', 'हिन्दी']);
+  });
+
   test('single-token queries tolerate typos via fuzzy fallback', () => {
     const items = ['workspace-rail-layout', 'unrelated'];
     expect(rank(items, 'worskpace')).toEqual(['workspace-rail-layout']);
@@ -67,6 +77,33 @@ describe('matchesRankQuery', () => {
     expect(matchesRankQuery(['Prefix cleanup'], 'fix')).toBe(true);
     expect(matchesRankQuery(['Розбір бенчу'], 'бенч', SIDEBAR_SEARCH)).toBe(true);
     expect(matchesRankQuery(['Перебір'], 'бір', SIDEBAR_SEARCH)).toBe(false);
+  });
+
+  test('a combining mark is part of the word, an emoji is not', () => {
+    expect(matchesRankQuery(['हिन्दी'], 'न्दी', SIDEBAR_SEARCH)).toBe(false);
+    expect(matchesRankQuery(['مُحَمَّد'], 'حَمَّد', SIDEBAR_SEARCH)).toBe(false);
+    expect(matchesRankQuery(['שָׁלוֹם'], 'לוֹם', SIDEBAR_SEARCH)).toBe(false);
+    expect(matchesRankQuery(['re\u0301sume\u0301'], 'sume', SIDEBAR_SEARCH)).toBe(false);
+    expect(matchesRankQuery(['⚡\uFE0Ffix'], 'fix', SIDEBAR_SEARCH)).toBe(true);
+    expect(matchesRankQuery(['1\uFE0F\u20E3fix'], 'fix', SIDEBAR_SEARCH)).toBe(true);
+  });
+
+  test('a word and number in any script does not match on the number alone', () => {
+    for (const options of [undefined, SIDEBAR_SEARCH]) {
+      expect(matchesRankQuery(['Реліз 2'], 'реліз2', options)).toBe(true);
+      expect(matchesRankQuery(['Fix login 2'], 'реліз2', options)).toBe(false);
+      expect(matchesRankQuery(['Чат-бот'], 'чатбот', options)).toBe(true);
+    }
+  });
+
+  test('an emoji query does not match on its variation selector', () => {
+    expect(matchesRankQuery(['⚡\uFE0F perf'], '❤\uFE0F')).toBe(false);
+  });
+
+  test('an accented letter matches its other Unicode form', () => {
+    expect(matchesRankQuery(['cafe\u0301'], 'caf\u00E9')).toBe(true);
+    expect(matchesRankQuery(['caf\u00E9'], 'cafe\u0301')).toBe(true);
+    expect(matchesRankQuery(['İstanbul'], 'istanbul')).toBe(true);
   });
 
   test('the sidebar still lets punctuation go from a word start on', () => {
