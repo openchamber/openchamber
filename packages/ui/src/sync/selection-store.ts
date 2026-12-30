@@ -1,6 +1,6 @@
 
 import { create } from "zustand"
-import { persist } from "zustand/middleware"
+import { persist, type StorageValue } from "zustand/middleware"
 import { z } from "zod"
 import { createDeferredSafeJSONStorage } from "@/stores/utils/safeStorage"
 import { getRuntimeKey } from "@/lib/runtime-switch"
@@ -28,6 +28,7 @@ type DraftSelection = z.infer<typeof draftSelectionSchema>
 const persistedSelectionSchema = z.object({
   draftSelections: z.array(z.tuple([z.string(), draftSelectionSchema])).optional().catch(undefined),
   sessionModelSelections: z.array(z.tuple([z.string(), modelSelectionSchema])).optional().catch(undefined),
+  sessionPickedModels: z.array(z.tuple([z.string(), modelSelectionSchema])).optional().catch(undefined),
   sessionAgentSelections: z.array(z.tuple([z.string(), z.string()])).optional().catch(undefined),
   sessionPickedAgents: z.array(z.tuple([z.string(), z.string()])).optional().catch(undefined),
   sessionFollowedAgents: z.array(z.tuple([z.string(), z.string()])).optional().catch(undefined),
@@ -38,6 +39,25 @@ const persistedSelectionSchema = z.object({
   agentModelVariantSelections: variantEntriesSchema.optional().catch(undefined),
   lastUsedProvider: z.object({ providerID: z.string(), modelID: z.string() }).nullable().optional().catch(undefined),
 })
+
+const storedSelectionEnvelopeSchema = z.object({
+  state: z.object({
+    sessionPickedModels: z.array(z.tuple([z.string(), modelSelectionSchema])).optional().catch(undefined),
+  }).optional(),
+})
+
+type PersistedSelectionState = {
+  draftSelections: [string, DraftSelection][]
+  sessionModelSelections: [string, ModelSelection][]
+  sessionPickedModels: [string, ModelSelection][]
+  sessionAgentSelections: [string, string][]
+  sessionPickedAgents: [string, string][]
+  sessionFollowedAgents: [string, string][]
+  sessionFollowedModels: [string, string][]
+  sessionAgentModelSelections: [string, [string, ModelSelection][]][]
+  agentModelVariantSelections: [string, [string, [string, string | null][]][]][]
+  lastUsedProvider: LastUsedProvider | null
+}
 
 type SelectionState = {
   draftSelections: Map<string, DraftSelection>
@@ -81,9 +101,54 @@ type SelectionState = {
 const MAX_PERSISTED_SESSIONS = 150
 let followedRevision = 0
 const variantSessionKey = (sessionId: string) => JSON.stringify([getRuntimeKey(), sessionId])
+let flushedPickedModels = new Map<string, ModelSelection>()
+const clearedPickedModelKeys = new Set<string>()
+
+const readStoredPickedModels = (stored: string | null): Map<string, ModelSelection> | null => {
+  if (!stored) return null
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(stored)
+  } catch {
+    return null
+  }
+  const envelope = storedSelectionEnvelopeSchema.safeParse(parsed)
+  if (!envelope.success || !envelope.data.state?.sessionPickedModels) return null
+  return new Map(envelope.data.state.sessionPickedModels)
+}
+
+const mergePickedModelsWithStored = (
+  pending: StorageValue<PersistedSelectionState>,
+  stored: string | null,
+): StorageValue<PersistedSelectionState> => {
+  const ours = new Map(pending.state.sessionPickedModels)
+  const previous = flushedPickedModels
+  flushedPickedModels = ours
+  const cleared = [...clearedPickedModelKeys]
+  clearedPickedModelKeys.clear()
+  const storedPicks = readStoredPickedModels(stored)
+  if (!storedPicks) return pending
+  const merged = new Map(storedPicks)
+  for (const key of cleared) {
+    if (!ours.has(key)) merged.delete(key)
+  }
+  for (const key of new Set([...previous.keys(), ...ours.keys()])) {
+    const current = ours.get(key)
+    if (current === previous.get(key)) continue
+    merged.delete(key)
+    if (current) merged.set(key, current)
+  }
+  return {
+    ...pending,
+    state: {
+      ...pending.state,
+      sessionPickedModels: Array.from(merged.entries()).slice(-MAX_PERSISTED_SESSIONS),
+    },
+  }
+}
 
 export const useSelectionStore = create<SelectionState>()(
-  persist(
+  persist<SelectionState, [], [], PersistedSelectionState>(
     (set, get) => ({
       draftSelections: new Map(),
       sessionModelSelections: new Map(),
@@ -122,7 +187,10 @@ export const useSelectionStore = create<SelectionState>()(
 
       pickSessionModel: (sessionId, providerId, modelId) => set((state) => {
         const sessionPickedModels = new Map(state.sessionPickedModels)
-        sessionPickedModels.set(variantSessionKey(sessionId), { providerId, modelId })
+        const key = variantSessionKey(sessionId)
+        clearedPickedModelKeys.delete(key)
+        sessionPickedModels.delete(key)
+        sessionPickedModels.set(key, { providerId, modelId })
         return { sessionPickedModels }
       }),
 
@@ -136,6 +204,7 @@ export const useSelectionStore = create<SelectionState>()(
             || state.sessionPickedModels.get(key) !== pick) return state
           const sessionPickedModels = new Map(state.sessionPickedModels)
           sessionPickedModels.delete(key)
+          clearedPickedModelKeys.add(key)
           return { sessionPickedModels }
         })
       },
@@ -274,6 +343,7 @@ export const useSelectionStore = create<SelectionState>()(
         const agentModelVariantSelections = new Map(state.agentModelVariantSelections)
         sessionModelSelections.delete(sessionId)
         sessionPickedModels.delete(variantKey)
+        clearedPickedModelKeys.add(variantKey)
         sessionAgentSelections.delete(sessionId)
         sessionPickedAgents.delete(sessionId)
         sessionFollowedAgents.delete(sessionId)
@@ -313,20 +383,22 @@ export const useSelectionStore = create<SelectionState>()(
     {
       name: "selection-store",
       version: 1,
-      storage: createDeferredSafeJSONStorage(),
-      partialize: (state) => {
+      storage: createDeferredSafeJSONStorage<PersistedSelectionState>({ mergeWithStored: mergePickedModelsWithStored }),
+      partialize: (state): PersistedSelectionState => {
         const models = Array.from(state.sessionModelSelections.entries()).slice(-MAX_PERSISTED_SESSIONS)
+        const pickedModels = Array.from(state.sessionPickedModels.entries()).slice(-MAX_PERSISTED_SESSIONS)
         const agents = Array.from(state.sessionAgentSelections.entries()).slice(-MAX_PERSISTED_SESSIONS)
         const pickedAgents = Array.from(state.sessionPickedAgents.entries()).slice(-MAX_PERSISTED_SESSIONS)
         const followedAgents = Array.from(state.sessionFollowedAgents.entries()).slice(-MAX_PERSISTED_SESSIONS)
         const followedModels = Array.from(state.sessionFollowedModels.entries()).slice(-MAX_PERSISTED_SESSIONS)
-        const agentModels = Array.from(state.sessionAgentModelSelections.entries())
+        const agentModels: [string, [string, ModelSelection][]][] = Array.from(state.sessionAgentModelSelections.entries())
           .slice(-MAX_PERSISTED_SESSIONS)
           .map(([sessionId, agentMap]) => [sessionId, Array.from(agentMap.entries())])
 
         return {
           draftSelections: Array.from(state.draftSelections).slice(-MAX_PERSISTED_SESSIONS),
           sessionModelSelections: models,
+          sessionPickedModels: pickedModels,
           sessionAgentSelections: agents,
           sessionPickedAgents: pickedAgents,
           sessionFollowedAgents: followedAgents,
@@ -334,7 +406,10 @@ export const useSelectionStore = create<SelectionState>()(
           sessionAgentModelSelections: agentModels,
           agentModelVariantSelections: Array.from(state.agentModelVariantSelections)
             .slice(-MAX_PERSISTED_SESSIONS)
-            .map(([sessionId, agents]) => [sessionId, Array.from(agents, ([agent, models]) => [agent, Array.from(models)])]),
+            .map(([sessionId, agents]): [string, [string, [string, string | null][]][]] => [
+              sessionId,
+              Array.from(agents, ([agent, models]): [string, [string, string | null][]] => [agent, Array.from(models)]),
+            ]),
           lastUsedProvider: state.lastUsedProvider,
         }
       },
@@ -356,11 +431,18 @@ export const useSelectionStore = create<SelectionState>()(
           })
         }
 
+        const sessionPickedModels = persisted.sessionPickedModels
+          ? new Map(persisted.sessionPickedModels)
+          : currentState.sessionPickedModels
+        flushedPickedModels = new Map(sessionPickedModels)
+        clearedPickedModelKeys.clear()
+
         return {
           ...currentState,
           draftSelections: persisted.draftSelections ? new Map(persisted.draftSelections) : currentState.draftSelections,
           lastUsedProvider: persisted?.lastUsedProvider ?? currentState.lastUsedProvider,
           sessionModelSelections: persisted.sessionModelSelections ? new Map(persisted.sessionModelSelections) : currentState.sessionModelSelections,
+          sessionPickedModels,
           sessionAgentSelections: persisted.sessionAgentSelections ? new Map(persisted.sessionAgentSelections) : currentState.sessionAgentSelections,
           sessionPickedAgents: persisted.sessionPickedAgents ? new Map(persisted.sessionPickedAgents) : currentState.sessionPickedAgents,
           sessionFollowedAgents: persisted.sessionFollowedAgents ? new Map(persisted.sessionFollowedAgents) : currentState.sessionFollowedAgents,
@@ -369,8 +451,21 @@ export const useSelectionStore = create<SelectionState>()(
           agentModelVariantSelections,
         }
       },
-      migrate: (persistedState) => {
-        return persistedState
+      migrate: (persistedState): PersistedSelectionState => {
+        const parsed = persistedSelectionSchema.safeParse(persistedState)
+        const data = parsed.success ? parsed.data : {}
+        return {
+          draftSelections: data.draftSelections ?? [],
+          sessionModelSelections: data.sessionModelSelections ?? [],
+          sessionPickedModels: data.sessionPickedModels ?? [],
+          sessionAgentSelections: data.sessionAgentSelections ?? [],
+          sessionPickedAgents: data.sessionPickedAgents ?? [],
+          sessionFollowedAgents: data.sessionFollowedAgents ?? [],
+          sessionFollowedModels: data.sessionFollowedModels ?? [],
+          sessionAgentModelSelections: data.sessionAgentModelSelections ?? [],
+          agentModelVariantSelections: data.agentModelVariantSelections ?? [],
+          lastUsedProvider: data.lastUsedProvider ?? null,
+        }
       }
     }
   )

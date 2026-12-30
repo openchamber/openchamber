@@ -51,7 +51,7 @@ import { collectRunningActions, planRunningActionsNote } from '../../lib/running
 import { composerReferenceKey, guestComposerReference, toContextReference, withComposerReferences } from '../../composer/composerReferences';
 import { connectedComposerReferences } from '../../composer/linkedReferenceDrafts';
 import { markSharedPages, referencesLinkedIn, withSharedPageMarkers, withReferencesFromText } from '../../composer/referenceLinks';
-import { type FormRequest } from '@/lib/opencode/model';
+import type { FormRequest } from '@/lib/opencode/model';
 import { postTrackerSessionStarted } from '@/lib/trackers/sessionStatus';
 import { trackerInstanceOfUrl } from '@/lib/trackers/matchTrackerUrl';
 import { runGuestCommand } from '@/lib/guests/run-command';
@@ -84,6 +84,7 @@ import { settleBeforeSend } from './settleBeforeSend';
 import { directAttachmentInputs } from '@/sync/model-attachment-paths';
 import { pendingVideoOffer, videoDraftKey } from './useComposerFileIntake';
 import { isShownDraft, keepPresetText } from './keepPresetText';
+import { preserveQueuedModelSwitch } from './preserveQueuedModelSwitch';
 
 type Dependencies = {
     i18n: Pick<ReturnType<typeof useI18n>, 't'>;
@@ -472,6 +473,8 @@ export function useComposerSubmission({
                 return;
             }
             if (queuedOnly && queuedMessagesToSend.length === 0) return;
+            if (!queuedOnly) sendMessageOptions = preserveQueuedModelSwitch(sendMessageOptions, queuedMessagesToSend,
+                { providerID: providerIdToSend, modelID: modelIdToSend, variant: variantToSend });
             const queuedGoal = queuedMessagesToSend.find((queued) => queued.goal)?.goal;
             if (queuedGoal || queuedOnly) {
                 sendMessageOptions = { ...sendMessageOptions, queuedGoal: queuedGoal ?? null };

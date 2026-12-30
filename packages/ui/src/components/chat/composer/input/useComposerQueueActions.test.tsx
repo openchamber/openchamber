@@ -8,7 +8,8 @@ import { getChatDraftIdentityKey, readChatDraft, writeChatDraft, type ChatDraftI
 import { useHeldQueuedSendRestore } from '@/hooks/useHeldQueuedSendRestore';
 import { useHeldQueuedSendStore } from '@/stores/useHeldQueuedSendStore';
 import { useInputStore } from '@/sync/input-store';
-import type { MessageQueueTarget, QueuedMessage } from '@/stores/messageQueueStore';
+import type { MessageQueueTarget, QueuedMessage, QueuedMessageSendConfig } from '@/stores/messageQueueStore';
+import { useSelectionStore } from '@/sync/selection-store';
 import { useInlineCommentDraftStore } from '@/stores/useInlineCommentDraftStore';
 import { setPanelCommentSaver } from '@/lib/contextWindow/panelCommentEdits';
 import { registerCommentEditor } from '@/components/comments/openCommentEdits';
@@ -29,9 +30,12 @@ const sessionB: Session = {
     text: 'unsent draft in B',
 };
 
-const queued: Array<{ sessionId: string; content: string }> = [];
+const queued: Array<{ sessionId: string; content: string; sendConfig?: QueuedMessageSendConfig }> = [];
 const queuedInputs: unknown[] = [];
 const queuedContext: unknown[] = [];
+let poppedItem: QueuedMessage | null = null;
+let popDeferred: { resolve: (value: QueuedMessage | null) => void } | null = null;
+let currentModel = { providerId: '', modelId: '' };
 let releaseFileReads: () => void = () => {};
 let fileReadsPending = false;
 let fileReadWaits = 0;
@@ -103,13 +107,15 @@ function Probe({ session }: { session: Session }) {
             addToQueue: async (target, message) => {
                 await queueWrite;
                 if (queueFailure) throw queueFailure;
-                queued.push({ sessionId: target.sessionId, content: message.content });
+                if (currentModel.providerId) queued.push({ sessionId: target.sessionId, content: message.content, sendConfig: message.sendConfig });
+                else queued.push({ sessionId: target.sessionId, content: message.content });
                 queuedInputs.push(message);
                 queuedContext.push(...(message.context ?? []));
             },
             popQueuedToInput: async () => {
+                if (popDeferred) return await new Promise<QueuedMessage | null>((resolve) => { popDeferred!.resolve = resolve; });
                 await takeForEdit;
-                return takenForEdit;
+                return takenForEdit ?? poppedItem;
             },
         },
         language: {
@@ -117,7 +123,7 @@ function Probe({ session }: { session: Session }) {
             setOpenSharedPageKey: session.reveal ?? (() => {}),
             availableSkills: [], referenceLinksIn: () => [], sessionMentionsIn: () => [], rememberSessionMentions: () => {},
         },
-        selection: { currentProviderId: 'provider', currentModelId: 'model', currentModelMetadata: undefined, mailboxTarget: null, currentAgentName: undefined, currentVariant: 'high' },
+        selection: { currentProviderId: currentModel.providerId || 'provider', currentModelId: currentModel.modelId || 'model', currentModelMetadata: undefined, mailboxTarget: null, currentAgentName: undefined, currentVariant: currentModel.providerId ? undefined : 'high' },
         mentionAttachments: {
             sanitizeAttachmentsForSend: (attachments) => [...(attachments ?? [])],
             prepareReadOnSendMentions: async () => {
@@ -162,6 +168,11 @@ beforeEach(() => {
     fileReadsPending = false;
     releaseFileReads = () => {};
     fileReadWaits = 0;
+    poppedItem = null;
+    popDeferred = null;
+    currentModel = { providerId: '', modelId: '' };
+    fileReadsPending = false;
+    useSelectionStore.setState({ sessionPickedModels: new Map(), sessionPickedAgents: new Map() });
     render(sessionA);
 });
 
@@ -290,7 +301,7 @@ describe('queueing while picked files are still read', () => {
         fileReadsPending = true;
         void queueActions.handleQueueMessage();
         await finishFileReads();
-        expect(queued).toEqual([{ sessionId: 'ses_a', content: 'question in A' }]);
+        expect(queued).toEqual([{ sessionId: 'ses_a', content: 'question in A', sendConfig: undefined }]);
     });
 
     test('a second Enter while the files are read queues the message once', async () => {
@@ -454,5 +465,131 @@ describe('a queue write that fails', () => {
         expect(useInputStore.getState().getPendingSyntheticParts(null)).toBeNull();
         render(sessionA);
         expect(useInputStore.getState().getPendingSyntheticParts(null)?.map(({ text }) => text)).toEqual(['conflict details']);
+    });
+});
+
+describe('queued model pick lifecycle', () => {
+    test('enqueuing two messages after picking a model keeps the pick and omits keepSessionModel on both', async () => {
+        currentModel = { providerId: 'openai', modelId: 'gpt-next' };
+        useSelectionStore.getState().pickSessionModel(sessionA.target.sessionId, 'openai', 'gpt-next');
+        render(sessionA);
+
+        await act(async () => {
+            await queueActions.handleQueueMessage();
+            await queueActions.handleQueueMessage();
+        });
+
+        expect(queued).toHaveLength(2);
+        expect(queued[0]?.sendConfig?.keepSessionModel).toBeUndefined();
+        expect(queued[1]?.sendConfig?.keepSessionModel).toBeUndefined();
+        expect(useSelectionStore.getState().getSessionModelPick(sessionA.target.sessionId)).toEqual({
+            providerId: 'openai',
+            modelId: 'gpt-next',
+        });
+    });
+
+    test('editing a queued message restores its model pick when the composer shows that model', async () => {
+        currentModel = { providerId: 'openai', modelId: 'gpt-next' };
+        render(sessionA);
+        poppedItem = {
+            id: 'q1',
+            content: 'edited prompt',
+            text: 'edited prompt',
+            createdAt: 1,
+            sendConfig: { providerID: 'openai', modelID: 'gpt-next' },
+        };
+
+        await act(async () => {
+            queueActions.handleQueuedMessageEdit('q1');
+            for (let tick = 0; tick < 10; tick += 1) await Promise.resolve();
+        });
+
+        expect(useSelectionStore.getState().getSessionModelPick(sessionA.target.sessionId)).toEqual({
+            providerId: 'openai',
+            modelId: 'gpt-next',
+        });
+
+        await act(async () => {
+            await queueActions.handleQueueMessage();
+        });
+        expect(queued[0]?.sendConfig?.keepSessionModel).toBeUndefined();
+    });
+
+    test('editing a queued message does not overwrite a different newer model pick in the composer', async () => {
+        currentModel = { providerId: 'anthropic', modelId: 'claude-newer' };
+        useSelectionStore.getState().pickSessionModel(sessionA.target.sessionId, 'anthropic', 'claude-newer');
+        render(sessionA);
+        poppedItem = {
+            id: 'q1',
+            content: 'edited prompt',
+            text: 'edited prompt',
+            createdAt: 1,
+            sendConfig: { providerID: 'openai', modelID: 'gpt-older' },
+        };
+
+        await act(async () => {
+            queueActions.handleQueuedMessageEdit('q1');
+            for (let tick = 0; tick < 10; tick += 1) await Promise.resolve();
+        });
+
+        expect(useSelectionStore.getState().getSessionModelPick(sessionA.target.sessionId)).toEqual({
+            providerId: 'anthropic',
+            modelId: 'claude-newer',
+        });
+    });
+
+    test('editing a queued message does not clobber a model picked while the queue request is in flight', async () => {
+        currentModel = { providerId: 'openai', modelId: 'gpt-older' };
+        render(sessionA);
+        popDeferred = { resolve: () => {} };
+
+        act(() => {
+            queueActions.handleQueuedMessageEdit('q1');
+        });
+
+        currentModel = { providerId: 'anthropic', modelId: 'claude-newer' };
+        useSelectionStore.getState().pickSessionModel(sessionA.target.sessionId, 'anthropic', 'claude-newer');
+        render(sessionA);
+
+        await act(async () => {
+            popDeferred!.resolve({
+                id: 'q1',
+                content: 'edited prompt',
+                text: 'edited prompt',
+                createdAt: 1,
+                sendConfig: { providerID: 'openai', modelID: 'gpt-older' },
+            });
+            for (let tick = 0; tick < 10; tick += 1) await Promise.resolve();
+        });
+
+        expect(useSelectionStore.getState().getSessionModelPick(sessionA.target.sessionId)).toEqual({
+            providerId: 'anthropic',
+            modelId: 'claude-newer',
+        });
+    });
+
+    test('editing a queued message does not restore a pick after switching to another session mid-flight', async () => {
+        currentModel = { providerId: 'openai', modelId: 'gpt-next' };
+        render(sessionA);
+        popDeferred = { resolve: () => {} };
+
+        act(() => {
+            queueActions.handleQueuedMessageEdit('q1');
+        });
+
+        render(sessionB);
+
+        await act(async () => {
+            popDeferred!.resolve({
+                id: 'q1',
+                content: 'edited prompt',
+                text: 'edited prompt',
+                createdAt: 1,
+                sendConfig: { providerID: 'openai', modelID: 'gpt-next' },
+            });
+            for (let tick = 0; tick < 10; tick += 1) await Promise.resolve();
+        });
+
+        expect(useSelectionStore.getState().getSessionModelPick(sessionA.target.sessionId)).toBeNull();
     });
 });
