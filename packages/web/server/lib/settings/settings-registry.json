@@ -146,6 +146,9 @@
     "skillCatalogs": {
       "scope": "instance"
     },
+    "agentHarnesses": {
+      "scope": "instance"
+    },
     "defaultGitIdentityId": {
       "scope": "instance"
     },

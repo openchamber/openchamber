@@ -24,6 +24,7 @@ import { installPenDragRelay } from './lib/penDragRelay'
 import { installPointerFocus } from './lib/pointerFocus'
 import { desktopSideRelay } from './lib/desktopSideRelay'
 import { provideSideRelay } from './lib/relay/side-relay'
+import { setupHarnessIntegration } from '@/lib/harness/opencode-client-hooks';
 
 declare global {
   interface Window {
@@ -65,6 +66,7 @@ void initializeAppearancePreferences().then(() => {
 
 
 const rootElement = document.getElementById('root');
+  setupHarnessIntegration();
 if (!rootElement) {
   throw new Error('Root element not found');
 }

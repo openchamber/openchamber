@@ -11,6 +11,7 @@ import { NotificationSettings } from './NotificationSettings';
 import { VoiceSettings } from './VoiceSettings';
 import { TunnelSettings } from './TunnelSettings';
 import { OpenCodeCliSettings } from './OpenCodeCliSettings';
+import { HarnessSettingsPage } from './HarnessSettingsPage';
 import { OutboundProxySettings } from './OutboundProxySettings';
 import { EnvironmentVariablesSettings } from './EnvironmentVariablesSettings';
 import { IsolatedSpacesSettings } from './IsolatedSpacesSettings';
@@ -109,6 +110,7 @@ const GeneralSectionContent: React.FC = () => {
             <GeneralInterfaceSettings />
             {isLocalDesktop && <DesktopQuickAccessSettings />}
             {!isVSCode && <OpenCodeCliSettings />}
+            <HarnessSettingsPage />
             <SettingsAnchorGate id="general.outbound-proxy">
                 <OutboundProxySettings key={runtimeEndpointEpoch} />
             </SettingsAnchorGate>

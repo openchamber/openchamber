@@ -41,6 +41,7 @@ import { SyncProvider } from '@/sync/sync-context';
 import { SyncAppEffects } from './AppEffects';
 import { useAppFontEffects } from './useAppFontEffects';
 import { connectVSCodeSettingsNavigation } from './vscodeSettingsNavigation';
+import { setupHarnessIntegration } from '@/lib/harness/opencode-client-hooks';
 
 const loadSettingsView = () => import('@/components/views/SettingsView').then((module) => module.SettingsView);
 
@@ -83,6 +84,7 @@ type VSCodeAppProps = {
 };
 
 export function VSCodeApp({ apis }: VSCodeAppProps) {
+  setupHarnessIntegration();
   const isSettingsPanel = getVSCodeBootstrapConfig()?.panelType === 'settings';
   const currentDirectory = useDirectoryStore((state) => state.currentDirectory);
   const error = useSessionUIStore((state) => state.error);

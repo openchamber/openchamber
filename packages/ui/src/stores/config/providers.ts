@@ -4,6 +4,9 @@ import { getProjectDefaultsForConfigDirectory } from './projectDefaults';
 import { captureConfigRuntimeContext, isConfigRuntimeContextCurrent } from './runtime';
 import { markStartupTrace, measureStartupTrace } from '@/lib/startupTrace';
 import { opencodeClient } from '@/lib/opencode/client';
+import { listHarnesses } from '@/lib/harness/client';
+import { buildHarnessProviderCatalog, enableHarnessIntegration, isHarnessIntegrationEnabled } from '@/lib/harness/adapt';
+import { refreshGlobalSessions } from '@/stores/useGlobalSessionsStore';
 import {
     catalogLifecycle,
     markCatalogLoaded,
@@ -184,14 +187,25 @@ export const createProviderCatalog: ConfigSlice<'invalidateProviderCache' | 'loa
         for (let attempt = 0; attempt < 3; attempt++) {
             try {
                 ensureMetadata();
-                const apiResult = await measureStartupTrace(
-                    'loadProviders:api',
-                    () => opencodeClient.getProvidersForConfig(fromDirectoryKey(directoryKey), { fresh: options?.fresh }),
-                    { directoryKey, source, requestedDirectory, effectiveDirectory, attempt: attempt + 1 },
-                );
+                const [apiResult, harnessList] = await Promise.all([
+                    measureStartupTrace(
+                        'loadProviders:api',
+                        () => opencodeClient.getProvidersForConfig(fromDirectoryKey(directoryKey), { fresh: options?.fresh }),
+                        { directoryKey, source, requestedDirectory, effectiveDirectory, attempt: attempt + 1 },
+                    ),
+                    listHarnesses(fromDirectoryKey(directoryKey) ?? undefined).catch(() => null),
+                ]);
                 if (!isCurrentProviderLoad()) return;
-                const providers = Array.isArray(apiResult?.providers) ? apiResult.providers : [];
-                const catalogModels = Array.isArray(apiResult?.models) ? apiResult.models : [];
+                const baseProviders = Array.isArray(apiResult?.providers) ? apiResult.providers : [];
+                const baseCatalogModels = Array.isArray(apiResult?.models) ? apiResult.models : [];
+                if (harnessList) {
+                    const wasEnabled = isHarnessIntegrationEnabled();
+                    enableHarnessIntegration();
+                    if (!wasEnabled) void refreshGlobalSessions().catch(() => undefined);
+                }
+                const harnessCatalog = buildHarnessProviderCatalog(harnessList?.harnesses ?? []);
+                const providers = harnessCatalog.providers.length > 0 ? [...baseProviders, ...harnessCatalog.providers] : baseProviders;
+                const catalogModels = harnessCatalog.models.length > 0 ? [...baseCatalogModels, ...harnessCatalog.models] : baseCatalogModels;
                 const defaults: { [key: string]: string } = apiResult?.default
                     ? { [apiResult.default.providerID]: apiResult.default.id }
                     : {};

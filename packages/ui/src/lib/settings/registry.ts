@@ -20,6 +20,7 @@ import { readMcpSwitchRuntimeOnly, writeMcpSwitchRuntimeOnly } from '@/stores/us
 import { STT_PROMPT_MAX_LENGTH, readTranscriptionPrompt, setTranscriptionPrompt } from '@/stores/useTranscriptionPromptStore';
 import { useUIStore, type DocumentAttachBehavior, type FileEditorKeymap, type ImageExportTarget, type LargeTextPasteBehavior } from '@/stores/useUIStore';
 import { isSessionGoalAuditTimeoutSeconds, isSessionGoalMaxAutoTurns } from '@/lib/sessionGoalTurnLimit';
+import type { HarnessInstanceConfig } from '@/lib/harness/types';
 import { z } from 'zod';
 import {
   fromSchema,
@@ -73,6 +74,7 @@ import { CHANGES_VIEW_FIELDS } from './changesViewFields';
 import { REFERENCE_PREVIEW_DISPLAY_FIELDS } from './referencePreviewDisplayFields';
 import { SESSION_COST_FIELDS } from './sessionCostFields';
 import { createSidebarFields } from './sidebarFields';
+import { parseHarnessInstances } from './harnessInstances';
 
 type SettingsScope = 'instance' | 'profile' | 'device';
 export type SettingsSurface = 'web' | 'desktop' | 'vscode' | 'mobile';
@@ -222,6 +224,7 @@ export const SETTINGS_REGISTRY = {
   githubScopes: field({ scope: 'instance', parse: parseNonEmptyTrimmedString }),
   gitlabClientId: field({ scope: 'instance', parse: parseNonEmptyTrimmedString }),
   skillCatalogs: field<SkillCatalogConfig[]>({ scope: 'instance', parse: parseSkillCatalogs }),
+  agentHarnesses: field<HarnessInstanceConfig[]>({ scope: 'instance', parse: parseHarnessInstances }),
   defaultGitIdentityId: field({ scope: 'instance', parse: parseTrimmedString }),
   permissionAutoAccept: field({
     scope: 'instance',

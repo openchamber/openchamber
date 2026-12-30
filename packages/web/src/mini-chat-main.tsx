@@ -1,4 +1,5 @@
 import { createConfiguredWebAPIs } from './runtimeConfig';
+import { setupHarnessIntegration } from '@openchamber/ui/lib/harness/opencode-client-hooks';
 import type { RuntimeAPIs } from '@openchamber/ui/lib/api/types';
 import '@openchamber/ui/index.css';
 import '@openchamber/ui/styles/katex-css';
@@ -11,6 +12,7 @@ declare global {
 }
 
 window.__OPENCHAMBER_RUNTIME_APIS__ = createConfiguredWebAPIs();
+  setupHarnessIntegration();
 
 
 startApp(() => importAtStartup(() => import('@openchamber/ui/apps/renderElectronMiniChatApp'))

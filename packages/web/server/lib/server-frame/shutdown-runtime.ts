@@ -50,6 +50,7 @@ interface ShutdownDependencies {
   messageQueueRuntime?: OptionalStop;
   dispatchResultsRuntime?: OptionalStop;
   workflowRuntime?: { shutdown: Cleanup } | null;
+  harnessRuntime?: OptionalStop;
   messageSearchRuntime?: OptionalStop;
   scheduledTasksRuntime?: OptionalStop;
   getHealthCheckInterval: () => Timer | null;
@@ -131,6 +132,7 @@ export const createGracefulShutdownRuntime = (dependencies: ShutdownDependencies
     messageQueueRuntime,
     dispatchResultsRuntime,
     workflowRuntime = null,
+    harnessRuntime = null,
     messageSearchRuntime,
     scheduledTasksRuntime,
     getHealthCheckInterval,
@@ -254,6 +256,7 @@ export const createGracefulShutdownRuntime = (dependencies: ShutdownDependencies
       ['message queue', () => messageQueueRuntime?.stop?.()],
       ['dispatch results', () => dispatchResultsRuntime?.stop?.()],
       ['workflows', () => workflowRuntime?.shutdown()],
+      ['harness', () => harnessRuntime?.stop?.()],
       ['message search', () => messageSearchRuntime?.stop?.()],
       ['scheduled tasks', () => scheduledTasksRuntime?.stop?.()],
       ['extension services', stopAllGuestServices, GUEST_SERVICES_TIMEOUT_MS],

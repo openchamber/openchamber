@@ -1,4 +1,5 @@
 import { normalizePath } from '@/lib/pathNormalization';
+import { isHarnessSessionId } from "@/lib/harness/adapt";
 import { captureRuntimeInstance, getRuntimeKey, subscribeRuntimeEndpointWillChange } from '@/lib/runtime-switch';
 import { requestOpenCodeTrust } from '@/lib/opencodeTrust';
 import type { WorktreeMetadata } from '@/types/worktree';
@@ -259,6 +260,7 @@ export const subscribeSessionAdmission = (): (() => void) => {
   const gateSelection = () => {
     if (!current()) return;
     const ui = useSessionUIStore.getState();
+    if (isHarnessSessionId(ui.currentSessionId)) return;
     const records = useGlobalSessionsStore.getState().entityById;
     if (parked) {
       const record = records.get(parked.id);
