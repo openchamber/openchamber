@@ -625,9 +625,9 @@ export const useKeyboardShortcuts = () => {
       heldKeysRef.current.clear();
       terminalZoomKeyCodes.clear();
       terminalSelectionKeys.clear();
-      dispatcher.handleBlur();
-      selectionToolbarDispatcher.handleBlur();
-      terminalSelectionDispatcher.handleBlur();
+      dispatcher.clear();
+      selectionToolbarDispatcher.clear();
+      terminalSelectionDispatcher.clear();
     };
     window.addEventListener('keydown', handleKeyHoldDown, true);
     window.addEventListener('keydown', handleSelectionToolbarKeyDownCapture, true);

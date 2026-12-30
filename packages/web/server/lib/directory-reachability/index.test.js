@@ -111,6 +111,63 @@ describe('directory reachability', () => {
     expect(starts).toBeGreaterThan(startsBefore);
   });
 
+  // Every pool thread of the helper is 8 MiB of committed memory on Windows, used or not.
+  const poolOver = (disk) => {
+    const sizes = [];
+    return {
+      sizes,
+      startProcess: (onExit, threads) => {
+        sizes.push(threads);
+        const calls = [];
+        let running = 0;
+        let stopped = false;
+        const next = () => {
+          while (!stopped && running < threads && calls.length > 0) {
+            const call = calls.shift();
+            running += 1;
+            void disk.answer(call.target).then((code) => { running -= 1; call.resolve(code); next(); });
+          }
+        };
+        const unanswered = new Set();
+        return {
+          touch: (target) => new Promise((resolve) => {
+            if (stopped) { resolve(undefined); return; }
+            unanswered.add(resolve);
+            calls.push({ target, resolve });
+            next();
+          }),
+          stop: () => {
+            if (stopped) return;
+            stopped = true;
+            for (const resolve of unanswered) resolve(undefined);
+            onExit(false);
+          },
+        };
+      },
+    };
+  };
+
+  it('starts the Windows helper with a small pool and widens it only for more hanging folders than it holds', async () => {
+    const disk = hangingDisk((target) => target.startsWith('/nas'));
+    const helper = poolOver(disk);
+    const reachability = create({ platform: 'win32', touch: disk.answer, startProcess: helper.startProcess });
+    expect(await reachability.check('/nas')).toBe('unreachable');
+    expect(helper.sizes).toEqual([32]);
+    const dead = Array.from({ length: 100 }, (_, index) => reachability.check(`/nas-${index}/project`));
+    expect(await reachability.check('/home/project')).toBe('available');
+    expect(new Set(await Promise.all(dead))).toEqual(new Set(['unreachable']));
+    expect(Math.max(...helper.sizes)).toBeGreaterThan(100);
+    expect(Math.max(...helper.sizes)).toBeLessThanOrEqual(256);
+  });
+
+  it('gives the helper its whole pool at once where unused threads cost no memory', async () => {
+    const disk = hangingDisk((target) => target.startsWith('/nas'));
+    const helper = poolOver(disk);
+    const reachability = create({ platform: 'darwin', touch: disk.answer, startProcess: helper.startProcess });
+    await reachability.check('/nas');
+    expect(helper.sizes).toEqual([256]);
+  });
+
   it('still answers when the helper process cannot run', async () => {
     const disk = hangingDisk((target) => target.startsWith('/nas'));
     const startProcess = (onExit) => {
@@ -132,7 +189,7 @@ describe('directory reachability', () => {
     syncBuiltinESMExports();
     try {
       const exits = [];
-      const probe = startProbeProcess((failed) => exits.push(failed));
+      const probe = startProbeProcess((failed) => exits.push(failed), 32);
       expect(await probe.touch(import.meta.dirname)).toBe(undefined);
       expect(exits).toEqual([true]);
     } finally {

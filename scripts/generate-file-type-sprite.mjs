@@ -30,10 +30,6 @@ const normalizeInnerSvg = (iconId, value) => {
   const idsBySpecificity = Array.from(idMap.keys()).sort((left, right) => right.length - left.length);
   for (const sourceId of idsBySpecificity) {
     const targetId = idMap.get(sourceId);
-    if (!targetId) {
-      continue;
-    }
-
     const escapedSourceId = escapeRegExp(sourceId);
     const idAttrPattern = new RegExp(`\\bid=(['"])${escapedSourceId}\\1`, 'g');
     const hrefPattern = new RegExp(`\\bhref=(['"])#${escapedSourceId}\\1`, 'g');
@@ -89,7 +85,7 @@ for (const iconId of baseIds) {
   if (!viewBoxById.has(lightId)) {
     symbols.push({
       id: lightId,
-      viewBox: viewBoxById.get(iconId) || '0 0 24 24',
+      viewBox: viewBoxById.get(iconId),
       inner: `<use href="#${iconId}" />`,
     });
   }
@@ -117,12 +113,13 @@ lines.push('');
 
 fs.writeFileSync(SPRITE_FILE, lines.join('\n'));
 
-const idLines = [
-  "export const FILE_TYPE_ICON_IDS = new Set<string>([",
-  ...symbols.map((symbol) => `  '${symbol.id}',`),
-  ']);',
-  '',
-];
+const idLines = ['export const FILE_TYPE_ICON_IDS = new Set<string>(['];
+const idsPerLine = 5;
+for (let i = 0; i < symbols.length; i += idsPerLine) {
+  const row = symbols.slice(i, i + idsPerLine).map(({ id }) => `'${id}'`);
+  idLines.push(`  ${row.join(', ')},`);
+}
+idLines.push(']);', '');
 
 fs.writeFileSync(IDS_FILE, idLines.join('\n'));
 console.log(`Generated ${path.relative(ROOT, SPRITE_FILE)} with ${symbols.length} symbols (${files.length} source SVG files)`);

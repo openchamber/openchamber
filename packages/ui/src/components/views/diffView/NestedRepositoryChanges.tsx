@@ -120,13 +120,13 @@ const NestedRepositoryFileDiff = React.memo<NestedRepositoryFileDiffProps>(({
         return (
             <div className="flex flex-col items-center gap-2 px-4 py-4 typography-meta text-muted-foreground">
                 {t('diffView.state.largeDiff', { count: file.insertions + file.deletions })}
-                <button
-                    type="button"
-                    className="typography-ui-label text-primary hover:underline"
+                <Button
+                    variant="outline"
+                    size="sm"
                     onClick={() => setForceRenderLarge(true)}
                 >
                     {t('diffView.actions.renderAnyway')}
-                </button>
+                </Button>
             </div>
         );
     }
@@ -246,13 +246,13 @@ export const NestedRepositoryChanges = React.memo<NestedRepositoryChangesProps>(
                         {t('diffView.nestedRepository.loadFailed')}
                     </div>
                     <div className="typography-meta text-muted-foreground max-w-[32rem] text-center">{status.message}</div>
-                    <button
-                        type="button"
-                        className="typography-ui-label text-primary hover:underline"
+                    <Button
+                        variant="outline"
+                        size="sm"
                         onClick={() => setRetryNonce((nonce) => nonce + 1)}
                     >
                         {t('diffView.actions.retry')}
-                    </button>
+                    </Button>
                 </div>
             ) : null}
             {status.kind === 'ready' && status.files.length === 0 ? (
@@ -269,7 +269,7 @@ export const NestedRepositoryChanges = React.memo<NestedRepositoryChangesProps>(
                                     type="button"
                                     aria-expanded={isOpen}
                                     onClick={() => toggleFile(nestedFile.path)}
-                                    className="flex w-full items-center gap-2 px-3 py-1 text-start text-foreground/80 transition-colors hover:text-foreground"
+                                    className="oc-control-focus flex w-full items-center gap-2 px-3 py-1 text-start text-foreground/80 outline-none transition-colors hover:text-foreground"
                                     title={nestedFile.path}
                                 >
                                     <Icon name={isOpen ? 'arrow-down-s' : 'arrow-right-s'} className="size-4 shrink-0 text-muted-foreground" />

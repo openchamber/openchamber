@@ -1,9 +1,8 @@
 export type ConfigChangeScope = "agents" | "providers" | "commands" | "skills" | "all";
 
 export interface ConfigChangeEvent {
-  scopes: ConfigChangeScope[];
+  scope: Exclude<ConfigChangeScope, "all">;
   source?: string;
-  timestamp: number;
 }
 
 type ConfigChangeListener = (event: ConfigChangeEvent) => void | Promise<void>;
@@ -20,25 +19,10 @@ export function subscribeToConfigChanges(
 }
 
 export function emitConfigChange(
-  scopes: ConfigChangeScope | ConfigChangeScope[],
+  scope: Exclude<ConfigChangeScope, "all">,
   options?: { source?: string },
 ): void {
-  const normalized = Array.isArray(scopes) ? scopes : [scopes];
-  const uniqueScopes = Array.from(new Set(normalized));
-
-  if (uniqueScopes.length === 0) {
-    return;
-  }
-
-  if (uniqueScopes.includes("all")) {
-    uniqueScopes.splice(0, uniqueScopes.length, "all");
-  }
-
-  const event: ConfigChangeEvent = {
-    scopes: uniqueScopes,
-    source: options?.source,
-    timestamp: Date.now(),
-  };
+  const event: ConfigChangeEvent = { scope, source: options?.source };
 
   for (const listener of listeners) {
     try {
@@ -56,7 +40,7 @@ export function emitConfigChange(
 
 export function scopeMatches(
   event: ConfigChangeEvent,
-  scope: ConfigChangeScope,
+  scope: Exclude<ConfigChangeScope, "all">,
 ): boolean {
-  return event.scopes.includes("all") || event.scopes.includes(scope);
+  return event.scope === scope;
 }

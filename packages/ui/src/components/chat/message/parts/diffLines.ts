@@ -10,19 +10,19 @@ const namesOneFile = (oldHeader: string, newHeader: string): boolean => {
 
 type DiffLine = { kind: 'file' | 'hunk' | 'added' | 'removed' | 'other'; line: string };
 
+export const startsNextFile = (lines: readonly string[], index: number, oldRemaining: number, newRemaining: number): boolean => {
+    if (!lines[index].startsWith('--- ') || !lines[index + 1]?.startsWith('+++ ')) return false;
+    const following = lines[index + 2];
+    const pairCompletesHunk = oldRemaining === 1 && newRemaining === 1 && !namesOneFile(lines[index], lines[index + 1]);
+    if (following?.startsWith('@@')) return !pairCompletesHunk;
+    return !following && oldRemaining <= 0 && newRemaining <= 0;
+};
+
 export function* readDiffLines(diffText: string): Generator<DiffLine> {
     const lines = diffText.split('\n');
     let inHunk = false;
     let oldRemaining = 0;
     let newRemaining = 0;
-
-    const startsNextFile = (index: number): boolean => {
-        if (!lines[index].startsWith('--- ') || !lines[index + 1]?.startsWith('+++ ')) return false;
-        const following = lines[index + 2];
-        const pairCompletesHunk = oldRemaining === 1 && newRemaining === 1 && !namesOneFile(lines[index], lines[index + 1]);
-        if (following?.startsWith('@@')) return !pairCompletesHunk;
-        return !following && oldRemaining <= 0 && newRemaining <= 0;
-    };
 
     for (const [index, line] of lines.entries()) {
         if (line.startsWith('@@')) {
@@ -33,7 +33,7 @@ export function* readDiffLines(diffText: string): Generator<DiffLine> {
             yield { kind: 'hunk', line };
             continue;
         }
-        if (line.startsWith('diff --git ') || (inHunk && startsNextFile(index))) inHunk = false;
+        if (line.startsWith('diff --git ') || (inHunk && startsNextFile(lines, index, oldRemaining, newRemaining))) inHunk = false;
 
         if (line.startsWith('+')) {
             newRemaining--;

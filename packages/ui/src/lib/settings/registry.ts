@@ -296,7 +296,6 @@ export const SETTINGS_REGISTRY = {
   openCodeUpdateToastDismissedVersion: field({ scope: 'instance', parse: parseTrimmedStringUpTo(128) }),
   autoDeleteEnabled: field({ scope: 'instance', parse: parseBoolean, ui: uiStore('autoDeleteEnabled', (v) => useUIStore.getState().setAutoDeleteEnabled(v)) }),
   autoDeleteAfterDays: field({ scope: 'instance', parse: parseIntegerInRange(1, 365), ui: uiStore('autoDeleteAfterDays', (v) => useUIStore.getState().setAutoDeleteAfterDays(v)) }),
-  nodeAgentSlots: field({ scope: 'instance', parse: fromSchema(z.number().int().min(1).max(64)) }),
   nodeIcon: field({ scope: 'instance', parse: fromSchema(machineIcon), ui: machineIconBinding }),
   autoIncludesLocal: field({ scope: 'instance', parse: parseBoolean }),
   nodeProjectsRoot: field({ scope: 'instance', parse: parseTrimmedStringUpTo(4096) }),
@@ -629,6 +628,7 @@ export const LOCAL_DEVICE_KEYS = [
   'theme',
   'isSidebarOpen',
   'sidebarFoldedForExpandedZone',
+  'sidebarFoldedForSide',
   'sidebarWidth',
   'contextPanelByDirectory',
   'contextZoneSizes',
@@ -714,7 +714,7 @@ export const parseSettingsDocument = (payload: unknown): DesktopSettings | null 
   return result;
 };
 
-const isSameValue = (left: SettingsValue, right: SettingsValue): boolean => {
+export const isSameSettingValue = (left: SettingsValue, right: SettingsValue): boolean => {
   if (left === right) return true;
   if (left === undefined || right === undefined) return false;
   return JSON.stringify(left) === JSON.stringify(right);
@@ -727,7 +727,7 @@ export const applySettingsToStores = (snapshot: DesktopSettings, source?: 'read'
     const useInitial = spec.scope === 'instance' || (source === 'read' && spec.defaultOnRead);
     const value = snapshot[key] === undefined && useInitial ? spec.ui.initial?.() : snapshot[key];
     if (value === undefined) continue;
-    if (isSameValue(spec.ui.read(), value)) continue;
+    if (isSameSettingValue(spec.ui.read(), value)) continue;
     spec.ui.write(value, snapshot);
   }
 };

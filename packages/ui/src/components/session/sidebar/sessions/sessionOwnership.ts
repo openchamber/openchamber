@@ -313,3 +313,23 @@ export const createSessionOwnershipIndex = (
     directoryResolutions: resolvedOwners.size,
   };
 };
+
+export const orderSessionOwnership = (
+  ownership: SessionOwnershipIndex,
+  orderedSessions: readonly Session[],
+  previous: SessionOwnershipIndex | null,
+): SessionOwnershipIndex => {
+  const sessionsByProject = new Map<string, Session[]>();
+  for (const session of orderedSessions) {
+    const owner = ownership.bySessionId.get(session.id);
+    if (!owner) continue;
+    const projectSessions = sessionsByProject.get(owner.projectId);
+    if (projectSessions) projectSessions.push(session);
+    else sessionsByProject.set(owner.projectId, [session]);
+  }
+  for (const [projectId, sessions] of sessionsByProject) {
+    const before = previous?.sessionsByProject.get(projectId);
+    if (before && before.length === sessions.length && before.every((session, index) => session === sessions[index])) sessionsByProject.set(projectId, before);
+  }
+  return { ...ownership, sessionsByProject };
+};

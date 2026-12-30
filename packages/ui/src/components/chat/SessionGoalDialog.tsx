@@ -1,12 +1,12 @@
 import React from 'react';
-import { Button } from '@/components/ui/button';
+import { Button, ButtonFeedback } from '@/components/ui/button';
 import {
   Dialog,
   DialogContent,
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import { Textarea } from '@/components/ui/textarea';
+import { ProseTextarea } from '@/components/ui/prose-field';
 import { NumberInput } from '@/components/ui/number-input';
 import { toast } from '@/components/ui';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -84,23 +84,24 @@ function SessionGoalForm({ goal, onOpenChange, sessionId, directory }: Omit<Sess
   ));
   const [budgetEnabled, setBudgetEnabled] = React.useState(() => Boolean(goal?.tokenBudget));
   const [tokenBudget, setTokenBudget] = React.useState<number>(() => goal?.tokenBudget ?? 200_000);
-  const [busy, setBusy] = React.useState(false);
+  const [pending, setPending] = React.useState<'save' | 'clear' | null>(null);
+  const busy = pending !== null;
 
   React.useEffect(() => {
     if (!goal?.objectiveFile || objectiveContent === null) return;
     setObjective((current) => (current === '' ? objectiveContent : current));
   }, [goal?.objectiveFile, objectiveContent]);
 
-  const run = React.useCallback(async (action: () => Promise<void>, closeAfter: boolean) => {
-    setBusy(true);
+  const run = React.useCallback(async (kind: 'save' | 'clear', action: () => Promise<void>) => {
+    setPending(kind);
     try {
       await action();
-      if (closeAfter) onOpenChange(false);
+      onOpenChange(false);
     } catch (error) {
       console.warn('[session-goal] action failed:', error);
       toast.error(t('chat.goal.toast.actionFailed'));
     } finally {
-      setBusy(false);
+      setPending(null);
     }
   }, [onOpenChange, t]);
 
@@ -113,8 +114,8 @@ function SessionGoalForm({ goal, onOpenChange, sessionId, directory }: Omit<Sess
   const canSave = !isCompleted && !cannotCheck && trimmedObjective.length > 0 && (!goal || objectiveChanged || budgetChanged);
 
   const handleSave = () => run(
+    'save',
     () => setSessionGoal(sessionId, directory, { objective: trimmedObjective, tokenBudget: budgetValue }, goal),
-    true,
   );
 
   return (
@@ -160,7 +161,7 @@ function SessionGoalForm({ goal, onOpenChange, sessionId, directory }: Omit<Sess
                     {objective.length}/{SESSION_GOAL_OBJECTIVE_CHAR_LIMIT}
                   </span>
                 </div>
-                <Textarea
+                <ProseTextarea
                   value={objective}
                   onChange={(event) => setObjective(event.target.value)}
                   placeholder={t('chat.goal.dialog.objectivePlaceholder')}
@@ -170,26 +171,14 @@ function SessionGoalForm({ goal, onOpenChange, sessionId, directory }: Omit<Sess
               </div>
 
               <div className="flex items-center gap-8">
-                <div
-                  className="flex cursor-pointer items-center gap-2"
-                  role="button"
-                  tabIndex={0}
-                  aria-pressed={budgetEnabled}
-                  onClick={() => setBudgetEnabled((value) => !value)}
-                  onKeyDown={(event) => {
-                    if (event.key === ' ' || event.key === 'Enter') {
-                      event.preventDefault();
-                      setBudgetEnabled((value) => !value);
-                    }
-                  }}
-                >
+                <label className="flex cursor-pointer items-center gap-2">
                   <Checkbox
                     checked={budgetEnabled}
                     onChange={setBudgetEnabled}
                     ariaLabel={t('chat.goal.dialog.budgetLabel')}
                   />
                   <span className="typography-ui-label text-foreground">{t('chat.goal.dialog.budgetLabel')}</span>
-                </div>
+                </label>
                 {budgetEnabled && (
                   <NumberInput
                     value={tokenBudget}
@@ -209,8 +198,8 @@ function SessionGoalForm({ goal, onOpenChange, sessionId, directory }: Omit<Sess
 
           <div className="flex items-center gap-2 pt-1">
             {goal && (
-              <Button variant="destructive" size="sm" disabled={busy} onClick={() => run(() => clearSessionGoal(sessionId, directory), true)}>
-                {t('chat.goal.action.clear')}
+              <Button variant="destructive" size="sm" disabled={busy} aria-busy={pending === 'clear'} onClick={() => run('clear', () => clearSessionGoal(sessionId, directory))}>
+                <ButtonFeedback state={pending === 'clear' ? 'pending' : null}>{t('chat.goal.action.clear')}</ButtonFeedback>
               </Button>
             )}
             <div className="flex flex-1 items-center justify-end gap-2">
@@ -218,8 +207,8 @@ function SessionGoalForm({ goal, onOpenChange, sessionId, directory }: Omit<Sess
                 {t('chat.goal.action.cancel')}
               </Button>
               {!isCompleted && (
-                <Button size="sm" disabled={busy || !canSave} onClick={handleSave}>
-                  {goal ? t('chat.goal.action.save') : t('chat.goal.action.start')}
+                <Button size="sm" disabled={busy || !canSave} aria-busy={pending === 'save'} onClick={handleSave}>
+                  <ButtonFeedback state={pending === 'save' ? 'pending' : null}>{goal ? t('chat.goal.action.save') : t('chat.goal.action.start')}</ButtonFeedback>
                 </Button>
               )}
             </div>

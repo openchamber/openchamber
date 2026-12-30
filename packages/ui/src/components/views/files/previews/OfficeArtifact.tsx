@@ -417,7 +417,7 @@ export const OfficeArtifact: React.FC<{
           <Tooltip>
             <TooltipTrigger asChild>
               <Button type="button" variant="outline" size="sm" onClick={() => setAttempt((value) => value + 1)}>
-                <Icon name="refresh" className="me-2 size-4" />
+                <Icon name="refresh" className="size-4" />
                 {t('filesView.artifact.state.retry')}
               </Button>
             </TooltipTrigger>

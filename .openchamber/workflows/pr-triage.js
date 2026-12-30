@@ -1,6 +1,6 @@
 export const meta = {
   name: 'pr-triage',
-  description: 'Run the ready work assigned by triage-prs/scripts/round.py. The coordinator owns admission, publication and CI.',
+  description: 'Run the ready work assigned by github-triage/scripts/round.py. The coordinator owns admission, publication and CI.',
   phases: ['Sweep', 'Verdict', 'Fix', 'Review', 'Apply'],
   args: {
     round: { type: 'string', required: true },
@@ -32,7 +32,7 @@ const edit = record({
   notes: text, needsHands: text, declined: list(text), blocker: text,
 });
 const review = record({ tree: text, blocker: text, findings: list(record({ file: text, scenario: text, cause: text, fix: text })) });
-const skill = '.agents/skills/triage-prs/SKILL.md';
+const skill = '.agents/skills/github-triage/references/pull-requests.md';
 const stages = {
   Sweep: ['build', args.mechanical, sweep, `Follow Phase 1, timeline, trusted reviewers and Standing decisions in ${skill}. Use the saved snapshot. Return one row per number, drafts as draft. Include keeper, closure template, pickup context and reason in note. Order review:ready first, then smallest delta. Read only.`],
   Verdict: ['review-pr', args.reviewer, verdict, `Follow pr-review and ${skill}, including pickup, Standing decisions and the skeptical scope pass with file evidence or "none" per question. Confirm the live pinned head. Report in Ukrainian, readyAction verbatim in English. Include dependency numbers, manual gates and unresolved product choices, including visible behavior and non-obvious security/auth/sync changes. Empty strings or arrays when absent. Read only.`],

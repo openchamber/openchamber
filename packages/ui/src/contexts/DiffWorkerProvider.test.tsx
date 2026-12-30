@@ -45,7 +45,7 @@ const mountView = async (onPool: (pool: WorkerPoolManager) => void, themeIds = {
   const themeContext = {
     currentTheme: dark, availableThemes: themes, customThemeIds: [], customThemesLoading: false,
     setTheme: noThemeChange, reloadCustomThemes: noThemeChange, importTheme: noThemeChange, deleteImportedTheme: noThemeChange,
-    isSystemPreference: false, setSystemPreference: noThemeChange, themeMode: 'dark', setThemeMode: noThemeChange,
+    themeMode: 'dark', setThemeMode: noThemeChange,
     lightThemeId: light.metadata.id, darkThemeId: dark.metadata.id,
     setLightThemePreference: noThemeChange, setDarkThemePreference: noThemeChange,
   } satisfies import('./theme-system-context').ThemeContextValue;

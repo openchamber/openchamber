@@ -38,7 +38,7 @@ mock.module('@/components/chat/column/BackgroundConversation', () => ({ VoiceDes
 mock.module('@/lib/runtime-fetch', () => ({ runtimeFetch: async () => Response.json({}) }));
 mock.module('@/lib/desktop', () => ({ isVSCodeRuntime: () => false }));
 mock.module('@/lib/dictation/use-dictation-audio-source', () => ({ isDictationCaptureSupported: () => true }));
-mock.module('@/hooks/useDurationTicker', () => ({ useWaitingBlink: () => '' }));
+mock.module('@/hooks/useDurationTicker', () => ({ useWaitingBlink: () => '', useSpinnerPhase: () => 0 }));
 mock.module('@/components/dictation/DictationWaveform', () => ({ DictationWaveform: () => null }));
 mock.module('@/components/icon/Icon', () => ({ Icon: () => null }));
 mock.module('@/lib/shortcuts', () => ({ formatShortcutForDisplay: () => '', getEffectiveShortcutCombo: () => '' }));

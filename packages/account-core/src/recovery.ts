@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-import { aad, bitsFromCrockford, concat, crockfordFromBits, groupCode, normalizeCrockford, randomBytes, utf8 } from './bytes.ts';
+import { aad, bitsFromCrockford, concat, crockfordFromBits, groupCode, normalizeCrockford, randomBytes, readCrockford, utf8 } from './bytes.ts';
 import { ecPrivateJwkSchema, type EcPrivateJwk } from './device-keys.ts';
 import { fail } from './errors.ts';
 import { assertKeyspaceId } from './ids.ts';
@@ -35,7 +35,7 @@ export const formatRecoveryKit = async (secret: Uint8Array): Promise<string> => 
 };
 
 export const parseRecoveryKit = async (input: string): Promise<Uint8Array> => {
-  const compact = input.replace(/[\s-]/g, '').toUpperCase().replace(/[IL]/g, '1').replace(/O/g, '0');
+  const compact = readCrockford(input);
   const body = compact.length === RECOVERY_KIT_PREFIX.length + SECRET_CHARS + CHECK_CHARS && compact.startsWith('0CRK1')
     ? compact.slice(RECOVERY_KIT_PREFIX.length)
     : compact;

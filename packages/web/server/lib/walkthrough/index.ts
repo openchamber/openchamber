@@ -89,7 +89,7 @@ setTimeout(() => {
 }, 0).unref?.();
 
 const GENERATION_TIMEOUT_BASE_MS = 120_000;
-const GENERATION_TIMEOUT_PER_HUNK_MS = 1_000;
+const GENERATION_TIMEOUT_PER_HUNK_MS = 5_000;
 const GENERATION_TIMEOUT_MAX_MS = 900_000;
 
 const generationTimeoutMs = (hunkCount: number) => Math.min(
@@ -209,7 +209,8 @@ const resolveModel = (directory: string, explicitModel: string | undefined, prov
 
 export const __testing = { generationTimeoutMs, walkthroughOutputTokens };
 
-async function loadCurrentDiff(directory: string, source: WalkthroughSource, deps: WalkthroughDependencies, readContext: ReadContext | undefined) {
+async function loadCurrentDiff(directory: string, source: WalkthroughSource, deps: WalkthroughDependencies, trusted: ReadContext | undefined) {
+  const readContext = trusted && source.kind === 'pr' && source.linked ? { ...trusted, linked: true } : trusted;
   const { sections } = await loadSourceSections(directory, source, { ...deps, readContext });
   const built = buildDigest(sections);
   return built;
@@ -524,7 +525,6 @@ async function runGeneration({ directory, source, repoRoot, key, force, explicit
     prompt: options.prompt,
     system: options.system,
     directory,
-    sessionID: `openchamber-walkthrough-${cacheKey}`,
     model: `${model.providerID}/${model.modelID}`,
     variant: model.variant,
     responseSchema: options.responseSchema,

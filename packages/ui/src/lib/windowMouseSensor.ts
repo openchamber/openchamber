@@ -4,10 +4,9 @@ import type { SensorInstance, SensorProps } from '@dnd-kit/core';
 type Point = { x: number; y: number };
 
 export interface WindowMouseSensorOptions {
-  activationConstraint?: {
+  activationConstraint: {
     distance: number;
   };
-  onActivation?: (args: { event: MouseEvent }) => void;
 }
 
 const preventDefault = (event: Event) => {
@@ -31,11 +30,7 @@ export class WindowMouseSensor implements SensorInstance {
 
   static activators = [{
     eventName: 'onMouseDown' as const,
-    handler: ({ nativeEvent: event }: React.MouseEvent, { onActivation }: WindowMouseSensorOptions): boolean => {
-      if (event.button !== 0) return false;
-      onActivation?.({ event });
-      return true;
-    },
+    handler: ({ nativeEvent: event }: React.MouseEvent): boolean => event.button === 0,
   }];
 
   constructor(props: SensorProps<WindowMouseSensorOptions>) {
@@ -57,12 +52,7 @@ export class WindowMouseSensor implements SensorInstance {
     this.win.addEventListener('dragstart', preventDefault);
     this.win.addEventListener('contextmenu', preventDefault);
 
-    const constraint = this.props.options.activationConstraint;
-    if (constraint && constraint.distance > 0) {
-      this.props.onPending(this.props.active, constraint, this.initialCoordinates);
-      return;
-    }
-    this.handleStart();
+    this.props.onPending(this.props.active, this.props.options.activationConstraint, this.initialCoordinates);
   }
 
   private detach(suppressNextClick: boolean) {
@@ -108,7 +98,7 @@ export class WindowMouseSensor implements SensorInstance {
         x: this.initialCoordinates.x - coordinates.x,
         y: this.initialCoordinates.y - coordinates.y,
       };
-      if (constraint && Math.hypot(delta.x, delta.y) < constraint.distance) {
+      if (Math.hypot(delta.x, delta.y) < constraint.distance) {
         this.props.onPending(this.props.active, constraint, this.initialCoordinates, delta);
         return;
       }

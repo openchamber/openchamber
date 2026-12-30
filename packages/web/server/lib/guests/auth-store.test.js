@@ -93,6 +93,23 @@ describe('guest auth store', () => {
 });
 
 describe('concurrent auth changes', () => {
+  test('a refused change rejects its caller and nothing else', async () => {
+    const dir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'oc-guest-auth-'));
+    const file = guestAuthPersistPath(dir);
+    await fs.promises.writeFile(file, '{', 'utf8');
+    const unhandled = [];
+    const record = (reason) => unhandled.push(reason);
+    process.on('unhandledRejection', record);
+    try {
+      await expect(patchGuestAuth('clickup', { clientId: 'id' }, file)).rejects.toThrow('Invalid guest auth store');
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.off('unhandledRejection', record);
+      await fs.promises.rm(dir, { recursive: true, force: true });
+    }
+  });
+
   test('two patches at once both land', async () => {
     const dir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'oc-guest-auth-'));
     const file = guestAuthPersistPath(dir);

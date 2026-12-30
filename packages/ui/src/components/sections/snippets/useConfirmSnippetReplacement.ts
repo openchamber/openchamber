@@ -12,6 +12,7 @@ export function useConfirmSnippetReplacement() {
     const discard = await confirm({
       title: t('settings.snippets.sidebar.dialog.discardTitle'),
       message: t('settings.snippets.sidebar.dialog.discardDescription', { name: selectedSnippetName ?? '' }),
+      object: selectedSnippetName ?? undefined,
       action: t('settings.snippets.sidebar.dialog.discard'),
     });
     if (!discard || getSettingsSnippetsStore() !== store || store.getState().editorDraft !== editorDraft) return false;

@@ -1,7 +1,15 @@
 import React from 'react';
 import { afterDelay } from '@/lib/timing/afterDelay';
 
-const OPEN_DELAY_MS = 300;
+const OPEN_DELAY_MS = 400;
+const GROUP_WINDOW_MS = 400;
+
+let leftAt = Number.NEGATIVE_INFINITY;
+const markLeft = () => { leftAt = performance.now(); };
+const inGroup = () => {
+    const elapsed = performance.now() - leftAt;
+    return elapsed >= 0 && elapsed < GROUP_WINDOW_MS;
+};
 
 const anchorOf = (target: EventTarget | null): HTMLElement | null => (
     target instanceof Element ? target.closest<HTMLElement>('[data-row-tooltip]') : null
@@ -56,8 +64,9 @@ export function useDelegatedTooltipAnchor(containerRef: React.RefObject<HTMLElem
             if (target === current) return;
             current = target;
             cancelDelay?.();
+            if (open) markLeft();
             if (!target) close();
-            else if (open) show(target);
+            else if (open || inGroup()) show(target);
             else cancelDelay = afterDelay(OPEN_DELAY_MS, () => show(target));
         };
         const endPress = () => {
@@ -167,10 +176,12 @@ export function useHoverTooltipAnchor() {
         focus: (target: HTMLElement) => setAnchor(target),
         enter: (target: HTMLElement) => {
             clearDelay();
-            cancelDelay.current = afterDelay(OPEN_DELAY_MS, () => setAnchor(target));
+            if (inGroup()) setAnchor(target);
+            else cancelDelay.current = afterDelay(OPEN_DELAY_MS, () => setAnchor(target));
         },
         close: () => {
             clearDelay();
+            if (anchor) markLeft();
             setAnchor(null);
         },
     };

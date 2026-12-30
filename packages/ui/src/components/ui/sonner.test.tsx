@@ -41,7 +41,7 @@ describe('Toaster', () => {
     windowInstance.close();
   });
 
-  test('pins toast elevation without querying the document on unrelated DOM changes', async () => {
+  test('leaves toasts to the shared glass and out of the tab order, without querying the document on unrelated DOM changes', async () => {
     await act(async () => root.render(<Toaster />));
 
     const documentQueries = spyOn(document, 'querySelectorAll');
@@ -49,17 +49,19 @@ describe('Toaster', () => {
     await act(async () => {
       toast('Saved');
     });
-    // The observer pins the toast on its own schedule, which a loaded machine
+    // The observer reaches the toast on its own schedule, which a loaded machine
     // pushes past any fixed wait.
     for (let tries = 0; tries < 100; tries += 1) {
       await settle();
-      if (document.querySelector<HTMLElement>('[data-sonner-toast]')?.style.getPropertyPriority('box-shadow')) break;
+      if (document.querySelector<HTMLElement>('[data-sonner-toast]')?.getAttribute('tabindex') === '-1') break;
     }
 
     const toastElement = document.querySelector<HTMLElement>('[data-sonner-toast]');
     expect(toastElement).not.toBeNull();
-    expect(toastElement?.style.getPropertyPriority('box-shadow')).toBe('important');
-    expect(toastElement?.style.getPropertyPriority('outline')).toBe('important');
+    // An inline background or shadow would paint over the glass classes.
+    expect(toastElement?.classList.contains('oc-glass-popover')).toBe(true);
+    expect(toastElement?.style.backgroundColor).toBe('');
+    expect(toastElement?.style.boxShadow).toBe('');
     expect(toastElement?.getAttribute('tabindex')).toBe('-1');
 
     // What streaming does to the rest of the app: DOM writes outside the toaster.

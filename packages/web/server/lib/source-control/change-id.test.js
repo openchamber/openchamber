@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { addChangeIdToHead, CHANGE_STACK_LIMIT, readBranchChangeIds, readBranchTip } from './change-id.js';
+import { addChangeIdToHead, readBranchChangeIds, readBranchTip } from './change-id.js';
 
 const ID_A = `I${'a'.repeat(40)}`;
 const ID_B = `I${'b'.repeat(40)}`;
@@ -35,7 +35,7 @@ describe('readBranchChangeIds', () => {
   it('reads the tip\'s Change-Id trailer, and the last one when there are several', async () => {
     const sha = commit(`Fix the thing\n\nChange-Id: ${ID_A}\nChange-Id: ${ID_B}\n`);
     await expect(readBranchChangeIds(directory, 'feature')).resolves.toEqual({
-      head: { sha, changeId: ID_B }, stack: [], truncated: false,
+      head: { sha, changeId: ID_B },
     });
   });
 
@@ -56,30 +56,9 @@ describe('readBranchChangeIds', () => {
     await expect(readBranchChangeIds(directory, 'feature')).resolves.toMatchObject({ head: { sha, changeId: ID_C } });
   });
 
-  it('lists a stack above the base, oldest first, each with its own Change-Id', async () => {
-    const first = commit(`One\n\nChange-Id: ${ID_A}\n`);
-    const second = commit('Two, without one');
-    const third = commit(`Three\n\nChange-Id: ${ID_C}\n`);
-    await expect(readBranchChangeIds(directory, 'feature', 'main')).resolves.toEqual({
-      head: { sha: third, changeId: ID_C },
-      stack: [{ sha: first, changeId: ID_A }, { sha: second, changeId: null }, { sha: third, changeId: ID_C }],
-      truncated: false,
-    });
-  });
-
-  it('reads at most the limit of a long stack, from the tip', async () => {
-    const shas = [];
-    for (let index = 0; index <= CHANGE_STACK_LIMIT; index += 1) shas.push(commit(`Commit ${index}`));
-    const { stack, truncated, head } = await readBranchChangeIds(directory, 'feature', 'main');
-    expect(truncated).toBe(true);
-    expect(stack).toHaveLength(CHANGE_STACK_LIMIT);
-    expect(stack.at(-1).sha).toBe(head.sha);
-    expect(stack[0].sha).toBe(shas[1]);
-  });
-
   it('refuses option-shaped or range refs and rejects a missing branch', async () => {
     await expect(readBranchChangeIds(directory, '--output=x')).rejects.toMatchObject({ code: 'INVALID_GIT_REF' });
-    await expect(readBranchChangeIds(directory, 'feature', 'main..x')).rejects.toMatchObject({ code: 'INVALID_GIT_REF' });
+    await expect(readBranchChangeIds(directory, 'main..x')).rejects.toMatchObject({ code: 'INVALID_GIT_REF' });
     // A branch that does not exist is a 404 the route shell answers as JSON, not a process failure.
     await expect(readBranchChangeIds(directory, 'missing')).rejects.toMatchObject({ code: 'GIT_BRANCH_NOT_FOUND', status: 404 });
   });

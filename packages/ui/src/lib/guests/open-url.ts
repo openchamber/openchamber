@@ -24,7 +24,7 @@ export const guestUrlTarget = (url: string, { panelAvailable, directory, linksIn
 
 type GuestUrlSchemeGrant = Pick<InstalledGuest, 'capabilities' | 'urlSchemes'>;
 
-export const grantedUrlSchemes = (guest: GuestUrlSchemeGrant): string[] => (
+const grantedUrlSchemes = (guest: GuestUrlSchemeGrant): string[] => (
   guest.capabilities.granted.includes('urlSchemes') ? guest.urlSchemes ?? [] : []
 );
 

@@ -12,7 +12,7 @@ export const launchDetachedOpenCodeKiller = (processInfo) => {
     const script = `
 $ErrorActionPreference = 'SilentlyContinue'
 $targetPid = ${pid}
-$graceMs = ${Math.max(0, Math.trunc(OPENCODE_SHUTDOWN_GRACE_MS))}
+$graceMs = ${OPENCODE_SHUTDOWN_GRACE_MS}
 function Stop-ProcessTree([int]$processId, [bool]$force) {
   if ($processId -le 0) { return }
   $children = Get-CimInstance Win32_Process -Filter "ParentProcessId=$processId"

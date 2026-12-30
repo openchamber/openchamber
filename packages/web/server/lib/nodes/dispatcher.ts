@@ -14,7 +14,6 @@ import type { AnswerPath } from './answer-rewriter.js';
 import { adaptSessionRecord, isUnderNodesRoot, keyOnNode, parseNodeKey, SESSION_ID_ROUTE } from './paths.js';
 import { classifyNodeRoute, INTERNAL_NODE_REFUSAL, isQuotaLimitReset, isQuotaRoute, machineReadPath, machineUpdatePath, squadArtifactRefusal } from './policy.js';
 import { admittedSessionOf, promptMessageIdOf, VIA_MESSAGE_HEADER } from './push-rule.js';
-import { NODE_ID } from './registry.js';
 import { NODE_QUOTA_CAPABILITY, NODE_QUOTA_LIMIT_RESETS_CAPABILITY, NODE_UPDATE_CAPABILITY } from '../node-self/status.js';
 import { isSettingsSdkRoute } from '../opencode/settings-sdk-scope.js';
 import { areRemoteMachinesBlocked } from '../enterprise-mode.js';
@@ -37,6 +36,7 @@ export type NodeReachState = 'checking' | 'online' | 'unreachable' | 'needs_upda
 export interface NodeDispatcherNodes {
   isKnown(nodeId: string): Promise<boolean>;
   reachOf(nodeId: string): NodeReachState | null;
+  checkReach(nodeId: string): Promise<boolean>;
   capabilitiesOf(nodeId: string): Promise<readonly string[]>;
   tokenOf(nodeId: string): Promise<string | null>;
   requester: UpstreamRequester;
@@ -237,10 +237,6 @@ export function createNodeDispatcher({ nodes, sessions, project = (_, record) =>
       return;
     }
     const { nodeId: routedNodeId } = route;
-    if (!NODE_ID.test(routedNodeId)) {
-      answerFailure(res, 404, 'node_not_found', 'There is no such machine.');
-      return;
-    }
     const method = (req.method ?? 'GET').toUpperCase();
     const refusal = classifyNodeRoute(method, url.pathname);
     if (refusal) {
@@ -259,7 +255,8 @@ export function createNodeDispatcher({ nodes, sessions, project = (_, record) =>
       }
       nodes.want(nodeId);
       const reach = nodes.reachOf(nodeId);
-      if (reach === 'refused' || reach === 'needs_update') {
+      if (reach === 'refused' || reach === 'needs_update' ||
+        (method === 'POST' && /^\/api\/session\/?$/i.test(url.pathname) && !await nodes.checkReach(nodeId))) {
         answerFailure(res, 503, 'node_unreachable', 'The machine cannot be reached right now.');
         return;
       }

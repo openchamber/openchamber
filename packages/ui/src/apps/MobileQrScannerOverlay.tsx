@@ -78,14 +78,14 @@ export const MobileQrScannerOverlay: React.FC<{ onCancel: () => void }> = ({ onC
     >
       <div className="flex flex-1 flex-col items-center justify-center gap-6">
         <div className="aspect-square w-full max-w-72 rounded-[28px] border-2 border-foreground/90 shadow-[0_0_0_9999px_color-mix(in_srgb,var(--surface-background)_18%,transparent)]" aria-hidden />
-        <p className="max-w-sm rounded-[16px] border border-edge bg-background px-4 py-3 text-center typography-markdown text-foreground shadow-sm">
+        <p className="max-w-sm rounded-xl bg-background px-4 py-3 text-center typography-markdown text-foreground shadow-md forced-colors:border">
           {t('mobile.connect.welcome.scanHint', {
             computer: t('settings.machines.devices.connectComputer'),
             phone: t('settings.machines.devices.connectPhone'),
           })}
         </p>
       </div>
-      <Button type="button" variant="outline" size="lg" className="mx-auto min-h-12 w-full max-w-sm bg-background" onClick={onCancel}>
+      <Button type="button" variant="outline" size="lg" className="mx-auto min-h-12 w-full max-w-sm bg-background hover:bg-[color-mix(in_srgb,var(--foreground)_6%,var(--background))] active:bg-[color-mix(in_srgb,var(--foreground)_10%,var(--background))]" onClick={onCancel}>
         <Icon name="close" className="size-[18px]" />
         {t('mobile.instances.cancelEdit')}
       </Button>

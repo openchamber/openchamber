@@ -120,6 +120,7 @@ export function createDirections({ journal, entries, complete, listPools, create
   const inventory = (owner: string) => {
     const children = new Map<string, string[]>();
     const closedDelegations = new Set<string>();
+    const deliveryProblems = new Map<string, number>();
     const all = new Map<string, Worker>();
     const members = new Map<string, string | null>();
     const attach = (key: string, entry: Worker) => {
@@ -146,6 +147,7 @@ export function createDirections({ journal, entries, complete, listPools, create
     for (const entry of delegated()) {
       if (entry.parentSessionId !== owner && !all.has(entry.parentSessionId)) continue;
       const key = `${entry.nodeId}:${entry.sessionId}`;
+      if (entry.parentSessionId === owner && entry.deliveryProblemAt !== undefined) deliveryProblems.set(key, entry.deliveryProblemAt);
       const previous = all.get(key);
       if (entry.closedAt) closedDelegations.add(key);
       else if (entry.parentSessionId === owner) members.set(key, entry.title ?? null);
@@ -164,7 +166,7 @@ export function createDirections({ journal, entries, complete, listPools, create
       const entry = all.get(key);
       if (entry) workers.set(key, entry);
     }
-    return { workers, members, lead, descend, closedDelegations };
+    return { workers, members, lead, descend, closedDelegations, deliveryProblems };
   };
   const validate = (owner: string, digest: LeadDigest | undefined, changes: DigestChanges) => {
     const ids = new Set([...read(owner, digest).keys(), ...changes.tracks.map((track) => track.id)]);

@@ -11,6 +11,7 @@ import { parseJsonAnswer, sendToNode } from '../nodes/transport.js';
 import type { MachinesHubAccess } from '../nodes/wiring.js';
 import type { OpenChamberAccountRuntime } from '../openchamber-account/runtime.js';
 import { connectAsThisDevice } from '../openchamber-account/routes.js';
+import { parseJsonOrNull } from '../nodes/transport.js';
 
 const SYNC_EVERY_MS = 3 * 60_000;
 const FIRST_SYNC_AFTER_MS = 15_000;
@@ -69,7 +70,8 @@ export function createAccountMachines({ hub, account, keys, isBlocked, autoConne
   const readSeen = async () => {
     if (seen) return seen;
     const text = await fs.readFile(seenPath, 'utf8').catch(() => null);
-    const parsed = text === null ? null : seenFileSchema.safeParse(JSON.parse(text));
+    const parsed = text === null ? null : seenFileSchema.safeParse(parseJsonOrNull(text));
+    if (parsed && !parsed.success) logger.warn(`[machine-work] ${SEEN_FILE} is unreadable, so removed account machines may connect again`);
     seen = new Set(parsed?.success ? parsed.data.seen : []);
     return seen;
   };
@@ -78,7 +80,8 @@ export function createAccountMachines({ hub, account, keys, isBlocked, autoConne
     const fresh = serverIds.filter((serverId) => !current.has(serverId));
     if (fresh.length === 0) return;
     for (const serverId of fresh) current.add(serverId);
-    await fs.writeFile(seenPath, JSON.stringify({ seen: [...current] }), { mode: 0o600 }).catch((error) => logger.warn(`[machine-work] could not save account machines: ${error instanceof Error ? error.message : error}`));
+    const temporary = `${seenPath}.${process.pid}.tmp`;
+    await fs.writeFile(temporary, JSON.stringify({ seen: [...current] }), { mode: 0o600 }).then(() => fs.rename(temporary, seenPath)).catch((error) => logger.warn(`[machine-work] could not save account machines: ${error instanceof Error ? error.message : error}`));
   };
 
   const ownerAccountId = () => account().lease()?.accountId ?? null;

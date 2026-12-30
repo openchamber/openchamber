@@ -98,14 +98,11 @@ Como máximo trabajan 8 agentes a la vez, y una ejecución inicia como máximo 2
 
 ## Ejecutar agentes en otras máquinas
 
-[Añade la máquina](/es/remote-instances/) y [prepara el proyecto allí](/es/projects-on-machines/). Usa `agent(prompt, { target: { kind: 'node', node: 'studio' } })` con el nombre de **Máquinas**. Con `target: { kind: 'auto' }`, OpenChamber elige la máquina apta con más plazas libres para agentes. Puede elegir este equipo. Esta es la **Selección automática de máquina**.
+[Añade la máquina](/es/remote-instances/) y [prepara el proyecto allí](/es/projects-on-machines/). Usa `agent(prompt, { target: { kind: 'node', node: 'studio' } })` con el nombre de **Máquinas**.
 
 ```js
 const readme = await agent('Summarize README.md.', {
   target: { kind: 'node', node: 'studio' },
-})
-const license = await agent('Summarize LICENSE.', {
-  target: { kind: 'auto' },
 })
 ```
 

@@ -7,6 +7,7 @@ import type { SpaceEntry } from './spaces-api';
 import { useSpacesStore } from './spaces-store';
 import { isDraftSendWaiting, waitForPendingDraftWorktreeRequest } from '@/lib/worktrees/pendingDraftWorktree';
 import { useSessionUIStore } from '@/sync/session-ui-store';
+import { onIdleClock } from '@/test/idle-clock';
 
 const ID = 'a1b2c3d4e5f6';
 const PROJECT = '/home/me/app';
@@ -118,14 +119,14 @@ describe('startSpaceCreation', () => {
     expect(await outcome).toEqual({ directory: `/spaces/${ID}/mono/packages/app%20demo` });
   });
 
-  test('a ready step whose folder lies outside the space holds the waiting message until the host\'s list names the folder, through a failed read', async () => {
+  test('a ready step whose folder lies outside the space holds the waiting message until the host\'s list names the folder, through a failed read', onIdleClock(async () => {
     host({ status: 200, body: {} }, null, null, `/spaces/${ID}/mono/packages/app`, 1);
     await start();
     const { requestId, outcome } = waitingMessage();
     useSpacesStore.getState().noteProgress({ spaceId: ID, step: 'ready', failure: null, directory: `/spaces/${ID}/app\\..\\..\\..\\home\\me` });
     expect(draftSpaceTarget(requestId, useSpacesStore.getState().journey)).toEqual({ kind: 'preparing' });
     expect(await outcome).toEqual({ directory: `/spaces/${ID}/mono/packages/app` });
-  });
+  }));
 
   test('a ready step whose folder lies outside the space never sends the waiting message to the creation\'s own folder while the host still lists the space as being made', async () => {
     host({ status: 200, body: {} }, null, null, DIRECTORY, 0, 'preparing');
@@ -163,13 +164,13 @@ describe('startSpaceCreation', () => {
     }
   });
 
-  test('a ready step whose folder lies outside the space returns the waiting message when the host\'s list cannot be read', async () => {
+  test('a ready step whose folder lies outside the space returns the waiting message when the host\'s list cannot be read', onIdleClock(async () => {
     host({ status: 200, body: {} }, null, null, `/spaces/${ID}/mono/packages/app`, 3);
     await start();
     const { outcome } = waitingMessage();
     useSpacesStore.getState().noteProgress({ spaceId: ID, step: 'ready', failure: null, directory: `/spaces/${ID}/app\\..\\..\\..\\home\\me` });
     expect(await outcome).toEqual({ error: 'refused' });
-  });
+  }));
 
   test('a draft that had not sent yet stays where the user types, and finds the space when it sends', async () => {
     host({ status: 200, body: {} });

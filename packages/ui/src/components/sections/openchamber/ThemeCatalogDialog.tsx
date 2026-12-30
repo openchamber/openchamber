@@ -2,7 +2,7 @@ import React from 'react';
 import { toast } from 'sonner';
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from '@/components/ui/dialog';
 import { MobileOverlayPanel } from '@/components/ui/MobileOverlayPanel';
-import { Button } from '@/components/ui/button';
+import { Button, ButtonFeedback } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Icon } from '@/components/icon/Icon';
 import { useI18n } from '@/lib/i18n';
@@ -155,7 +155,7 @@ export function ThemeCatalogDialog({ pickFile, fileBusy, onClose }: { pickFile: 
     <Button
       variant="ghost"
       size="sm"
-      className="w-7 shrink-0 px-0"
+      className="size-7 shrink-0 px-0 has-[>svg]:px-0"
       aria-label={t('settings.themeImport.back')}
       title={t('settings.themeImport.back')}
       disabled={saving || (state.step === 'package' && state.status === 'loading')}
@@ -169,7 +169,7 @@ export function ThemeCatalogDialog({ pickFile, fileBusy, onClose }: { pickFile: 
     <Button
       variant="ghost"
       size="sm"
-      className="shrink-0 text-muted-foreground hover:text-foreground"
+      className="shrink-0"
       disabled={busy}
       onClick={() => setSelected(allSelected ? new Set() : new Set(selectable.map((variant) => variant.key)))}
     >
@@ -207,7 +207,7 @@ export function ThemeCatalogDialog({ pickFile, fileBusy, onClose }: { pickFile: 
       return (
         <div className="space-y-1">
           {state.results.map((extension) => (
-            <Button key={`${extension.namespace}.${extension.name}`} variant="ghost" className="h-auto w-full justify-start py-2 text-start" onClick={() => void load(extension)}>
+            <Button key={`${extension.namespace}.${extension.name}`} variant="ghost" className="h-auto w-full justify-start rounded-[var(--oc-radius-tile)] px-2 py-2 text-start text-foreground hover:bg-interactive-hover active:bg-interactive-hover" onClick={() => void load(extension)}>
               <ExtensionIcon extension={extension} />
               <span className="min-w-0">
                 <span className="block truncate" dir="auto">{extension.label}</span>
@@ -240,13 +240,13 @@ export function ThemeCatalogDialog({ pickFile, fileBusy, onClose }: { pickFile: 
 
   const footer = (
     <div className={cn('flex items-center gap-2', isMobile ? 'flex-col-reverse items-stretch' : 'justify-between')}>
-      <Button variant="ghost" className={cn('text-muted-foreground hover:text-foreground', !isMobile && '-ms-2')} disabled={busy} onClick={pickFile}>
+      <Button variant="ghost" className={cn(!isMobile && '-ms-2')} disabled={busy} onClick={pickFile}>
         <Icon name="file-upload" className="size-4" />
         {t('settings.themeImport.chooseFile')}
       </Button>
       {state.step === 'variants' ? (
-        <Button disabled={!selected.size || busy} onClick={() => void install()}>
-          {t(saving ? 'settings.themeImport.busy' : 'settings.themeImport.importSelected')}
+        <Button disabled={!selected.size || busy} aria-busy={saving} onClick={() => void install()}>
+          <ButtonFeedback state={saving ? 'pending' : null}>{t('settings.themeImport.importSelected')}</ButtonFeedback>
         </Button>
       ) : null}
     </div>
@@ -267,7 +267,7 @@ export function ThemeCatalogDialog({ pickFile, fileBusy, onClose }: { pickFile: 
         renderHeader={(closeButton) => (
           <div className="flex items-center gap-1 border-b border-edge-muted py-2 ps-3 pe-3">
             {backButton}
-            <h2 dir="auto" className="min-w-0 flex-1 truncate typography-ui-label font-semibold text-foreground">{title}</h2>
+            <h2 dir="auto" className="min-w-0 flex-1 truncate typography-ui-label font-medium text-foreground">{title}</h2>
             {selectAll}
             {closeButton}
           </div>
@@ -293,7 +293,7 @@ export function ThemeCatalogDialog({ pickFile, fileBusy, onClose }: { pickFile: 
           <Button
             variant="ghost"
             size="sm"
-            className="ms-1 w-7 shrink-0 px-0 text-muted-foreground hover:text-foreground"
+            className="ms-1 size-7 shrink-0 px-0 has-[>svg]:px-0"
             aria-label={t('dialog.common.actions.close')}
             onClick={onClose}
           >
@@ -319,8 +319,8 @@ function VariantSkeleton({ columns }: { columns: number }) {
     <span role="status" className="sr-only">{t('common.loading')}</span>
     <div aria-hidden className={cn('grid gap-2', columns === 3 ? 'grid-cols-3' : 'grid-cols-2', blink)}>
       {Array.from({ length: columns }, (_, index) => index).map((index) => (
-        <div key={index} className="space-y-2 rounded-xl p-1.5 oc-tile">
-          <span className="block aspect-[8/5] rounded-lg oc-tile-inset" />
+        <div key={index} className="space-y-2 rounded-[var(--oc-radius-tile)] p-1.5 oc-tile">
+          <span className="block aspect-[8/5] rounded-md oc-tile-inset" />
           <span className="block h-3 w-24 rounded oc-tile-inset" />
         </div>
       ))}
@@ -352,30 +352,30 @@ function VariantCard({ variant, selected, saved, disabled, onToggle }: {
         onToggle();
       }}
       className={cn(
-        'flex min-w-0 select-none flex-col gap-1.5 rounded-xl p-1.5 focus-visible:outline-none',
+        'flex min-w-0 select-none flex-col gap-1.5 rounded-[var(--oc-radius-tile)] p-1.5 outline-none oc-control-focus',
         interactive && 'cursor-pointer',
         'oc-tile',
-        interactive && 'oc-tile-hover focus-visible:bg-interactive-hover',
+        interactive && 'oc-tile-hover',
         !ready && 'opacity-60',
       )}
     >
       {ready
-        ? <ThemeSchematic layout="desktop" theme={variant.theme} className="w-full rounded-lg" />
-        : <span className="flex aspect-[8/5] items-center justify-center rounded-lg oc-tile-inset"><Icon name="palette" className="size-6 text-muted-foreground" /></span>}
+        ? <ThemeSchematic layout="desktop" theme={variant.theme} className="w-full rounded-md" />
+        : <span className="flex aspect-[8/5] items-center justify-center rounded-md oc-tile-inset"><Icon name="palette" className="size-6 text-muted-foreground" /></span>}
       <div className="flex min-w-0 items-start gap-2 px-1 pb-0.5">
         {saved
-          ? <Icon name="check" className="mt-0.5 size-4 shrink-0 text-[var(--status-success-text)]" />
+          ? <Icon name="check" className="mt-[3px] size-3.5 shrink-0 text-[var(--status-success-text)]" />
           : (
             <span
               aria-hidden
               className={cn(
-                'mt-[3px] flex size-3.5 shrink-0 items-center justify-center rounded-[4px] border',
+                'oc-control-ink mt-[3px] flex size-3.5 shrink-0 items-center justify-center rounded-[calc(4px*var(--oc-corners,1))] border',
                 selected
-                  ? 'border-[color:color-mix(in_srgb,var(--foreground)_60%,var(--interactive-border))]'
+                  ? 'border-transparent bg-[var(--oc-control-solid)] text-[var(--oc-control-ink)] forced-colors:border-[Highlight]'
                   : 'border-[color:color-mix(in_srgb,var(--foreground)_40%,var(--interactive-border))]',
               )}
             >
-              {selected ? <Icon name="check" className="size-2.5 text-foreground" /> : null}
+              {selected ? <Icon name="check" className="size-2.5" /> : null}
             </span>
           )}
         <span className="min-w-0 flex-1">

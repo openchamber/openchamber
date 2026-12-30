@@ -51,6 +51,16 @@ const makeIndex = ({ pages, records = {}, overlay = null, failPage = false, fail
 };
 
 describe('session index', () => {
+  it('never replaces a newer entry or resurrects a deleted session from a late creation reply', async () => {
+    const { index } = makeIndex({ pages: [[record('child', { title: 'Renamed' })]] });
+    await index.rebuild();
+    index.created(record('child'));
+    expect(index.get('child').title).toBe('Renamed');
+    index.observe({ type: 'session.deleted', data: { sessionID: 'child' } });
+    index.created(record('child'));
+    expect(index.get('child')).toBeNull();
+  });
+
   it('holds every session of a complete walk with the sidebar fields', async () => {
     const { index } = makeIndex({
       pages: [[record('a', { metadata: { openchamber: { pinned: { at: 5 }, work: { state: 'open' } } }, model: { providerID: 'p', id: 'm', variant: 'high' } })], [record('b', { parentID: 'a', time: { idle: 9 } }), record('h', { metadata: { hidden: true } })]],
@@ -229,4 +239,40 @@ describe('session index', () => {
     expect(index.state()).toBe('stale');
     expect(staleCount).toBe(1);
   });
+});
+
+it('answers a parent only while its record is current', async () => {
+  const link = (parentID, extra = {}) => ({ metadata: { openchamber: { kind: 'workflow-agent', parentID, ...extra } } });
+  const sessions = {
+    root: record('root'),
+    child: record('child', { parentID: 'root' }),
+    agent: record('agent', link('root')),
+    runAgent: record('runAgent', link('run_1', { parentKind: 'run' })),
+  };
+  let release = () => {};
+  let reading = Promise.resolve();
+  const index = createSessionIndex({
+    listPage: async () => ({ data: Object.values(sessions), next: null }),
+    getSession: async (id) => { await reading; return sessions[id]; },
+    readArchiveOverlay: async () => null,
+  });
+  expect(index.currentWalkLink('root')).toBeUndefined();
+  await index.rebuild();
+  expect(index.currentWalkLink('root')).toEqual({ id: null, viaWorkflowLink: false });
+  expect(index.currentWalkLink('child')).toEqual({ id: 'root', viaWorkflowLink: false });
+  expect(index.currentWalkLink('agent')).toEqual({ id: 'root', viaWorkflowLink: true });
+  expect(index.currentWalkLink('runAgent')).toEqual({ id: null, viaWorkflowLink: false });
+  expect(index.currentWalkLink('unknown')).toBeUndefined();
+
+  sessions.agent = record('agent', link('other'));
+  reading = new Promise((resolve) => { release = resolve; });
+  index.observe({ type: 'session.metadata.updated', data: { sessionID: 'agent' } });
+  expect(index.currentWalkLink('agent')).toBeUndefined();
+  const settled = index.settle();
+  expect(index.currentWalkLink('agent')).toBeUndefined();
+  release();
+  await settled;
+  expect(index.currentWalkLink('agent')).toEqual({ id: 'other', viaWorkflowLink: true });
+  index.markStale();
+  expect(index.currentWalkLink('agent')).toBeUndefined();
 });

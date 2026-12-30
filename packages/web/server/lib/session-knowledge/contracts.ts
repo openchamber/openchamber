@@ -89,6 +89,9 @@ export interface KnowledgeEntries {
   'openchamber.extensions'?: string;
   'openchamber.lead'?: string;
   'openchamber.lead-brief'?: string;
+  'openchamber.team-rules'?: string;
+  'openchamber.authority'?: string;
+  'openchamber.lead-decisions'?: string;
 }
 
 export interface KnowledgeSummaryNote {
@@ -139,6 +142,7 @@ export interface SessionKnowledgeDependencies {
   readLeadBrief?: ((sessionId: string) => Promise<string | null>) | null;
   isLeadModelApprovalEnabled?: () => Promise<boolean>;
   readSessionMetadata?: ((sessionId: string) => Promise<SessionMetadata | undefined>) | null;
+  readTeamRules?: (owner: string) => Promise<string | null>;
   persistSessionMetadata?: ((sessionId: string, directory: string, patch: {
     openchamber: { project_context_pins: SessionPins };
   }) => Promise<SessionMetadata>) | null;

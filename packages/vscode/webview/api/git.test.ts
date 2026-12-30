@@ -188,6 +188,26 @@ describe('createVSCodeGitAPI network operations', () => {
   });
 });
 
+describe('createVSCodeGitAPI worktree creation', () => {
+  beforeEach(() => { messages.length = 0; });
+
+  test('waits for the extension host as long as the create command runs', async () => {
+    const create = createVSCodeGitAPI().worktree?.create;
+    assert.ok(create);
+    mock.timers.enable({ apis: ['setTimeout'] });
+    let creating: ReturnType<typeof create>;
+    try {
+      creating = create('/workspace/repo', { mode: 'new', branchName: 'topic', createCommand: './make-worktree' });
+      mock.timers.tick(10 * 60 * 1000);
+    } finally {
+      mock.timers.reset();
+    }
+    const created = { path: '/workspace/topic', branch: 'topic' };
+    respond(messages[0], created);
+    assert.deepEqual(await creating, created);
+  });
+});
+
 describe('createVSCodeGitAPI worktree removal', () => {
   beforeEach(() => { messages.length = 0; });
 

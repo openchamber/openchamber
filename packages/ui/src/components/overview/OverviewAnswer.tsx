@@ -10,7 +10,7 @@ import {
 import { dropFormDraft, formDraftScope, formSignatureOf, loadFormDraft, saveFormDraft, subscribeFormDraft } from '@/components/chat/formDrafts';
 import { isChatActionUnavailable, useChatActionUnavailable } from '@/components/connection/connectionRecovery';
 import { toast } from '@/components/ui';
-import { Button } from '@/components/ui/button';
+import { Button, ButtonFeedback } from '@/components/ui/button';
 import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
 import { useI18n } from '@/lib/i18n';
 import { isIMECompositionEvent } from '@/lib/ime';
@@ -134,7 +134,9 @@ export const OverviewAnswer: React.FC<{
       {form.sessionID !== rootSessionId ? <span className="typography-micro text-muted-foreground">{t('chat.formCard.fromSubagent')}</span> : null}
       {layout === 'mobile' ? <div>{questions}</div> : <ScrollableOverlay outerClassName="max-h-[50vh]" className="overscroll-contain" disableHorizontal>{questions}</ScrollableOverlay>}
       <div className="flex flex-wrap items-center gap-2">
-        <Button size="xs" disabled={!canSubmit} onClick={() => void submit()}>{t('chat.formCard.submit')}</Button>
+        <Button size="xs" disabled={!canSubmit} aria-busy={sending || undefined} onClick={() => void submit()}>
+          <ButtonFeedback state={sending ? 'pending' : null}>{t('chat.formCard.submit')}</ButtonFeedback>
+        </Button>
         {answered ? (
           <>
             <Button size="xs" variant="ghost" onClick={onClose}>{t('dialog.common.actions.close')}</Button>

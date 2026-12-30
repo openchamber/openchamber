@@ -20,14 +20,6 @@ describe('MessageFreshnessDetector.shouldAnimateMessage', () => {
         detector.clearAll();
     });
 
-    test('fresh message animates once and is recorded as seen', () => {
-        detector.recordSessionStart('session-a');
-        const message = makeAssistantMessage('msg-fresh', Date.now());
-
-        expect(detector.shouldAnimateMessage(message, 'session-a')).toBe(true);
-        expect(detector.hasBeenAnimated('msg-fresh')).toBe(true);
-    });
-
     test('regression #2124: fresh message does not re-animate when returning to the session', () => {
         detector.recordSessionStart('session-a');
         const message = makeAssistantMessage('msg-fresh', Date.now());
@@ -46,15 +38,14 @@ describe('MessageFreshnessDetector.shouldAnimateMessage', () => {
         const message = makeAssistantMessage('msg-old', Date.now() - 60_000);
 
         expect(detector.shouldAnimateMessage(message, 'session-a')).toBe(false);
-        expect(detector.hasBeenAnimated('msg-old')).toBe(true);
-        expect(detector.shouldAnimateMessage(message, 'session-a')).toBe(false);
+    // The same id with a fresh time still does not animate, so the id was recorded.
+    expect(detector.shouldAnimateMessage(makeAssistantMessage('msg-old', Date.now()), 'session-a')).toBe(false);
     });
 
     test('message evaluated without a recorded session start does not animate and is recorded', () => {
         const message = makeAssistantMessage('msg-no-session', Date.now());
 
         expect(detector.shouldAnimateMessage(message, 'session-a')).toBe(false);
-        expect(detector.hasBeenAnimated('msg-no-session')).toBe(true);
 
         // Recording the session start afterwards must not resurrect the animation.
         detector.recordSessionStart('session-a');

@@ -76,12 +76,12 @@ export const UsageLimitResetButton: React.FC<{
               type="button"
               size="icon"
               variant="ghost"
-              className="size-6 shrink-0 text-muted-foreground"
+              className="size-6 shrink-0"
               onClick={() => setConfirming(true)}
               disabled={pending || !spendable}
               aria-label={`${spendable ? `${t('chat.workStatus.usage.limitReset.use')}. ` : ''}${available}: ${reset.count}`}
             >
-              <Icon name={pending ? 'loader-4' : 'restart'} className={pending ? 'size-[13px] animate-spin' : 'size-[13px]'} />
+              <Icon name={pending ? 'loader-4' : 'restart'} className={pending ? 'size-[13px] motion-safe:animate-spin' : 'size-[13px]'} />
             </Button>
           </span>
         </TooltipTrigger>
@@ -105,8 +105,8 @@ export const UsageLimitResetButton: React.FC<{
               </DialogDescription>
             </DialogHeader>
             <DialogFooter>
-              <Button size="sm" variant="outline" autoFocus onClick={() => setConfirming(false)}>{t('dialog.common.actions.cancel')}</Button>
-              <Button size="sm" onClick={() => void spend()}>{t('chat.workStatus.usage.limitReset.confirm.action')}</Button>
+              <Button variant="ghost" autoFocus onClick={() => setConfirming(false)}>{t('dialog.common.actions.cancel')}</Button>
+              <Button onClick={() => void spend()}>{t('chat.workStatus.usage.limitReset.confirm.action')}</Button>
             </DialogFooter>
           </DialogContent>
         </Dialog>

@@ -74,7 +74,6 @@ export const installDownloadedDesktopUpdate = ({
           downgrade: state.pendingUpdate?.downgrade === true,
         });
         settled = true;
-        autoUpdater.off('error', fail);
         resolve(null);
         log.info('[electron] package installed; restarting into the new version');
         state.updateInstallPending = false;

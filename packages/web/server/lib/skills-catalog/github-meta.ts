@@ -1,6 +1,5 @@
 import { fetchWithOutboundProxy } from '../outbound-proxy.js';
-import { isPersistedCacheEntry, readDiskCache, writeDiskCache } from './disk-cache.js';
-import type { PersistedCacheEntry } from './disk-cache.js';
+import { createDiskBackedEntries } from './disk-cache.js';
 
 interface GitHubRepoMeta {
   stars: number | null;
@@ -20,49 +19,8 @@ const FAILURE_CACHE_TTL_MS = 5 * 60 * 1000;
 const FETCH_TIMEOUT_MS = 1500;
 const DISK_CACHE_FILE = 'skills-github-meta.json';
 
-const metaCache = new Map<string, PersistedCacheEntry>();
+const { entries: metaCache, load: loadDiskEntries, scheduleWrite: scheduleDiskWrite, ignoreDisk } = createDiskBackedEntries(DISK_CACHE_FILE);
 const inFlight = new Map<string, Promise<GitHubRepoMeta | null>>();
-
-let diskLoaded = false;
-let diskWriteTimer: ReturnType<typeof setTimeout> | null = null;
-
-const loadDiskEntries = () => {
-  if (diskLoaded) {
-    return;
-  }
-  diskLoaded = true;
-  const persisted = readDiskCache(DISK_CACHE_FILE);
-  if (!persisted) {
-    return;
-  }
-  const now = Date.now();
-  for (const [repo, entry] of Object.entries(persisted)) {
-    if (
-      isPersistedCacheEntry(entry)
-      && entry.expiresAt > now
-    ) {
-      metaCache.set(repo, entry);
-    }
-  }
-};
-
-const scheduleDiskWrite = () => {
-  if (diskWriteTimer) {
-    return;
-  }
-  diskWriteTimer = setTimeout(() => {
-    diskWriteTimer = null;
-    const now = Date.now();
-    const persisted: Record<string, PersistedCacheEntry> = {};
-    for (const [repo, entry] of metaCache.entries()) {
-      if (entry.expiresAt > now) {
-        persisted[repo] = entry;
-      }
-    }
-    writeDiskCache(DISK_CACHE_FILE, persisted);
-  }, 1000);
-  diskWriteTimer.unref();
-};
 
 const parseMeta = (payload: { stargazers_count?: unknown; pushed_at?: unknown }): GitHubRepoMeta => {
   const pushedAt = payload.pushed_at;
@@ -131,5 +89,5 @@ export async function fetchGitHubRepoMetas(normalizedRepos: Array<string | null 
 export function clearGitHubMetaCache() {
   metaCache.clear();
   inFlight.clear();
-  diskLoaded = true;
+  ignoreDisk();
 }

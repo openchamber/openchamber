@@ -3,6 +3,7 @@ import { readContextPart } from './messages/contextParts';
 import { parseMetadata } from './metadataParse';
 import type { Message, Metadata, Part, ToolPart } from './opencode/model';
 import { readPromptOrigin } from './opencode/prompt-origin';
+import { projectAssistantContent } from './opencode/projection';
 import { readSessionNotice } from './opencode/session-notices';
 import { isShownInPlace, renderedPage } from './opencode/tools';
 import { scriptCards } from './opencode/script-cards';
@@ -11,11 +12,12 @@ import { UI_BLOCK_ANSWER_METADATA_KEY, uiBlockAnswerRecord } from './uiBlockRepl
 const wakes = new Set([
   'openchamber-session', 'openchamber-workflow', 'openchamber-wait', 'openchamber-pr-watch',
   'openchamber-watch', 'openchamber-pool', 'openchamber-strategy', 'openchamber-share-answer', 'openchamber-lead-handover',
-  'openchamber-publish-reminder',
+  'openchamber-publish-reminder', 'openchamber-wake-guard',
   'shell', 'subagent', 'codemode',
 ]);
 
 const scheduleSchema = z.object({ id: z.string().trim().min(1) });
+const wakeSource = z.string();
 
 export function leadInput(message: Message): 'human' | 'background' | undefined {
   if (message.role === 'user') {
@@ -24,8 +26,8 @@ export function leadInput(message: Message): 'human' | 'background' | undefined 
     return scheduled || readPromptOrigin(message) ? 'background' : 'human';
   }
   if (message.role !== 'synthetic') return;
-  const source = message.metadata?.source;
-  if (typeof source === 'string' && wakes.has(source)) return 'background';
+  const source = wakeSource.safeParse(message.metadata?.source).data;
+  if (source && wakes.has(source)) return 'background';
   const answer = message.metadata?.[UI_BLOCK_ANSWER_METADATA_KEY];
   if (answer && parseMetadata(uiBlockAnswerRecord, answer).success) return 'human';
   if (message.metadata?.openchamberLeadAnswer || source === 'openchamber-page-answer') {
@@ -55,9 +57,30 @@ export function createLeadRun() {
   };
 }
 
-const publicationSchema = z.object({ openchamber: z.object({ leadPublished: z.record(z.string(), z.unknown()) }) });
+const replyBody = z.object({ text: z.string(), at: z.number() });
+type Replies = Map<string, { id: string; text: string; at: number }[]>;
+const sessionReplies = new WeakMap<object, Replies>();
+const publicationSchema = z.object({ openchamber: z.object({
+  leadPublished: z.record(z.string(), z.unknown()),
+  leadReplies: z.record(z.string(), z.unknown()).optional(),
+}) }).transform(({ openchamber }) => {
+  const replies: Replies = new Map();
+  for (const [id, value] of Object.entries(openchamber.leadReplies ?? {})) {
+    const split = id.lastIndexOf('_published_');
+    if (split < 1 || openchamber.leadPublished[id] !== true) continue;
+    const body = replyBody.safeParse(value);
+    if (!body.success) continue;
+    const anchor = id.slice(0, split);
+    const list = replies.get(anchor) ?? [];
+    list.push({ id, ...body.data });
+    replies.set(anchor, list);
+  }
+  for (const list of replies.values()) list.sort((a, b) => a.id.localeCompare(b.id));
+  if (replies.size) sessionReplies.set(openchamber.leadPublished, replies);
+  return openchamber.leadPublished;
+});
 export const leadPublications = (metadata?: Metadata) =>
-  parseMetadata(publicationSchema, metadata).data?.openchamber.leadPublished;
+  parseMetadata(publicationSchema, metadata).data;
 
 type Entry = { info: Message; parts: Part[] };
 const boundaries = new WeakSet<Message>();
@@ -140,9 +163,13 @@ export function leadConversation(records: Entry[], published?: ReturnType<typeof
   let hasHuman = false;
   let context: Entry[] = [];
   const messages: Entry[] = [];
+  const replies = published && sessionReplies.get(published);
+  const loaded = replies && new Map(records.map(record => [record.info.id, record]));
+  const included = new Set<string>();
   let stream: { record: Entry; index: number; count: number; background: boolean; full: boolean } | undefined;
   for (const record of records) {
     const message = record.info;
+    if (included.has(message.id)) continue;
     const input = leadInput(message);
     background = observe(message, input);
     if (input === 'human') {
@@ -162,6 +189,20 @@ export function leadConversation(records: Entry[], published?: ReturnType<typeof
       else if (message.role === 'assistant') messages.push(...publication(record, full, blocks));
       if (message.role === 'assistant' && message.id === streamingId) {
         stream = { record, index, count: messages.length - index, background, full };
+      }
+      if (message.role === 'assistant' && loaded) {
+        for (const { id, text, at } of replies?.get(message.id) ?? []) {
+          included.add(id);
+          const existing = loaded.get(id);
+          if (existing?.parts.some(part => part.type === 'text' && part.text === text) && existing.info.role === 'assistant' && existing.info.finish === 'stop') {
+            messages.push(...publication(existing, true));
+            continue;
+          }
+          const { sessionID, agent, providerID, modelID } = message;
+          const time = { created: at, completed: at };
+          const parts = projectAssistantContent([{ type: 'text', text }], { sessionID, messageID: id, ...time });
+          messages.push(...publication({ info: { id, sessionID, role: 'assistant', agent, providerID, modelID, time, finish: 'stop' }, parts }, true));
+        }
       }
     } else if (message.role === 'synthetic' && readContextPart({ type: 'text', metadata: message.metadata })) {
       context.push(record);

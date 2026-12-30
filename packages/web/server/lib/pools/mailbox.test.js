@@ -12,13 +12,50 @@ import { machineAgentRequestSchema } from '../workflows/machine-agents.js';
 import { attachMachineAgentPort } from '../nodes/workflow-agents.js';
 import { shownId } from './names.js';
 
+it('routes a remote coordinator by its claim and resolves a peer only under the same lead', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'squad-peer-'));
+  const store = createPoolStore(dir);
+  const hub = createPoolServer(dir, {}, { shutdown() {} }, null, async () => ({ agentControlToolEnabled: true }), () => {});
+  const worker = createPoolMailbox(async () => {}, async () => true);
+  const squad = (owner, title) => create(owner, dir, { goal: title, title, authority: 'Build', approvedModels: ['provider/approved'] });
+  const source = squad('lead', 'Source');
+  const peer = squad('lead', 'Peer');
+  const foreign = squad('other', 'Peer');
+  const task = claim(source, new Map());
+  const node = { id: 'aaaabbbbcccc', agents: true };
+  const session = 'ses_coordinator';
+  Object.assign(task.attempt, { sessionId: session, admitted: true, placed: { nodeId: node.id, name: 'machine', directory: '/repo' } });
+  store.transaction(save => [source, peer, foreign].forEach(p => save(p)));
+  const route = { coordinator: true, hub: 'hub', directory: '/repo', runId: source.poolId, agentKey: task.key, requestId: task.attempt.fence };
+  const receive = receivePoolKnowledge(hub.receive, hub, () => ({
+    async call(_, request) { worker.answer(route.hub, request.input); },
+  }), async () => true);
+  const unbind = worker.bind(session, route, () => ({ write: entry => receive(entry, node), ack: async () => {} }));
+  const send = ref => worker.exchange(session, ref, { text: 'Need build' }, 'squad.message', route.requestId);
+  attachMachineAgentPort({ requireCoordinator: async () => {}, drain() {} });
+  try {
+    await expect(send(foreign.poolId)).rejects.toThrow(/^No other squad of your team is /);
+    await expect(send('Peer')).resolves.toMatchObject({ peer: { squadId: shownId(peer.poolId) } });
+    expect(store.get(foreign.poolId).messages).toEqual([]);
+    expect(store.get(peer.poolId).messages[0].peer.title).toBe('Source');
+    store.transaction(save => save(squad('lead', 'Peer')));
+    await expect(send('Peer')).rejects.toThrow(/^2 squads of your team are titled "Peer"\. Use the ID /);
+  } finally {
+    unbind();
+    attachMachineAgentPort(null);
+    hub.shutdown();
+    store.close();
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
 it('routes a worker control call to its hub and refuses the same worker after its claim ends', async () => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'pool-mail-'));
   const machine = path.join(dir, 'machine');
   const settings = async () => ({ agentControlToolEnabled: true });
   const workflows = { shutdown() {} };
   const hub = createPoolServer(dir, {}, workflows, null, settings, () => {});
-  const worker = createPoolServer(machine, {}, workflows, null, settings, () => {});
+  const worker = createPoolServer(machine, { runningJobs: async () => [{ id: 'sh_test' }] }, workflows, null, settings, () => {});
   const control = createOpenChamberControlService({ poolRuntime: worker });
   const store = createPoolStore(dir);
   const node = { id: 'aaaabbbbcccc', agents: true };
@@ -63,7 +100,7 @@ it('routes a worker control call to its hub and refuses the same worker after it
   const publish = () => control.execute('squad.knowledge', { squadId: shownId(pool.poolId), squad: { knowledge: ['observed'] } }, '/repo', { contextSessionId: session, contextPoolFence: route.requestId });
   try {
     const call = (action, squad = {}, contextPoolFence = route.requestId) => control.execute(action,
-      { squadId: shownId(pool.poolId), squad }, '/repo', { contextSessionId: session, contextPoolFence });
+      { squad }, '/repo', { contextSessionId: session, contextPoolFence });
     await expect(call('squad.status', {}, 'stale')).rejects.toThrow(/current claim/);
     await expect(call('squad.configure', { limit: 5 })).rejects.toThrow();
     const result = await call('squad.result');
@@ -81,6 +118,25 @@ it('routes a worker control call to its hub and refuses the same worker after it
       squad: { state: 'progress', summary: 'Read the evidence', evidence: ['Passed'] } };
     for (let i = 0; i < 2; i++) await expect(worker.executeAction('report.send', report, session)).resolves.toEqual({ accepted: true });
     expect(store.get(pool.poolId).tasks[0].attempt.updates).toMatchObject([{ evidence: ['Passed'] }]);
+    await worker.executeAction('report.send', { ...report, poolReportId: 'call-wait', squad: {
+      state: 'waiting', summary: 'Running tests', waitingOn: ['sh_test'],
+    } }, session);
+    await worker.recordLocalOutput(pool.poolId, session, 'sh_test', 1234);
+    await vi.waitFor(() => expect(store.get(pool.poolId).tasks[0].attempt.lastOutputAt).toBe(1234));
+    await worker.mailbox.observe(session, 'job');
+    await vi.waitFor(() => expect(store.get(pool.poolId).tasks[0].attempt.jobRunning).toBe(true));
+    await worker.mailbox.observe(session, 'active');
+    await vi.waitFor(() => expect(store.get(pool.poolId).tasks[0].attempt.idleSince).toBeUndefined());
+    await expect(worker.executeAction('report.send', { ...report, poolReportId: 'call-cycle', squad: {
+      state: 'waiting', summary: 'Need label', waitingOn: ['label'],
+    } }, session)).rejects.toThrow('is itself waiting for your task');
+    await worker.executeAction('report.send', { ...report, poolReportId: 'call-park', squad: {
+      state: 'waiting', summary: 'Need a message', waitOver: true,
+    } }, session);
+    await worker.mailbox.observe(session, 'idle');
+    await vi.waitFor(() => expect(store.get(pool.poolId).tasks[0].attempt.parked).toBe(true));
+    hub.recordOutput(pool.poolId, session, 'sh_test', 9999, { nodeId: node.id, key: task.key, fence: 'old' });
+    expect(store.get(pool.poolId).tasks[0].attempt.lastOutputAt).toBeUndefined();
     expect((await publish()).facts[0]).toMatchObject({ text: 'observed', source: task.key, sessionId: session });
     expect(store.latest(pool.poolId).newest).toBe(1);
     const final = { ...report, poolReportId: 'call-2', squad: { state: 'done', summary: 'Read the evidence',

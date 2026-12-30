@@ -265,9 +265,6 @@
     "autoDeleteAfterDays": {
       "scope": "instance"
     },
-    "nodeAgentSlots": {
-      "scope": "instance"
-    },
     "nodeIcon": {
       "scope": "instance"
     },
@@ -1135,6 +1132,10 @@
       "local": true
     },
     "sidebarFoldedForExpandedZone": {
+      "scope": "device",
+      "local": true
+    },
+    "sidebarFoldedForSide": {
       "scope": "device",
       "local": true
     },

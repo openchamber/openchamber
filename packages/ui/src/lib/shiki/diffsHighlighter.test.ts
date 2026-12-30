@@ -1,11 +1,22 @@
 import { expect, test } from 'bun:test';
-import { getFiletypeFromFileName } from '@pierre/diffs';
+import { getFiletypeFromFileName, getSharedHighlighter } from '@pierre/diffs';
 import { isSupportedLanguage } from '@pierre/highlights';
 
 import { DIFFS_HIGHLIGHTER, toDiffsLanguage } from './diffsHighlighter';
 
 test('runs Highlights where WebAssembly with SIMD is available', () => {
   expect(DIFFS_HIGHLIGHTER).toBe('highlights');
+});
+
+test('Blood diffs load a lexer for the file extension', async () => {
+  const lang = getFiletypeFromFileName('src/clipboard.blood');
+  expect(lang).toBe('blood');
+  expect(getFiletypeFromFileName('src/clipboard.BLOOD')).toBe(lang);
+  expect(getFiletypeFromFileName('src/clipboard.Blood')).toBe(lang);
+  const theme = 'github-dark';
+  const engine = await getSharedHighlighter({ preferredHighlighter: DIFFS_HIGHLIGHTER, themes: [theme], langs: [lang] });
+  const [line] = engine.codeToTokens('priv fn line(t: u64) {}', { lang, theme }).tokens;
+  expect(new Set(line.map((token) => token.color)).size).toBeGreaterThan(2);
 });
 
 test('files Highlights has no lexer for take a close relative', () => {

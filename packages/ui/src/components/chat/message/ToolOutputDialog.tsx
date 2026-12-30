@@ -1,4 +1,4 @@
-import { isShellTool, isSubagentTool, isWriteTool } from '@/lib/opencode/tools';
+import { isPatchTool, isShellTool, isSubagentTool, isWriteTool, normalizeToolName } from '@/lib/opencode/tools';
 import React from 'react';
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
 import { FileTypeIcon } from '@/components/icons/FileTypeIcon';
@@ -31,6 +31,8 @@ import { usePreviewDismissLayer } from '@/hooks/usePreviewDismissLayer';
 import { useToolDialogEntry, useToolPreviewOverlayState, type ToolPreviewLifecycle } from '@/hooks/useToolPreviewOverlayState';
 import { VirtualizedCodeBlock, type CodeLine } from './parts/VirtualizedCodeBlock';
 import { JsonTreeView } from '@/components/ui/JsonTreeView';
+import { Button } from '@/components/ui/button';
+import { Banner } from '@/components/ui/banner';
 import { Icon } from "@/components/icon/Icon";
 import { getToolIcon } from './parts/toolPresentation';
 import { useGuestToolPresentation } from '@/lib/guests/tool-presentation';
@@ -588,29 +590,16 @@ const MermaidPreviewDialog: React.FC<ToolPreviewLifecycle & {
                             )}
 
                             {status === 'error' && (
-                                <div
-                                    className="rounded-xl p-3 space-y-3"
-                                    style={{
-                                        backgroundColor: 'var(--status-error-background)',
-                                    }}
+                                <Banner
+                                    tone="error"
+                                    action={(
+                                        <Button variant="outline" size="sm" onClick={() => void loadMermaidSource()}>
+                                            {t('chat.toolOutputDialog.mermaid.retry')}
+                                        </Button>
+                                    )}
                                 >
-                                    <p className="typography-markdown" style={{ color: 'var(--status-error)' }}>
-                                        {errorMessage || t('chat.toolOutputDialog.mermaid.renderFailed')}
-                                    </p>
-                                    <button
-                                        type="button"
-                                        onClick={() => {
-                                            void loadMermaidSource();
-                                        }}
-                                        className="px-3 py-1.5 rounded-lg typography-meta border transition-colors hover:bg-[var(--interactive-hover)]"
-                                        style={{
-                                            borderColor: 'var(--interactive-border)',
-                                            color: 'var(--surface-foreground)',
-                                        }}
-                                    >
-                                        {t('chat.toolOutputDialog.mermaid.retry')}
-                                    </button>
-                                </div>
+                                    {errorMessage || t('chat.toolOutputDialog.mermaid.renderFailed')}
+                                </Banner>
                             )}
 
                             {status === 'ready' && (
@@ -745,7 +734,7 @@ const ToolOutputDialog: React.FC<ToolOutputDialogProps> = ({ popup, onOpenChange
                     <ScrollableOverlay outerClassName="h-full max-h-[75vh]" className="tool-output-surface px-3 pe-4" disableHorizontal>
                         {popup.metadata?.input && typeof popup.metadata.input === 'object' &&
                             Object.keys(popup.metadata.input).length > 0 &&
-                            popup.metadata?.tool !== 'patch' ? (() => {
+                            !isPatchTool(popupToolName ?? undefined) ? (() => {
                                 const meta = popup.metadata!;
                                 const metaTool = typeof meta.tool === 'string' ? meta.tool : undefined;
                                 const input = meta.input as Record<string, unknown>;
@@ -771,7 +760,6 @@ const ToolOutputDialog: React.FC<ToolOutputDialogProps> = ({ popup, onOpenChange
                                                 code={getInputValue('command')!}
                                                 style={toolDisplayStyles.getPopupStyles()}
                                                 codeStyle={DIALOG_CODE_TAG_PROPS.style}
-                                                wrap
                                             />
                                         </div>
                                     ) : isSubagentTool(metaTool) && getInputValue('prompt') ? (
@@ -822,7 +810,7 @@ const ToolOutputDialog: React.FC<ToolOutputDialogProps> = ({ popup, onOpenChange
                         ) : popup.content ? (
                         <div className="p-4">
                             {(() => {
-                                const tool = typeof popup.metadata?.tool === 'string' ? popup.metadata.tool : undefined;
+                                const tool = normalizeToolName(popupToolName ?? undefined);
 
                                 if (tool === 'grep') {
                                     return (
@@ -860,7 +848,6 @@ const ToolOutputDialog: React.FC<ToolOutputDialogProps> = ({ popup, onOpenChange
                                                 code={popup.content}
                                                 style={toolDisplayStyles.getPopupContainerStyles()}
                                                 codeStyle={DIALOG_CODE_TAG_PROPS.style}
-                                                wrap
                                             />
                                         )
                                     );
@@ -887,7 +874,6 @@ const ToolOutputDialog: React.FC<ToolOutputDialogProps> = ({ popup, onOpenChange
                                         code={popup.content}
                                         style={toolDisplayStyles.getPopupContainerStyles()}
                                         codeStyle={DIALOG_CODE_TAG_PROPS.style}
-                                        wrap
                                     />
                                 );
                             })()}

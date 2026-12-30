@@ -27,17 +27,17 @@ export const createTerminalReadAction = ({ readSettings, getTerminalRuntime }: T
     if (!directory) {
       throw new OpenChamberControlError('terminal.list needs a folder: pass directory, because this call carries no session folder', 400);
     }
-    return { terminals: runtime.listTerminals({ directory }) };
+    return { terminals: runtime.listTerminals({ directory }).map(terminal => ({ ...terminal, terminalId: terminal.sessionId })) };
   }
 
-  const sessionId = asNonEmptyString(input.sessionId);
+  const sessionId = asNonEmptyString(input.terminalId) ?? asNonEmptyString(input.sessionId);
   if (!sessionId) {
-    throw new OpenChamberControlError('sessionId is required; terminal.list names them', 400);
+    throw new OpenChamberControlError('terminalId is required; terminal.list names them', 400);
   }
   const maxBytes = input.maxBytes;
   const terminal = runtime.readTerminal(sessionId, isFiniteBytes(maxBytes) ? { maxBytes } : {});
   if (!terminal) {
-    throw new OpenChamberControlError(`No terminal with sessionId ${sessionId}; terminal.list names this folder's terminals`, 404);
+    throw new OpenChamberControlError(`No terminal with terminalId ${sessionId}; terminal.list names this folder's terminals`, 404);
   }
   return terminal;
 };

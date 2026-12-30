@@ -147,7 +147,6 @@ var createReviewDrafts = (deps) => {
     return { state: "outcome-unknown" };
   };
   return {
-    reviewState,
     handlers: { reviewState },
     perform: (call, input) => {
       const { kind, normalized, target } = envelopeOf(input);

@@ -90,7 +90,7 @@ const visibleState = async (ctx, target) => ctx.page.evaluate(`(() => {
 const SEE_CHECK = (step) => (state) => {
   if (step.count !== undefined && state.shown !== step.count) return false
   if (step.count === undefined && state.shown === 0) return false
-  if (step.disabled !== undefined && !state.disabled.slice(0, Math.max(1, state.shown)).every((value) => value === step.disabled)) return false
+  if (step.disabled !== undefined && !state.disabled.every((value) => value === step.disabled)) return false
   return true
 }
 
@@ -247,6 +247,23 @@ const ACTIONS = {
       mkdirSync(dirname(file), { recursive: true })
       writeFileSync(file, content)
     }
+  },
+  // Trusts what the project's configuration runs now, as the dialog's answer
+  // would. The server drops its earlier answer for the folder when OpenCode
+  // notices the changed files, at a moment no scenario controls.
+  async "folder.trust"(_step, ctx) {
+    const url = `${ctx.stand.apiUrl}/api/opencode/trust`
+    const shown = await fetch(`${url}?directory=${encodeURIComponent(ctx.stand.project)}`, { signal: AbortSignal.timeout(DEFAULT_TIMEOUT_MS) })
+    if (!shown.ok) fail(`reading what the project runs answered ${shown.status}`)
+    const { fingerprint } = await shown.json()
+    if (!fingerprint) fail("the project's configuration runs nothing to trust")
+    const answer = await fetch(url, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ directory: ctx.stand.project, fingerprint }),
+      signal: AbortSignal.timeout(DEFAULT_TIMEOUT_MS),
+    })
+    if (!answer.ok) fail(`trusting the project answered ${answer.status}`)
   },
   async "file.delete"(step, ctx) {
     rmSync(projectPath(ctx, step.path), { force: true })

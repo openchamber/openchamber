@@ -1,10 +1,13 @@
 import React from 'react';
+import { isTouchLayout } from '../timeline/timelineMetrics';
 
 const STATUS_OVERLAY_RESERVED_HEIGHT = 40;
+const TOUCH_STATUS_OVERLAY_RESERVED_HEIGHT = 46;
 
 export const useStatusOverlayHeight = () => {
     const [statusOverlayHeight, setStatusOverlayHeight] = React.useState(0);
-    const composerOverlayHeight = Math.max(STATUS_OVERLAY_RESERVED_HEIGHT, statusOverlayHeight);
+    const reservedHeight = isTouchLayout() ? TOUCH_STATUS_OVERLAY_RESERVED_HEIGHT : STATUS_OVERLAY_RESERVED_HEIGHT;
+    const composerOverlayHeight = Math.max(reservedHeight, statusOverlayHeight);
     const statusOverlayObserverRef = React.useRef<ResizeObserver | null>(null);
     const onStatusOverlayNode = React.useCallback((node: HTMLDivElement | null) => {
         statusOverlayObserverRef.current?.disconnect();

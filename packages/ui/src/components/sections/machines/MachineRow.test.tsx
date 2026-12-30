@@ -52,12 +52,20 @@ test('shows one row per project, the offline and revoked states with their actio
   ));
   try {
     const recent = new Date().toISOString();
+    await render(machine({}));
+    expect(host.textContent).toContain('Unknown');
+    await render(machine({ activity: { kind: 'disk', bytes: 2 * 1024 ** 3 } }));
+    expect(host.textContent).toContain('Low disk: 2 GB free');
+    await render(machine({ activity: { kind: 'busy' } }));
+    expect(host.textContent).toContain('Busy');
     await render(machine({
+      activity: { kind: 'idle' },
       projects: [{ directory: '/home/me/app', name: 'app', identity: 'github.com/acme/app', defaultBranch: 'main', worktrees: [] }],
       satellite: [{ identity: 'github.com/acme/app', files: [], state: 'ready', directory: '/home/me/app', fetchedAt: recent, error: null }],
     }));
     expect(host.textContent).toContain('Over SSH · 2.9.0');
-    expect(host.textContent).toContain('Idle · up to 4 agents');
+    expect(host.textContent).toContain('Idle');
+    expect(host.textContent).not.toContain('up to');
     expect(host.textContent).toContain('1 project ready');
     const expander = [...host.querySelectorAll('button')].find((item) => item.textContent?.includes('Workshop'));
     await act(async () => expander?.click());

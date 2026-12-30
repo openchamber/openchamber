@@ -146,7 +146,6 @@ test('a clip the VS Code bridge refuses opens in the editor and closes the playe
         get git() { return unavailable(); },
         get files() { return unavailable(); },
         get settings() { return unavailable(); },
-        get permissions() { return unavailable(); },
         get notifications() { return unavailable(); },
         get sourceControl() { return unavailable(); },
     };

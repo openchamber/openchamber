@@ -13,12 +13,9 @@ import type { ItemBody, KeyAccess } from './contracts.js';
 export type OpenedRemote = { header: ObjectHeader; item: ItemBody | null; generation: number; digest: string };
 
 export class UnknownGenerationError extends Error {
-  readonly generation: number;
-
   constructor(generation: number) {
     super(`Object written under key generation ${generation}, which this device does not have yet`);
     this.name = 'UnknownGenerationError';
-    this.generation = generation;
   }
 }
 

@@ -2,6 +2,7 @@ import React from 'react';
 import { toast } from 'sonner';
 
 import { Button } from '@/components/ui/button';
+import { Spinner } from '@/components/ui/spinner';
 import { Icon } from '@/components/icon/Icon';
 import { useThemeSystem } from '@/contexts/useThemeSystem';
 import { useDeviceInfo } from '@/lib/device';
@@ -14,6 +15,10 @@ import {
 } from '../shared/SettingsSection';
 import { ThemeImportButton } from './ThemeImportButton';
 import { useThemePackageInstaller } from './useThemePackageInstaller';
+import { useThemeGalleryPublisher } from './useThemeGalleryPublisher';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import { useManagedByText } from '@/hooks/useManagedByText';
+import { useEnterpriseMode } from '@/stores/useEnterprisePolicyStore';
 import { downloadThemePackage, isThemePackageFile } from '@/lib/theme/themePackage';
 import { saveFile } from '@/components/chat/message/parts/saveFile';
 import { ThemeSchematic, type ThemeSchematicLayout } from './ThemeSchematic';
@@ -55,6 +60,7 @@ export function ThemeAppearancePicker() {
   const { t, direction } = useI18n();
   const { isMobile } = useDeviceInfo();
   const installer = useThemePackageInstaller();
+  const publisher = useThemeGalleryPublisher();
   const [dropping, setDropping] = React.useState(false);
   const dropHandlers = {
     onDragOver: (event: React.DragEvent) => {
@@ -124,7 +130,7 @@ export function ThemeAppearancePicker() {
         title={t('settings.openchamber.visual.section.colorMode')}
         settingsItem="appearance.color-mode"
       >
-        <div role="radiogroup" aria-label={t('settings.openchamber.visual.section.colorMode')} className="oc-recessed grid grid-cols-3 gap-1 rounded-2xl bg-[color-mix(in_srgb,var(--foreground)_4%,transparent)] p-1 @xl:gap-1.5">
+        <div role="radiogroup" aria-label={t('settings.openchamber.visual.section.colorMode')} className="grid grid-cols-3 gap-1 rounded-[var(--oc-radius-panel)] bg-[color-mix(in_srgb,var(--foreground)_4%,transparent)] p-1 @xl:gap-1.5">
           {MODE_OPTIONS.map((option, index) => {
             const selected = themeMode === option.value;
             return (
@@ -153,10 +159,10 @@ export function ThemeAppearancePicker() {
                 }}
                 className={cn(
                   'cursor-pointer select-none',
-                  'flex min-w-0 flex-col items-center gap-0.5 rounded-xl px-1.5 pt-1.5 pb-0.5 typography-ui-label focus-visible:outline-none',
+                  'flex min-w-0 flex-col items-center gap-0.5 rounded-[var(--oc-radius-tile)] px-1.5 pt-1.5 pb-0.5 typography-ui-label outline-none oc-control-focus',
                   selected
                     ? 'oc-raised bg-[var(--surface-background)] text-foreground dark:bg-[var(--surface-elevated)]'
-                    : 'text-muted-foreground hover:text-foreground focus-visible:bg-interactive-hover',
+                    : 'text-muted-foreground hover:text-foreground focus-visible:text-foreground',
                 )}
               >
                 {selectedLight && selectedDark ? (
@@ -164,7 +170,7 @@ export function ThemeAppearancePicker() {
                     layout={layout}
                     theme={option.value === 'light' ? shownLight : shownDark}
                     splitWith={option.value === 'system' ? shownLight : undefined}
-                    className="w-full rounded-lg"
+                    className="w-full rounded-md"
                   />
                 ) : null}
                 <span className="w-full truncate text-center">{t(option.labelKey)}</span>
@@ -186,9 +192,10 @@ export function ThemeAppearancePicker() {
         headerAction={<ThemeImportButton installer={installer} />}
       >
         {installer.dialog}
+        {publisher.dialog}
         <div className="relative space-y-3" {...dropHandlers}>
           {dropping ? (
-            <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center rounded-xl border-2 border-dashed border-primary bg-background px-4 text-center typography-ui-label text-foreground">
+            <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center rounded-[var(--oc-radius-tile)] border border-dashed border-primary bg-background px-4 text-center typography-ui-label text-foreground">
               {t('settings.themePackage.drop')}
             </div>
           ) : null}
@@ -236,6 +243,7 @@ export function ThemeAppearancePicker() {
             touch={isMobile}
             onSelect={selectTheme}
             onPreview={setPreviewId}
+            onPublish={publisher.publish}
           />
         </div>
       </SettingsSection>
@@ -251,10 +259,13 @@ interface ThemeListProps {
   touch: boolean;
   onSelect: (theme: Theme) => void;
   onPreview: (id: string | null) => void;
+  onPublish: (id: string, name: string) => void;
 }
 
-function ThemeList({ themes, emptyText, selectedId, ariaLabel, touch, onSelect, onPreview }: ThemeListProps) {
+function ThemeList({ themes, emptyText, selectedId, ariaLabel, touch, onSelect, onPreview, onPublish }: ThemeListProps) {
   const { t } = useI18n();
+  const publishingBlocked = useEnterpriseMode();
+  const managedBy = useManagedByText();
   const { deleteImportedTheme, customThemeIds } = useThemeSystem();
   const [deletingId, setDeletingId] = React.useState<string | null>(null);
   const [focusedId, setFocusedId] = React.useState<string | null>(null);
@@ -375,7 +386,7 @@ function ThemeList({ themes, emptyText, selectedId, ariaLabel, touch, onSelect, 
         if (!(next instanceof Node && event.currentTarget.contains(next))) onPreview(null);
       }}
       className={cn(
-        'oc-tile relative max-h-[20.5rem] scroll-py-3 overflow-y-auto rounded-xl px-1 py-3',
+        'oc-tile relative max-h-[20.5rem] scroll-py-3 overflow-y-auto rounded-[var(--oc-radius-tile)] px-1 py-3',
         fade.top && fade.bottom && '[mask-image:linear-gradient(transparent,#000_0.75rem,#000_calc(100%-0.75rem),transparent)]',
         fade.top && !fade.bottom && '[mask-image:linear-gradient(transparent,#000_0.75rem)]',
         !fade.top && fade.bottom && '[mask-image:linear-gradient(#000_calc(100%-0.75rem),transparent)]',
@@ -405,12 +416,12 @@ function ThemeList({ themes, emptyText, selectedId, ariaLabel, touch, onSelect, 
                 if (event.pointerType === 'mouse') onPreview(id);
               }}
               className={cn(
-                'relative flex min-w-0 cursor-pointer select-none items-center gap-2.5 rounded-md ps-2 typography-ui-label focus-visible:outline-none',
+                'relative flex min-w-0 cursor-pointer select-none items-center gap-2.5 rounded-md ps-2 typography-ui-label outline-none oc-control-focus',
                 touch ? 'min-h-11' : 'h-8',
                 deletable ? 'pe-1' : 'pe-2',
                 selected
                   ? 'oc-selected text-interactive-selection-foreground'
-                  : 'text-muted-foreground hover:bg-interactive-hover hover:text-foreground focus-visible:bg-interactive-hover focus-visible:text-foreground',
+                  : 'text-muted-foreground hover:bg-interactive-hover hover:text-foreground focus-visible:text-foreground',
               )}
             >
               <ThemeSwatch theme={theme} />
@@ -421,7 +432,7 @@ function ThemeList({ themes, emptyText, selectedId, ariaLabel, touch, onSelect, 
                   variant="ghost"
                   size="icon"
                   tabIndex={-1}
-                  className="size-6 shrink-0 text-muted-foreground hover:text-foreground"
+                  className="size-6"
                   aria-label={t('settings.themePackage.export', { name: label })}
                   onClick={(event) => {
                     event.stopPropagation();
@@ -432,19 +443,42 @@ function ThemeList({ themes, emptyText, selectedId, ariaLabel, touch, onSelect, 
                 </Button>
               ) : null}
               {deletable ? (
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      tabIndex={-1}
+                      className={cn('size-6', publishingBlocked && 'cursor-default opacity-50')}
+                      aria-disabled={publishingBlocked || undefined}
+                      aria-label={t('settings.themePackage.publish.label', { name: label })}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        if (publishingBlocked) toast.info(managedBy);
+                        else onPublish(id, label);
+                      }}
+                    >
+                      <Icon name="upload-cloud-2" className="size-4" />
+                    </Button>
+                  </TooltipTrigger>
+                  <TooltipContent>{publishingBlocked ? managedBy : t('settings.themePackage.publish.label', { name: label })}</TooltipContent>
+                </Tooltip>
+              ) : null}
+              {deletable ? (
                 <Button
-                  variant="ghost"
+                  variant="destructive"
                   size="icon"
                   tabIndex={-1}
-                  className="size-6 shrink-0 text-muted-foreground hover:text-foreground"
+                  className="size-6"
                   disabled={isDeleting}
+                  aria-busy={isDeleting}
                   aria-label={t('settings.themeImport.delete', { name: label })}
                   onClick={(event) => {
                     event.stopPropagation();
                     void remove(theme, index);
                   }}
                 >
-                  <Icon name={isDeleting ? 'loader' : 'delete-bin'} className={isDeleting ? 'size-4 animate-spin' : 'size-4'} />
+                  {isDeleting ? <Spinner className="size-3.5" /> : <Icon name="delete-bin" className="size-4" />}
                 </Button>
               ) : null}
             </div>

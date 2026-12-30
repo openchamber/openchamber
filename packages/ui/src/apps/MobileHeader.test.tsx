@@ -11,6 +11,7 @@ import { ChildStoreManager } from '@/sync/child-store';
 import { SessionMessageLoader } from '@/sync/session-message-loader';
 import { SyncRuntimeContext, type SyncRuntime } from '@/sync/sync-runtime-context';
 import { useDirectoryStore as useAppDirectoryStore } from '@/stores/useDirectoryStore';
+import { useMobileChatInsets } from '@/lib/mobileChatInsets';
 import { useProjectsStore } from '@/stores/useProjectsStore';
 import { forgetDirCache } from '@/sync/persist-cache';
 import { MobileHeader } from './MobileHeader';
@@ -93,6 +94,7 @@ describe('MobileHeader session title', () => {
     useGlobalSessionsStore.setState(previousGlobal, true);
     useAppDirectoryStore.setState(previousDirectory, true);
     useUIStore.setState(previousUI, true);
+    useMobileChatInsets.setState({ left: 0, right: 0 });
     await dom.happyDOM.abort();
     for (const [name, descriptor] of globals) {
       if (descriptor) Object.defineProperty(globalThis, name, descriptor);
@@ -160,6 +162,21 @@ describe('MobileHeader session title', () => {
       currentSessionId: null, newSessionDraft: { ...state.newSessionDraft, open: true },
     })));
     expect(visibleTitle()).toBe('New session');
+  });
+
+  test('renders the usage dialog outside the blurred header within the chat column', async () => {
+    useMobileChatInsets.setState({ left: 320, right: 40 });
+    await render();
+    const trigger = [...document.querySelectorAll<HTMLButtonElement>('header button')]
+      .find((button) => button.querySelector('[role="progressbar"]'));
+    expect(trigger).toBeDefined();
+    await act(async () => trigger?.click());
+    const dialog = document.querySelector('[role="dialog"]');
+    expect(dialog).not.toBeNull();
+    expect(dialog?.closest('header')).toBeNull();
+    expect(trigger?.nextElementSibling?.getAttribute('aria-owns')).toBe(dialog?.id);
+    expect(dialog?.parentElement?.style.paddingLeft).toBe('calc(320px + var(--oc-safe-area-left, 0px))');
+    expect(dialog?.parentElement?.style.paddingRight).toBe('calc(40px + var(--oc-safe-area-right, 0px))');
   });
 
   test('matches the switcher row for a worktree session until the worktree record arrives', async () => {

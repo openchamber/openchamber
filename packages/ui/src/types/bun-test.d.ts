@@ -36,6 +36,13 @@ declare module "bun:test" {
     };
   }
   export function expect(value: unknown): ExpectResult;
+  export interface AsymmetricMatcher {
+    readonly $$typeof: symbol;
+  }
+  export namespace expect {
+    function arrayContaining(expected: readonly unknown[]): AsymmetricMatcher;
+    function stringContaining(expected: string): AsymmetricMatcher;
+  }
   export function beforeAll(fn: () => void | Promise<void>): void;
   export function beforeEach(fn: () => void | Promise<void>): void;
   export function afterEach(fn: () => void | Promise<void>): void;
@@ -69,6 +76,7 @@ declare module "bun:test" {
     function useFakeTimers(): void;
     function useRealTimers(): void;
     function advanceTimersByTime(ms: number): void;
+    function advanceTimersToNextTimer(): void;
   }
 }
 
@@ -77,10 +85,10 @@ declare module "bun" {
   export function plugin(options: {
     name: string;
     setup(build: {
-      onResolve(options: { filter: RegExp; namespace?: string }, callback: (args: { path: string }) => {
+      onResolve(options: { filter: RegExp; namespace?: string }, callback: (args: { path: string; importer: string }) => {
         path: string;
         namespace?: string;
-      }): void;
+      } | undefined): void;
       onLoad(options: { filter: RegExp; namespace?: string }, callback: (args: { path: string }) => {
         contents: string;
         loader: "js" | "ts";

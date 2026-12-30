@@ -14,7 +14,6 @@ export const CommandOutput: React.FC<{ output: string; language: string }> = ({ 
                 code={output}
                 style={TOOL_COLLAPSED_CUSTOM_STYLE}
                 codeStyle={CODE_TAG_PROPS.style}
-                wrap
             />
         </div>
     </div>

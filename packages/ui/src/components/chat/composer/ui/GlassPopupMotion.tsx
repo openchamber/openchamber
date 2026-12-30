@@ -1,6 +1,6 @@
 
 import React from 'react';
-import { usePresence, useReducedMotion } from 'motion/react';
+import { PresenceContext, usePresence, useReducedMotion } from 'motion/react';
 
 const TIMING = {
     standard: { enter: 140, exit: 100 },
@@ -12,6 +12,8 @@ const EXIT_OFFSET = 'translateY(2px)';
 export function GlassPopupMotion({ children, pace = 'standard', ...rest }: React.HTMLAttributes<HTMLDivElement> & { pace?: keyof typeof TIMING }) {
     const wrapperRef = React.useRef<HTMLDivElement | null>(null);
     const [isPresent, safeToRemove] = usePresence();
+    const shownWithSurface = React.useContext(PresenceContext)?.initial === false;
+    const enteredRef = React.useRef(false);
     const reduceMotion = useReducedMotion() ?? false;
     const runningRef = React.useRef<Animation[]>([]);
 
@@ -41,8 +43,10 @@ export function GlassPopupMotion({ children, pace = 'standard', ...rest }: React
         if (!isPresent) return;
         const wrapper = wrapperRef.current;
         if (wrapper) wrapper.style.pointerEvents = '';
-        play(true);
-    }, [isPresent, play]);
+        const entered = enteredRef.current;
+        enteredRef.current = true;
+        if (entered || !shownWithSurface) play(true);
+    }, [isPresent, play, shownWithSurface]);
 
     React.useEffect(() => {
         if (isPresent) return;

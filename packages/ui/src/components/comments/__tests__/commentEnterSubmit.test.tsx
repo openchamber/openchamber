@@ -3,12 +3,15 @@ import { Window } from 'happy-dom';
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 
+import { defaultEditorAutoCorrect } from '@/components/chat/composer/editor/autocorrect';
 import { ChatQuoteMarkPopover } from '@/components/chat/message/ChatQuoteMarkPopover';
 import { CommentTextEditor } from '@/components/comments/CommentTextEditor';
 import { useCommentImagePaste } from '@/components/comments/useCommentImagePaste';
 import { I18nProvider } from '@/lib/i18n';
 import { useUIStore } from '@/stores/useUIStore';
 import { InlineCommentInput } from '../InlineCommentInput';
+
+const platformAutoCorrect = defaultEditorAutoCorrect();
 
 describe('comment fields and the return key', () => {
     let browser: Window;
@@ -24,7 +27,6 @@ describe('comment fields and the return key', () => {
                 onChange={() => undefined}
                 onSubmit={onSave}
                 onCancel={() => undefined}
-                enterSubmits
                 imagePaste={imagePaste}
                 placeholder="Comment"
             />
@@ -191,4 +193,14 @@ describe('comment fields and the return key', () => {
             }
         }
     }
+
+    test('pending comment: the keyboard corrects it on a phone only', async () => {
+        const keyboard = () => ['autocorrect', 'autocapitalize', 'spellcheck']
+            .map((name) => browser.document.querySelector('.cm-content')?.getAttribute(name));
+        useUIStore.getState().setIsMobile(false);
+        await act(async () => root.render(<I18nProvider><CommentEditorHost onSave={() => undefined} /></I18nProvider>));
+        expect(keyboard()).toEqual([platformAutoCorrect, 'none', 'true']);
+        await act(async () => { useUIStore.getState().setIsMobile(true); });
+        expect(keyboard()).toEqual(['on', 'sentences', 'true']);
+    });
 });

@@ -11,7 +11,7 @@ export const meta = {
 // broke (fixed here, on the same cheap model) and what the PR itself gets
 // wrong or decides (returned to the coordinator, who decides who fixes it).
 // Nothing here pushes or writes to GitHub.
-const SKILL = '.agents/skills/triage-prs/SKILL.md';
+const SKILL = '.agents/skills/github-triage/references/pull-requests.md';
 const SOL = 'openai/gpt-6.1-sol';
 const models = { port: SOL, review: SOL, apply: SOL, ...(args.models || {}) };
 const requested = Array.isArray(args.prs) ? args.prs : [];
@@ -118,7 +118,7 @@ Read ${SKILL} ("Landing a PR ourselves", "Fix agents", "Standing decisions"), th
 ${briefLine(number)}
 
 Steps:
-1. From the main checkout run \`TRIAGE_WT=${worktree(number)} TRIAGE_STATE=${state(number)} .agents/skills/triage-prs/scripts/prep.sh ${number}\`. It stages the whole PR on current origin/main; on CONFLICTS, the conflicted files are yours to resolve.
+1. From the main checkout run \`TRIAGE_WT=${worktree(number)} TRIAGE_STATE=${state(number)} .agents/skills/github-triage/scripts/prep.sh ${number}\`. It stages the whole PR on current origin/main; on CONFLICTS, the conflicted files are yours to resolve.
 2. Read the PR's own diff (\`gh pr diff ${number}\`) and description to know what it changes. For each hunk find where that code lives on main now (\`git log --follow\`, grep for the function or the string) and make the same change there. A file the PR edits that main deleted or renamed: carry the edit to its successor, and leave no resurrected copy of the old file.
 3. Do not fix review comments, add features, refactor, or improve the PR. A defect you notice goes in notes, not in the code.
 4. Validate as the rules below say, until green.

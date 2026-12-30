@@ -1,16 +1,12 @@
 import { describe, expect, test } from 'bun:test';
 
 import { cancelAnnotationSession, runAnnotationSession, type AnnotationHost, type PageCapture } from './annotationSession';
-import type { BrowserAnnotationOverlayLabels, BrowserAnnotationOverlayTheme } from './annotationOverlay';
+import { ANNOTATION_TEARDOWN_SCRIPT, type BrowserAnnotationOverlayLabels, type BrowserAnnotationOverlayTheme } from './annotationOverlay';
 
 const theme: BrowserAnnotationOverlayTheme = {
-  colorScheme: 'dark',
   primary: 'rgb(1, 2, 3)',
   primarySoft: 'rgba(1, 2, 3, 0.16)',
-  primaryFaint: 'rgba(1, 2, 3, 0.1)',
   primaryContrast: 'rgb(255, 255, 255)',
-  surface: 'rgb(10, 10, 10)',
-  surfaceElevated: 'rgb(20, 20, 20)',
   glassSurface: 'rgba(20, 20, 20, 0.64)',
   glassFilter: 'blur(26px) saturate(1.16)',
   border: 'rgb(30, 30, 30)',
@@ -91,7 +87,7 @@ describe('annotation session', () => {
     const { host, calls } = createHost({ overlayResult: { id: 'x', elements: 'not-an-array' } });
     const result = await runAnnotationSession({ host, theme, labels });
     expect(result).toBeNull();
-    expect(calls.some((call) => call.code.includes('data-openchamber-annotation'))).toBe(true);
+    expect(calls.at(-1)?.code).toBe(ANNOTATION_TEARDOWN_SCRIPT);
   });
 
   test('returns the annotation when the capture succeeds', async () => {

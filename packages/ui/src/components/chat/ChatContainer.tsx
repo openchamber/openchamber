@@ -10,7 +10,6 @@ import { isCachedTranscriptRecord } from '@/sync/transcript-cache';
 import ChatEmptyState from './ChatEmptyState';
 import { type MessageListHandle } from './MessageList';
 import { PauseClock } from '@/components/ui/pause-clock';
-import { useScrollShadow } from '@/components/ui/useScrollShadow';
 import { useMobileCommentComposerOwner } from './composer/comment/MobileCommentComposerContext';
 import { ChatQuoteHighlightLayer } from './message/ChatQuoteHighlightLayer';
 import { useChatSurfaceMode } from './useChatSurfaceMode';
@@ -26,8 +25,7 @@ import { ChatColumnProviders } from './column/ChatColumnProviders';
 import { ChatViewport } from './column/ChatViewport';
 import { ComposerSlot } from './column/ComposerSlot';
 import { ReturnToParentButton } from './column/ReturnToParentButton';
-import { LeadDigestRow } from './column/LeadDigestRow';
-import { PinnedRow } from './column/PinnedRow';
+import { ColumnStrips } from './column/ColumnStrips';
 import { resolveSessionPlaceholder } from './column/sessionPlaceholder';
 import { useAutoOpenDraft, useChatColumnSelection } from './column/useChatColumnSelection';
 import { useChatColumnScope } from './column/useChatColumnScope';
@@ -59,6 +57,7 @@ type ChatContainerProps = {
     readOnly?: boolean;
     pinnedSession?: { sessionId: string; directory: string | null };
     registerParentSessionBack?: (handler: (() => void) | null) => void;
+    savePlaceRef?: React.Ref<() => void>;
 };
 
 const selectSessionLastIdleAt = (session: Session | undefined): number | null => session?.time.idle ?? null;
@@ -75,6 +74,7 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({
     readOnly = false,
     pinnedSession,
     registerParentSessionBack,
+    savePlaceRef,
 }) => {
     const { t } = useI18n();
     const {
@@ -104,7 +104,6 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({
     const mobileCommentComposer = useMobileCommentComposerOwner();
 
     const isExpandedInput = useUIStore((state) => (pinned ? false : state.isExpandedInput));
-    const stickyUserHeader = useUIStore((state) => state.stickyUserHeader);
     const questionsInChat = useUIStore((state) => state.questionsInChat);
     const chatFontSize = useUIStore((state) => state.chatFontSize);
     const chatLineHeight = useUIStore((state) => state.chatLineHeight);
@@ -138,7 +137,7 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({
         sessionMessages,
         sessionMessageLoadState,
         historyMeta,
-    } = useColumnMessages({ active: visible, currentSessionId, currentSessionKey, effectiveSessionDirectory });
+    } = useColumnMessages({ active: visible, pinned, currentSessionId, currentSessionKey, effectiveSessionDirectory });
     useSeekLeadConversation(visible && projection?.hasHuman === false ? currentSessionId : null, effectiveSessionDirectory,
         sessionMessageLoadState.status === 'ready' && !sessionMessageLoadState.error && !sessionMessageLoadState.complete
             ? sessionMessageLoadState.cursor : undefined, messageLoader);
@@ -246,6 +245,7 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({
         sessionIsWorking,
         revealGate,
     });
+    React.useImperativeHandle(savePlaceRef, () => captureOutgoingPosition, [captureOutgoingPosition]);
     const { chatRootRef, chatSearch, messageSearchEnabled, closeChatSearch } = useChatSearch({ active, currentSessionId });
     const leadView = useLeadView(currentSessionId, effectiveSessionDirectory);
     const revealPinnedRef = React.useRef<(messageId: string) => void>(() => {});
@@ -345,12 +345,6 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({
         useCompactDraftLayout,
         clearMaterializedDraftSession,
         working: sessionIsWorking && !projection?.background,
-    });
-    const scrollNodeRef = React.useMemo(() => ({ current: scrollNode }), [scrollNode]);
-    useScrollShadow(scrollNodeRef, {
-        observeMutations: false,
-        hideTopShadow: isMobile && stickyUserHeader,
-        hideBottomShadow: floatingComposer,
     });
 
     if (!currentSessionId && !draftOpen) {
@@ -467,9 +461,12 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({
                         openSession={columnActions.openSession}
                         registerParentSessionBack={registerParentSessionBack}
                     />
-                    {!pinned && !draftOpen ? <LeadDigestRow key={currentSessionId ?? ''} visible={visible} sessionId={currentSessionId} directory={effectiveSessionDirectory} compact={useCompactDraftLayout} /> : null}
-                    {!pinned && workspace !== undefined ? (
-                        <PinnedRow
+                    {!pinned ? (
+                        <ColumnStrips
+                            visible={visible}
+                            compact={useCompactDraftLayout}
+                            showPins={workspace !== undefined}
+                            readOnly={promptReadOnly}
                             draftOpen={draftOpen}
                             sessionId={draftOpen ? null : currentSessionId}
                             directory={effectiveSessionDirectory}
@@ -514,7 +511,6 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({
                         currentSessionId={currentSessionId}
                         directory={effectiveSessionDirectory}
                         isMobile={isMobile}
-                        permissionCount={sessionPermissions.length}
                         spaceArchiveName={spaceArchive?.name ?? null}
                         hideReturnToParent={hideReturnToParent}
                         sessionStatusType={sessionStatusForCurrent.type}
@@ -526,13 +522,15 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({
                     </FormDockModeContext.Provider>
 
                     {workStatusOverlayMountable ? (
-                        <WorkStatusPanel
-                            overlay
-                            visible={showWorkStatusOverlay}
-                            sessionId={currentSessionId ?? null}
-                            directory={workStatusDirectory ?? null}
-                            repositoryEnabled={!isManagedChatContext}
-                        />
+                        <PauseClock paused={!onScreen}>
+                            <WorkStatusPanel
+                                overlay
+                                visible={showWorkStatusOverlay}
+                                sessionId={currentSessionId ?? null}
+                                directory={workStatusDirectory ?? null}
+                                repositoryEnabled={!isManagedChatContext}
+                            />
+                        </PauseClock>
                     ) : null}
 
                     <TimelineDialog
@@ -548,14 +546,16 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({
                 </div>
             </ChatColumnProviders>
             {workStatusPanelMountable && workStatusHost ? createPortal(
-                <WorkStatusPanel
-                    visible={showWorkStatusPanel}
-                    reserved={workStatusReserved}
-                    besidePanel={workStatusRoomyBesidePanel}
-                    sessionId={currentSessionId ?? null}
-                    directory={workStatusDirectory ?? null}
-                    repositoryEnabled={!isManagedChatContext}
-                />,
+                <PauseClock paused={!onScreen}>
+                    <WorkStatusPanel
+                        visible={showWorkStatusPanel}
+                        reserved={workStatusReserved}
+                        besidePanel={workStatusRoomyBesidePanel}
+                        sessionId={currentSessionId ?? null}
+                        directory={workStatusDirectory ?? null}
+                        repositoryEnabled={!isManagedChatContext}
+                    />
+                </PauseClock>,
                 workStatusHost,
             ) : null}
         </div>

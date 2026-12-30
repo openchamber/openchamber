@@ -44,7 +44,6 @@ declare global {
   interface Window {
     __OPENCHAMBER_RUNTIME_APIS__?: RuntimeAPIs;
     __VSCODE_CONFIG__?: {
-      apiUrl?: string;
       workspaceFolder: string;
       workspaceFolders?: Array<{ name: string; path: string }>;
       theme: string;
@@ -582,44 +581,6 @@ const handleLocalApiRequest = async (input: RequestInfo | URL, url: URL, init: R
 
   const fsRoute = await handleFsBridgeRequest(input, url, init, method, sendBridgeMessage);
   if (fsRoute) return fsRoute;
-
-  if (pathname.startsWith('/api/vscode/pick-files')) {
-    const data = await sendBridgeMessage('api:files/pick');
-    return new Response(JSON.stringify(data), { status: 200, headers: { 'Content-Type': 'application/json' } });
-  }
-
-  if (pathname.startsWith('/api/vscode/drop-files') && method === 'POST') {
-    const body = await extractJsonBody(input, init, method);
-    const uris = Array.isArray((body as { uris?: unknown[] }).uris)
-      ? (body as { uris: unknown[] }).uris.filter((value): value is string => typeof value === 'string')
-      : [];
-    const data = await sendBridgeMessage('api:files/drop', { uris });
-    return new Response(JSON.stringify(data), { status: 200, headers: { 'Content-Type': 'application/json' } });
-  }
-
-  if (pathname.startsWith('/api/vscode/save-image') && method === 'POST') {
-    const body = await extractJsonBody(input, init, method);
-    const fileName = typeof (body as { fileName?: unknown }).fileName === 'string'
-      ? (body as { fileName: string }).fileName
-      : undefined;
-    const dataUrl = typeof (body as { dataUrl?: unknown }).dataUrl === 'string'
-      ? (body as { dataUrl: string }).dataUrl
-      : undefined;
-    const data = await sendBridgeMessage('api:files/save-image', { fileName, dataUrl });
-    return new Response(JSON.stringify(data), { status: 200, headers: { 'Content-Type': 'application/json' } });
-  }
-
-  if (pathname.startsWith('/api/vscode/save-markdown') && method === 'POST') {
-    const body = await extractJsonBody(input, init, method);
-    const fileName = typeof (body as { fileName?: unknown }).fileName === 'string'
-      ? (body as { fileName: string }).fileName
-      : undefined;
-    const content = typeof (body as { content?: unknown }).content === 'string'
-      ? (body as { content: string }).content
-      : undefined;
-    const data = await sendBridgeMessage('api:files/save-markdown', { fileName, content });
-    return new Response(JSON.stringify(data), { status: 200, headers: { 'Content-Type': 'application/json' } });
-  }
 
   if (pathname === '/api/config/disabled-agents') {
     const directory = getRequestDirectoryHint(url, input, init);
@@ -1291,6 +1252,7 @@ window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
         },
       });
 
+      signal?.throwIfAborted();
       let start;
       try {
         start = await vscodeStreamPerfMeasure('vscode.webview.sse_start_ms', () => startSseProxy({ path: upstreamPath, headers, streamId }));
@@ -1485,26 +1447,6 @@ onCommand('removeLineComment', (payload) => {
       state.removeDraft({ directory, sessionKey }, draftId);
       return;
     }
-  });
-});
-
-onCommand('addFileMentions', (payload) => {
-  const rawPaths = Array.isArray((payload as { paths?: unknown[] })?.paths)
-    ? (payload as { paths: unknown[] }).paths
-    : [];
-  const paths = rawPaths
-    .filter((entry): entry is string => typeof entry === 'string')
-    .map((entry) => entry.trim())
-    .filter((entry) => entry.length > 0);
-
-  if (paths.length === 0) {
-    return;
-  }
-
-  const mentionText = paths.map((relativePath) => `@${relativePath}`).join(' ');
-
-  import('@/sync/input-store').then(({ useInputStore }) => {
-    useInputStore.getState().setPendingInputText(mentionText, 'append-inline');
   });
 });
 

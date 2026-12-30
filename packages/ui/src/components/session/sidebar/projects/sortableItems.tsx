@@ -410,7 +410,7 @@ export const SortableProjectItem: React.FC<SortableProjectItemProps> = ({
                     <button
                       type="button"
                       className={cn(
-                        '@container flex min-w-0 flex-1 items-center gap-1.5 rounded-md text-start focus-visible:outline-none',
+                        '@container flex min-w-0 flex-1 items-center gap-1.5 rounded-md text-start oc-control-focus outline-none',
                         alwaysShowActions
                           ? (isRepo && !hideDirectoryControls ? 'pe-20' : 'pe-14')
                           : headerActionsReserveClass,
@@ -440,7 +440,7 @@ export const SortableProjectItem: React.FC<SortableProjectItemProps> = ({
                       onClick={handleToggleClick}
                       data-row-drag=""
                       className={cn(
-                        '@container flex-1 min-w-0 flex items-center gap-1.5 text-start focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-md',
+                        '@container flex-1 min-w-0 flex items-center gap-1.5 text-start oc-control-focus outline-none rounded-md',
                         alwaysShowActions
                           ? (isRepo && !hideDirectoryControls ? 'pe-20' : 'pe-14')
                           : headerActionsReserveClass,
@@ -493,7 +493,7 @@ export const SortableProjectItem: React.FC<SortableProjectItemProps> = ({
                         onNewWorktreeSession();
                       }}
                       className={cn(
-                      'inline-flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring hover:text-foreground',
+                      'inline-flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground oc-control-focus outline-none hover:text-foreground',
                         alwaysShowActions ? 'opacity-100' : 'opacity-0 pointer-events-none group-hover/project:opacity-100 group-hover/project:pointer-events-auto group-has-[:focus-visible]/project:opacity-100 group-has-[:focus-visible]/project:pointer-events-auto',
                       )}
                       aria-label={t('sessions.sidebar.project.actions.newWorktree')}
@@ -513,7 +513,7 @@ export const SortableProjectItem: React.FC<SortableProjectItemProps> = ({
                       <button
                         type="button"
                         className={cn(
-                          'inline-flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring hover:text-foreground',
+                          'inline-flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground oc-control-focus outline-none hover:text-foreground',
                           !showMenuButton && 'pointer-fine:hidden',
                           isMenuOpen
                             ? 'opacity-100 pointer-events-auto'
@@ -548,7 +548,7 @@ export const SortableProjectItem: React.FC<SortableProjectItemProps> = ({
                         onNewSession();
                       }}
                       className={cn(
-                        'inline-flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                        'inline-flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground hover:text-foreground oc-control-focus outline-none',
                         alwaysShowActions ? 'opacity-100' : 'opacity-0 pointer-events-none group-hover/project:opacity-100 group-hover/project:pointer-events-auto group-has-[:focus-visible]/project:opacity-100 group-has-[:focus-visible]/project:pointer-events-auto',
                       )}
                       aria-label={isRepo

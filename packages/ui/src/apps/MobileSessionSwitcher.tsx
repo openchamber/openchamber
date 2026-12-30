@@ -6,6 +6,7 @@ import { SessionPendingMarks } from '@/components/session/SessionPendingMarks';
 import type { Session } from '@/lib/opencode/model';
 import type { SessionNode } from '@/components/session/sidebar/types';
 
+import { GlassRedrawGuard } from '@/components/ui/glass-redraw-guard';
 import { SessionActivityDuration } from '@/components/session/SessionActivityDuration';
 import { formatSessionCompactDateLabel } from '@/components/session/sidebar/utils';
 import { useSwitcherItems } from '@/components/session/sidebar/shell/useSwitcherItems';
@@ -51,8 +52,8 @@ const SwitcherRow: React.FC<{
     <button
       type="button"
       className={cn(
-        'flex w-full items-center gap-3 rounded-xl px-2.5 py-2 text-start transition-colors active:bg-interactive-active focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring',
-        active && 'bg-interactive-selection text-interactive-selection-foreground',
+        'flex w-full items-center gap-3 rounded-md px-2.5 py-2 text-start transition-colors hover:bg-interactive-hover active:bg-interactive-active',
+        active && 'bg-interactive-selection text-interactive-selection-foreground hover:bg-interactive-selection',
       )}
       onClick={onSelect}
       style={{ touchAction: 'manipulation' }}
@@ -178,19 +179,19 @@ export const MobileSessionSwitcher: React.FC<{
   if (!shouldRender) return null;
 
   return (
-    <div ref={wrapperRef} className="oc-side-safe-area fixed inset-x-0 bottom-0 top-[calc(var(--oc-safe-area-top,0px)+var(--oc-header-height,56px))] z-30 pointer-events-none">
+    <div ref={wrapperRef} className="oc-side-safe-area fixed inset-x-0 bottom-0 top-[calc(var(--oc-mobile-header-top,0px)+var(--oc-mobile-header-height))] z-30 pointer-events-none">
       <div
         ref={panelRef}
         role="dialog"
         aria-label={t('sessions.switcher.openAria')}
         className={cn(
-          'oc-surface-elevated flex flex-col overflow-hidden rounded-[calc(20px*var(--oc-corners,1))] border border-edge bg-surface-elevated p-2 shadow-[0_4px_12px_rgb(0_0_0_/_0.08)] will-change-transform',
+          'oc-glass-popover oc-glass-floating flex flex-col overflow-hidden rounded-xl p-2 will-change-transform',
           isPopover ? 'absolute origin-top-left' : 'mx-3 mt-2',
           isExiting ? 'pointer-events-none' : 'pointer-events-auto',
         )}
         style={{
           animation: `${isExiting ? 'session-switcher-out' : 'session-switcher-in'} ${isExiting ? 140 : 170}ms cubic-bezier(0.32, 0.72, 0, 1) forwards`,
-          maxHeight: 'min(72dvh, calc(100dvh - var(--oc-safe-area-top, 0px) - var(--oc-header-height, 56px) - 1rem))',
+          maxHeight: 'min(72dvh, calc(100dvh - var(--oc-mobile-header-top, 0px) - var(--oc-mobile-header-height) - 1rem))',
           ...(isPopover
             ? {
                 top: 8,
@@ -200,6 +201,7 @@ export const MobileSessionSwitcher: React.FC<{
             : null),
         }}
       >
+        <GlassRedrawGuard />
         <div className="oc-hide-scrollbar min-h-0 flex-1 space-y-0.5 overflow-y-auto overscroll-contain">
           {items.length === 0 ? (
             <p className="px-3 py-6 text-center typography-small text-muted-foreground">
@@ -235,6 +237,10 @@ export const MobileSessionSwitcher: React.FC<{
         @keyframes session-switcher-out {
           from { opacity: 1; transform: translateY(0) scale(1); }
           to { opacity: 0; transform: translateY(-6px) scale(0.985); }
+        }
+        @media (prefers-reduced-motion: reduce) {
+          @keyframes session-switcher-in { from { opacity: 0; } to { opacity: 1; } }
+          @keyframes session-switcher-out { from { opacity: 1; } to { opacity: 0; } }
         }
       `}</style>
     </div>

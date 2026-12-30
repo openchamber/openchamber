@@ -12,7 +12,7 @@ export function resumeWorker(pool: Pool, item: Item, profile: Profile) {
   const worker = workerFor(item, profile);
   if (item.replyTo) return { worker };
   const binding = pool.bindings?.find(b => b.name === bindingName(item, worker));
-  const continuing = item.continueAfterQuestion || (item.phaseIndex ?? 0) > 0 || (item.reworks && !item.verifies && !item.legacyVerify
+  const continuing = item.providerRetry === 'resume' || item.continueAfterQuestion || (item.phaseIndex ?? 0) > 0 || (item.reworks && !item.verifies && !item.legacyVerify
     && (item.worker ?? profile.worker) !== 'fresh');
   if (!binding || (!worker && !continuing) || binding.model !== profile.model || !isDeepStrictEqual(binding.target, profile.target)) {
     return { worker };

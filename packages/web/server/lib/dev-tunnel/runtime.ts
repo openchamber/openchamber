@@ -2,6 +2,7 @@ import net from 'node:net';
 import type { IncomingMessage } from 'node:http';
 import type { Duplex } from 'node:stream';
 import { WebSocketServer } from 'ws';
+import type { WebSocket } from '../shared/websocket-contracts.js';
 import { isOpaqueOriginRequest, isPasswordlessSocketOriginAllowed, needsSocketAuth } from '../security/request-security.js';
 import { trackRequestClientConnection } from '../client-auth/client-connections.js';
 import type { DevTunnelRuntimeOptions } from './contracts.js';
@@ -16,14 +17,8 @@ const isOriginHeader = (value: unknown): value is string => typeof value === 'st
 const hasErrorMessage = (value: unknown): value is { message?: unknown } => value != null;
 
 const parseRequestedPort = (url: string | undefined) => {
-  try {
-    const parsed = new URL(String(url || ''), 'http://localhost');
-    if (parsed.pathname !== DEV_TUNNEL_WS_PATH) return null;
-    const port = Number.parseInt(parsed.searchParams.get('port') || '', 10);
-    return Number.isInteger(port) && port > 0 && port <= 65535 ? port : null;
-  } catch {
-    return null;
-  }
+  const port = Number.parseInt(new URL(String(url || ''), 'http://localhost').searchParams.get('port') || '', 10);
+  return Number.isInteger(port) && port > 0 && port <= 65535 ? port : null;
 };
 
 export const isDevTunnelPath = (url: string | undefined) => {
@@ -51,13 +46,7 @@ export function createDevTunnelRuntime({
     return result.servers.some((entry) => entry.port === port);
   };
 
-  wsServer.on('connection', (socket, req) => {
-    const port = parseRequestedPort(req.url);
-    if (port === null) {
-      socket.close(1008, 'Invalid port');
-      return;
-    }
-
+  const connect = (socket: WebSocket<Buffer>, port: number) => {
     openSockets += 1;
     let upstream: net.Socket;
     let connected = false;
@@ -144,7 +133,7 @@ export function createDevTunnelRuntime({
     });
     socket.on('close', teardown);
     socket.on('error', teardown);
-  });
+  };
 
   const upgradeHandler = (req: IncomingMessage, socket: Duplex, head: Buffer) => {
     if (!isDevTunnelPath(req.url)) return;
@@ -196,7 +185,7 @@ export function createDevTunnelRuntime({
 
         wsServer.handleUpgrade(req, socket, head, (ws) => {
           ws.once('close', trackRequestClientConnection(req, () => ws.terminate()));
-          wsServer.emit('connection', ws, req);
+          connect(ws, port);
         });
       } catch (error) {
         logger.warn?.(`[dev-tunnel] upgrade for port ${port ?? 'unknown'} failed: ${hasErrorMessage(error) && error.message || error}`);
@@ -208,10 +197,6 @@ export function createDevTunnelRuntime({
   server.on('upgrade', upgradeHandler);
 
   return {
-    path: DEV_TUNNEL_WS_PATH,
-    get openSocketCount() {
-      return openSockets;
-    },
     dispose() {
       server.off('upgrade', upgradeHandler);
       wsServer.close();

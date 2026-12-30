@@ -1,7 +1,8 @@
 import React from 'react';
 import { toast } from '@/components/ui';
-import { Button } from '@/components/ui/button';
+import { Button, ButtonFeedback } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { StableLabel } from '@/components/ui/StableLabel';
 import { Icon } from '@/components/icon/Icon';
 import {
   cancelPasskeyCeremony,
@@ -36,7 +37,6 @@ const formatTimestamp = (timestamp: number | null, neverUsedText: string, timeFo
 export const PasskeySettings: React.FC = () => {
   const { t } = useI18n();
   const timeFormatPreference = useUIStore((state) => state.timeFormatPreference);
-  const [supportsPasskeys, setSupportsPasskeys] = React.useState(false);
   const [isLoading, setIsLoading] = React.useState(true);
   const [isRegistering, setIsRegistering] = React.useState(false);
   const [revokingId, setRevokingId] = React.useState<string | null>(null);
@@ -70,52 +70,45 @@ export const PasskeySettings: React.FC = () => {
     let cancelled = false;
 
     void (async () => {
+      if (!supportState.supported) {
+        setIsLoading(false);
+        return;
+      }
+      let nextStatus: PasskeyStatus;
       try {
-        if (!supportState.supported) {
-          if (!cancelled) {
-            setSupportsPasskeys(false);
-            setIsLoading(false);
-          }
-          return;
-        }
-        if (!cancelled) {
-          setSupportsPasskeys(true);
-        }
-      } catch {
-        if (!cancelled) {
-          setSupportsPasskeys(false);
-        }
+        nextStatus = await fetchPasskeyStatus();
+      } catch (error) {
+        if (cancelled) return;
+        setErrorMessage(error instanceof Error ? error.message : t('settings.openchamber.passkeys.toast.loadFailed'));
+        setIsLoading(false);
+        return;
       }
-
-      if (!cancelled) {
-        const nextStatus = await fetchPasskeyStatus();
-        setStatus(nextStatus);
-        if (!nextStatus.enabled) {
-          setPasskeys([]);
-          setIsLoading(false);
-          return;
-        }
-        await loadPasskeys();
+      if (cancelled) return;
+      setStatus(nextStatus);
+      if (!nextStatus.enabled) {
+        setPasskeys([]);
+        setIsLoading(false);
+        return;
       }
+      await loadPasskeys();
     })();
 
     return () => {
       cancelled = true;
       cancelPasskeyCeremony();
     };
-  }, [loadPasskeys, supportState.supported]);
+  }, [loadPasskeys, supportState.supported, t]);
 
   const handleRegisterPasskey = React.useCallback(async () => {
+    if (!supportState.supported) {
+      toast.message(t('settings.openchamber.passkeys.state.httpsRequired'));
+      return;
+    }
+
     if (!status.enabled) {
       const message = t('settings.openchamber.passkeys.toast.enableUiPasswordFirst');
       setErrorMessage(message);
       toast.message(message);
-      return;
-    }
-
-    if (!supportsPasskeys) {
-      setErrorMessage(supportState.reason);
-      toast.message(supportState.reason);
       return;
     }
 
@@ -145,7 +138,7 @@ export const PasskeySettings: React.FC = () => {
     } finally {
       setIsRegistering(false);
     }
-  }, [isRegistering, loadPasskeys, status.enabled, supportState.reason, supportsPasskeys, t]);
+  }, [isRegistering, loadPasskeys, status.enabled, supportState.supported, t]);
 
   const handleRevokePasskey = React.useCallback(async (id: string) => {
     setRevokingId(id);
@@ -234,39 +227,35 @@ export const PasskeySettings: React.FC = () => {
         <SettingsFieldRow label={t('settings.openchamber.passkeys.field.currentDevice')}>
           <Button
             type="button"
-            variant={isRegistering ? 'secondary' : 'outline'}
-            size="xs"
+            variant="outline"
             onClick={() => void handleRegisterPasskey()}
             disabled={isLoading || isResetting}
-            className="!font-normal"
           >
-            {isRegistering ? t('settings.openchamber.passkeys.actions.cancelSetup') : t('settings.openchamber.passkeys.actions.add')}
+            <StableLabel
+              value={t(isRegistering ? 'settings.openchamber.passkeys.actions.cancelSetup' : 'settings.openchamber.passkeys.actions.add')}
+              variants={[t('settings.openchamber.passkeys.actions.add'), t('settings.openchamber.passkeys.actions.cancelSetup')]}
+            />
           </Button>
           <Button
             type="button"
-            variant="ghost"
-            size="xs"
+            variant="destructive"
             onClick={() => void handleResetAllAuth()}
             disabled={isLoading || isRegistering || isResetting}
-            className="!font-normal text-muted-foreground hover:text-foreground"
+            aria-busy={isResetting}
           >
-            {isResetting ? t('settings.openchamber.passkeys.actions.signingOut') : t('settings.openchamber.passkeys.actions.signOutEverywhere')}
+            <ButtonFeedback state={isResetting ? 'pending' : null}>{t('settings.openchamber.passkeys.actions.signOutEverywhere')}</ButtonFeedback>
           </Button>
         </SettingsFieldRow>
 
-        {!status.enabled && (
+        {(!supportState.supported || !status.enabled) && (
           <p className="typography-meta text-muted-foreground">
-            {t('settings.openchamber.passkeys.state.uiPasswordRequired')}
+            {t(supportState.supported
+              ? 'settings.openchamber.passkeys.state.uiPasswordRequired'
+              : 'settings.openchamber.passkeys.state.httpsRequired')}
           </p>
         )}
 
-        {status.enabled && !supportsPasskeys && (
-          <p className="typography-meta text-muted-foreground">
-            {supportState.reason}
-          </p>
-        )}
-
-        {isLoading ? (
+        {!supportState.supported ? null : isLoading ? (
           <p className="typography-meta text-muted-foreground">{t('settings.openchamber.passkeys.state.loading')}</p>
         ) : passkeys.length === 0 ? (
           <p className="typography-meta text-muted-foreground">{t('settings.openchamber.passkeys.state.noneSaved')}</p>
@@ -318,25 +307,24 @@ export const PasskeySettings: React.FC = () => {
                       <Button
                         type="button"
                         variant="ghost"
-                        size="xs"
+                        size="sm"
                         onClick={() => startRenamePasskey(passkey)}
                         disabled={isRenaming}
                         aria-label={t('settings.openchamber.passkeys.actions.rename')}
                         title={t('settings.openchamber.passkeys.actions.rename')}
-                        className="!font-normal text-muted-foreground hover:text-foreground"
                       >
                         <Icon name="pencil" className="h-3.5 w-3.5" />
                       </Button>
                     )}
                     <Button
                       type="button"
-                      variant="ghost"
-                      size="xs"
+                      variant="destructive"
+                      size="sm"
                       onClick={() => void handleRevokePasskey(passkey.id)}
                       disabled={revokingId === passkey.id}
-                      className="!font-normal text-muted-foreground hover:text-foreground"
+                      aria-busy={revokingId === passkey.id}
                     >
-                      {revokingId === passkey.id ? t('settings.openchamber.passkeys.actions.removing') : t('settings.common.actions.delete')}
+                      <ButtonFeedback state={revokingId === passkey.id ? 'pending' : null}>{t('settings.common.actions.delete')}</ButtonFeedback>
                     </Button>
                   </div>
                 </SettingsFieldRow>

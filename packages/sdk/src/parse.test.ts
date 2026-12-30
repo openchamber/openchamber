@@ -312,7 +312,7 @@ describe('parseManifest', () => {
   });
 
   test('rejects URL schemes a browser or OpenChamber reserves, malformed ones and repeats', () => {
-    const reserved = ['http', 'https', 'mailto', 'file', 'javascript', 'data', 'blob', 'about', 'chrome-extension', 'intent', 'ms-msdt', 'search', 'openchamber', 'capacitor'];
+    const reserved = ['http', 'https', 'mailto', 'file', 'javascript', 'data', 'blob', 'about', 'chrome-extension', 'intent', 'ms-msdt', 'ms-officecmd', 'smb', 'cifs', 'search', 'openchamber', 'capacitor'];
     const malformed = ['Slack', 'slack:', 'slack://', ' slack', '1password', 's', 'a'.repeat(33), 'sl ack'];
     for (const bad of [...reserved.map((scheme) => [scheme]), ...malformed.map((scheme) => [scheme]), ['slack', 'slack'], [], new Array(9).fill(0).map((_, i) => `app${i}`)]) {
       const result = parseManifest({ apiVersion: 1, contributes: { panel: validBlock.contributes.panel, urlSchemes: bad } });

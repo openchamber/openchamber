@@ -11,7 +11,8 @@ import { MobileSheetRow, MobileSheetSection } from '@/components/ui/MobileSheetL
 import { useAccountMachineConnect, type MachineConnectState } from '@/hooks/useAccountMachineConnect';
 import { useAccountMachineLists } from '@/hooks/useAccountMachines';
 import { useAccountStatusOnMount } from '@/hooks/useAccountOnOpen';
-import { useMachineList } from '@/hooks/useMachineList';
+import { machineActivity, useMachineList } from '@/hooks/useMachineList';
+import { MachineStateLine } from '@/components/machine-work/MachineStateLine';
 import { useWelcomeAccountLinks } from '@/hooks/useWelcomeAccountLinks';
 import type { MachineConnector } from '@/lib/account/machineConnectFlow';
 import type { AccountSummary } from '@/lib/account/status';
@@ -38,6 +39,10 @@ const rowHint = (t: T, row: PhoneMachineRow, own: MachineConnectState) => {
       return machine.online ? t('settings.account.machines.online') : t('mobile.connect.account.offline');
   }
 };
+
+const RowProgress: React.FC<{ active: boolean }> = ({ active }) => (
+  <span className="flex size-4">{active ? <Icon name="loader-4" className="size-4 animate-spin" /> : null}</span>
+);
 
 const MobileAccountSignIn: React.FC = () => {
   const { t } = useI18n();
@@ -73,7 +78,7 @@ const MobileAccountSignIn: React.FC = () => {
   }
   return (
     <MobileSheetSection title={t('mobile.connect.account.title')}>
-      <MobileSheetRow icon="user" disabled={busy} onClick={() => void start()}>
+      <MobileSheetRow icon="user" disabled={busy} aria-busy={busy} meta={<RowProgress active={busy} />} onClick={() => void start()}>
         <span className="block py-1.5">
           <span className="block truncate">{t('mobile.connect.account.signIn')}</span>
           <span className={failure ? 'block whitespace-normal typography-micro font-normal text-[var(--status-warning)]' : 'block truncate typography-micro font-normal text-muted-foreground'}>{failure ?? t('mobile.connect.account.signInHint')}</span>
@@ -136,11 +141,13 @@ export const MobileMachines: React.FC<{
                 key={row.key}
                 icon={machineGlyphs[icon ?? 'server']}
                 disabled={disabled || connectState?.phase === 'connecting'}
-                meta={own?.phase === 'connecting' ? <Icon name="loader-4" className="size-4 animate-spin" /> : undefined}
+                aria-busy={own?.phase === 'connecting'}
+                meta={<RowProgress active={own?.phase === 'connecting'} />}
                 onClick={row.connect ? () => openRow(row) : undefined}
               >
                 <span className="block py-1.5">
                   <span dir="auto" className="oc-ui-start-align block truncate">{row.name}</span>
+                  <MachineStateLine activity={machineActivity(hubMachines?.find(machine => machine.serverId === row.key))} />
                   <span className={warning ? 'block whitespace-normal typography-micro font-normal text-[var(--status-warning)]' : 'block truncate typography-micro font-normal text-muted-foreground'}>{rowHint(t, row, own)}</span>
                 </span>
               </MobileSheetRow>

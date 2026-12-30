@@ -6,7 +6,7 @@ import type { IconName } from '@/components/icon/icons';
 import { ContextPanelHeaderToolbar } from '@/components/layout/contextPanelHeaderSlot';
 import { PanelViewHeader } from '@/components/layout/PanelViewHeader';
 import { ButtonTooltip } from '@/components/ui/action-toolbar';
-import { Button } from '@/components/ui/button';
+import { Button, ButtonFeedback } from '@/components/ui/button';
 import { useConfirmDialog } from '@/components/ui/confirm-dialog';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
@@ -16,7 +16,7 @@ import { useI18n } from '@/lib/i18n';
 import type { I18nKey } from '@/lib/i18n/messages/en';
 import { copyTextToClipboard } from '@/lib/clipboard';
 import { cn } from '@/lib/utils';
-import { deleteWorkflowRun } from '@/lib/workflows/api';
+import { deleteWorkflowRun, type WorkflowRunAction } from '@/lib/workflows/api';
 import { canResumeWorkflowRun, isWorkflowRunOpen, openWorkflowQuestions, type WorkflowRun, type WorkflowRunDetail } from '@/lib/workflows/model';
 import { useWorkflowPanelStore } from '@/lib/workflows/panel';
 import { resultCopyText } from '@/lib/workflows/resultModel';
@@ -42,26 +42,29 @@ const firstTab = (run: WorkflowRun): Tab => (run.state === 'completed' ? 'result
 
 const RunActions: React.FC<{ run: WorkflowRun; onRunAgain: () => void }> = ({ run, onRunAgain }) => {
   const { t } = useI18n();
-  const { pending, act } = useWorkflowRunAction();
-  const busy = pending === run.id;
-  const action = (labelKey: I18nKey, tooltipKey: I18nKey, icon: IconName, onClick: () => void, variant: 'default' | 'outline' = 'outline') => (
+  const { pendingOf, act } = useWorkflowRunAction();
+  const sending = pendingOf(run.id);
+  const busy = sending !== null;
+  const action = (labelKey: I18nKey, tooltipKey: I18nKey, icon: IconName, onClick: () => void, variant: 'default' | 'outline' = 'outline', kind?: WorkflowRunAction) => (
     <ButtonTooltip key={labelKey} label={t(tooltipKey)} side="bottom" className="shrink-0">
-      <Button type="button" size="sm" variant={variant} disabled={busy} onClick={onClick} aria-label={t(labelKey)}>
-        <Icon name={icon} className="size-3.5" />
-        <span className="workflows-header__action-label">{t(labelKey)}</span>
+      <Button type="button" size="sm" variant={variant} disabled={busy} aria-busy={kind !== undefined && sending === kind} onClick={onClick} aria-label={t(labelKey)}>
+        <ButtonFeedback state={kind !== undefined && sending === kind ? 'pending' : null}>
+          <Icon name={icon} className="size-3.5" />
+          <span className="workflows-header__action-label">{t(labelKey)}</span>
+        </ButtonFeedback>
       </Button>
     </ButtonTooltip>
   );
   if (run.state === 'awaiting-approval') {
     return (
       <>
-        {action('chat.workflow.action.run', 'contextTooltips.workspace.workflow.approve', 'play', () => act(run, 'approve'), 'default')}
-        {action('chat.workflow.action.decline', 'contextTooltips.workspace.workflow.decline', 'close', () => act(run, 'decline'))}
+        {action('chat.workflow.action.run', 'contextTooltips.workspace.workflow.approve', 'play', () => act(run, 'approve'), 'default', 'approve')}
+        {action('chat.workflow.action.decline', 'contextTooltips.workspace.workflow.decline', 'close', () => act(run, 'decline'), 'outline', 'decline')}
       </>
     );
   }
-  if (run.state === 'running' || run.state === 'waiting') return action('chat.workflow.action.stop', 'contextTooltips.workspace.workflow.stop', 'stop', () => act(run, 'stop'));
-  if (canResumeWorkflowRun(run)) return action('chat.workflow.action.resume', 'contextTooltips.workspace.workflow.resume', 'restart', () => act(run, 'resume'));
+  if (run.state === 'running' || run.state === 'waiting') return action('chat.workflow.action.stop', 'contextTooltips.workspace.workflow.stop', 'stop', () => act(run, 'stop'), 'outline', 'stop');
+  if (canResumeWorkflowRun(run)) return action('chat.workflow.action.resume', 'contextTooltips.workspace.workflow.resume', 'restart', () => act(run, 'resume'), 'outline', 'resume');
   return action('workflows.panel.run.again', 'workflows.panel.run.againTooltip', 'refresh', onRunAgain);
 };
 

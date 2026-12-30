@@ -3,6 +3,8 @@ import { Button } from '@/components/ui/button';
 import { Icon } from "@/components/icon/Icon";
 import { useI18n } from '@/lib/i18n';
 import { sanitizeBranchNameInput } from './branchName';
+import { ROW_ACTION_CLASS } from './rowAction';
+import { cn } from '@/lib/utils';
 import { ButtonTooltip } from '@/components/ui/action-toolbar';
 
 interface WorktreeBranchDisplayProps {
@@ -66,15 +68,15 @@ export const WorktreeBranchDisplay: React.FC<WorktreeBranchDisplayProps> = ({
 
   if (isEditing) {
     return (
-      <div className="flex items-center gap-2 rounded-md bg-primary/12 px-2 py-1 h-7">
+      <div className="oc-raised oc-field flex h-7 min-w-0 items-center gap-2 rounded-md bg-surface-elevated ps-2 pe-1 caret-[var(--primary-base)]">
         <form
-          className="flex w-full items-center gap-2"
+          className="flex w-full min-w-0 items-center gap-1.5"
           onSubmit={(e) => {
             e.preventDefault();
             handleSaveEdit();
           }}
         >
-          <Icon name="git-branch" className="size-4 text-primary" />
+          <Icon name="git-branch" className="size-4 shrink-0 text-muted-foreground" />
           <input
             ref={inputRef}
             value={editBranchName}
@@ -88,8 +90,9 @@ export const WorktreeBranchDisplay: React.FC<WorktreeBranchDisplayProps> = ({
             <button
               type="submit"
               disabled={isRenaming || !sanitizeBranchNameInput(editBranchName)}
+              aria-busy={isRenaming}
               aria-label={isRenaming ? t('gitView.branch.renameSaving') : t('gitView.branch.renameSave')}
-              className="shrink-0 text-muted-foreground hover:text-foreground disabled:opacity-50"
+              className={cn(ROW_ACTION_CLASS, 'size-5')}
             >
               {isRenaming ? (
                 <Icon name="loader-4" className="size-4 animate-spin" />
@@ -104,7 +107,7 @@ export const WorktreeBranchDisplay: React.FC<WorktreeBranchDisplayProps> = ({
               onClick={handleCancelEdit}
               disabled={isRenaming}
               aria-label={t('gitView.branch.renameCancel')}
-              className="shrink-0 text-muted-foreground hover:text-foreground disabled:opacity-50"
+              className={cn(ROW_ACTION_CLASS, 'size-5')}
             >
               <Icon name="close" className="size-4" />
             </button>
@@ -116,7 +119,7 @@ export const WorktreeBranchDisplay: React.FC<WorktreeBranchDisplayProps> = ({
 
   return (
     <div className="flex w-full min-w-0 items-center gap-1.5 px-2 py-1 h-7">
-      <Icon name="git-branch" className="size-4 text-primary shrink-0" />
+      <Icon name="git-branch" className="size-4 text-muted-foreground shrink-0" />
       <div className="inline-flex min-w-0 max-w-full items-center gap-1">
         <span className="truncate typography-ui-label font-normal text-foreground">
           {currentBranch || t('gitView.branch.detachedHead')}

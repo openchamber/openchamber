@@ -14,6 +14,8 @@ Object.assign(globalThis, {
   ResizeObserver: dom.ResizeObserver,
   Node: dom.Node,
   HTMLElement: dom.HTMLElement,
+  customElements: dom.customElements,
+  CSSStyleSheet: dom.CSSStyleSheet,
   MouseEvent: dom.MouseEvent,
   PointerEvent: dom.PointerEvent,
   getComputedStyle: dom.getComputedStyle.bind(dom),

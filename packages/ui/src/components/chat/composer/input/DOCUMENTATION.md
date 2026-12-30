@@ -121,6 +121,10 @@ preferences are inputs to these owners.
   a saved draft selects all of its text, so replacing the selection wiped the
   draft and left its files attached but uncited. Typing and text pastes still
   replace a selection, including a large paste kept as a file.
+- A folder dropped from the system file manager becomes a path mention, like a
+  folder dragged from Files. Its `File` has no readable bytes, so nothing is
+  uploaded. Without a native path (web, a remote host) the drop shows the
+  attach error.
 - The video warning uses the same model package, input list and 20 MiB
   limit as Send. A change of model, capabilities or clip size rechecks the
   attachment. Send and Queue filter the selected model's inputs before a

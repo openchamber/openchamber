@@ -25,8 +25,6 @@ export const loadEmojiTable = (): Promise<EmojiTable> => {
   return table;
 };
 
-export const loadEmojiShortcodes = (): Promise<EmojiShortcodes> => loadEmojiTable().then(({ shortcodes }) => shortcodes);
-
 export const replaceEmojiShortcodes = (text: string, shortcodes: EmojiShortcodes): string => (
   text.replace(SHORTCODE, (whole, name: string) => shortcodes.get(name) ?? whole)
 );

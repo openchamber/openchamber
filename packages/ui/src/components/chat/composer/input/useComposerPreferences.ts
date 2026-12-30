@@ -6,7 +6,7 @@ import { useThemeSystem } from '@/contexts/useThemeSystem';
 import { getEffectiveShortcutCombo } from '@/lib/shortcuts';
 
 
-export const composerRadius = (isMobile: boolean) => (isMobile ? 'calc(1.25rem * var(--oc-corners, 1))' : 'var(--radius-xl)');
+export const composerRadius = (isMobile: boolean) => (isMobile ? 'calc(1.25rem * var(--oc-corners, 1))' : 'var(--oc-radius-window)');
 
 export function useComposerPreferences() {
     const isMobile = useUIStore((state) => state.isMobile);

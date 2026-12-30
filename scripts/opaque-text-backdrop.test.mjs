@@ -8,7 +8,7 @@ const postcss = createRequire(require.resolve('@tailwindcss/postcss'))('postcss'
 
 test('the CSS pipeline gives alpha text an optional opaque backdrop without changing fills', async () => {
   const source = `
-@import "tailwindcss";
+@import "tailwindcss" source(none);
 @source inline("text-foreground/50 bg-background/50 opacity-50");
 @theme { --color-foreground: #ffffff; --color-background: #101010; }
 `;

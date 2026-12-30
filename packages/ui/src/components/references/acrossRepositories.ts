@@ -130,11 +130,10 @@ export function ensurePullStatuses(
 export async function fetchAcrossPage(
     search: ((contexts: SourceControlReadContext[], options: RepositoryReferenceQuery) => Promise<RepositoryReferencesAcrossResult>) | undefined,
     asked: AcrossContexts['asked'],
-    options: RepositoryReferenceQuery,
+    options: Omit<RepositoryReferenceQuery, 'labels'>,
 ): Promise<ListPage<AcrossReference>> {
     if (!search || asked.length === 0) return { kind: 'unavailable', reason: 'no-repo' };
-    const { labels: _labels, ...query } = options;
-    const result = await search(asked.map(({ context }) => context), query);
+    const result = await search(asked.map(({ context }) => context), options);
     if (!result.repositories.some((entry) => entry.status === 'included')) {
         if (options.cursor || result.repositories.some((entry) => entry.status === 'error' || entry.status === 'invalid-context')) {
             throw new Error('None of these repositories could be read');

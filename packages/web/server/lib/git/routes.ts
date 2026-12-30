@@ -47,20 +47,21 @@ type InstanceDisposerDependencies = {
   getOpenCodeAuthHeaders: () => Record<string, string>;
 };
 type GitLibraries = typeof import('./index.js');
+const COMMIT_HASH = /^[0-9a-fA-F]{7,64}$/;
 type WorktreeCreationErrorBody = { error: unknown; code: unknown; remoteName?: unknown };
 type UncheckedFields = {
   readonly operation?: unknown; readonly passphrase?: unknown; readonly candidateId?: unknown;
   readonly expectedFingerprint?: unknown; readonly confirmed?: unknown; readonly directory?: unknown;
   readonly destinationPath?: unknown; readonly digest?: unknown; readonly decision?: unknown;
-  readonly fields?: unknown; readonly directories?: unknown; readonly shas?: unknown;
+  readonly fields?: unknown; readonly shas?: unknown;
   readonly tempWorktreePath?: unknown; readonly plan?: unknown; readonly state?: unknown;
   readonly repoRoot?: unknown; readonly sourceBranch?: unknown; readonly targetBranch?: unknown;
-  readonly commits?: unknown; readonly targetSha?: unknown; readonly pickBase?: unknown; readonly skippedCommits?: unknown; readonly remainingCommits?: unknown;
-  readonly currentCommit?: unknown; readonly paths?: unknown; readonly staged?: unknown; readonly context?: unknown;
-  readonly path?: unknown; readonly scope?: unknown; readonly patch?: unknown; readonly action?: unknown;
+  readonly commits?: unknown; readonly paths?: unknown;
+  readonly staged?: unknown; readonly context?: unknown;
+  readonly path?: unknown; readonly patch?: unknown; readonly action?: unknown;
   readonly refs?: unknown; readonly remote?: unknown; readonly expectedHead?: unknown; readonly onto?: unknown;
-  readonly branch?: unknown; readonly message?: unknown; readonly addAll?: unknown; readonly files?: unknown;
-  readonly stageFiles?: unknown; readonly branches?: unknown; readonly name?: unknown; readonly startPoint?: unknown;
+  readonly branch?: unknown; readonly message?: unknown;
+  readonly branches?: unknown; readonly name?: unknown; readonly startPoint?: unknown;
   readonly force?: unknown; readonly oldName?: unknown; readonly newName?: unknown; readonly hash?: unknown;
   readonly mode?: unknown; readonly deleteLocalBranch?: unknown; readonly teardownCommand?: unknown; readonly discardChanges?: unknown;
   readonly ref?: unknown; readonly id?: unknown; readonly sessionIds?: unknown; readonly title?: unknown;
@@ -326,18 +327,22 @@ export function registerGitRoutes(app: Application, {
             error: 'Contributor worktrees require an exact managed destination selection',
             code: 'DESTINATION_SELECTION_REQUIRED',
           });
-          return true;
+          return;
         }
       } catch {
         res.status(500).json({ error: 'Failed to verify contributor worktree provenance', code: 'UNKNOWN' });
-        return true;
+        return;
       }
     }
     res.status(409).json({
       error: 'Git network operations require the planned operation API',
       code: 'GIT_NETWORK_OPERATION_REQUIRED',
     });
-    return true;
+  };
+  const refuseLegacyNetworkRoute: RouteHandler = async (req, res) => {
+    const directory = req.query.directory;
+    if (!directory || !isString(directory)) return res.status(400).json({ error: 'directory parameter is required' });
+    await rejectLegacyNetworkOperation(directory, res);
   };
 
   app.post('/api/git/network-operations', async (req, res) => {
@@ -1057,49 +1062,31 @@ export function registerGitRoutes(app: Application, {
 
   registerGitRangeRoutes(app, getGitLibraries, { networkOperations, getSourceControlBinding });
 
-  app.post('/api/git/stage', async (req, res) => {
-    const { stageFiles } = await getGitLibraries();
-    try {
-      const directory = req.query.directory;
-      if (!directory || !isString(directory)) {
-        return res.status(400).json({ error: 'directory parameter is required' });
+  const handleIndexPaths = (route: string, action: string, pick: (git: GitLibraries) => GitLibraries['stageFiles']) => {
+    app.post(route, async (req, res) => {
+      const changeIndex = pick(await getGitLibraries());
+      try {
+        const directory = req.query.directory;
+        if (!directory || !isString(directory)) {
+          return res.status(400).json({ error: 'directory parameter is required' });
+        }
+
+        const { path, paths } = fieldsOf(req.body) ?? {};
+        const filePaths = Array.isArray(paths) ? paths : [path];
+        if (!filePaths.some((value) => isString(value) && value !== '')) {
+          return res.status(400).json({ error: 'path parameter is required' });
+        }
+
+        await changeIndex(directory, filePaths);
+        res.json({ success: true });
+      } catch (error) {
+        console.error(`Failed to ${action} git file:`, error);
+        res.status(500).json({ error: messageOf(error) || `Failed to ${action} git file` });
       }
-
-      const { path, paths } = fieldsOf(req.body) ?? {};
-      const filePaths = Array.isArray(paths) ? paths : [path];
-      if (!filePaths.some((value) => isString(value) && value !== '')) {
-        return res.status(400).json({ error: 'path parameter is required' });
-      }
-
-      await stageFiles(directory, filePaths);
-      res.json({ success: true });
-    } catch (error) {
-      console.error('Failed to stage git file:', error);
-      res.status(500).json({ error: messageOf(error) || 'Failed to stage git file' });
-    }
-  });
-
-  app.post('/api/git/unstage', async (req, res) => {
-    const { unstageFiles } = await getGitLibraries();
-    try {
-      const directory = req.query.directory;
-      if (!directory || !isString(directory)) {
-        return res.status(400).json({ error: 'directory parameter is required' });
-      }
-
-      const { path, paths } = fieldsOf(req.body) ?? {};
-      const filePaths = Array.isArray(paths) ? paths : [path];
-      if (!filePaths.some((value) => isString(value) && value !== '')) {
-        return res.status(400).json({ error: 'path parameter is required' });
-      }
-
-      await unstageFiles(directory, filePaths);
-      res.json({ success: true });
-    } catch (error) {
-      console.error('Failed to unstage git file:', error);
-      res.status(500).json({ error: messageOf(error) || 'Failed to unstage git file' });
-    }
-  });
+    });
+  };
+  handleIndexPaths('/api/git/stage', 'stage', (git) => git.stageFiles);
+  handleIndexPaths('/api/git/unstage', 'unstage', (git) => git.unstageFiles);
 
   app.post('/api/git/apply-hunk', async (req, res) => {
     const { applyHunk } = await getGitLibraries();
@@ -1128,17 +1115,8 @@ export function registerGitRoutes(app: Application, {
     }
   });
 
-  app.post('/api/git/pull', async (req, res) => {
-    const directory = req.query.directory;
-    if (!directory || !isString(directory)) return res.status(400).json({ error: 'directory parameter is required' });
-    await rejectLegacyNetworkOperation(directory, res);
-  });
-
-  app.post('/api/git/push', async (req, res) => {
-    const directory = req.query.directory;
-    if (!directory || !isString(directory)) return res.status(400).json({ error: 'directory parameter is required' });
-    await rejectLegacyNetworkOperation(directory, res);
-  });
+  app.post('/api/git/pull', refuseLegacyNetworkRoute);
+  app.post('/api/git/push', refuseLegacyNetworkRoute);
 
   app.get('/api/git/stashes', async (req, res) => {
     const { listStashesWithActions } = await getGitLibraries();
@@ -1176,17 +1154,21 @@ export function registerGitRoutes(app: Application, {
     }
   });
 
-  app.post('/api/git/stash/apply', async (req, res) => {
-    const { stashApply } = await getGitLibraries();
-    try {
-      const directory = req.query.directory;
-      if (!directory || !isString(directory)) return res.status(400).json({ error: 'directory parameter is required' });
-      res.json(await stashApply(directory, fieldsOf(req.body)));
-    } catch (error) {
-      console.error('Failed to apply stash:', error);
-      res.status(errorFields(error)?.statusCode === 400 ? 400 : 500).json({ error: messageOf(error) || 'Failed to apply stash' });
-    }
-  });
+  const handleStash = (route: string, action: string, pick: (git: GitLibraries) => GitLibraries['stashApply'] | GitLibraries['stashDrop']) => {
+    app.post(route, async (req, res) => {
+      const changeStash = pick(await getGitLibraries());
+      try {
+        const directory = req.query.directory;
+        if (!directory || !isString(directory)) return res.status(400).json({ error: 'directory parameter is required' });
+        res.json(await changeStash(directory, fieldsOf(req.body)));
+      } catch (error) {
+        console.error(`Failed to ${action} stash:`, error);
+        res.status(errorFields(error)?.statusCode === 400 ? 400 : 500).json({ error: messageOf(error) || `Failed to ${action} stash` });
+      }
+    });
+  };
+  handleStash('/api/git/stash/apply', 'apply', (git) => git.stashApply);
+  handleStash('/api/git/stash/drop', 'drop', (git) => git.stashDrop);
 
   app.post('/api/git/stash/pop', async (req, res) => {
     const { stashPop } = await getGitLibraries();
@@ -1200,23 +1182,7 @@ export function registerGitRoutes(app: Application, {
     }
   });
 
-  app.post('/api/git/stash/drop', async (req, res) => {
-    const { stashDrop } = await getGitLibraries();
-    try {
-      const directory = req.query.directory;
-      if (!directory || !isString(directory)) return res.status(400).json({ error: 'directory parameter is required' });
-      res.json(await stashDrop(directory, fieldsOf(req.body)));
-    } catch (error) {
-      console.error('Failed to drop stash:', error);
-      res.status(errorFields(error)?.statusCode === 400 ? 400 : 500).json({ error: messageOf(error) || 'Failed to drop stash' });
-    }
-  });
-
-  app.post('/api/git/fetch', async (req, res) => {
-    const directory = req.query.directory;
-    if (!directory || !isString(directory)) return res.status(400).json({ error: 'directory parameter is required' });
-    await rejectLegacyNetworkOperation(directory, res);
-  });
+  app.post('/api/git/fetch', refuseLegacyNetworkRoute);
 
   app.get('/api/git/remotes', async (req, res) => {
     const { getRemotes, getRepositoryRemoteUrls } = await getGitLibraries();
@@ -1291,21 +1257,21 @@ export function registerGitRoutes(app: Application, {
     }
   }));
 
-  app.post('/api/git/rebase/abort', async (req, res) => {
-    const { abortRebase } = await getGitLibraries();
+  const directoryAction = <Result>(action: string, pick: (git: GitLibraries) => (directory: string) => Promise<Result>): RouteHandler => async (req, res) => {
+    const run = pick(await getGitLibraries());
     try {
       const directory = req.query.directory;
       if (!directory || !isString(directory)) {
         return res.status(400).json({ error: 'directory parameter is required' });
       }
 
-      const result = await abortRebase(directory);
-      res.json(result);
+      res.json(await run(directory));
     } catch (error) {
-      console.error('Failed to abort rebase:', error);
-      res.status(500).json({ error: messageOf(error) || 'Failed to abort rebase' });
+      console.error(`Failed to ${action}:`, error);
+      res.status(500).json({ error: messageOf(error) || `Failed to ${action}` });
     }
-  });
+  };
+  app.post('/api/git/rebase/abort', directoryAction('abort rebase', (git) => git.abortRebase));
 
   app.post('/api/git/merge', userAction(async (req, res) => {
     const { merge } = await getGitLibraries();
@@ -1324,53 +1290,9 @@ export function registerGitRoutes(app: Application, {
     }
   }));
 
-  app.post('/api/git/merge/abort', async (req, res) => {
-    const { abortMerge } = await getGitLibraries();
-    try {
-      const directory = req.query.directory;
-      if (!directory || !isString(directory)) {
-        return res.status(400).json({ error: 'directory parameter is required' });
-      }
-
-      const result = await abortMerge(directory);
-      res.json(result);
-    } catch (error) {
-      console.error('Failed to abort merge:', error);
-      res.status(500).json({ error: messageOf(error) || 'Failed to abort merge' });
-    }
-  });
-
-  app.post('/api/git/rebase/continue', userAction(async (req, res) => {
-    const { continueRebase } = await getGitLibraries();
-    try {
-      const directory = req.query.directory;
-      if (!directory || !isString(directory)) {
-        return res.status(400).json({ error: 'directory parameter is required' });
-      }
-
-      const result = await continueRebase(directory);
-      res.json(result);
-    } catch (error) {
-      console.error('Failed to continue rebase:', error);
-      res.status(500).json({ error: messageOf(error) || 'Failed to continue rebase' });
-    }
-  }));
-
-  app.post('/api/git/merge/continue', userAction(async (req, res) => {
-    const { continueMerge } = await getGitLibraries();
-    try {
-      const directory = req.query.directory;
-      if (!directory || !isString(directory)) {
-        return res.status(400).json({ error: 'directory parameter is required' });
-      }
-
-      const result = await continueMerge(directory);
-      res.json(result);
-    } catch (error) {
-      console.error('Failed to continue merge:', error);
-      res.status(500).json({ error: messageOf(error) || 'Failed to continue merge' });
-    }
-  }));
+  app.post('/api/git/merge/abort', directoryAction('abort merge', (git) => git.abortMerge));
+  app.post('/api/git/rebase/continue', userAction(directoryAction('continue rebase', (git) => git.continueRebase)));
+  app.post('/api/git/merge/continue', userAction(directoryAction('continue merge', (git) => git.continueMerge)));
 
   app.get('/api/git/conflict-details', async (req, res) => {
     const { getConflictDetails } = await getGitLibraries();
@@ -1490,11 +1412,7 @@ export function registerGitRoutes(app: Application, {
       res.status(500).json({ error: messageOf(error) || 'Failed to rename branch' });
     }
   });
-  app.delete('/api/git/remote-branches', async (req, res) => {
-    const directory = req.query.directory;
-    if (!directory || !isString(directory)) return res.status(400).json({ error: 'directory parameter is required' });
-    await rejectLegacyNetworkOperation(directory, res);
-  });
+  app.delete('/api/git/remote-branches', refuseLegacyNetworkRoute);
 
   app.post('/api/git/checkout', userAction(async (req, res) => {
     const { checkoutBranch } = await getGitLibraries();
@@ -1517,62 +1435,26 @@ export function registerGitRoutes(app: Application, {
     }
   }));
 
-  app.post('/api/git/checkout-commit', userAction(async (req, res) => {
-    const { checkoutCommit } = await getGitLibraries();
+  const commitAction = <Result>(action: string, pick: (git: GitLibraries) => (directory: string, hash: string) => Promise<Result>): RouteHandler => async (req, res) => {
+    const run = pick(await getGitLibraries());
     try {
       const directory = req.query.directory;
       if (!directory || !isString(directory)) {
         return res.status(400).json({ error: 'directory parameter is required' });
       }
       const { hash } = requiredFields(req.body);
-      if (!hash || !isString(hash) || !/^[0-9a-fA-F]{7,40}$/.test(hash)) {
+      if (!hash || !isString(hash) || !COMMIT_HASH.test(hash)) {
         return res.status(400).json({ error: 'Invalid commit hash' });
       }
-      const result = await checkoutCommit(directory, hash);
-      res.json(result);
+      res.json(await run(directory, hash));
     } catch (error) {
-      console.error('Failed to checkout commit:', error);
-      res.status(500).json({ error: messageOf(error) || 'Failed to checkout commit' });
+      console.error(`Failed to ${action}:`, error);
+      res.status(500).json({ error: messageOf(error) || `Failed to ${action}` });
     }
-  }));
-
-  app.post('/api/git/cherry-pick', userAction(async (req, res) => {
-    const { cherryPick } = await getGitLibraries();
-    try {
-      const directory = req.query.directory;
-      if (!directory || !isString(directory)) {
-        return res.status(400).json({ error: 'directory parameter is required' });
-      }
-      const { hash } = requiredFields(req.body);
-      if (!hash || !isString(hash) || !/^[0-9a-fA-F]{7,40}$/.test(hash)) {
-        return res.status(400).json({ error: 'Invalid commit hash' });
-      }
-      const result = await cherryPick(directory, hash);
-      res.json(result);
-    } catch (error) {
-      console.error('Failed to cherry-pick:', error);
-      res.status(500).json({ error: messageOf(error) || 'Failed to cherry-pick' });
-    }
-  }));
-
-  app.post('/api/git/revert-commit', userAction(async (req, res) => {
-    const { revertCommit } = await getGitLibraries();
-    try {
-      const directory = req.query.directory;
-      if (!directory || !isString(directory)) {
-        return res.status(400).json({ error: 'directory parameter is required' });
-      }
-      const { hash } = requiredFields(req.body);
-      if (!hash || !isString(hash) || !/^[0-9a-fA-F]{7,40}$/.test(hash)) {
-        return res.status(400).json({ error: 'Invalid commit hash' });
-      }
-      const result = await revertCommit(directory, hash);
-      res.json(result);
-    } catch (error) {
-      console.error('Failed to revert commit:', error);
-      res.status(500).json({ error: messageOf(error) || 'Failed to revert commit' });
-    }
-  }));
+  };
+  app.post('/api/git/checkout-commit', userAction(commitAction('checkout commit', (git) => git.checkoutCommit)));
+  app.post('/api/git/cherry-pick', userAction(commitAction('cherry-pick', (git) => git.cherryPick)));
+  app.post('/api/git/revert-commit', userAction(commitAction('revert commit', (git) => git.revertCommit)));
 
   app.post('/api/git/reset-to-commit', async (req, res) => {
     const { resetToCommit } = await getGitLibraries();
@@ -1582,7 +1464,7 @@ export function registerGitRoutes(app: Application, {
         return res.status(400).json({ error: 'directory parameter is required' });
       }
       const { hash, mode, force } = requiredFields(req.body);
-      if (!hash || !isString(hash) || !/^[0-9a-fA-F]{7,40}$/.test(hash)) {
+      if (!hash || !isString(hash) || !COMMIT_HASH.test(hash)) {
         return res.status(400).json({ error: 'Invalid commit hash' });
       }
       if (!isResetMode(mode)) {
@@ -1988,7 +1870,7 @@ export function registerGitRoutes(app: Application, {
       if (!hash || !isString(hash)) {
         return res.status(400).json({ error: 'hash parameter is required' });
       }
-      if (!/^[0-9a-fA-F]{7,40}$/.test(hash)) {
+      if (!COMMIT_HASH.test(hash)) {
         return res.status(400).json({ error: 'hash must be a valid commit SHA' });
       }
       if (!filePath || !isString(filePath)) {

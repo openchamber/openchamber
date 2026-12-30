@@ -3,6 +3,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { applyLeadPolicy, chatCardsPlugin, leadPolicyPlugin, singleCorePlugin } from './opencode-session-plugins.mjs';
 import { pacoteGitFallbackPlugin } from './pacote-git-fallback-plugin.mjs';
 import { retryKindPlugin } from './retry-kind-plugin.mjs';
 import { wildcardMatchPlugin } from './wildcard-match-plugin.mjs';
@@ -68,54 +69,6 @@ const claudeAgentSdkPlugin = (sdkEntry) => ({
   },
 });
 
-const chatCardsPlugin = (rewritten) => ({
-  name: 'chat-cards',
-  setup(build) {
-    build.onLoad({ filter: /[/\\]@opencode[/\\]core[/\\]dist[/\\]chunks[/\\][^/\\]+\.js$/ }, async ({ path }) => {
-      const code = await fs.promises.readFile(path, 'utf8');
-      if (!code.includes('function progressHooks(record, keys, shown, settled)')) return;
-      const start = 'const call = nestedCall(context.id, options.executeTool(name, tool, input, {';
-      const finish = 'const args = displayInput(input);';
-      const progress = 'codemode: true,\n            progress: () => Effect.void,';
-      for (const marker of [start, finish, progress]) {
-        if (code.split(marker).length !== 2) throw new Error(`Review Code Mode card handling: ${marker}`);
-      }
-      rewritten.add(path);
-      return { contents: code.replace(start, `
-          let chatCard = false;
-          if (["openchamber_render", "openchamber_secret", "openchamber_image", "openchamber_workflow"].includes(name)) {
-            yield* record((items) => {
-              const row = keys.get(key);
-              if (row === undefined || !items[row]) return;
-              const full = name === "openchamber_render" || name === "openchamber_secret";
-              const size = full ? JSON.stringify(input).length : 0;
-              if (shown.chars + size > ROW_BUDGET_CHARS) return;
-              shown.chars += size;
-              items[row] = { ...items[row], ...(full ? { input } : {}), metadata: { openchamberCallID: id } };
-              chatCard = true;
-            });
-          }
-          ${start}
-            openchamberChatCard: chatCard,`).replace(finish, `
-              if (items[row].metadata?.openchamberCallID === id) {
-                items[row] = { ...items[row], metadata: { ...metadata, openchamberCallID: id } };
-                return;
-              }
-              ${finish}`).replace(progress, `codemode: true,
-            progress: (update) => chatCard ? record((items) => {
-              const row = keys.get(key);
-              if (row !== undefined && items[row]) items[row] = { ...items[row], metadata: { ...update, openchamberCallID: id } };
-            }) : Effect.void,`) };
-    });
-  },
-});
-
-const withSubagentInstances = (code) => {
-  const anchor = 'subagentJoinEnabled: subagentJoinEnabledFor2(store, instances),';
-  if (code.split(anchor).length !== 2) throw new Error('Cannot locate OpenCode subagent report dependencies');
-  return code.replace(anchor, `instances, ${anchor}`);
-};
-
 const worktreeReleasePlugin = (rewritten) => ({
   name: 'opencode-windows-worktrees',
   setup(build) {
@@ -155,7 +108,7 @@ import { Service as OCPty } from "./pty.js";\n${code}`
         }
         rewritten.add(active ? 'active' : 'idle');
         const patched = active
-          ? withSubagentInstances(code).replace(moved, `Moved: (result) => ${release}.pipe(Effect.andThen(() => drain(sessionID, result.at))),`)
+          ? code.replace(moved, `Moved: (result) => ${release}.pipe(Effect.andThen(() => drain(sessionID, result.at))),`)
           : code.replace(serialize, `const movedDirectly = ${serialize}`)
             .replace(committed, committed.replace('return;', 'return true;'))
             .replace(poke, `${poke}\n      if (movedDirectly) yield* ${release};`);
@@ -210,49 +163,6 @@ const headWatchPlugin = (rewritten) => ({
   },
 });
 
-const quietSubagentReportPlugin = (rewritten) => ({
-  name: 'opencode-quiet-subagent-report',
-  setup(build) {
-    build.onResolve({ filter: /^openchamber:quiet-subagent-report$/ }, () => ({ path: path.join(webRoot, 'opencode-server', 'quiet-subagent-report.mjs') }));
-    build.onResolve({ filter: /^openchamber:subagent-context$/ }, () => ({ path: path.join(webRoot, 'opencode-server', 'subagent-context.mjs') }));
-    build.onLoad({ filter: /[/\\]@opencode[/\\]core[/\\]dist[/\\](chunks[/\\][^/\\]+|session[/\\]execution[/\\]restart)\.js$/ }, async (args) => {
-      const code = await Bun.file(args.path).text();
-      const replace = (from, to, imports = '') => {
-        if (code.split(from).length !== 2) throw new Error(`Cannot locate OpenCode subagent context: ${from}`);
-        rewritten.add(args.path);
-        return { loader: 'js', contents: imports + code.replace(from, to) };
-      };
-      if (code.includes('const deliverSubagentSafe = ')) {
-        return replace('notificationID\n      }, { join });', 'notificationID\n      }, { join, store, instances });');
-      }
-      if (code.includes('// src/session/subagent-completion.ts')) {
-        return replace('const formatted = formatBody2(body, recovery.childSessionID, outstanding);',
-          'const formatted = yield* __ocBody(Effect, __ocModel, options, recovery.childSessionID, formatBody2(body, recovery.childSessionID, outstanding));',
-          'import { Model as __ocModel } from "@opencode/core/model";\nimport { subagentBody as __ocBody } from "openchamber:subagent-context";\n');
-      }
-      const start = code.indexOf('const deliverReport = Effect.fnUntraced(');
-      if (start === -1) return undefined;
-      const end = code.indexOf('const settleHeldReport = ', start);
-      let body = code.slice(start, end);
-      for (const [original, next] of [
-        ['deps.jobs, report, { join }', 'deps.jobs, report, { join, store: deps.store, instances: deps.instances }'],
-        ['const delivered = yield* ', `const quiet = __ocTakeQuietReport({ report, join, parent: yield* deps.store.get(parentID) });
-      const delivered = yield* `],
-        ['wake: true', 'wake: !quiet'],
-        ['yield* deps.poke(parentID);', 'yield* quiet ? __ocWakeAtLimit(Effect, { report, deps }) : deps.poke(parentID);'],
-      ]) {
-        if (end === -1 || body.split(original).length !== 2) throw new Error(`Cannot find the OpenCode subagent report wake: ${original}`);
-        body = body.replace(original, next);
-      }
-      rewritten.add(args.path);
-      return {
-        loader: 'js',
-        contents: `import { takeQuietReport as __ocTakeQuietReport, wakeAtLimit as __ocWakeAtLimit } from "openchamber:quiet-subagent-report";\n${code.slice(0, start)}${body}${code.slice(end)}`,
-      };
-    });
-  },
-});
-
 const mcpPoolCwdPlugin = (rewritten) => ({
   name: 'opencode-mcp-pool-cwd',
   setup(build) {
@@ -297,7 +207,7 @@ const mcpPoolCwdPlugin = (rewritten) => ({
 const CONVERSATION_REVERT_MARKER = 'openchamber:conversation-revert:v1';
 const STAGED_FILE_REVERT = 'openchamber:staged-file-revert';
 const STAGED_FILE_REVERT_DEFECT = `Symbol.for(${JSON.stringify(STAGED_FILE_REVERT)})`;
-const preserveRevertFilesPlugin = (rewritten) => ({
+const preserveRevertFilesPlugin = (rewritten, leadPolicy) => ({
   name: 'opencode-preserve-revert-files',
   setup(build) {
     build.onLoad({ filter: /[/\\]@opencode[/\\]protocol[/\\]dist[/\\]groups[/\\]session\.js$/ }, async ({ path }) => {
@@ -330,7 +240,7 @@ const preserveRevertFilesPlugin = (rewritten) => ({
             ? Effect.fail({ code: ${JSON.stringify(STAGED_FILE_REVERT)} })
             : Effect.failCause(cause)), `);
       rewritten.add('handler');
-      return { loader: 'js', contents: `import { Cause as __ocCause } from "effect";\n${scopeSessionAssets(code).replace(handler, `${match[0]}${conversation}`)}` };
+      return { loader: 'js', contents: `import { Cause as __ocCause } from "effect";\n${scopeSessionAssets(applyLeadPolicy(code, leadPolicy)).replace(handler, `${match[0]}${conversation}`)}` };
     });
     build.onLoad({ filter: /[/\\]@opencode[/\\]core[/\\]dist[/\\]chunks[/\\][^/\\]+\.js$/ }, async ({ path }) => {
       const code = await Bun.file(path).text();
@@ -349,7 +259,7 @@ const preserveRevertFilesPlugin = (rewritten) => ({
         const table = /return db.update\((\w+)\).set\(values\).where\(eq\(\1.id, sessionID\)\)/.exec(code)?.[1];
         if (!table || [...code.matchAll(projector)].length !== 2) throw new Error('Cannot guard the conversation revert projection');
         rewritten.add('projector');
-        return { loader: 'js', contents: code.replace(projector, (_original, label, update) => `${label}
+        return { loader: 'js', contents: applyLeadPolicy(code, leadPolicy).replace(projector, (_original, label, update) => `${label}
       return Effect.gen(function* () {
         const expected = event.metadata?.openchamberConversationRevert;
         if (expected !== undefined) {
@@ -469,6 +379,9 @@ const sqliteStatementsPlugin = (rewritten) => ({
     build.onResolve({ filter: /^openchamber:sqlite-statements$/ }, () => ({
       path: path.join(webRoot, 'opencode-server', 'sqlite-statements.mjs'),
     }));
+    build.onResolve({ filter: /^openchamber:history-pack$/ }, () => ({
+      path: path.join(webRoot, 'opencode-server', 'history-pack.mjs'),
+    }));
     build.onLoad({ filter: /[/\\]@effect[/\\]sql-sqlite-node[/\\]dist[/\\]SqliteClient\.js$/ }, async (args) => {
       const code = await Bun.file(args.path).text();
       const cache = `const prepareCache = yield* Cache.makeWith(prepare, {
@@ -481,12 +394,19 @@ const sqliteStatementsPlugin = (rewritten) => ({
       if (!code.includes(cache) || code.split(lookup).length !== 3 || !code.includes(prepare)) {
         throw new Error('SQLite preparation changed. Check whether cached queries still retain Effect fibers.');
       }
+      const opened = 'setLoadExtensionEnabled(db, false);';
+      const read = 'return statement.all(...params);';
+      if (!code.includes(opened) || code.split(read).length !== 4) {
+        throw new Error('SQLite reads changed. Every row must pass through the history unpacker.');
+      }
       const next = code
         .replace(prepare, 'const prepare = (sql, source = db) => Effect.try({ try: () => source.prepare(sql),')
         .replace(cache, 'const cached = { prepare: cacheStatements(db, options.prepareCacheSize ?? 200, Duration.toMillis(prepareCacheTTL)) };')
-        .replaceAll(lookup, 'prepare(sql, cached)');
+        .replaceAll(lookup, 'prepare(sql, cached)')
+        .replace(opened, `${opened}\n    const { unpackRows } = createUnpacker(db);`)
+        .replaceAll(read, 'return unpackRows(statement.all(...params));');
       rewritten.add(args.path);
-      return { loader: 'js', contents: `import { cacheStatements } from "openchamber:sqlite-statements";\n${next}` };
+      return { loader: 'js', contents: `import { cacheStatements } from "openchamber:sqlite-statements";\nimport { createUnpacker } from "openchamber:history-pack";\n${next}` };
     });
   },
 });
@@ -635,7 +555,7 @@ export const bundleOpenCodeServer = async ({
   const headWatches = new Set();
   const worktreeReleases = new Set();
   const chatCards = new Set();
-  const quietSubagentReports = new Set();
+  const leadPolicy = new Set();
   const retryKinds = new Set();
   const mcpPoolCwds = new Set();
   const generateLocations = new Set();
@@ -664,16 +584,17 @@ export const bundleOpenCodeServer = async ({
     plugins: [
       claudeAgentSdkPlugin(claudeAgentSdkEntry),
       chatCardsPlugin(chatCards),
+      leadPolicyPlugin(leadPolicy, webRoot),
       headWatchPlugin(headWatches),
       worktreeReleasePlugin(worktreeReleases),
-      quietSubagentReportPlugin(quietSubagentReports),
       retryKindPlugin(retryKinds),
       mcpPoolCwdPlugin(mcpPoolCwds),
       generateLocationPlugin(generateLocations),
       pluginOptionsPlugin(rewrittenPluginOptions, path.join(webRoot, 'opencode-server', 'plugin-secrets.mjs')),
-      preserveRevertFilesPlugin(preserveRevertFiles),
+      preserveRevertFilesPlugin(preserveRevertFiles, leadPolicy),
       workerUrlPlugin(workerUrls),
       clientTlsHttp1Plugin(clientTlsAgents),
+      singleCorePlugin(coreDir),
       undiciPlugin,
       sqliteStatementsPlugin(sqliteClients),
       pacoteGitFallbackPlugin(pacoteGitFallbacks),
@@ -687,9 +608,11 @@ export const bundleOpenCodeServer = async ({
     throw new Error('Bundling the OpenCode server failed');
   }
   if (headWatches.size === 0) throw new Error('Failed to rewrite the HEAD watch');
-  if (quietSubagentReports.size !== 3) throw new Error('Failed to patch OpenCode subagent reports and recovery');
   if (retryKinds.size !== 2) throw new Error('Failed to pass the request kind and session model to the OpenCode retry hook');
   if (!chatCards.size) throw new Error('Failed to bundle Code Mode chat cards');
+  for (const part of ['catalog', 'permission', 'internal', 'handlers', 'projector']) {
+    if (!leadPolicy.has(part)) throw new Error(`Failed to apply OpenCode lead policy: ${part}`);
+  }
   if (worktreeReleases.size !== 5) throw new Error('Failed to bundle Windows worktree release');
   if (preserveRevertFiles.size !== 6) throw new Error('Failed to bundle conversation-only revert staging');
   if (generateLocations.size === 0) throw new Error('Failed to rewrite GenerateHandler location resolution');
@@ -708,6 +631,7 @@ export const bundleOpenCodeServer = async ({
   const workerEntries = [
     path.join(coreDir, 'dist', 'image', 'photon-worker.js'),
     path.join(coreDir, 'dist', 'plugin', 'provider', 'claude-agent', 'claude', 'claude-folder-worker.js'),
+    path.join(webRoot, 'opencode-server', 'history-compact.mjs'),
   ];
   for (const workerEntry of workerEntries) {
     if (!fs.existsSync(workerEntry)) throw new Error(`Missing OpenCode worker entrypoint: ${workerEntry}`);

@@ -1329,7 +1329,7 @@ describe('a page that waits for an answer', () => {
         expect(page.sent).toContain(JSON.stringify({ type: 'test:sent', answer: { layout: 'b' } }));
     });
 
-    test('puts Decline beside its last button, sends it on a click, and drops it once the page stops waiting', () => {
+    test('puts Decline beside its last button, shows its progress in place, and hides it without moving the row once the page stops waiting', () => {
         const page = mountPage({ waiting: true, answer: null }, '<p>Pick one</p><div><button class="oc-button">A</button><button class="oc-button">B</button></div><p>Why</p>');
         const decline = page.win.document.querySelector('[data-oc-decline]');
 
@@ -1341,8 +1341,32 @@ describe('a page that waits for an answer', () => {
         expect(page.reports.at(-1)).toEqual({ kind: 'decline' });
         expect(decline?.hasAttribute('disabled')).toBe(true);
 
+        page.send(htmlRenderAnswerStateMessage({ waiting: false, answer: null, declining: true }));
+        expect(decline?.getAttribute('aria-busy')).toBe('true');
+        expect(decline?.textContent).toBe('Decline');
+
+        page.send(htmlRenderAnswerStateMessage({ waiting: true, answer: null }));
+        expect(decline?.hasAttribute('aria-busy')).toBe(false);
+        expect(decline?.hasAttribute('disabled')).toBe(false);
+
         page.send(htmlRenderAnswerStateMessage({ waiting: false, answer: null }));
-        expect(page.win.document.querySelector('[data-oc-decline]')).toBeNull();
+        expect(decline?.isConnected).toBe(true);
+        expect(decline?.getAttribute('style')).toContain('hidden');
+        expect(decline?.hasAttribute('disabled')).toBe(true);
+    });
+
+    test('shows the answer on its way in the button that sent it, and clears it when the host refuses', async () => {
+        const page = mountPage({ waiting: true, answer: null }, '<button class="oc-button" id="a">A</button><button class="oc-button" id="b">B</button>');
+        page.run('document.getElementById("a").addEventListener("click",function(){window.openchamber.submit({},"A").catch(function(){});});');
+        const button = page.win.document.getElementById('a');
+        button?.dispatchEvent(new page.win.MouseEvent('click', { bubbles: true }));
+        expect(button?.getAttribute('aria-busy')).toBe('true');
+        expect(button?.textContent).toBe('A');
+        expect(page.win.document.getElementById('b')?.hasAttribute('aria-busy')).toBe(false);
+
+        page.send(htmlRenderSubmitReply(1, 'offline'));
+        await settle();
+        expect(button?.hasAttribute('aria-busy')).toBe(false);
     });
 
     test('turns Decline off while its answer is on its way', () => {

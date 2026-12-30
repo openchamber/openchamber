@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import type { SqliteConnection } from '../message-search/sqlite.js';
 import { poolSchema } from './contracts.js';
+import { members } from './coordinator.js';
 import { eligibleTasks, resourcesFor, type Held } from './queue.js';
 
 export function poolDemand(db: SqliteConnection, owner: string, poolId: string, revision: number) {
@@ -17,14 +18,16 @@ export function poolDemand(db: SqliteConnection, owner: string, poolId: string, 
     WHERE p.active=1 AND json_extract(task.value,'$.attempt') IS NOT NULL
     AND resource.value IN (SELECT value FROM json_each(?))`, [JSON.stringify(resources)])
       .map((value) => [String(value.name), { poolId: String(value.pool), key: String(value.key) }]) : []);
-  const ready = [...eligibleTasks(pool, held)];
-  const running = pool.tasks.filter((task) => task.attempt).length;
+  const work = members(pool);
+  const ready = [...eligibleTasks(pool, held)].filter(({ item }) => work.includes(item));
+  const running = work.filter((task) => task.attempt).length;
   return {
     approvedConcurrency: pool.limit, running, ready: ready.length,
-    blocked: pool.tasks.filter((task) => task.state === 'blocked').length,
-    queued: pool.tasks.filter((task) => task.state === 'queued').length,
+    blocked: work.filter((task) => task.state === 'blocked').length,
+    queued: work.filter((task) => task.state === 'queued').length,
     candidates: ready.slice(0, 6).map(({ item, profile }) => ({
       key: item.key, role: profile.name, roleLimit: profile.limit ?? pool.limit,
+      outcome: item.brief.slice(0, 240), authority: item.authority?.slice(0, 200), verifies: item.verifies,
       acceptance: item.acceptance?.slice(0, 200), resources: resourcesFor(item).slice(0, 6),
     })),
   };

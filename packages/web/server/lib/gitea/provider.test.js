@@ -10,6 +10,7 @@ import { createProviderDescriptors } from '../source-control/provider-descriptor
 import { createSourceControlProviders } from '../source-control/provider-registry.js';
 import { registerProviderRoutes } from '../source-control/provider-routes.js';
 import { registerSourceControlRoutes } from '../source-control/routes.js';
+import { createGiteaClient } from './client.js';
 import { giteaDescriptor } from './descriptor.js';
 import { fakeGitea, fixtures, forkNetworkRoutes, HEAD, ORIGIN, resolveForkRemote } from './fixtures/fake-fetch.js';
 
@@ -33,7 +34,7 @@ async function setup(routes = forkNetworkRoutes(), { execFile = missingGt, readF
   const providers = createSourceControlProviders({
     authStore,
     descriptors: createProviderDescriptors([giteaDescriptor]),
-    hostServices: { gitea: { fetch: gitea.fetch, resolveRepos, execFile, readFile } },
+    hostServices: { gitea: { fetch: gitea.fetch, resolveRepos, execFile, readFile, createClient: (options) => createGiteaClient({ ...options, delay: async () => {} }) } },
   });
   const events = { connected: vi.fn(), invalidated: vi.fn(), removed: vi.fn() };
   providers.events.subscribe(events);

@@ -17,8 +17,6 @@ export interface SessionGoalPayload {
   statusReason: string;
   evaluationProviderID: string;
   evaluationModelID: string;
-  lastAccountedMessageID: string;
-  createdAt: number;
   updatedAt: number;
 }
 
@@ -58,8 +56,6 @@ export function getSessionGoal(session: Pick<Session, 'metadata'> | null | undef
     statusReason: typeof goal.statusReason === 'string' ? goal.statusReason : '',
     evaluationProviderID: typeof goal.evaluationProviderID === 'string' ? goal.evaluationProviderID : '',
     evaluationModelID: typeof goal.evaluationModelID === 'string' ? goal.evaluationModelID : '',
-    lastAccountedMessageID: typeof goal.lastAccountedMessageID === 'string' ? goal.lastAccountedMessageID : '',
-    createdAt: typeof goal.createdAt === 'number' ? goal.createdAt : 0,
     updatedAt: typeof goal.updatedAt === 'number' ? goal.updatedAt : 0,
   };
 }

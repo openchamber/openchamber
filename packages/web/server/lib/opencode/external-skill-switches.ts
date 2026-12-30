@@ -3,6 +3,7 @@ import type { ProcessEnvironment } from '../environment/variables.js';
 type ExternalSkillSwitches = { claudeDisabled: boolean };
 
 type SkillListResponse<T> = {
+  skillRulesIgnoreCase?: true;
   skills: T[];
   externalSkills?: ExternalSkillSwitches;
   openCodeSkillsUnavailable?: true;
@@ -21,6 +22,7 @@ export const buildSkillListResponse = <T>(
   openCodeSkillsUnavailable: boolean,
 ): SkillListResponse<T> => {
   const response: SkillListResponse<T> = { skills };
+  if (process.platform === 'win32') response.skillRulesIgnoreCase = true;
   if (launchEnvironment) response.externalSkills = readExternalSkillSwitches(launchEnvironment);
   if (openCodeSkillsUnavailable) response.openCodeSkillsUnavailable = true;
   return response;

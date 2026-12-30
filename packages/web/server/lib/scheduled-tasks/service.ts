@@ -24,7 +24,7 @@ export interface ScheduledTaskServiceDependencies {
   readSettingsFromDiskMigrated: () => Promise<ScheduledTaskSettings | null>;
   sanitizeProjects: (projects: ScheduledTaskSettings['projects']) => SessionProject[];
   projectConfigRuntime: Pick<ScheduledTaskStore, 'listScheduledTasks' | 'upsertScheduledTask'> & Pick<ProjectConfig, 'deleteScheduledTask' | 'setLoopApproval' | 'ownsScheduledTask'>;
-  scheduledTasksRuntime: Pick<Scheduler, 'syncProject' | 'validateTarget' | 'cancelWaitingPrompt' | 'runNow'> & Partial<Pick<Scheduler, 'getStatus'>>;
+  scheduledTasksRuntime: Pick<Scheduler, 'syncProject' | 'validateTarget' | 'cancelWaitingPrompt' | 'runNow' | 'getStatus'>;
   chatsScope?: ReturnType<typeof createChatsScope> | null;
   resolvePrimaryWorktreeRoot?: typeof resolveGitWorktreeRoot | null;
   readModelCatalog?: ((directory: string) => Promise<(ModelCatalogEntry | null | undefined)[]>) | null;
@@ -65,7 +65,6 @@ const hasReadableExecution = (value: unknown): value is NamedExecution => value 
 const readExecutionField = (value: ScheduledTaskInput['execution'], key: keyof NamedExecution) => (
   hasReadableExecution(value) ? value[key] : undefined
 );
-const hasStatusReader = (value: Scheduler['getStatus'] | undefined): value is Scheduler['getStatus'] => typeof value === 'function';
 const hasLoopFile = (task: ScheduledTask): task is ScheduledTask & { loopFile: string } => Boolean(task.loopFile);
 
 const samePath = (a: string, b: string) => a && b && path.resolve(a) === path.resolve(b);
@@ -390,30 +389,19 @@ export const createScheduledTaskService = (dependencies: ScheduledTaskServiceDep
     return setLoopEnabled(project.id, task.id, enabled, assertMayWrite);
   };
 
-  const status = async () => {
-    if (hasStatusReader(scheduledTasksRuntime.getStatus)) {
-      return scheduledTasksRuntime.getStatus();
-    }
-    const projects = await listProjects();
-    let enabledCount = 0;
-    let runningCount = 0;
-    for (const project of projects) {
-      try {
-        const tasks = await projectConfigRuntime.listScheduledTasks(project.id);
-        for (const task of tasks) {
-          if (task?.enabled) enabledCount += 1;
-          if (task?.state?.lastStatus === 'running') runningCount += 1;
-        }
-      } catch {
-        void 0;
-      }
-    }
-    return {
-      hasEnabledScheduledTasks: enabledCount > 0,
-      hasRunningScheduledTasks: runningCount > 0,
-      enabledScheduledTasksCount: enabledCount,
-      runningScheduledTasksCount: runningCount,
-    };
+  const status = async () => scheduledTasksRuntime.getStatus();
+
+  const projectOfTask = async (taskId: string) => {
+    const ids = (await listProjects()).map(project => project.id);
+    if (chatsScope) ids.push(chatsScope.id);
+    const matches = await Promise.all(ids.map(async id => {
+      const tasks = await projectConfigRuntime.listScheduledTasks(id);
+      return tasks.some(task => task.id === taskId) ? id : null;
+    }));
+    const [project, other] = matches.filter(id => id !== null);
+    if (other) throw new OpenChamberControlError('Several projects have this taskId. Choose projectId.', 409);
+    if (!project) throw new OpenChamberControlError(`Scheduled task not found: ${taskId}`, 404, { code: 'task_not_found' });
+    return project;
   };
 
   const counts = async (): Promise<Record<string, number>> => {
@@ -434,6 +422,7 @@ export const createScheduledTaskService = (dependencies: ScheduledTaskServiceDep
   return {
     assertPeerAccess,
     listProjects,
+    projectOfTask,
     resolveProjectID,
     resolveExecutionDirectory,
     list,

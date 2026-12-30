@@ -15,8 +15,8 @@ const resolveDataHome = (env, homeDir) => {
 };
 
 // external: https://specifications.freedesktop.org/desktop-entry-spec/latest/exec-variables.html Exec quoting escapes reserved characters and doubles literal percent signs after string-value escaping.
-const escapeDesktopString = (value) => value.replace(/\\/g, '\\\\');
-const quoteExecArgument = (value) => `"${value.replace(/(["`$\\])/g, '\\$1')}"`.replace(/%/g, '%%');
+export const escapeDesktopString = (value) => value.replace(/\\/g, '\\\\');
+export const quoteExecArgument = (value) => `"${value.replace(/(["`$\\])/g, '\\$1')}"`.replace(/%/g, '%%');
 
 export const buildAppImageDesktopEntry = ({ appImagePath, iconPath }) => [
   '[Desktop Entry]',

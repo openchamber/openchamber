@@ -6,7 +6,7 @@ import type { ChatMessageEntry } from '../lib/turns/types';
 import { useTurnRecords } from '../hooks/useTurnRecords';
 import { buildHistoryEntries, findFirstVisibleMessageId, wakeReplierOf } from '../lib/turns/timelineEntries';
 import { useLiveRowEntry } from './useLiveRowEntry';
-import { isTurnHeld, useSupersededTurns } from './useSupersededTurns';
+import { createTurnHeldCheck, useSupersededTurns } from './useSupersededTurns';
 import { withAllStepsOpen } from '../lib/turns/stepExpansion';
 import { buildTimelineRows } from '../lib/turns/timelineRows';
 import { streamPerfCount, streamPerfMeasure } from '@/stores/utils/streamDebug';
@@ -136,7 +136,7 @@ export const useTimelineRows = (
     const previousRowsRef = React.useRef<RenderRow[]>([]);
     const rows = React.useMemo(() => streamPerfMeasure('ui.message_list.render_rows_ms', () => {
         const next = buildTimelineRows(allEntries, {
-            isTurnHeld,
+            isTurnHeld: createTurnHeldCheck(),
             working: sessionIsWorking,
             superseded,
             expandedTurns,

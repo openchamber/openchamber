@@ -2,6 +2,7 @@ import React from 'react';
 import {
     forgetComposerSlot,
     recordComposerSlotHeight,
+    recordRestedModelLine,
     workingTailInset,
 } from '@/components/chat/composer/state/composerTailInset';
 import {
@@ -64,9 +65,9 @@ export const useComposerPresentation = ({
             cachedHeight = height;
             cachedPersistentHeight = persistentHeight;
             const transient = slot.style.height !== '' || slot.querySelector('[data-composer-transient]') !== null;
-            const { tailInset, grown } = recordComposerSlotHeight(column, height, !transient, persistentHeight);
+            if (slot.querySelector('[data-model-line-rests]')) recordRestedModelLine(column);
+            const { tailInset } = recordComposerSlotHeight(column, height, !transient, persistentHeight);
             publishComposerInsets(column, { inset: height, tailInset: workingTailInset(column, tailInset, height, workingRef.current) });
-            column.toggleAttribute('data-composer-grown', grown);
         };
         const measureAndApply = () => {
             applyHeight(Math.round(slot.getBoundingClientRect().height), measurePersistentHeight());
@@ -87,7 +88,6 @@ export const useComposerPresentation = ({
             observer.disconnect();
             forgetComposerSlot(column);
             withdrawComposerInsets(column);
-            column.removeAttribute('data-composer-grown');
         };
     }, [composerSlotNode, floatingComposer]);
     useComposerWorkingReserve(composerSlotNode?.parentElement ?? null, working, publishSlotRef);

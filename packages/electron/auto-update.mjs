@@ -72,8 +72,6 @@ export const createSystemShutdownTracker = ({
 
   return {
     isActive,
-    markPending,
-    markCommitted,
     attachWindow,
     attachApp,
   };

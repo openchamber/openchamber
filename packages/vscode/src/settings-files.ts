@@ -45,7 +45,6 @@ export const readSettingsFileTextSync = (filePath: string, onSetAside?: (backupN
 };
 
 export const isProfileSettingsKey = (key: string): boolean => getSettingsScope(key) === 'profile';
-export const isDeviceSettingsKey = (key: string): boolean => getSettingsScope(key) === 'device';
 export const isPerSurfaceSettingsKey = (key: string): boolean =>
   Object.prototype.hasOwnProperty.call(SETTINGS_REGISTRY_FIELDS, key) && SETTINGS_REGISTRY_FIELDS[key].perSurface === true;
 

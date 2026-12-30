@@ -5,14 +5,12 @@ import { copyTextToClipboard } from '@/lib/clipboard';
 import { Icon } from '@/components/icon/Icon';
 import { HoverTooltip } from '@/components/ui/row-tooltip';
 import { useI18n } from '@/lib/i18n';
+import { useCopyConfirmation } from '../../../useCopyConfirmation';
 
 export const CopyToolOutputButton: React.FC<{ output: string }> = ({ output }) => {
     const { t } = useI18n();
-    const [copied, setCopied] = React.useState(false);
-
-    React.useEffect(() => {
-        setCopied(false);
-    }, [output]);
+    const { copied: copiedOutput, confirm } = useCopyConfirmation();
+    const copied = copiedOutput === output;
 
     const handleCopy = React.useCallback(async (event: React.MouseEvent<HTMLButtonElement>) => {
         event.stopPropagation();
@@ -21,18 +19,15 @@ export const CopyToolOutputButton: React.FC<{ output: string }> = ({ output }) =
             toast.error(t('chat.toolPart.copyOutputFailed'));
             return;
         }
-        setCopied(true);
-        if (typeof window !== 'undefined') {
-            window.setTimeout(() => setCopied(false), 1200);
-        }
-    }, [output, t]);
+        confirm(output);
+    }, [confirm, output, t]);
 
     return (
         <HoverTooltip label={copied ? t('chat.toolPart.copiedOutput') : t('chat.toolPart.copyOutput')}>
             <Button
                 variant="ghost"
                 size="icon"
-                className="h-6 w-6 rounded-md bg-[var(--surface-elevated)]/80 text-muted-foreground hover:text-foreground"
+                className="h-6 w-6 rounded-md bg-[var(--surface-elevated)]/80"
                 onClick={handleCopy}
                 onPointerDown={(event) => event.stopPropagation()}
                 aria-label={copied ? t('chat.toolPart.copiedOutput') : t('chat.toolPart.copyOutput')}

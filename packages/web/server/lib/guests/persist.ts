@@ -441,11 +441,6 @@ const withStoreWriteLock = (persistPath: string, write: () => Promise<void>) => 
   return next;
 };
 
-export const readExtensionPaths = async (persistPath: string) => {
-  const store = await readExtensionStore(persistPath);
-  return store.paths;
-};
-
 export const writeExtensionPaths = (paths: string[], persistPath: string) => updateExtensionStore(persistPath, (current) => {
   const sources: ExtensionStore['sources'] = {};
   const gitOrigins: ExtensionStore['gitOrigins'] = {};

@@ -18,7 +18,7 @@ export const MessageExtraActionButtons: React.FC<{ actions?: MessageExtraAction[
                             type="button"
                             variant="ghost"
                             size="icon"
-                            className="h-6 w-6 text-muted-foreground bg-transparent hover:text-foreground hover:!bg-transparent active:!bg-transparent focus-visible:!bg-transparent focus-visible:ring-2 focus-visible:ring-ring"
+                            className="h-6 w-6"
                             aria-label={t('chat.messageBody.actions.moreActions')}
                             onPointerDown={(event) => event.stopPropagation()}
                             onClick={(event) => event.stopPropagation()}

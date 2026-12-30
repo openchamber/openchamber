@@ -122,7 +122,7 @@ describe('copyMarkdownToClipboard', () => {
     expect(fallbackText).toBe('# title');
   });
 
-  test('assistant copy payload keeps Markdown block separation in every clipboard format', async () => {
+  test('assistant copy payload keeps Markdown block separation in the plain text and Markdown formats', async () => {
     let writtenItem: { data: Record<string, Blob> } | undefined;
     class FakeClipboardItem {
       static supports(type: string): boolean {
@@ -164,10 +164,6 @@ describe('copyMarkdownToClipboard', () => {
     expect(result).toEqual({ ok: true, method: 'clipboard' });
     expect(await writtenItem?.data['text/plain']?.text()).toBe(expected);
     expect(await writtenItem?.data['text/markdown']?.text()).toBe(expected);
-    const htmlText = await writtenItem?.data['text/html']?.text();
-    expect(htmlText).toContain('<p>第一段</p>');
-    expect(htmlText).toContain('<p>第二段</p>');
-    expect(htmlText).not.toContain('<p>第一段\n第二段</p>');
   });
 });
 

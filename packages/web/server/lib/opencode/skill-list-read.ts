@@ -27,13 +27,13 @@ const listRow = (skill: ListedSkill, renamable: boolean) => {
 };
 
 export const createOpenCodeSkillListReader = (waitMs = OPENCODE_WAIT_MS) => {
-  const knownBeyondDisk = new Map<string, { skills: ListedSkill[]; answeredAt: number }>();
+  const knownBeyondDisk = new Map<string, { skills: ListedSkill[]; modelSkillIds: string[]; answeredAt: number }>();
   let sharedBeyondDisk: ListedSkill[] | undefined;
 
-  const remember = (scope: string, skills: ListedSkill[]) => {
+  const remember = (scope: string, skills: ListedSkill[], modelSkillIds: string[]) => {
     sharedBeyondDisk = skills.filter((skill) => skill.scope === 'user' && !(skill.path === '<built-in>' && skill.name.includes(':')));
     knownBeyondDisk.delete(scope);
-    knownBeyondDisk.set(scope, { skills, answeredAt: Date.now() });
+    knownBeyondDisk.set(scope, { skills, modelSkillIds, answeredAt: Date.now() });
     if (knownBeyondDisk.size <= KNOWN_SCOPES_LIMIT) return;
     const oldest = knownBeyondDisk.keys().next();
     if (!oldest.done) knownBeyondDisk.delete(oldest.value);
@@ -43,7 +43,8 @@ export const createOpenCodeSkillListReader = (waitMs = OPENCODE_WAIT_MS) => {
     const diskNames = new Set(onDisk.map((skill) => skill.name));
     const request = read().then((skills) => {
       if (skills) {
-        remember(scope, skills.flatMap((skill) => (diskNames.has(skill.name) ? [] : [{ ...skill, content: '' }])));
+        remember(scope, skills.flatMap((skill) => (diskNames.has(skill.name) ? [] : [{ ...skill, content: '' }])),
+          skills.flatMap((skill) => skill.modelSkillId ? [skill.modelSkillId] : []));
       }
       return skills;
     });
@@ -65,6 +66,7 @@ export const createOpenCodeSkillListReader = (waitMs = OPENCODE_WAIT_MS) => {
     const present = await Promise.all(remembered.map((skill) => skill.path === '<built-in>' || pathExists(skill.path)));
     return {
       skills: remembered.filter((_skill, index) => present[index]),
+      modelSkillIds: ownKnown?.modelSkillIds,
       current: skills === 'late' && ownKnown !== undefined && Date.now() - ownKnown.answeredAt < KNOWN_CURRENT_MS,
       answered: false,
     };
@@ -82,6 +84,9 @@ export const createSkillListReader = ({ discoverSkills, mergeDiscoveredSkills, i
       : mergeDiscoveredSkills(onDisk, openCode.skills);
     return {
       skills: listed.map((skill) => listRow(skill, isManagedSkillPath(skill.path, directory))),
+      modelSkillIds: openCode.answered
+        ? openCode.skills.flatMap((skill) => skill.modelSkillId ? [skill.modelSkillId] : [])
+        : openCode.modelSkillIds,
       complete: openCode.current,
     };
   };

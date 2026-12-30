@@ -276,20 +276,6 @@ describe('parseHostMessage', () => {
     }
   });
 
-  test('drops ready without a surface field', () => {
-    expect(hostMessageSchema.safeParse({
-      channel: OPENCHAMBER_SDK_CHANNEL,
-      v: 1,
-      type: 'ready',
-      payload: {
-        theme: readyPayload.theme,
-        locale: readyPayload.locale,
-        directory: readyPayload.directory,
-        session: readyPayload.session,
-      },
-    }).success).toBe(false);
-  });
-
   test('accepts an attach dialog surface', () => {
     const message = parseHostMessage({
       channel: OPENCHAMBER_SDK_CHANNEL,
@@ -361,30 +347,11 @@ describe('parseHostMessage', () => {
     })).toMatchObject({ type: 'item', payload: { item: { data } } });
   });
 
-  test('drops ready without an item field', () => {
-    const { item: _item, ...withoutItem } = readyPayload;
-    void _item;
-    expect(hostMessageSchema.safeParse({
-      channel: OPENCHAMBER_SDK_CHANNEL,
-      v: 1,
-      type: 'ready',
-      payload: withoutItem,
-    }).success).toBe(false);
-  });
-
-  test('drops ready without connection or settings', () => {
-    expect(hostMessageSchema.safeParse({
-      channel: OPENCHAMBER_SDK_CHANNEL,
-      v: 1,
-      type: 'ready',
-      payload: {
-        theme: readyPayload.theme,
-        locale: readyPayload.locale,
-        directory: readyPayload.directory,
-        session: readyPayload.session,
-        surface: readyPayload.surface,
-      },
-    }).success).toBe(false);
+  test('drops ready without any one of its required fields', () => {
+    for (const missing of ['session', 'surface', 'connection', 'settings', 'item']) {
+      const payload = Object.fromEntries(Object.entries(readyPayload).filter(([key]) => key !== missing));
+      expect(hostMessageSchema.safeParse({ channel: OPENCHAMBER_SDK_CHANNEL, v: 1, type: 'ready', payload }).success, missing).toBe(false);
+    }
   });
 
   test('resolves a failed result code and falls back to HOST_REJECTED', () => {
@@ -554,19 +521,6 @@ describe('parseHostMessage', () => {
       .toMatchObject({ ok: true, payload: { model: { providerID: 'openrouter', modelID: 'meta/llama-3' } } });
     expect(answer({ model: null }).data).toMatchObject({ ok: true, payload: { model: null } });
     expect(answer({ model: { providerID: 'openrouter', modelID: 'meta/llama-3', apiKey: 'secret' } }).success).toBe(false);
-  });
-
-  test('drops ready without a session field', () => {
-    expect(hostMessageSchema.safeParse({
-      channel: OPENCHAMBER_SDK_CHANNEL,
-      v: 1,
-      type: 'ready',
-      payload: {
-        theme: readyPayload.theme,
-        locale: readyPayload.locale,
-        directory: readyPayload.directory,
-      },
-    }).success).toBe(false);
   });
 
   test('drops a result without an id', () => {

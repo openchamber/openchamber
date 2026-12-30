@@ -92,7 +92,8 @@ it('continues an unnamed worker after a question and only accepts interim fields
   const id = await start([{ key: 'inspect', role: 'verify', brief: 'Explore' }]);
   const first = await next('inspect');
   for (const state of ['progress', 'waiting']) {
-    for (const extra of [{ tasks: [] }, { knowledge: [] }, { findings }, { outcome: 'fail' }, { question: 'Choose' }, { target: 'owner' }]) {
+    await report(first, { state, summary: 'Working', tasks: [], knowledge: [], findings, minutes: 5 }, state);
+    for (const extra of [{ tasks: [{ key: 'next', brief: 'Start' }] }, { outcome: 'fail' }, { question: 'Choose' }, { target: 'owner' }]) {
       await expect(report(first, { state, summary: 'Working', ...extra })).rejects.toThrow(/accepts only/);
     }
   }
@@ -106,18 +107,22 @@ it('continues an unnamed worker after a question and only accepts interim fields
   expect(await act('status', id)).toMatchObject({ state: 'done', accepted: 1 });
 }));
 
-it('keeps a pending help request across restart and accepts a result the owner already has', () => exercise(async ({ start, next, done, act, restart, turns }) => {
+it('keeps a pending help request across restart and starts it directly on approval', () => exercise(async ({ start, next, done, act, restart, turns }) => {
   const id = await start([{ key: 'inspect', brief: 'Check the release' }]);
   const first = await next('inspect');
   await done(first, { state: 'needs-decision', summary: 'Missing test log', help: { task: 'Verify installation', reason: 'Need another machine' } });
   restart();
   await expect(act('answer', id, { key: 'inspect', answer: 'OK' })).rejects.toThrow(/attempt/);
-  await act('answer', id, { key: 'inspect', attempt: 1, decision: 'approve', reason: 'Verified on the other machine. Installation passed.' });
+  await expect(act('answer', id, { key: 'inspect', attempt: 2, decision: 'approve', reason: 'Stale' })).rejects.toThrow(/attempt/);
+  await act('answer', id, { key: 'inspect', decision: 'approve', reason: 'Verify on the other machine.' });
+  await vi.waitFor(() => expect(turns).toHaveLength(2));
+  expect(turns[1].text).toContain('Verify installation');
+  await done(turns[1], { ...pass, summary: 'Installation passed.' });
   const resumed = await next('inspect', 1);
   expect(resumed.text).toContain('Installation passed.');
   expect(resumed.sessionId).toBe(first.sessionId);
   await done(resumed);
-  expect(turns).toHaveLength(2);
+  expect(turns).toHaveLength(3);
 }));
 
 it('reopens only on new work and closes permanently without duplicate completion', () => exercise(async ({ start, next, done, act, notices, restart, store }) => {
@@ -156,34 +161,19 @@ it('keeps pass behind the verifier and both required approvals at zero correctio
   expect(await act('status', id)).toMatchObject({ state: 'done', accepted: 3 });
 }));
 
-it('prevents a standby reply from delegating work or overlapping its unnamed author', () => exercise(async ({ start, next, done, act, turns, report }) => {
+it('returns a direct message for a finished task without creating a worker', () => exercise(async ({ start, next, done, act, turns }) => {
   const id = await start([{ key: 'a', brief: 'Inspect' }, { key: 'other', brief: 'Independent' }]);
   const first = await next('a');
   await done(first);
-  await act('message', id, { to: { task: 'a' }, text: 'Clarify' });
-  await vi.waitFor(() => expect(turns).toHaveLength(3));
-  const reply = turns[2];
-  expect(reply.readOnly).toBe(true);
-  expect(reply.sessionId).not.toBe(first.sessionId);
-  await expect(report(reply, { ...pass, tasks: [{ key: 'write', brief: 'Edit' }] })).rejects.toThrow(/read-only/);
-  await expect(report(reply, { summary: 'Help', question: 'Edit?', target: 'execute' })).rejects.toThrow(/read-only/);
+  await expect(act('message', id, { to: { task: 'a' }, text: 'Clarify' })).rejects.toThrow(/Nothing was delivered/);
+  expect((await act('status', id)).tasks).toHaveLength(2);
   await act('rework', id, { key: 'a', reason: 'Improve' });
-  expect((await act('status', id)).tasks[0].waitingFor).toContainEqual(expect.objectContaining({ reason: 'worker' }));
-  await done(reply);
   const retry = await next('a', 1);
+  expect(retry.text).not.toContain('Clarify');
   expect(retry.sessionId).toBe(first.sessionId);
   await done(retry);
-  await act('message', id, { to: { task: 'a' }, text: 'Clarify the correction' });
-  await vi.waitFor(() => expect(turns).toHaveLength(5));
-  const clarification = turns[4];
-  await done(clarification, { state: 'needs-decision', summary: 'Missing log', help: { task: 'Read log', reason: 'Need independent confirmation' } });
-  await act('answer', id, { key: clarification.agentKey, attempt: 1, decision: 'approve', reason: 'Check the correction',
-    helper: { key: 'log', brief: 'Check the installation log' } });
-  await done(await next('log'), { ...pass, summary: 'Log verified' });
-  const continued = await next(clarification.agentKey, 1);
-  expect(continued.readOnly).toBe(true);
-  expect(continued.text).toContain('Log verified');
-  await done(continued);
+  await expect(act('message', id, { to: { task: 'a' }, text: 'Clarify the correction' })).rejects.toThrow(/Nothing was delivered/);
+  expect(turns).toHaveLength(3);
   await done(await next('other'));
 }));
 
@@ -217,7 +207,7 @@ it('finishes a Pages audit with three findings, keeps it unaccepted and scopes f
   await done(await next('audit'), fail);
   expect(await act('result', squadId)).toMatchObject({ state: 'done', outcome: 'fail', accepted: 0,
     tasks: [{ state: 'done', accepted: false, findings, history: [{ report: { findings } }] }] });
-  await expect(act('accept', squadId, { key: 'audit', reason: 'Finished' })).rejects.toThrow(/passing evidence/);
+  await expect(act('accept', squadId, { key: 'audit', reason: 'Finished' })).rejects.toThrow(/only a pass can be accepted/);
   const fix = { key: 'fix', brief: 'Fix', followUp: { squadId, key: 'audit', attempt: 1, findingId: 'Links' } };
   await expect(act('create', undefined, { ...goal, tasks: [fix] }, 'stranger')).rejects.toThrow(/owned/);
   const follow = await start([fix]);

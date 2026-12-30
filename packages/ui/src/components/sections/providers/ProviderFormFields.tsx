@@ -29,8 +29,7 @@ export const ProviderFormFields: React.FC<ProviderFormFieldsProps> = ({ fields, 
           <label className="typography-ui-label text-foreground">{fieldLabel(field)}</label>
           <Button
             variant="outline"
-            size="xs"
-            className="!font-normal"
+            size="sm"
             onClick={() => void openExternalUrl(field.url)}
           >
             {t('settings.providers.page.actions.open')}

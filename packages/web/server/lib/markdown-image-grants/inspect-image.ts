@@ -21,7 +21,14 @@ const VIDEO_EXTENSION_RE = /\.(?:mp4|m4v|mov|webm)$/i;
 
 const isWithin = (target: string, root: string, path: LocalImageInspectionOptions['path']) => {
   const relative = path.relative(root, target);
-  return relative === '' || (!relative.startsWith('..') && !path.isAbsolute(relative));
+  return relative === '' || (!/^\.\.(?:[\\/]|$)/.test(relative) && !path.isAbsolute(relative));
+};
+
+const networkServer = (target: string) => /^[\\/]{2,}(?![\\/])(?!wsl(?:\$|\.localhost)(?:[\\/](?![\\/.])|$))([^\\/]+)/i.exec(target)?.[1]?.toLowerCase();
+
+const isForeignNetworkPath = (target: string, root: string) => {
+  const server = networkServer(target);
+  return server !== undefined && (server === '?' || server === '.' || server !== networkServer(root));
 };
 
 const parseFileSource = (source: string) => {
@@ -67,6 +74,7 @@ export const inspectLocalImage = async ({ source, directory, fsPromises, path }:
   if (!parsed) return { status: 'error' };
   const sourcePath = path.isAbsolute(parsed) ? parsed : path.resolve(directory, parsed);
   const workspaceRoot = path.resolve(directory);
+  if (isForeignNetworkPath(sourcePath, workspaceRoot)) return { status: 'error' };
   const outsideWorkspace = !isWithin(path.resolve(sourcePath), workspaceRoot, path);
 
   try {

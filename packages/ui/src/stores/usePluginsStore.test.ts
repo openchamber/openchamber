@@ -248,6 +248,27 @@ describe('usePluginsStore', () => {
     expect(requestBody(0)).toEqual({ spec: 'b' });
   });
 
+  for (const [spec, savedSpec] of [
+    ['plugin-a@2.0.0', 'plugin-a@2.0.0'],
+    ['https://github.com/acme/plugin', 'git+https://github.com/acme/plugin'],
+  ] as const) {
+    test(`updateEntry keeps the entry selected when its id changes to ${savedSpec}`, async () => {
+      const renamed: PluginEntry = { ...entry, id: `config:user:${savedSpec}`, spec: savedSpec };
+      usePluginsStore.setState({ entries: [entry], selectedId: entry.id });
+      queueFetchResponses([
+        jsonResponse(okMutationPayload),
+        jsonResponse({ entries: [renamed], files: [] }),
+        jsonResponse({ results: [] }),
+      ]);
+
+      const result = await usePluginsStore.getState().updateEntry(entry.id, { spec });
+      await environment.settle();
+
+      expect(result.ok).toBe(true);
+      expect(usePluginsStore.getState().selectedId).toBe(renamed.id);
+    });
+  }
+
   test('deleteEntry deletes entry id, invalidates cache, reloads, and clears selected id', async () => {
     queueFetchResponses([jsonResponse(pluginListPayload), jsonResponse({ results: [registryOk] }), jsonResponse(okMutationPayload), jsonResponse({ entries: [], files: [file] })]);
     await usePluginsStore.getState().loadPlugins();

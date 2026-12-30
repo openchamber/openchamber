@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import { createNodeStatusReader } from '../node-self/status.js';
-import { createSlotReservations } from '../node-self/slots.js';
+import { createPendingStarts } from '../node-self/pending-starts.js';
 import { createRemoteChildren, NOT_REMOTE } from './remote-children.js';
 import { OPERATOR_CHILD_RULES } from '../openchamber-sessions/create-session.js';
 
@@ -18,7 +18,7 @@ const statusReader = ({ total = 1, states = () => ({}), parent = async () => nul
   readSessionStates: states,
   readSessionParent: parent,
   readModels: async () => [],
-  reservations: createSlotReservations({ now }),
+  reservations: createPendingStarts({ now }),
 });
 
 const createMachine = ({ total = 1 } = {}) => {
@@ -28,11 +28,12 @@ const createMachine = ({ total = 1 } = {}) => {
   const order = [];
   let next = 0;
   const children = createRemoteChildren({
-    reserveSlot: status.reserveSlot,
+    trackStart: status.trackStart,
     register: async (entry) => { order.push('register'); registered.push(entry); return { id: entry.sessionId }; },
     unregister: async (id) => { registered.splice(registered.findIndex((entry) => entry.sessionId === id), 1); },
     readSession: async (sessionId) => created.find((session) => session.id === sessionId) ?? Promise.reject(new Error('not found')),
     archive: vi.fn(async () => ({ failedIds: [] })),
+    interrupt: async () => true,
     now: () => 1_000,
   });
   const runCreate = async (options) => {
@@ -49,45 +50,47 @@ const createMachine = ({ total = 1 } = {}) => {
 const delegatedInput = { prompt: 'Fix it', directory: '/srv/app', requireSlot: true, remoteOwner: { sessionId: 'ses_hubparent' } };
 
 describe('a session a hub starts on this machine', () => {
-  it('gives the last free slot to one of two hubs asking at once and refuses the other', async () => {
+  it('keeps a positive legacy free count even above a stored limit', async () => {
+    const status = await statusReader({ states: () => ({ a: { status: 'busy' }, b: { status: 'retry' } }) }).read();
+    expect(status.slots).toEqual({ busy: 2, free: 1, total: 3 });
+  });
+  it('accepts two hubs starting work at once', async () => {
     const machine = createMachine({ total: 1 });
     const results = await Promise.allSettled([
       machine.children.run('session.create', delegatedInput, HUB_A, machine.runCreate),
       machine.children.run('session.create', delegatedInput, HUB_B, machine.runCreate),
     ]);
 
-    expect(results.map((result) => result.status).toSorted()).toEqual(['fulfilled', 'rejected']);
-    const refusal = results.find((result) => result.status === 'rejected');
-    expect(refusal.reason).toMatchObject({ statusCode: 409, code: 'no_free_slot' });
-    expect(machine.created).toHaveLength(1);
-    expect((await machine.status.readSlots())).toEqual({ total: 1, busy: 1, free: 0 });
+    expect(results.map(result => result.status)).toEqual(['fulfilled', 'fulfilled']);
+    expect(machine.created).toHaveLength(2);
+    expect(await machine.status.readLoad()).toEqual({ running: 0, load: 2 });
   });
 
-  it('frees the slot when the create fails, and after a minute when the session never became busy', async () => {
+  it('clears the pending start when the create fails, and after a minute when the session never became busy', async () => {
     let now = 0;
     const status = statusReader({ total: 1, now: () => now });
-    const failed = createRemoteChildren({ reserveSlot: status.reserveSlot, register: async () => undefined, unregister: async () => {}, readSession: async () => ({}), archive: async () => ({ failedIds: [] }) });
+    const failed = createRemoteChildren({ trackStart: status.trackStart, register: async () => undefined, unregister: async () => {}, readSession: async () => ({}), archive: async () => ({ failedIds: [] }) });
     await expect(failed.run('session.create', delegatedInput, HUB_A, async () => { throw new Error('the folder is gone'); })).rejects.toThrow('the folder is gone');
-    expect((await status.readSlots()).free).toBe(1);
+    expect((await status.readLoad()).load).toBe(0);
 
-    const reservation = await status.reserveSlot();
+    const reservation = await status.trackStart();
     reservation.bind('ses_never_busy');
-    expect((await status.readSlots()).free).toBe(0);
+    expect((await status.readLoad()).load).toBe(1);
     now += 60_000;
-    expect((await status.readSlots()).free).toBe(1);
+    expect((await status.readLoad()).load).toBe(0);
   });
 
-  it('counts a reserved slot once when its session turns busy', async () => {
+  it('counts a pending start once when its session turns busy', async () => {
     const states = { current: {} };
     const status = statusReader({ total: 2, states: () => states.current });
-    const reservation = await status.reserveSlot();
+    const reservation = await status.trackStart();
     reservation.bind('ses_started');
-    expect((await status.readSlots()).busy).toBe(1);
+    expect((await status.readLoad()).load).toBe(1);
     states.current = { ses_started: { status: 'busy' } };
-    expect((await status.readSlots()).busy).toBe(1);
+    expect((await status.readLoad()).load).toBe(1);
   });
 
-  it('does not admit another session when a status read retires a slot during admission', async () => {
+  it('rechecks live activity while resolving session parents', async () => {
     let states = {};
     const slowParent = Promise.withResolvers();
     const checkingParent = Promise.withResolvers();
@@ -96,18 +99,18 @@ describe('a session a hub starts on this machine', () => {
       checkingParent.resolve();
       return slowParent.promise;
     } });
-    const first = await status.reserveSlot();
+    const first = await status.trackStart();
     first.bind('ses_starting');
     states = { ses_subagent: { status: 'busy' } };
-    const next = status.reserveSlot();
+    const next = status.readLoad();
     await checkingParent.promise;
     states = { ses_starting: { status: 'busy' } };
-    expect((await status.readSlots()).free).toBe(0);
+    expect((await status.readLoad()).load).toBe(1);
     slowParent.resolve('ses_localparent');
-    await expect(next).rejects.toMatchObject({ code: 'no_free_slot' });
+    await expect(next).resolves.toEqual({ running: 1, load: 1 });
   });
 
-  it('keeps the session with its owner and drops the follower and slot when the prompt is not dispatched', async () => {
+  it('keeps the session with its owner and drops the follower and pending start when the prompt is not dispatched', async () => {
     const machine = createMachine();
     const result = await machine.children.run('session.create', delegatedInput, HUB_A, async (options) => ({
       ...await machine.runCreate(options), promptDispatched: false,
@@ -115,7 +118,7 @@ describe('a session a hub starts on this machine', () => {
     expect(result).toMatchObject({ sessionId: 'ses_machine1', promptDispatched: false });
     expect(machine.registered).toEqual([]);
     expect(machine.created[0].metadata.openchamber.remoteOwner).toEqual({ ...HUB_A, sessionId: 'ses_hubparent' });
-    expect((await machine.status.readSlots()).free).toBe(1);
+    expect((await machine.status.readLoad()).load).toBe(0);
   });
 
   it('records the owner from the hub\'s client record and follows the session before its prompt goes in', async () => {
@@ -139,6 +142,10 @@ describe('a session a hub starts on this machine', () => {
   it('lets only the hub that started a session archive it', async () => {
     const machine = createMachine({ total: 2 });
     await machine.children.run('session.create', delegatedInput, HUB_A, machine.runCreate);
+    const stop = (hub, sessionId) => machine.children.run('session.stop', { sessionId: 'ses_machine1', remoteOwner: { sessionId } }, hub, machine.runCreate);
+    await expect(stop(HUB_B, 'ses_hubparent')).rejects.toMatchObject({ statusCode: 403 });
+    await expect(stop(HUB_A, 'ses_other')).rejects.toMatchObject({ statusCode: 403 });
+    await expect(stop(HUB_A, 'ses_hubparent')).resolves.toMatchObject({ stopped: true });
 
     await expect(machine.children.run('session.archive', { sessionId: 'ses_machine1' }, HUB_B, machine.runCreate)).rejects.toMatchObject({ statusCode: 403 });
     await expect(machine.children.run('session.archive', { sessionId: 'ses_machine1' }, HUB_A, machine.runCreate)).resolves.toEqual({ sessionId: 'ses_machine1', archived: true });

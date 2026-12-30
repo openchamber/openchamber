@@ -1,6 +1,6 @@
 import { opencodeClient } from '@/lib/opencode/client';
 import { ensureChatsRootDirectory } from '@/lib/chatDirectories';
-import { afterEach, beforeEach, describe, expect, test } from "bun:test"
+import { afterEach, beforeEach, describe, expect, jest, test } from "bun:test"
 import type { Session } from "@/lib/opencode/model"
 import { switchRuntimeEndpoint } from "@/lib/runtime-switch"
 import {
@@ -121,6 +121,31 @@ describe("persisted directory sessions", () => {
 
     expect(storage.writes).toBe(1)
     expect(readDirCache(directory).sessions?.[0]?.time.updated).toBe(2)
+  })
+
+  test("writes each folder's snapshot in a turn of its own when the timer runs", async () => {
+    flushPendingSessionWrites()
+    const before = storage.writes
+    jest.useFakeTimers()
+    try {
+      persistSessions("/repo-a", [session(1, 1)])
+      persistSessions("/repo-b", [session(2, 1)])
+      jest.advanceTimersByTime(10_000)
+      expect(storage.writes).toBe(before + 1)
+      jest.advanceTimersByTime(1)
+      expect(storage.writes).toBe(before + 2)
+    } finally {
+      jest.useRealTimers()
+    }
+  })
+
+  test("among equally old sessions keeps the same ones a full sort would", async () => {
+    const sessions = Array.from({ length: 60 }, (_, index) => session(index, index < 20 ? 5 : 9))
+    persistSessions(directory, sessions)
+    await waitForPersistence()
+    const newest = sessions.filter((item) => item.time.updated === 9)
+    const tied = sessions.filter((item) => item.time.updated === 5).sort((left, right) => right.id.localeCompare(left.id)).slice(0, 10)
+    expect(new Set(readDirCache(directory).sessions?.map((item) => item.id))).toEqual(new Set([...newest, ...tied].map((item) => item.id)))
   })
 
   test("keeps the 50 most recently updated sessions across restart reads", async () => {
@@ -246,6 +271,7 @@ const fullSession = (index: number, updated: number, sessionDirectory = director
   metadata: {
     openchamber: {
       work: { state: "open", openedAt: updated - 900, openedBy: "user" },
+      lastRecap: "Previous summary",
       assist: {
         recap: "Investigated why the sidebar paints only managed chats on launch. ".repeat(6),
         suggestion: "Persist a bounded global snapshot and seed the store from it at module init.",
@@ -343,6 +369,29 @@ describe("persisted global session snapshot", () => {
     expect(seeded).toHaveLength(201)
     const written = [...storage.values.entries()].find(([key]) => key.startsWith("oc.global-sessions."))?.[1] ?? ""
     console.info(`[persist-cache] global snapshot of 200 sessions: ${written.length} chars`)
+  })
+
+  test("a session changed after a snapshot is written with its new content", async () => {
+    const kept = fullSession(1, 10)
+    const renamed = fullSession(2, 20)
+    persistGlobalSessionSnapshot([kept, renamed])
+    await waitForPersistence()
+    persistGlobalSessionSnapshot([kept, { ...renamed, title: "Renamed" }])
+    await waitForPersistence()
+
+    const written = [...storage.values.entries()].find(([key]) => key.startsWith("oc.global-sessions."))?.[1] ?? ""
+    expect(JSON.stringify(JSON.parse(written))).toBe(written)
+    expect(readGlobalSessionSnapshot().map((item) => item.title)).toEqual([kept.title, "Renamed"])
+  })
+
+  test("a snapshot over the size limit keeps the newest sessions that fit", async () => {
+    const sessions = Array.from({ length: 200 }, (_, index) => ({ ...fullSession(index, 1000 + index), title: "x".repeat(3000) }))
+    persistGlobalSessionSnapshot(sessions)
+    await waitForPersistence()
+
+    const written = [...storage.values.entries()].find(([key]) => key.startsWith("oc.global-sessions."))?.[1] ?? ""
+    expect(written.length).toBeLessThanOrEqual(256 * 1024)
+    expect(readGlobalSessionSnapshot().map((item) => item.id)).toEqual(sessions.slice(-50).map((item) => item.id))
   })
 
   test("leaves out archived sessions and managed chats", async () => {

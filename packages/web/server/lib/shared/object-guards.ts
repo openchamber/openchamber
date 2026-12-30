@@ -32,3 +32,9 @@ export function isRecord(value: unknown): value is Record<string, unknown> {
 export const isPresent = <Value>(value: Value): value is NonNullable<Value> => Boolean(value);
 
 export const hasProperties = <Value>(value: Value): value is Value & Readonly<Record<string, unknown>> => value != null;
+
+export const hasExactKeys = <Value extends object>(value: Value, required: string[], optional: string[] = []) => {
+  const keys = Object.keys(value);
+  return required.every((key) => keys.includes(key))
+    && keys.every((key) => required.includes(key) || optional.includes(key));
+};

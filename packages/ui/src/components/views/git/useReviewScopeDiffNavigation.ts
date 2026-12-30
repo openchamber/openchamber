@@ -1,4 +1,5 @@
 import React from 'react';
+import { useStableCallback } from '@/hooks/useStableCallback';
 import type { GitAPI } from '@/lib/api/types';
 import { buildDiffTreeRows } from '../diffFileTree';
 import { isFindRevealFor } from '../diffView/diffData';
@@ -102,10 +103,10 @@ export function useReviewScopeDiffNavigation(options: {
     findReveal: findReveal && isFindRevealFor(path, findReveal.key) ? findReveal : null,
   });
 
-  return { rootRef, diffFind, findReveal, findFocusNonce, findPropsFor, scrollToLocation,
-    toggleReviewedAndAdvance: (path: string, diff: DiffData | null) => {
-      const file = stepFiles.find((entry) => entry.path === path);
-      if (file) toggleAndAdvance(file, diff);
-    },
-  };
+  const toggleReviewedAndAdvance = useStableCallback((path: string, diff: DiffData | null) => {
+    const file = stepFiles.find((entry) => entry.path === path);
+    if (file) toggleAndAdvance(file, diff);
+  });
+
+  return { rootRef, diffFind, findReveal, findFocusNonce, findPropsFor, scrollToLocation, toggleReviewedAndAdvance };
 }
