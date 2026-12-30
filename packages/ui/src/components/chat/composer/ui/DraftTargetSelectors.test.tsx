@@ -92,7 +92,7 @@ describe('draft worktree actions', () => {
 });
 
 describe('draft machine targets', () => {
-    test('Auto previews the selected model and ignores its result after a manual draft choice', async () => {
+    test('Auto previews the selected model and applies the displayed choice only on click', async () => {
         const previousDraft = useSessionUIStore.getState().newSessionDraft;
         const { currentProviderId, currentModelId } = useConfigStore.getState();
         const previousFetch = globalThis.fetch;
@@ -101,29 +101,37 @@ describe('draft machine targets', () => {
         const requested = new Promise<unknown>((resolve) => { recordBody = resolve; });
         let answerPreview!: (response: Response) => void;
         const answer = new Promise<Response>((resolve) => { answerPreview = resolve; });
-        const { root, button } = await renderSheet('machine', undefined, (directory) => selected.push(directory));
+        let requests = 0;
+        let sheet: Awaited<ReturnType<typeof renderSheet>> | undefined;
         try {
             useConfigStore.setState({ currentProviderId: 'test-provider', currentModelId: 'test-model' });
             useSessionUIStore.setState({ newSessionDraft: { ...previousDraft, open: true, directoryOverride: '/repo' } });
             globalThis.fetch = async (input, init) => {
+                if (String(input).endsWith('/nodes')) return Response.json({ nodes: [], localActivity: { kind: 'busy' } });
                 if (!String(input).endsWith('/nodes/auto')) return previousFetch(input, init);
+                requests += 1;
                 recordBody(JSON.parse(String(init?.body)));
                 return answer;
             };
-            const auto = button('Least busy machine');
-            expect(auto).not.toBeNull();
-            await act(async () => { auto?.click(); });
+            sheet = await renderSheet('machine', undefined, (directory) => selected.push(directory));
             expect(await requested).toEqual({ directory: '/repo', model: 'test-provider/test-model' });
-            useSessionUIStore.setState(({ newSessionDraft }) => ({ newSessionDraft: { ...newSessionDraft, directoryOverride: '/manual' } }));
+            expect(sheet.button('AutoUnknown')?.disabled).toBe(true);
             await act(async () => {
-                answerPreview(Response.json({ target: { kind: 'node', nodeId: 'f0f00f5875a1', name: 'island' }, directory: '/nodes/f0f00f5875a1/repo', passed: [] }));
+                answerPreview(Response.json({ target: { kind: 'node', nodeId: 'f0f00f5875a1', name: 'island' }, reason: 'headroom', directory: '/nodes/f0f00f5875a1/repo', passed: [] }));
             });
             expect(selected).toEqual([]);
+            expect(sheet.button('This computerBusy')).not.toBeNull();
+            expect(sheet.button('islandUnknown')).not.toBeNull();
+            const auto = sheet.button('Autoisland · most headroom');
+            expect(auto).not.toBeNull();
+            await act(async () => auto?.click());
+            expect(selected).toEqual(['/nodes/f0f00f5875a1/repo']);
+            expect(requests).toBe(1);
         } finally {
+            await act(async () => sheet?.root.unmount());
             globalThis.fetch = previousFetch;
             useSessionUIStore.setState({ newSessionDraft: previousDraft });
             useConfigStore.setState({ currentProviderId, currentModelId });
-            await act(async () => root.unmount());
         }
     });
 

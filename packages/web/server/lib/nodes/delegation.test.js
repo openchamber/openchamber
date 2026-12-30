@@ -8,7 +8,7 @@ import request from 'supertest';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { createNodeStatusReader } from '../node-self/status.js';
-import { createSlotReservations } from '../node-self/slots.js';
+import { createPendingStarts } from '../node-self/pending-starts.js';
 import { createRemoteChildren } from '../openchamber-control/remote-children.js';
 import { createDispatchResultsRuntime } from '../dispatch-results/runtime.js';
 import { createSessionLeadServer } from '../session-lead/server.js';
@@ -46,13 +46,13 @@ const makeDirectory = async () => {
 
 const answer = (status, body) => ({ status, headers: {}, body: Readable.from([Buffer.from(JSON.stringify(body))]) });
 
-/** A machine behind the hub's route: its control route runs the real slot reservations and remote-children checks. */
+/** A machine behind the hub's route, using real start tracking and remote-children checks. */
 const createFakeMachine = ({ total = 1, promptDispatched = true, sendDispatched = false, delivery = {}, projects = [{ directory: '/srv/app', name: 'app', identity: IDENTITY, defaultBranch: 'main', worktrees: [] }] } = {}) => {
   const status = createNodeStatusReader({
     readServerId: async () => 'machine-server-id', readName: () => 'island', version: '1.0.0', platform: 'linux',
     readSlotSetting: async () => total, machine: () => ({ cores: 8, totalMemoryBytes: 16 * 1024 ** 3 }),
     readSessionStates: () => ({}), readSessionParent: async () => null, readModels: async () => ['zai/glm'],
-    reservations: createSlotReservations(),
+    reservations: createPendingStarts(),
   });
   const sessions = [];
   const registered = [];
@@ -64,7 +64,7 @@ const createFakeMachine = ({ total = 1, promptDispatched = true, sendDispatched 
   const failing = new Set();
   const refused = (statusCode, message) => Object.assign(new Error(message), { statusCode });
   const children = createRemoteChildren({
-    reserveSlot: status.reserveSlot,
+    trackStart: status.trackStart,
     register: async (entry) => { registered.push(entry); return { id: entry.sessionId }; },
     noteParentMessage: async (message) => { noted.push(message); },
     unregister: async () => {},
@@ -309,7 +309,7 @@ describe('turning a scheduled task on from the hub', () => {
   });
 });
 
-const createHub = async ({ machines = { [ISLAND.id]: createFakeMachine() }, nodes = [ISLAND], local = { included: false, free: 0, total: 1, models: null }, reach = () => 'online', liveStatus = () => ({ ...LIVE_STATUS, capabilities: ['node.agent-tools.v1'] }), isBlocked = () => false, agentsOf, now, holderOf = () => null, isHubSession = async () => false } = {}) => {
+const createHub = async ({ machines = { [ISLAND.id]: createFakeMachine() }, nodes = [ISLAND], reach = () => 'online', liveStatus = () => ({ ...LIVE_STATUS, capabilities: ['node.agent-tools.v1'] }), isBlocked = () => false, agentsOf, now, holderOf = () => null, isHubSession = async () => false } = {}) => {
   const delegations = createDelegations({ directory: await makeDirectory(), now });
   const host = {
     known: async () => nodes,
@@ -336,11 +336,7 @@ const createHub = async ({ machines = { [ISLAND.id]: createFakeMachine() }, node
     delegations,
     holderOf: () => null,
     isHubSession,
-    autoSources: { askStatus: async () => null, local: async () => local, agentsOf },
-    reserveLocalSlot: createNodeStatusReader({
-      readServerId: async () => 'hub', readName: () => 'laptop', version: '1', platform: 'darwin', readSlotSetting: async () => local.total,
-      machine: () => ({ cores: 8, totalMemoryBytes: 16 * 1024 ** 3 }), readSessionStates: () => ({}), readSessionParent: async () => null, readModels: async () => [],
-    }).reserveSlot,
+    agentsOf, version: '1',
     localName: () => 'laptop',
     blockedMessage: 'blocked',
     reread,
@@ -443,11 +439,11 @@ describe('the session id a machine answers a start with', () => {
 });
 
 describe('the target of session.create', () => {
-  it('reads local, node and auto, and refuses an unknown kind as a usage error', () => {
+  it('reads local and node and refuses unsupported targets', () => {
     expect(parseWorkTarget(undefined)).toBeNull();
     expect(parseWorkTarget({ kind: 'local' })).toEqual({ kind: 'local' });
     expect(parseWorkTarget({ kind: 'node', node: ' island ' })).toEqual({ kind: 'node', node: 'island' });
-    expect(parseWorkTarget({ kind: 'auto' })).toEqual({ kind: 'auto' });
+    expect(() => parseWorkTarget({ kind: 'auto' })).toThrow(/Automatic machine choice/);
     expect(() => parseWorkTarget({ kind: 'queue' })).toThrow(expect.objectContaining({ statusCode: 400 }));
     expect(() => parseWorkTarget({ kind: 'node' })).toThrow(expect.objectContaining({ statusCode: 400 }));
     expect(() => parseWorkTarget('island')).toThrow(expect.objectContaining({ statusCode: 400 }));
@@ -455,6 +451,22 @@ describe('the target of session.create', () => {
 });
 
 describe('machines.list', () => {
+  it('does not disclose state or selection settings to agents', async () => {
+    const hub = await createHub({ liveStatus: () => ({ ...LIVE_STATUS, running: 4, resources: { cpuLoad: 1 } }) });
+    const list = await hub.work.route('machines.list', {}, hub.context, hub.here);
+    for (const machine of [list.thisComputer, ...list.machines]) {
+      expect(machine).toHaveProperty('version');
+      for (const key of ['slots', 'resources', 'running', 'load', 'auto']) expect(machine).not.toHaveProperty(key);
+    }
+  });
+
+  it.each(['session.create', 'session.fork', 'models.search'])('refuses automatic placement before %s', async action => {
+    const hub = await createHub();
+    await expect(hub.work.route(action, { prompt: 'Test', target: { kind: 'auto' } }, hub.context, hub.here))
+      .rejects.toThrow(/Automatic machine choice is not available to agents.*name the machine or leave target out to run here/i);
+    expect(hub.here).not.toHaveBeenCalled();
+    expect(hub.machines[ISLAND.id].sessions).toHaveLength(0);
+  });
   it('lists each machine\'s capabilities, telling a machine that never reported them from one that has none', async () => {
     const REPORTED = { id: '0a0b0c0d0e0f', name: 'old', auto: false, agents: true, last: { version: '1', platform: 'linux', capabilities: ['node.update.v1'] } };
     const NONE = { id: '0f0e0d0c0b0a', name: 'bare', auto: false, agents: true, last: { version: '1', platform: 'linux', capabilities: [] } };
@@ -480,11 +492,11 @@ describe('a machine whose owner turned off this hub\'s agents', () => {
     machines: { [ISLAND.id]: createFakeMachine(), [DESK.id]: createFakeMachine() },
   });
 
-  it('is marked in machines.list and passed over by auto, while a machine that refuses another hub is not', async () => {
+  it('marks a machine refusing this hub in machines.list', async () => {
     const hub = await refusing();
     const { machines } = await hub.work.route('machines.list', {}, hub.context, hub.here);
     expect(machines.map(({ name, refusesAgents }) => [name, Boolean(refusesAgents)])).toEqual([[ISLAND.name, true], [DESK.name, false]]);
-    const created = await hub.work.route('session.create', { prompt: 'x', ownWork: true, target: { kind: 'auto' } }, hub.context, hub.here);
+    const created = await hub.work.route('session.create', { prompt: 'x', ownWork: true, target: { kind: 'node', node: DESK.name } }, hub.context, hub.here);
     expect(created.target.name).toBe(DESK.name);
     expect(hub.machines[ISLAND.id].sessions).toEqual([]);
   });
@@ -500,11 +512,6 @@ describe('a machine whose owner turned off this hub\'s agents', () => {
     }
   });
 
-  it('says why when it was the only machine', async () => {
-    const hub = await createHub({ agentsOf: async () => 'hub', liveStatus: () => ({ ...LIVE_STATUS, agentsOff: ['hub'] }) });
-    await expect(hub.work.route('session.create', { prompt: 'x', ownWork: true, target: { kind: 'auto' } }, hub.context, hub.here))
-      .rejects.toMatchObject({ code: 'no_machine_free', message: expect.stringContaining('island: its owner turned off agents from this computer') });
-  });
 });
 
 describe('models.search on a machine', () => {
@@ -727,27 +734,17 @@ describe('starting a session on a machine', () => {
       .rejects.toMatchObject({ statusCode: 400, message: 'There is no machine called nowhere. Machines: island' });
   });
 
-  it('gives two Auto requests for the last slot of the only machine one session and one error that names it', async () => {
-    const hub = await createHub();
-    const results = await Promise.allSettled([
-      hub.work.route('session.create', { prompt: 'a', ownWork: true, target: { kind: 'auto' } }, hub.context, hub.here),
-      hub.work.route('session.create', { prompt: 'b', ownWork: true, target: { kind: 'auto' } }, hub.context, hub.here),
-    ]);
-
-    expect(results.map((result) => result.status).toSorted()).toEqual(['fulfilled', 'rejected']);
-    expect(results.find((result) => result.status === 'fulfilled').value).toMatchObject({ target: { kind: 'node', nodeId: ISLAND.id, chosenBy: 'auto' } });
-    const refusal = results.find((result) => result.status === 'rejected').reason;
-    expect(refusal).toMatchObject({ statusCode: 503 });
-    expect(refusal.message).toContain('island: its last slot was taken meanwhile');
-    expect(refusal.message).toContain('laptop: excluded from auto machine selection in Settings');
-    expect(hub.machines[ISLAND.id].sessions).toHaveLength(1);
-    expect(hub.machines[ISLAND.id].controlCalls.every((call) => call.input.requireSlot === true)).toBe(true);
-    expect(hub.machines[ISLAND.id].controlCalls[0].input.remoteOwner.chosenByAuto).toBe(true);
+  const launch = hub => hub.work.route('session.create', { prompt: 'run', ownWork: true, target: { kind: 'node', node: ISLAND.name } }, hub.context, hub.here);
+  it('accepts concurrent starts even at the old limit', async () => {
+    const hub = await createHub({ liveStatus: () => ({ ...LIVE_STATUS, slots: { busy: 1, total: 1, free: 0 } }) });
+    await Promise.all([launch(hub), launch(hub)]);
+    expect(hub.machines[ISLAND.id].sessions).toHaveLength(2);
+    expect(hub.machines[ISLAND.id].controlCalls[0].input.remoteOwner.chosenByAuto).toBeUndefined();
   });
 
   it('keeps an owned child whose prompt was not submitted, without promising a result on create or send', async () => {
     const hub = await createHub({ machines: { [ISLAND.id]: createFakeMachine({ promptDispatched: false }) } });
-    const result = await hub.work.route('session.create', { prompt: 'Fix it', ownWork: true, target: { kind: 'auto' } }, hub.context, hub.here);
+    const result = await hub.work.route('session.create', { prompt: 'Fix it', ownWork: true, target: { kind: 'node', node: ISLAND.name } }, hub.context, hub.here);
     expect(result).toMatchObject({ sessionId: 'ses_island1', directory: `/nodes/${ISLAND.id}/srv/app`, promptDispatched: false, resultDelivery: { status: 'not-scheduled' } });
     expect(hub.delegations.find(ISLAND.id, result.sessionId)).toMatchObject({ parentSessionId: 'ses_parent', returnResult: false });
     expect(hub.delegations.openFor(ISLAND.id)).toEqual([]);
@@ -755,12 +752,12 @@ describe('starting a session on a machine', () => {
       .resolves.toMatchObject({ promptDispatched: false, resultDelivery: { status: 'not-scheduled' } });
   });
 
-  it('starts Auto on this computer when it has more free slots, and keeps the target answer', async () => {
-    const hub = await createHub({ local: { included: true, free: 3, total: 4, models: null } });
-    const result = await hub.work.route('session.create', { prompt: 'x', ownWork: true, target: { kind: 'auto' } }, hub.context, hub.here);
+  it('keeps the explicit local target answer', async () => {
+    const hub = await createHub();
+    const result = await hub.work.route('session.create', { prompt: 'x', ownWork: true, target: { kind: 'local' } }, hub.context, hub.here);
     expect(result).toMatchObject({ sessionId: 'ses_local', target: { kind: 'local' } });
     expect(hub.here.mock.calls[0][0]).not.toHaveProperty('target');
-    expect(hub.here.mock.calls[0][1]).toBe(true);
+    expect(hub.here.mock.calls[0][1]).toBeUndefined();
   });
 
   it('answers unreachable for a delegated child whose machine is off, and lists it with the caller\'s own children', async () => {
@@ -809,7 +806,7 @@ describe('starting a session on a machine', () => {
 });
 
 describe('Auto candidates', () => {
-  it('orders by free slots, then by the route, and says why each other machine was passed over', async () => {
+  it('orders by fewest running agents, then by the route, and says why each other machine was passed over', async () => {
     const live = {
       [ISLAND.id]: { reach: 'online', route: 'relay', status: { slots: { total: 4, busy: 1, free: 3 }, models: ['a/b'] }, projects: [{ directory: '/srv', identity: IDENTITY }], checkedAt: 1_000 },
       [DESK.id]: { reach: 'online', route: 'direct', status: { slots: { total: 4, busy: 1, free: 3 }, models: ['a/b'] }, projects: [{ directory: '/srv', identity: IDENTITY }], checkedAt: 1_000 },
@@ -825,13 +822,12 @@ describe('Auto candidates', () => {
       nodes: async () => nodes,
       liveOf: (nodeId) => live[nodeId],
       askStatus: async () => null,
-      local: async () => ({ included: true, free: 1, total: 4, models: ['a/b'] }),
+      local: async () => ({ included: true, running: 3, models: ['a/b'] }),
       now: () => 5_000,
     }, { identity: IDENTITY, model: 'a/b', localName: 'laptop', caller: 'agent' });
 
-    expect(candidates.map((candidate) => (candidate.kind === 'local' ? 'laptop' : candidate.node.name))).toEqual(['desk', 'island', 'laptop']);
+    expect(candidates.map((candidate) => (candidate.kind === 'local' ? 'laptop' : candidate.node.name))).toEqual(['desk', 'island', 'full', 'laptop']);
     expect(passed).toEqual([
-      { name: 'full', reason: 'all 2 slots are taken' },
       { name: 'quiet', reason: 'did not answer within 5 seconds' },
       { name: 'other-models', reason: 'does not offer a/b' },
       { name: 'manual', reason: 'excluded from auto machine selection' },
@@ -844,13 +840,10 @@ describe('Auto candidates', () => {
       nodes: async () => [closed],
       liveOf: () => ({ reach: 'online', route: 'direct', status: { slots: { total: 2, busy: 0, free: 2 }, models: ['a/b'] }, projects: [{ directory: '/srv', identity: IDENTITY }], checkedAt: 1_000 }),
       askStatus: async () => null,
-      local: async () => ({ included: false, free: 0, total: 1, models: null }),
+      local: async () => ({ included: false, running: 0, models: null }),
       now: () => 5_000,
     };
     const query = { identity: IDENTITY, model: 'a/b', localName: 'laptop' };
-    const agent = await autoCandidates(sources, { ...query, caller: 'agent' });
-    expect(agent.candidates).toEqual([]);
-    expect(agent.passed.map(({ name }) => name)).toEqual(['laptop']);
     const person = await autoCandidates(sources, { ...query, caller: 'person' });
     expect(person.candidates.map((candidate) => candidate.node?.name)).toEqual(['desk']);
   });
@@ -900,12 +893,12 @@ describe('a machine the person turned agents off for', () => {
     const delegation = createDelegation({ host, delegations: {}, readIdentity: async () => IDENTITY });
     const port = createMachineAgentPort({
       host, delegation, localName: () => 'laptop', drain: () => undefined,
-      autoSources: { askStatus: async () => null, local: async () => ({ included: false, free: 0, total: 1, models: null }) },
+      askStatus: async () => null,
     });
     const refused = { statusCode: 403, code: 'agents_off' };
     await expect(port.candidates({ target: { kind: 'node', node: 'island' }, directory: '/Users/me/app', model: null })).rejects.toMatchObject(refused);
     await expect(port.candidates({ target: { kind: 'auto' }, directory: '/Users/me/app', model: null }))
-      .rejects.toMatchObject({ code: 'no_machine_free', message: expect.not.stringContaining('island') });
+      .rejects.toThrow(/Automatic machine choice/);
     await expect(port.call(ISLAND.id, { action: 'workflow-agent.start', input: {} })).rejects.toMatchObject(refused);
     await expect(port.call(ISLAND.id, { action: 'workflow-agent.follow-up', input: {} })).rejects.toMatchObject(refused);
     await port.call(ISLAND.id, { action: 'workflow-agent.attach', input: {} });

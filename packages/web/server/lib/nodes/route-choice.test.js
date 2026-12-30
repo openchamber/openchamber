@@ -329,9 +329,9 @@ describe('machine probing across routes', () => {
     expect(relayFake.requests).toEqual([]);
     const { candidates } = await autoCandidates({
       nodes: host.known, liveOf: host.liveOf, askStatus: host.demandStatus,
-      local: async () => ({ included: false, free: 0, total: 1, models: [] }),
-    }, { identity, model: 'a/b', localName: 'laptop', caller: 'person' });
-    expect(candidates).toEqual([{ kind: 'node', node, route: 'relay', free: 2 }]);
+      local: async () => ({ included: false, running: 0, models: [] }),
+    }, { identity, model: 'a/b', localName: 'laptop' });
+    expect(candidates).toMatchObject([{ kind: 'node', node, route: 'relay', running: 0, health: { unknown: true } }]);
     expect(relayFake.requests).toEqual(['/health', '/api/openchamber/node/status', '/api/openchamber/node/projects']);
   });
 

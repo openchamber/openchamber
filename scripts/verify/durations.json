@@ -372,7 +372,7 @@
   "integrations.instances.origin": 4,
   "integrations.source-auth.read-failure": 5,
   "integrations.tracker.start-failure": 5,
-  "machines.capacity.local-limit": 5,
+  "machines.selection.local-toggle": 5,
   "machines.connection.methods": 5,
   "mcp.browse.search": 5,
   "mcp.delete.failure": 5,

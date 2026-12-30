@@ -195,7 +195,7 @@ it('falls back to the idle time until this server sees a step', async () => {
   expect((await member('ses_a')).lastProgressAt).toBe(NOW);
 });
 
-it('carries a squad\'s free slots and why its tasks wait without adding its spend', async () => {
+it('carries a squad\'s limit and why its tasks wait without adding its spend', async () => {
   const pool = create(owner, '/project', { goal: 'Ship', approvedModels: ['p/m'], limit: 2, tasks: [
     { key: 'build', brief: 'Build' }, { key: 'check', brief: 'Check', dependsOn: ['build'] },
   ] });
@@ -207,7 +207,7 @@ it('carries a squad\'s free slots and why its tasks wait without adding its spen
   });
   const team = await read();
   expect(team.totals).toMatchObject({ members: 0, tokens: 7 });
-  expect(team.squads).toMatchObject([{ squadId: pool.poolId.replace('pool_', 'squad_'), free: 1, queued: 1, claimable: 0, tokens: 7,
+  expect(team.squads).toMatchObject([{ squadId: pool.poolId.replace('pool_', 'squad_'), limit: 2, queued: 1, claimable: 0, tokens: 7,
     waiting: [{ key: 'check', reasons: [{ reason: 'dependency', key: 'build', state: 'running' }] }] }]);
 });
 

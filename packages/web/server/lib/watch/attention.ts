@@ -152,6 +152,13 @@ export function createAttention(db: SqliteConnection, now: () => number) {
     if (!snapshot.busy || snapshot.completed.length) save(owner, current);
   });
   return {
+    replaceChild: (owner: string, previous: string, next: string) => db.transaction(() => {
+      const current = read(owner);
+      const target = current.requests.find(r => !r.done && r.item === previous);
+      if (!target) return;
+      target.item = next;
+      save(owner, current);
+    }),
     started, ownResult, reported, settle, read, remove, cursor, discardStop, change,
     owners: () => db.all("SELECT owner FROM watch_attention WHERE json_extract(body,'$.armed')=1").map(r => String(r.owner)),
   };

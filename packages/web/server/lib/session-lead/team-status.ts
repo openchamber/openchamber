@@ -73,7 +73,7 @@ const poolRow = (pool: PoolStatus) => {
   const waiting = pool.tasks.flatMap(({ key, waitingFor }) => (waitingFor?.length ? [{ key, reasons: waitingFor }] : []));
   return {
     squadId: pool.squadId, goal: shorten(pool.goal), state: pool.state, total: pool.total, done: pool.done,
-    running: pool.running, blocked: pool.blocked, queued: pool.queued, limit: pool.limit, free: pool.free,
+    running: pool.running, blocked: pool.blocked, queued: pool.queued, limit: pool.limit,
     claimable: pool.claimable, oldestQueuedAt: pool.oldestQueuedAt ?? null,
     tokens: pool.tokens, cost: pool.cost, spendMissing: pool.spendMissing,
     waiting: waiting.slice(0, WAITING_TASKS_SHOWN), waitingOmitted: Math.max(0, waiting.length - WAITING_TASKS_SHOWN),
@@ -112,6 +112,8 @@ export const createTeamStatus = ({ journal, directions, roster, steps, isHeld, c
       if (entry.deliveryProblem && !entry.remoteOwner && entry.parentSessionId === owner) deliveryProblems.set(entry.sessionId, entry.dispatchedAt);
     }
     const prompts = new Map<string, number>();
+    const stalls = new Map(dispatched.flatMap(e => e.parentSessionId === owner && !e.remoteOwner && e.provider?.stall
+      ? [[e.sessionId, e.provider.stall] as const] : []));
     if (observed) for (const { remoteOwner, parentSessionId, sessionId, dispatchedAt, promptedAt = 0 } of dispatched) {
       if (!remoteOwner && parentSessionId === owner) prompts.set(sessionId, Math.max(prompts.get(sessionId) ?? 0, dispatchedAt, promptedAt));
     }
@@ -151,6 +153,7 @@ export const createTeamStatus = ({ journal, directions, roster, steps, isHeld, c
         sessionId: worker.sessionId, title: worker.title ?? title, machine: worker.machine, model: worker.model ?? null,
         ...(key !== worker.sessionId && { machineId: key.slice(0, -worker.sessionId.length - 1) }),
         state, stateSince,
+        ...(stalls.has(key) && { providerStall: stalls.get(key) }),
         lastProgressAt: steps.get(key) ?? (Math.max(worker.idle ?? 0, report?.at ?? 0) || null),
         lastReport: report ? { state: report.state, at: report.at, summary: fullReports ? report.text : shorten(report.text) } : null,
         wait, idle: state === 'idle',

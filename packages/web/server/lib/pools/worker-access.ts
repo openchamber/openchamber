@@ -52,7 +52,7 @@ export function createWorkerAccess({ store, wake, status, changed, postSynthetic
         const overview = status(pool, store.plans());
         const result = pool.result ?? composeResult(pool);
         const assignment = z.strictObject({ batch: z.number().int().positive() }).safeParse(raw).data;
-        if (owner && action === 'squad.result' && assignment) {
+        if ((owner || (task && task === coordinatorTask(pool))) && action === 'squad.result' && assignment) {
           const { batch } = assignment;
           const request = (pool.requests ?? pool.batches ?? manualBatches(pool)).find(r => r.batch === batch);
           if (!request) throw new OpenChamberControlError('No such squad assignment', 404);

@@ -30,9 +30,9 @@ python3 -B .agents/skills/github-triage/scripts/round.py start /tmp/triage-plan.
 
 The proposal fixes the script, source numbers and SHAs, models, roles and all possible job IDs. One Sweep plus nine IDs per eligible PR (three Verdict, two Fix, three Review and one Apply) fit up to **177 eligible PRs** in eight groups of 200. Drafts and explicit skips use no per-PR IDs. Sweep classifications come later. Groups can mix assignments, each with its own role, model and lane. For example, 136 PRs including two drafts reserve 1,207 IDs in seven groups. If the budget is exceeded, narrow `prs` or add exclusions. No proposal is submitted.
 
-`workflow.advance` releases only approved IDs and reads individual answers, with six light slots and two editing slots shared across the round. CI uses batches of up to 20 outside the agent pool. Three consecutive transport failures block a PR; a valid pending response resets that count. Pending CI is checked every 45 seconds for up to two hours per candidate. A failed check takes precedence over a pending check.
+`workflow.advance` releases only approved IDs and reads individual answers. The round runs up to six light agents and two editing agents at once across all machines. CI uses batches of up to 20 outside the agent pool. Three consecutive transport failures block a PR; a valid pending response resets that count. Pending CI is checked every 45 seconds for up to two hours per candidate. A failed check takes precedence over a pending check.
 
-Alongside Sweep the coordinator records a timestamped `workers.json` from the trusted local pool. An empty list means no confirmed inventory. Samples do not reserve capacity. See `workers-pool` for remote checks. Local checks can run independently of the workflow in isolation from its tracked state.
+Alongside Sweep the coordinator records a timestamped `workers.json` from the trusted local pool. An empty list means no confirmed inventory. Use a remote machine only when the maintainer names it. Size the round by its approved limits. See `workers-pool` for remote checks. Local checks can run independently of the workflow in isolation from its tracked state.
 
 ## Authority and decisions
 

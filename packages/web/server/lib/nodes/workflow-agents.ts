@@ -7,7 +7,7 @@ import { OpenChamberControlError } from '../openchamber-control/error.js';
 import type { AgentPlacement, DeliveredTurn } from '../workflows/contracts.js';
 import { MACHINE_AGENT_PATH, turnFieldsSchema } from '../workflows/machine-agents.js';
 import type { MachineAgentPort } from '../workflows/machine-agents.js';
-import { autoCandidates, passedOverText } from './auto.js';
+import { rejectAutomaticTarget } from '../nodes/agent-target.js';
 import type { AutoSources } from './auto.js';
 import type { Delegation } from './delegation.js';
 import { nodeKeyOf } from './paths.js';
@@ -43,30 +43,10 @@ export const workflowAgentResults = (receive: (turn: DeliveredTurn) => Promise<b
   return await receive(delivered) ? 'delivered' : 'skipped';
 };
 
-type SlotsHolder = { slots: { total: number; busy: number; free: number } };
-const freed = <Status extends SlotsHolder>(status: Status): Status => ({ ...status, slots: { ...status.slots, free: Math.max(1, status.slots.free) } });
-
-const withFreeSlots = (sources: AutoSources): AutoSources => ({
-  ...sources,
-  local: async () => {
-    const local = await sources.local();
-    return { ...local, free: Math.max(1, local.free) };
-  },
-  liveOf: (nodeId) => {
-    const live = sources.liveOf(nodeId);
-    return live.status ? { ...live, status: freed(live.status) } : live;
-  },
-  askStatus: async (nodeId, timeoutMs) => {
-    const status = await sources.askStatus(nodeId, timeoutMs);
-    return status ? freed(status) : null;
-  },
-});
-
-export function createMachineAgentPort({ host, delegation, autoSources, localName, drain }: {
+export function createMachineAgentPort({ host, delegation, askStatus, drain }: {
   host: Pick<AutoSources, 'liveOf'> & { known(): Promise<NodeRecord[]>; isBlocked(): boolean };
   delegation: Pick<Delegation, 'resolveNodeForAgents' | 'callerIdentity' | 'projectsOf' | 'matchingFolders' | 'callJson'>;
-  autoSources: Omit<AutoSources, 'nodes' | 'liveOf'>;
-  localName: () => string;
+  askStatus: AutoSources['askStatus'];
   drain: (nodeId: string) => void;
 }): MachineAgentPort {
   const identityOf = async (directory: string) => {
@@ -87,7 +67,7 @@ export function createMachineAgentPort({ host, delegation, autoSources, localNam
     `Update OpenChamber on ${node.name} before retrying this Squad task. This machine needs support for worker reports and permissions.`,
     409, { code: 'squad_update_required' });
   const requireSquad = async (node: NodeRecord, coordinator = false) => {
-    const status = await autoSources.askStatus(node.id, 5000).catch(() => null);
+    const status = await askStatus(node.id, 5000).catch(() => null);
     if (!status) throw new OpenChamberControlError(`Could not check Squad support on ${node.name}. Reconnect the machine and retry.`, 503, { code: 'squad_status_unavailable' });
     if (!status.capabilities.includes(NODE_SQUAD_CAPABILITY)) throw updateRequired(node);
     if (coordinator && !status.capabilities.includes(NODE_SQUAD_COORDINATOR)) {
@@ -97,7 +77,8 @@ export function createMachineAgentPort({ host, delegation, autoSources, localNam
 
   return {
     requireCoordinator: async ref => requireSquad(await delegation.resolveNodeForAgents(ref), true),
-    candidates: async ({ target, directory, model, squad, coordinator }) => {
+    candidates: async ({ target, directory, squad, coordinator }) => {
+      rejectAutomaticTarget(target);
       if (host.isBlocked()) throw new OpenChamberControlError('The administrator turned off other machines', 403, { code: 'enterprise_mode' });
       if (target.kind === 'local') return [null];
       if (target.kind === 'node') {
@@ -105,14 +86,7 @@ export function createMachineAgentPort({ host, delegation, autoSources, localNam
         if (squad) await requireSquad(node, coordinator);
         return [await placementOn(node, await identityOf(directory))];
       }
-      const identity = await delegation.callerIdentity(directory).catch(() => null);
-      const sources: AutoSources = { ...autoSources, nodes: host.known, liveOf: host.liveOf };
-      const requiredCapability = coordinator ? NODE_SQUAD_COORDINATOR : squad ? NODE_SQUAD_CAPABILITY : undefined;
-      const query = { identity, model, localName: localName(), caller: 'agent', requiredCapability } as const;
-      const { candidates, passed } = await autoCandidates(sources, query);
-      if (candidates.length === 0 && (await autoCandidates(withFreeSlots(sources), query)).candidates.length > 0) return [];
-      if (candidates.length === 0) throw new OpenChamberControlError(`No machine can take this agent now. ${passedOverText(passed) || 'No machine is registered and this computer is left out of auto machine selection'}`, 503, { code: 'no_machine_free' });
-      return Promise.all(candidates.map((candidate) => (candidate.kind === 'local' ? null : placementOn(candidate.node, identity ?? ''))));
+      throw new OpenChamberControlError('Unknown machine target', 400);
     },
     call: async (nodeId, request) => {
       const node = NEW_WORK_ACTIONS.has(request.action) ? await delegation.resolveNodeForAgents(nodeId) : null;

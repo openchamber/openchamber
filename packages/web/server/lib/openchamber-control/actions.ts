@@ -9,7 +9,7 @@ export const OPENCHAMBER_CONTROL_ACTION_DEFINITIONS = Object.freeze([
   { action: 'projects.list', title: 'List session destinations', description: 'Projects and Chats on the target machine, by default the one running this agent' },
   { action: 'models.list', title: 'Show model preferences', description: 'Default, favorite and recent models on the target machine, by default the one running this agent' },
   { action: 'models.search', title: 'Search models', description: 'The model catalog, favorites and recent models first; optional query, provider, all, limit, offset' },
-  { action: 'machines.list', title: 'List machines', description: 'This computer and any other machine you may use: name, reach, free agent slots, inclusion in auto machine selection, and whether it has this project (its folders as directory keys). One with refusesAgents takes no work from you. No parameters' },
+  { action: 'machines.list', title: 'List machines', description: 'This computer and other machines: name, reach, version and project folders as directory keys. A machine with refusesAgents takes no work from you. No parameters' },
   { action: 'session.list', title: 'List sessions', description: 'Newest top-level sessions here. Filter by busy, inWork, leads, mine, peers or query. Pass the returned cursor with the same filters to continue. allProjects:true spans projects. Optional target, children, all, withStatus.' },
   { action: 'session.stop', title: 'Stop delegated work', description: 'Interrupt your own worker by sessionId. Its work so far stays on the board.' },
   { action: 'session.archive', title: 'Archive a session', description: 'Archive your own worker by sessionId. Sending more work restores it. Use session.stop to interrupt work.' },

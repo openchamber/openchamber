@@ -2650,6 +2650,19 @@ describe('returning a dispatched session result', () => {
     expect(client.session.active).not.toHaveBeenCalled();
   });
 
+  it('preserves the owned session authority when a follow-up only sends text', async () => {
+    const { service, dispatchResults, sessionService, client } = createReturningService();
+    client.session.get.mockResolvedValue({ id: 'ses_child', metadata: { openchamber: {
+      kind: 'operator-child', parentID: 'ses_parent', authority: 'No publishing',
+    } } });
+    sessionService.send.mockResolvedValue({ action: 'send', sessionId: 'ses_child', directory: '/repo', promptDispatched: true, assignmentId: 'msg_followup' });
+    await service.execute('session.send', { sessionId: 'ses_child', prompt: 'Check again', returnResult: true }, '/repo', { contextSessionId: 'ses_parent' });
+    expect(dispatchResults.register.mock.lastCall[0].handoff).toMatchObject({ text: 'Check again', authority: 'No publishing' });
+    client.session.get.mockResolvedValueOnce({ id: 'ses_child' });
+    await service.execute('session.send', { sessionId: 'ses_child', prompt: 'Check the docs' }, '/repo', { contextSessionId: 'ses_parent' });
+    expect(dispatchResults.noteParentMessage.mock.lastCall[0].handoff).toMatchObject({ text: 'Check the docs', authority: 'No publishing' });
+  });
+
   it('hands the end-of-run baseline and the original Auto choice to a later result delivery', async () => {
     const { service, dispatchResults, sessionService, client } = createReturningService();
     client.session.get.mockResolvedValue({ id: 'ses_child', metadata: { openchamber: { chosenByAuto: true } } });
@@ -2747,7 +2760,8 @@ describe('returning a dispatched session result', () => {
     const result = await service.execute('session.create', { prompt: 'Fix the parser', ownWork: true }, '/repo', { contextSessionId: 'ses_parent' });
 
     expect(sessionService.create).toHaveBeenCalledWith(expect.objectContaining({ prompt: 'Fix the parser' }), { operatorParentId: 'ses_parent' });
-    expect(dispatchResults.register).toHaveBeenCalledWith({ parentSessionId: 'ses_parent', sessionId: 'ses_child', dispatchedAt: 1_000 });
+    expect(dispatchResults.register).toHaveBeenCalledWith({ parentSessionId: 'ses_parent', sessionId: 'ses_child', dispatchedAt: 1_000,
+      handoff: expect.objectContaining({ text: 'Fix the parser', directory: '/repo' }) });
     expect(result.resultDelivery.status).toBe('pending');
   });
 

@@ -45,7 +45,7 @@ export function boardCause({ cause, state }: BoardRow, now: number, locale: stri
   switch (code) {
     case 'waits': return waiting(cause, now, t);
     case 'silent': return t('lead.board.cause.silent', { time: boardAge(now - at, locale) });
-    case 'noSlot':
+    case 'agentLimit':
     case 'agents': return t(`lead.board.cause.${code}`, { count: count.toLocaleString(locale), of: of.toLocaleString(locale) });
     case 'workerBusy':
     case 'dependsOn': return t('lead.board.cause.after', { name });

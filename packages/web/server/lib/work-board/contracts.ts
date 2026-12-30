@@ -9,7 +9,7 @@ export const LISTS = ['unfinished', 'finished'] as const;
 export type List = typeof LISTS[number];
 
 export const CAUSES = [
-  'noResult', 'idle', 'notStarted', 'asksInSession', 'needsLead', 'waits', 'toJudge', 'failed', 'machineSilent', 'squadPaused', 'noSlot', 'workerBusy',
+  'noResult', 'idle', 'notStarted', 'asksInSession', 'needsLead', 'waits', 'toJudge', 'failed', 'machineSilent', 'squadPaused', 'agentLimit', 'workerBusy',
   'dependsOn', 'lockHeld', 'stopping', 'silent', 'checkRuns', 'settlesCheck', 'waitsAcceptance', 'correctionLimit', 'agents', 'declined', 'proof', 'joining',
 ] as const;
 

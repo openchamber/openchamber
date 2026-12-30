@@ -54,6 +54,7 @@ export function createTeamServices({ dataDir, sessionLead, syncTeam, client, rea
   });
   sessionLead.watchWork(watchRuntime.workChanged);
   const dispatchResultsRuntime = createDispatchResultsRuntime({
+    providerClient: client,
     sharesFilesystem: () => agents.sharesFilesystem?.() ?? false,
     watchReports: watchRuntime.reports, readRemoteTeam: sessionLead.readRemoteTeam,
     globalEventHub: events,

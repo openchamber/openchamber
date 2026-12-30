@@ -14,11 +14,12 @@ export interface Squad {
 export function squadItem({ pool, status }: Squad): BoardItem {
   const { pace, why, tokens, cost } = unitStatus(pool, status);
   const result = pool.result ?? composeResult(pool);
+  const stalled = pool.tasks.find(t => t.attempt?.providerStall);
   const state = pool.state === 'stopped' ? 'stopped' : why && !pool.requests ? 'needs decision' : result ? 'submitted' : why ? 'needs decision' : 'working';
   return {
     id: shownId(pool.poolId), kind: 'squad', title: oneLine(pool.title ?? pool.goal, 100), outcome: pool.goal,
-    state, stuck: false, since: result?.at ?? status.startedAt ?? null, resultAt: result?.at ?? null,
-    why: [result ? `${result.conclusion}: ${result.summary}` : `${pool.state}, ${pace.ended} of ${pace.planned} ended`, why && `Needs you: ${why}`].filter(Boolean).join('. '),
+    state: stalled && state === 'working' ? 'stopped' : state, stuck: Boolean(stalled), since: stalled?.attempt?.providerStall?.since ?? result?.at ?? status.startedAt ?? null, resultAt: result?.at ?? null,
+    why: [stalled && `${stalled.key}: stalled-on-provider`, result ? `${result.conclusion}: ${result.summary}` : `${pool.state}, ${pace.ended} of ${pace.planned} ended`, why && `Needs you: ${why}`].filter(Boolean).join('. '),
     worker: null, machine: null, attempts: 1, sessionId: null, tokens, cost,
     owed: result && (pool.requests || why || result.conclusion !== 'met') ? 'verdict' : undefined,
   };
@@ -53,8 +54,8 @@ const CLOSE = 'squad.resolve with decision "close"';
 const blockerText = (blocker: Blocker) => {
   switch (blocker.reason) {
     case 'paused': return 'its squad is paused';
-    case 'squad-limit': return `no free slot, ${blocker.running} of ${blocker.limit} taken`;
-    case 'role-limit': return `no free slot for role ${blocker.role}, ${blocker.running} of ${blocker.limit} taken`;
+    case 'squad-limit': return `squad limit reached, ${blocker.running} of ${blocker.limit} agents running`;
+    case 'role-limit': return `role limit reached for ${blocker.role}, ${blocker.running} of ${blocker.limit} agents running`;
     case 'worker': return `worker ${blocker.worker} is on ${blocker.key}`;
     case 'dependency': return `${blocker.key} (${blocker.state})`;
     case 'resource': return `${blocker.name} is held by ${blocker.key ? `${blocker.squadId}/${blocker.key}` : blocker.squadId}`;
@@ -66,7 +67,7 @@ const titleOf = (pool: Pool, key: string) => oneLine(pool.tasks.find((task) => t
 const blockerCause = (pool: Pool, blocker: Blocker): Cause => {
   switch (blocker.reason) {
     case 'paused': return { code: 'squadPaused' };
-    case 'squad-limit': case 'role-limit': return { code: 'noSlot', count: blocker.running, of: blocker.limit };
+    case 'squad-limit': case 'role-limit': return { code: 'agentLimit', count: blocker.running, of: blocker.limit };
     case 'worker': return { code: 'workerBusy', name: titleOf(pool, blocker.key) };
     case 'dependency': return { code: 'dependsOn', name: titleOf(pool, blocker.key) };
     case 'resource': return { code: 'lockHeld', name: blocker.name };
@@ -96,6 +97,7 @@ const running = (attempt: NonNullable<Item['attempt']>, now: number): Placed => 
   const progress = attempt.progressAt ?? attempt.claimedAt ?? 0;
   const wait = waitOf(attempt);
   if (attempt.resolution) return { state: 'working', since, why: `being stopped: ${oneLine(attempt.resolution.reason, 140)}`, cause: { code: 'stopping' }, said: oneLine(attempt.resolution.reason, 140) };
+  if (attempt.providerStall) return { state: 'stopped', stuck: true, since: attempt.providerStall.since, why: 'stalled-on-provider', cause: { code: 'silent', at: attempt.providerStall.since } };
   if (wait) return { state: 'working', since, why: wait.text, cause: wait.cause };
   if (attempt.stallAt !== undefined && attempt.stallAt >= progress) {
     return { state: 'working', since, stuck: true, cause: { code: 'silent', at: progress }, why: `no sign of work for ${minutesBetween(progress, now)} min` };

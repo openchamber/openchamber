@@ -17,7 +17,7 @@ import { NODE_SQUAD_CAPABILITY, NODE_SQUAD_COORDINATOR } from './status.js';
 import type { TurnFields } from '../workflows/machine-agents.js';
 import type { DispatchOutboxStore, OutboxEntry } from './outbox.js';
 import type { HubCaller, ReadAgentsOff } from './routes.js';
-import type { SlotReservation } from './slots.js';
+import type { PendingStart } from './pending-starts.js';
 import { openMachineWorkflowTurn } from './workflow-turn-store.js';
 import type { createPoolMailbox } from '../pools/mailbox.js';
 
@@ -57,7 +57,7 @@ export interface NodeWorkflowAgentsOptions {
   sessions: Sessions;
   holdAnswer: (sessionId: string, slot: AnswerSlot) => () => void;
   outbox: () => DispatchOutboxStore | null;
-  reserveSlot: () => Promise<SlotReservation>;
+  trackStart: () => Promise<PendingStart>;
   schemaEnabled: () => Promise<boolean>;
   now?: () => number;
   logger?: { warn?: (message: string) => void };
@@ -69,7 +69,7 @@ const failure = (error: Error): WorkflowTurnOutcome => ({ state: 'error', text: 
 const storageKey = (hub: string, requestId: string) => crypto.createHash('sha256').update(JSON.stringify([hub, requestId])).digest('hex');
 const cancelledAdmission = () => new OpenChamberControlError('The hub cancelled this workflow admission', 409, { code: 'workflow_admission_cancelled' });
 
-export function createNodeWorkflowAgents({ dataDir, sessions, holdAnswer, outbox, reserveSlot, schemaEnabled, poolMailbox, syncTeam, now = Date.now, logger = console }: NodeWorkflowAgentsOptions) {
+export function createNodeWorkflowAgents({ dataDir, sessions, holdAnswer, outbox, trackStart, schemaEnabled, poolMailbox, syncTeam, now = Date.now, logger = console }: NodeWorkflowAgentsOptions) {
   const armed = new Map<string, AbortController>();
   const controllers = new Set<AbortController>();
   const lifetime = new AbortController();
@@ -189,8 +189,8 @@ export function createNodeWorkflowAgents({ dataDir, sessions, holdAnswer, outbox
     if (!prior?.sessionId && input.schema && !await schemaEnabled()) {
       throw new OpenChamberControlError('This machine needs Workflows enabled to accept a workflow agent with a schema answer', 409, { code: 'workflow_schema_unavailable' });
     }
-    const needsSlot = request.action === 'workflow-agent.start' ? request.input.requireSlot : input.runId.startsWith('pool_');
-    let reservation: SlotReservation | undefined;
+    const trackPlacement = request.action === 'workflow-agent.start' ? request.input.requireSlot : input.runId.startsWith('pool_');
+    let reservation: PendingStart | undefined;
     let sessionId = request.action === 'workflow-agent.follow-up' ? request.input.sessionId : prior?.sessionId;
     let release = () => {};
     try {
@@ -202,7 +202,7 @@ export function createNodeWorkflowAgents({ dataDir, sessions, holdAnswer, outbox
         watchTurn(turn, receipt, file);
         return receipt;
       }
-      if (needsSlot) reservation = await reserveSlot();
+      if (trackPlacement) reservation = await trackStart();
       if (signal.signal.aborted) throw cancelledAdmission();
       if (sessionId) reservation?.bind(sessionId);
       const admission: PromptAdmission = {

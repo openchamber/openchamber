@@ -1,4 +1,5 @@
 import { rememberFollowUps } from '../work-board/squad-items.js';
+import { automaticTargetError } from '../nodes/agent-target.js';
 import { z } from 'zod';
 import { createMessageId } from '../dispatch-results/runtime.js';
 import { parseNodeKey } from '../nodes/paths.js';
@@ -25,6 +26,7 @@ import { createPoolStore, type PoolPlan } from './store.js';
 import { createSupervision, recordReport, type PoolEvents } from './supervision.js';
 
 interface Options {
+  unanswered?: (session: string) => Promise<import('../watch/provider.js').Probe>;
   team?: {
     readTeamRules: (owner: string) => Promise<string | null>;
     syncTeam: ReturnType<typeof import('../session-knowledge/runtime.js').createSessionKnowledgeRuntime>['syncTeam'];
@@ -86,7 +88,8 @@ export function createPoolRuntime(options: Options) {
     return Boolean(owner);
   }
 
-  const supervision = createSupervision({ update, wake, events: options.events, runsCommand: options.local.runsCommand });
+  const supervision = createSupervision({ update, wake, events: options.events, runsCommand: options.local.runsCommand,
+    unanswered: options.unanswered, interrupt: agents.interrupt });
 
   async function deliver(pool: Pool, note: Pool['outbox'][number]) {
     let currentId = note.id;
@@ -184,6 +187,10 @@ export function createPoolRuntime(options: Options) {
       clearTimeout(timer);
     };
     const execute = async () => {
+      const target = attempt.admitted && attempt.sessionId ? undefined : profile.target;
+      if (target?.kind === 'auto') {
+        throw new Error(`${automaticTargetError} Change target for role ${profile.name} with squad.configure.`);
+      }
       if ((pool.state === 'stopping' || attempt.resolution) && !attempt.sessionId && !attempt.placed) throw new Error('Stopped before dispatch');
       const common = {
         coordinator: item === coordinatorTask(pool),
@@ -224,7 +231,7 @@ export function createPoolRuntime(options: Options) {
       }
       const started = await agents.start({
         ...common, directory, parentSessionId: owner, title: `Squad: ${attempt.worker ?? item.title ?? item.key}`, agent: 'build',
-        model: profile.model, target: profile.target, placement: attempt.placed, text: prompt, admission, readOnly: Boolean(item.replyTo),
+        model: profile.model, target, placement: attempt.placed, text: prompt, admission, readOnly: Boolean(item.replyTo),
         onPlaced: async placed => checkpoint({ placed }),
         onSession: sessionId => {
           const state = store.get(poolId);
@@ -470,9 +477,6 @@ export function createPoolRuntime(options: Options) {
       if (node) {
         if (!port?.requireCoordinator) throw new Error(`Cannot check Squad coordinator support on ${node}. Update OpenChamber and reconnect.`);
         await port.requireCoordinator(node);
-      } else if (target?.kind === 'auto') {
-        if (!port) delete profile?.target;
-        else await port.candidates({ target, directory, model: profile?.model ?? null, squad: true, coordinator: true });
       }
     }
     const previous = action === 'squad.enqueue' ? owned() : undefined;
@@ -501,7 +505,7 @@ export function createPoolRuntime(options: Options) {
         pool.requests.push({ outcome: pool.goal, authority: pool.authority ?? 'Keep the existing scope', batch: pool.requests.length + 1 });
         startRequest(pool);
       }
-      if (!pool.requests) for (const task of pool.tasks) if (added.includes(task.key)) task.batch = batch;
+      for (const task of pool.tasks) if (added.includes(task.key) && task !== coordinatorTask(pool)) task.batch = currentRequest(pool)?.batch ?? batch;
       rememberEndings(pool);
       checkLinks(pool);
       save(pool);

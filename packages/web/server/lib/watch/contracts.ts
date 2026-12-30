@@ -59,6 +59,7 @@ export interface SquadNote {
   silence?: z.infer<typeof silence>;
 }
 export type WatchReports = {
+  replaceChild?: (owner: string, previous: string, next: string) => void;
   accept: (owner: string, id: string, message: DispatchResultMessage, wake: boolean) => Promise<boolean>;
   matches: (owner: string, child: string) => boolean;
   pendingChildren: (owner: string) => string[];

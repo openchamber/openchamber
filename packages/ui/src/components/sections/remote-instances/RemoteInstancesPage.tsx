@@ -87,7 +87,7 @@ import { ConnectedDevicesList } from './ConnectedDevicesList';
 import { desktopWindowControls } from './desktopWindowControls';
 import { DirectHostEditDialog, RequestHeadersFields, type HeaderDraft } from './DirectHostEditDialog';
 import { useHostProbes } from './useHostProbes';
-import { MachineAccessField, MachinesSection, ThisComputerSection, type DesktopWindows } from '@/components/sections/machines/MachinesSection';
+import { MachineAccessField, MachinesSection, type DesktopWindows } from '@/components/sections/machines/MachinesSection';
 import { machineRequestErrorText } from '@/components/sections/machines/machine-error';
 import { addMachine as registerMachine } from '@/lib/locations/nodes-api';
 import { activateDesktopHost, connectDesktopAccountMachine } from '@/lib/desktopHostActions';
@@ -1360,9 +1360,9 @@ export const RemoteInstancesPage: React.FC = () => {
     return (
       <SettingsPageLayout title={t('settings.page.remoteInstances.title')} namedBySidebar>
         <MachinesSection key={`${runtimeKey}:${machinesRevision}`} windows={desktopWindows} onAdd={openAddMachine} canAdd={showInstanceManagement || remoteMachines}
-          onConnectPhone={deviceAuth ? () => void showPairingDialog(true) : undefined} webAdding={webAdding} onWebAddingDone={() => setWebAdding(false)} />
-        {directError && addMachine === null && !directEditingId ? <p role="alert" className="typography-meta text-[var(--status-error)]">{directError}</p> : null}
-        <ThisComputerSection />
+          onConnectPhone={deviceAuth ? () => void showPairingDialog(true) : undefined} webAdding={webAdding} onWebAddingDone={() => setWebAdding(false)}>
+          {directError && addMachine === null && !directEditingId ? <p role="alert" className="typography-meta text-[var(--status-error)]">{directError}</p> : null}
+        </MachinesSection>
         {deviceAuth ? (
           <SettingsSection
             title={t('settings.machines.devices.title')}

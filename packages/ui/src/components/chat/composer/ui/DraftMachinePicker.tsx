@@ -1,4 +1,6 @@
 import { MachineIcon } from '@/components/icon/MachineIcon';
+import { AutoExplanation, MachineStateLine } from '@/components/machine-work/MachineStateLine';
+import type { useAutoMachineTarget } from './useAutoMachineTarget';
 import { machineGlyphs, useThisMachineIcon } from '@/lib/locations/machine-icons';
 import { useNodesStore } from '@/lib/locations/nodes-store';
 import React from 'react';
@@ -22,6 +24,7 @@ import type { DraftMachineOption, MachineTargetOption, MachineWorktreeOption } f
 import type { CreateMachineWorktree } from './MachineTargetItems';
 
 interface DraftMachinePickerProps {
+    state: ReturnType<typeof useAutoMachineTarget>;
     options: readonly DraftMachineOption[];
     selectedValue: string;
     selectedLabel: string;
@@ -36,6 +39,7 @@ interface DraftMachinePickerProps {
 }
 
 export function DraftMachinePicker({
+    state,
     options,
     selectedValue,
     selectedLabel,
@@ -88,19 +92,22 @@ export function DraftMachinePicker({
                     {onAuto && options.some((option) => !option.isLocal && !option.unavailable) ? (
                         <button
                             type="button"
+                            disabled={!state.choice}
                             className="oc-control-focus flex min-h-7 w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1 text-start typography-ui-label outline-none hover:bg-interactive-hover pointer-coarse:py-1.5"
                             onPointerDown={(event) => { event.stopPropagation(); }}
                             onClick={(event) => { event.preventDefault(); event.stopPropagation(); onOpenChange(false, false); onAuto(); }}
                         >
                             <Icon name="shuffle" className="size-4 shrink-0 text-muted-foreground" />
-                            {t('chat.chatInput.machines.auto')}
+                            <span>{t('chat.chatInput.machines.auto')}<AutoExplanation choice={state.choice} /></span>
                         </button>
                     ) : null}
                     {options.map((option) => (
                         <SelectItem key={option.id} value={option.id} className="max-w-[20rem] truncate">
                             <span className="inline-flex min-w-0 items-center gap-1.5">
                                 <MachineIcon nodeId={option.id} className="size-3.5 shrink-0 text-muted-foreground" />
-                                <span dir="auto" className="truncate">{option.label}</span>
+                                <span className="min-w-0"><span dir="auto" className="block truncate">{option.label}</span>
+                                    <MachineStateLine activity={option.unavailable ? undefined : state.activityFor(option.id)} />
+                                </span>
                                 {option.unavailable ? (
                                     <Icon name="alert" className="size-3.5 shrink-0 text-[var(--status-warning)]" aria-hidden={false} aria-label={t('chat.chatInput.machines.unavailable', { machine: option.label })} role="img" />
                                 ) : null}
@@ -114,6 +121,7 @@ export function DraftMachinePicker({
 }
 
 interface MobileDraftMachineSheetProps {
+    state: ReturnType<typeof useAutoMachineTarget>;
     open: boolean;
     onClose: () => void;
     options: readonly DraftMachineOption[];
@@ -123,6 +131,7 @@ interface MobileDraftMachineSheetProps {
 }
 
 export function MobileDraftMachineSheet({
+    state,
     open,
     onClose,
     options,
@@ -144,12 +153,13 @@ export function MobileDraftMachineSheet({
             {onAuto && options.some((option) => !option.isLocal && !option.unavailable) ? (
                 <MobileSheetRow
                     icon="shuffle"
+                    disabled={!state.choice}
                     onClick={() => {
                         onClose();
                         onAuto();
                     }}
                 >
-                    {t('chat.chatInput.machines.auto')}
+                    <span>{t('chat.chatInput.machines.auto')}<AutoExplanation choice={state.choice} /></span>
                 </MobileSheetRow>
             ) : null}
             {options.map((option) => (
@@ -162,9 +172,11 @@ export function MobileDraftMachineSheet({
                         onClose();
                     }}
                 >
-                    {option.unavailable
+                    <span>{option.unavailable
                         ? t('chat.chatInput.machines.unavailableShort', { machine: option.label })
                         : option.label}
+                        <MachineStateLine activity={option.unavailable ? undefined : state.activityFor(option.id)} />
+                    </span>
                 </MobileSheetRow>
             ))}
         </MobileOverlayPanel>

@@ -2182,9 +2182,8 @@ command can leave the queue untouched and delivery can take only part of it.
   until the project changed.
 - Auto previews with the displayed model. A pending answer belongs to the
   draft and target selection that asked for it. A later manual choice replaces
-  that selection. The pick holds no slot, so two drafts sent at once can both
-  land on a machine's last slot (known residual); agent-started Auto sessions
-  reserve theirs on the machine.
+  that selection. While the menu is open, Auto previews the machine with the most headroom
+  and explains the choice. A click uses the displayed destination. A draft does not count as a pending start.
 - In a project draft, the project name in the heading opens the picker.
   The branch trigger sits below the heading. `input/ComposerDraftTitle.tsx`
   keeps both controls with the composer and portals them into the same

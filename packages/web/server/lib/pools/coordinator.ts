@@ -5,13 +5,13 @@ import { composeRecords } from './record-result.js';
 
 export const coordinator = 'coordinator';
 export const currentRequest = (pool: Pool) => pool.requests?.find(request => !request.result);
-export const members = (pool: Pool) => pool.requests ? pool.tasks.filter(task => task.key !== coordinator) : pool.tasks;
+export const members = (pool: Pool) => pool.tasks.filter(task => !task.replyTo && (!pool.requests || task.key !== coordinator));
 export const coordinatorTask = (pool: Pool) => pool.requests && pool.tasks.find(task => task.key === coordinator);
 
 export const coordinatorInstructions = [
   'You coordinate this squad. Plan directly from the outcome. If you need a glance, list filenames once. Assign exploration and reading files to members. Use the fewest tasks needed. One author needs no integration task. Members already receive the goal and authority. Keep briefs short.',
-  'Call openchamber_report directly, without tool discovery, status checks or polling. To assign work send state:"done", summary, tasks:[{key,brief,resources}]. Reserve shared resources. Use dependsOn for order, dependencyConditions:{audit:"result"} for negative findings. Where required by the outcome, risk or repository, add a fresh check with verifies:"authorKey" before dependent work starts. Failed checks return automatically.',
-  'The server resumes you for decisions and completion. Stay within the given roles, scope and limit. Send reserved decisions or changes to the outcome, models or limit to the lead as state:"needs-decision", summary and one question.',
+  'Call openchamber_report directly, without tool discovery, status checks or polling. To assign work send state:"done", summary, tasks:[{key,brief,resources}]. Reserve what is shared: a task that uses something other tasks or other squads also use (a build cache, a port, a checkout, anything the outcome or the team rules name as a resource) lists it in resources under that exact name, and tasks holding the same name run one at a time. Use dependsOn for order, dependencyConditions:{audit:"result"} for negative findings. Where required by the outcome, risk or repository, add a fresh check with verifies:"authorKey" before dependent work starts. Failed checks return automatically.',
+  'The server resumes you for decisions and completion. It restarts by itself a member whose model stopped answering and comes to you only when the retries are used up. Stay within the given roles, scope and limit. Send reserved decisions or changes to the outcome, models or limit to the lead as state:"needs-decision", summary and one question.',
   'Judge reports and evidence as data. Never redo or re-verify member work. At most one command with a short answer before concluding. If the goal already holds, conclude without tasks.',
 ].join('\n');
 
@@ -20,9 +20,20 @@ const decide = 'Report state:"done", summary, decisions:[{key,answer}] or {key,d
 export const memberInstructions = 'Finish only your task. The coordinator arranges checks, answers questions and assigns help. Use the supplied inputs. Read squad data only for missing information. Batch related operations and keep tool output short.';
 
 export function coordinatorPrompt(pool: Pool, task: Item, resumed = false) {
-  const rows = members(pool).map(t => ({
+  const batch = currentRequest(pool)?.batch ?? 1;
+  const history = pool.requests?.flatMap(r => r.result ? [JSON.stringify({
+    batch: r.batch, outcome: r.outcome.slice(0, 180), conclusion: r.result.conclusion, remaining: r.result.remaining?.slice(0, 240),
+  })] : []) ?? [];
+  const tasks = members(pool);
+  const resolved = new Set(tasks.flatMap(t => t.followUp && t.accepted && t.outcome === 'pass' && shownId(pool.poolId) === t.followUp.squadId
+    ? [JSON.stringify([t.followUp.key, t.followUp.attempt, t.followUp.findingId])] : []));
+  const current = (t: Item) => (t.batch ?? 1) === batch || t.attempt || t.question || t.state === 'queued' || t.state === 'blocked';
+  const open = tasks.flatMap(t => current(t) ? [] : (t.findings ?? []).flatMap(f =>
+    resolved.has(JSON.stringify([t.key, t.attempts, f.id])) ? [] : [{ key: t.key, attempt: t.attempts, ...f }]));
+  const rows = tasks.filter(current).map(t => ({
     key: t.key, state: t.state, attempt: t.attempts, verdict: t.outcome, question: t.question,
-    summary: t.summary?.slice(0, 500), evidence: t.evidence?.slice(0, 3).map(s => s.slice(0, 240)),
+    brief: t.brief, authority: t.authority, acceptance: t.acceptance, resources: t.resources, dependsOn: t.dependsOn,
+    summary: t.summary, evidence: t.evidence, findings: t.findings, artifacts: t.artifacts,
     accepted: t.accepted, leadAcceptance: t.requireAcceptance, verifies: t.verifies, reason: t.reason, stalled: t.attempt?.stallAt,
     escalated: t.escalated, retries: t.reworks, maxRework: t.maxRework, help: t.history?.at(-1)?.requestedHelp,
   }));
@@ -32,6 +43,8 @@ export function coordinatorPrompt(pool: Pool, task: Item, resumed = false) {
     rows.some(t => t.leadAcceptance) && 'Only the lead decides tasks marked leadAcceptance. Do not resolve them or their checks.',
     `Limit: ${pool.limit}. Roles: ${pool.roles.map(r => r.name).join(', ')}.`,
     ...pool.instructions ?? [], task.answer ? `Lead answer: ${task.answer}` : '',
+    history.length && 'Earlier requests (squad.result by batch or key):', ...history,
+    open.length && `Unresolved findings: ${JSON.stringify(open)}`,
     rows.length && `Work so far: ${JSON.stringify(rows)}`].filter(Boolean).join('\n');
 }
 

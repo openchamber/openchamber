@@ -98,14 +98,11 @@ Jednocześnie pracuje najwyżej 8 agentów, a jedno uruchomienie startuje najwy�
 
 ## Uruchamianie agentów na innych maszynach
 
-[Dodaj maszynę](/pl/remote-instances/) i [przygotuj projekt](/pl/projects-on-machines/). W `agent(prompt, { target: { kind: 'node', node: 'studio' } })` użyj nazwy z sekcji **Maszyny**. `target: { kind: 'auto' }` wybiera maszynę z największą liczbą wolnych miejsc dla agentów. Może wybrać też ten komputer. To **Automatyczny wybór maszyny**.
+[Dodaj maszynę](/pl/remote-instances/) i [przygotuj projekt](/pl/projects-on-machines/). W `agent(prompt, { target: { kind: 'node', node: 'studio' } })` użyj nazwy z sekcji **Maszyny**.
 
 ```js
 const readme = await agent('Summarize README.md.', {
   target: { kind: 'node', node: 'studio' },
-})
-const license = await agent('Summarize LICENSE.', {
-  target: { kind: 'auto' },
 })
 ```
 

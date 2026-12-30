@@ -32,6 +32,8 @@ const idle = (member: Member, now: number): Placed => {
 };
 
 const place = (member: Member, now: number): Placed => {
+  if (member.providerStall) return { state: 'stopped', stuck: true, since: member.providerStall.since,
+    why: 'stalled-on-provider', cause: { code: 'silent', at: member.providerStall.since } };
   const { state, stateSince: since, lastReport } = member;
   const report = lastReport ? lastReport.summary : null;
   switch (state) {

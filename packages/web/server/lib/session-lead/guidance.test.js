@@ -1,7 +1,22 @@
 import { describe, expect, it } from 'vitest';
 import { leadGuidance } from './guidance.js';
+import { coordinatorInstructions } from '../pools/coordinator.js';
 
 describe('lead guidance on background turns', () => {
+  it('places outcome boundaries and shared resources together in the hand-off rules', () => {
+    const paragraphs = leadGuidance().split('\n\n');
+    const delegation = paragraphs.findIndex(p => p.startsWith('Choose by the shape of the work'));
+    expect(delegation).toBeGreaterThan(-1);
+    expect(paragraphs[delegation + 1]).toMatch(/^Cut squads by result, not by stage\..*squad\.enqueue only when the next request builds on what it knows.*a hand-off of its own\.$/);
+    expect(paragraphs[delegation + 2]).toMatch(/^Squads do not see what they share on a machine:.*run one at a time across all your squads\./);
+    expect(paragraphs[delegation + 2]).toContain('How much heavy work a machine takes at once, and its disk and memory, are yours to decide and to watch: the system does not ration it. Work runs on your own machine unless the user asked for another, which you then name.');
+    expect(paragraphs[delegation + 3]).toMatch(/^A hand-off is an outcome and an authority\./);
+    expect(coordinatorInstructions).toContain('lists it in resources under that exact name, and tasks holding the same name run one at a time.');
+  });
+  it('explains automatic recovery to the lead and coordinator', () => {
+    expect(leadGuidance()).toContain('and restarts by itself an agent whose model stopped answering, so you never need a wake as a guard against delays.');
+    expect(coordinatorInstructions).toContain('It restarts by itself a member whose model stopped answering and comes to you only when the retries are used up.');
+  });
   it('hands the outcome to a coordinator and judges one result', () => {
     const text = leadGuidance();
     expect(text).toContain('a squad when it has its result');

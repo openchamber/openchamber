@@ -580,6 +580,11 @@ constructor retains its existing `Object.assign` behavior.
   failed); the session keeps running either way, so neither is thrown.
   `result-returns.ts` retries failed registrations and passes the dispatch
   receipt to recovery. A follow-up to an owned worker registers automatically.
+  `session-handoff.ts` prepares the session request and preserves the local
+  assignment for provider recovery. It connects the replacement session to
+  the same owner and directory. Both ordinary sends and sends that request
+  delivery retain the owned session's authority from session metadata when
+  the follow-up omits it.
 - A lead calling `session.create` with `ownWork: true` supplies two nonempty
   strings: `outcome` describes what must be true and why, and `authority`
   names decisions the child can make. A missing field fails before routing
@@ -1363,9 +1368,9 @@ it reads its workers (`returnResult`, `session.messages`).
 
 ### Why a machine's session is created through the control route and owned by the hub's record
 
-On another machine the hub uses that machine's own `session.create` for worktree setup and model selection. The machine accepts `remoteOwner` and `requireSlot` only from an authenticated hub and takes the hub identity from its client record. `remote-children.ts` gives the session an owner and operator rules only for `ownWork`. Result registration precedes the initial prompt. A failed dispatch releases the slot, unregisters delivery, removes the pending ownership note, and restores ordinary permissions. For an owned child that started silently, `session.send` can register delivery from the pre-prompt idle record. That request must name the existing owner and come from its hub.
+On another machine the hub uses that machine's own `session.create` for worktree setup and model selection. The machine accepts `remoteOwner` and `requireSlot` only from an authenticated hub and takes the hub identity from its client record. `remote-children.ts` gives the session an owner and operator rules only for `ownWork`. Result registration precedes the initial prompt. A failed dispatch clears the pending start, unregisters delivery, removes the pending ownership note, and restores ordinary permissions. For an owned child that started silently, `session.send` can register delivery from the pre-prompt idle record. That request must name the existing owner and come from its hub.
 
-The hub side of the same actions (`target`, `machines.list`, session actions by id of a machine's session, Auto) is `../nodes/machine-work.ts`, injected as `machineWork`; `models.search` lives in `model-search.ts` so `service.ts` stays within its size.
+The hub side of the same actions (`target`, `machines.list`, session actions by id of a machine's session) is `../nodes/machine-work.ts`, injected as `machineWork`; `models.search` lives in `model-search.ts` so `service.ts` stays within its size.
 
 ### Why Chats uses an explicit destination id
 

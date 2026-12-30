@@ -29,6 +29,24 @@ terminal has no session to deliver into.
 
 ## Files
 
+`provider-recovery.ts` stores the local owned session's hand-off, retry
+number and pending prompt ID with its delivery receipt. After ten minutes
+without output it checks live OpenCode activity, the latest assistant step,
+tools, jobs, shells and reported waits. The server records the interruption
+before requesting it. Only that interrupted turn advances the cursor without
+delivery. A scheduled retry gets ten minutes from the latest retry time,
+up to thirty minutes from the first failure in an uninterrupted series.
+The same session receives a short instruction to continue. A second
+interruption moves delivery and the pending Watch request to a fresh
+owned session in the same directory. It receives the assignment and
+follow-ups, the previous session ID, bounded tool history and last text,
+and instructions to verify existing work and avoid repeating external
+actions. Owner messages preserve supervision, retry count and any limits
+they leave unchanged. A third stall reports `model provider did not answer`
+with the last silent interval and available error. A normal completion or a user interruption uses
+the normal delivery path. Remote assignments keep the silence notice where
+the server cannot confirm whether commands are still running.
+
 - `runtime.ts` — `createDispatchResultsRuntime(...)`: pending entries,
   persistence, the delivery loop, event handling. `turns.ts` holds the pure
   `readDispatchOutcome` and the turns after a cursor. `message.ts` holds `buildDispatchResultMessage`, the
@@ -91,13 +109,11 @@ comes from the agent tool (`contextSessionId`).
 
 ## Invariants
 
-- Raw JSON from the results file, from OpenCode and from hub events is parsed
-  only through the boundary schemas at the top of `runtime.ts`, the status
-  fields of an entry in `status-delivery.ts` and the report in `report.ts`; the
-  rest of the module branches on what those schemas return.
-- Public entry, registration, outcome, message and dependency types belong to
-  `runtime.ts`. Entry types derive from the persistence schema, including its
-  optional and nullable fields. Relative imports retain `.js` specifiers.
+- `dispatch-entry.ts` validates each saved entry and defines the registration
+  and parent message types. It uses the status fields from `status-delivery.ts`
+  and recovery state from `provider-recovery.ts`. `runtime.ts` re-exports the
+  public types and validates the file envelope and OpenCode responses.
+- `events.ts` validates hub events and `report.ts` validates session reports.
 
 ### Why requests receive a response schema
 

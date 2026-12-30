@@ -216,9 +216,9 @@ export const SECRET_REQUEST_GUIDANCE = 'Always request API keys, tokens, passwor
 
 export const PROJECT_ACTIONS_GUIDANCE = 'Start this app via saved actions.list then actions.run (tools.openchamber_actions in execute or direct if unavailable). Avoid duplicate shell runs.';
 
-export const MACHINES_GUIDANCE = 'machines.list: free slots and project folders. Target remote work by {kind:"node",node:"id or name"} (session.create, models.search). session.create also takes {kind:"auto"} for most slots including local. Use project-relative prompts. Missing project: project menu → Use on a machine….';
+export const MACHINES_GUIDANCE = 'machines.list: names, reach, versions and project folders. Run here unless the user requested a specific machine. For that machine use target {kind:"node",node:"id or name"} (session.create, models.search). Use project-relative prompts. Missing project: project menu → Use on a machine….';
 
-export const WORKFLOW_MACHINES_GUIDANCE = 'Workflow agent target: {kind:"node",node:"name"} or {kind:"auto"} (includes local); omit with forkFrom. Remote uses host default model, needs project there and relative paths.';
+export const WORKFLOW_MACHINES_GUIDANCE = 'For a machine the user requested, use workflow agent target {kind:"node",node:"name"}; omit with forkFrom. Remote uses host default model, needs project there and relative paths.';
 
 export const buildKnowledgeEntries = ({ notes, plans, memory, linking = false, naming = false, rendering = false, secrets = false, workflows = false, projectActions = false, machines = false, checkout = null, responseStyleInstruction, extensions, lead }: KnowledgeInput) => {
   const isLead = linking && Boolean(lead);

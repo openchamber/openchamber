@@ -11,6 +11,7 @@ import { createPoolRuntime } from './runtime.js';
 import { createPoolMailbox, receivePoolKnowledge } from './mailbox.js';
 import { storedId } from './names.js';
 import { workerLink } from './worker-policy.js';
+import { unanswered } from '../watch/provider.js';
 
 export function createPoolServer(
   dataDir: string,
@@ -27,6 +28,7 @@ export function createPoolServer(
   const enabled = async () => (await settings()).agentControlToolEnabled !== false;
   const mailbox = createPoolMailbox(local.postSynthetic, enabled);
   const pools = createPoolRuntime({
+    unanswered: session => unanswered(client(), session, Date.now()),
     dataDir, local, machines: machineAgentPort, postSynthetic: local.postSynthetic, changed, enabled, events, collect, team,
     usageOf: (id, nodeId) => {
       const entry = nodeId ? null : indexed(id);

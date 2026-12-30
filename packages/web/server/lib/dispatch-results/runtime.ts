@@ -5,25 +5,29 @@ import { reportContext } from './context.js';
 import { z } from 'zod';
 import { unwrapOpenCodeResponse } from '../opencode/response-envelope.js';
 import { createHubSubscription } from '../event-stream/hub-subscription.js';
+import { createProviderRecovery } from './provider-recovery.js';
+import { entrySchema, type DispatchEntry, type DispatchRegistration, type ParentMessage } from './dispatch-entry.js';
+import type { SessionClient } from '../openchamber-sessions/opencode-client-contract.js';
 import { createSessionActivityProbe } from '../opencode/session-activity.js';
 import { createDispatchResultStore } from './store.js';
-import { afterIdleSchema, createRegistrationRecovery, dispatchReceipt, sessionIdSchema, timeSchema } from './registration-recovery.js';
+import { createRegistrationRecovery, dispatchReceipt } from './registration-recovery.js';
 import { createTeamStanding, type LeadReportSources } from './team-standing.js';
 import { combinedOutcome, DELETED_OUTCOME, joinBodies, NOTHING_LEFT_NOTICE, NEXT_TURN_NOTICE, outcomeBody, stillRunningNotice, WAIT_LIMIT_MS } from './result-text.js';
 import { followedMessage } from './followed-message.js';
 import { createOwnWork, type OwnWorkSources } from './own-work.js';
 import { createBoundWaitReads } from './bound-wait-reads.js';
 import { archivedEventSchema, deletedEventSchema, dispatchEventSchema, statusEventSchema } from './events.js';
-import { REPORT_STATES, sessionReportMetadataSchema, waitNoteSchema, type SessionReport } from './report.js';
-import { assignmentSchema, idleRecordSchema, measureAssignment } from './assignment.js';
+import { sessionReportMetadataSchema, type SessionReport } from './report.js';
+import { idleRecordSchema, measureAssignment } from './assignment.js';
 import { advanceAfterDelivery, markAssignmentResult, retireEstimate, skipLeftover } from './follower-cursor.js';
-import { heldCause, mergeAsked, owesAnswerNow, type SentPrompt } from './asked.js';
+import { heldCause, mergeAsked, owesAnswerNow } from './asked.js';
 import { latestIdleId, readDispatchOutcome, realIdleId, turnsAfter, withOlderRecords, type FollowedTurn } from './turns.js';
 import { createTickTimers } from './tick-timers.js';
 import { createParentDelivery } from './parent-delivery.js';
-import { createStatusDelivery, statusEntryFields } from './status-delivery.js';
-import { buildDispatchResultMessage, createMessageId, DISPATCH_RESULT_SOURCE, REPORT_CAUSES, type DispatchOutcome, type DispatchResultMessage } from './message.js';
-import { createTakeoverReporter, ownerKeyOf, ownerKeyOfSession, remoteEntryOwnerSchema, takeoverMessage, type DispatchOutbox, type RemoteEntryOwner } from './remote-owner.js';
+import { createStatusDelivery } from './status-delivery.js';
+import { buildDispatchResultMessage, createMessageId, type DispatchOutcome, type DispatchResultMessage } from './message.js';
+import { createTakeoverReporter, ownerKeyOf, ownerKeyOfSession, takeoverMessage, type DispatchOutbox } from './remote-owner.js';
+export type { DispatchEntry, DispatchRegistration, ParentMessage } from './dispatch-entry.js';
 
 export { buildDispatchResultMessage, createMessageId, escapeAttribute, type DispatchOutcome, type DispatchResultMessage } from './message.js';
 import { BUSY_PARENT_RECHECK_MS, createBusyParentGate } from './busy-parent.js';
@@ -44,35 +48,6 @@ function includeContext(message: DispatchResultMessage, context: string) {
   message.text = message.text.replace(/^(<openchamber-session [^\n]*>\n(?:Status: [^\n]+\n)?)/u, `$1${context}\n`);
 }
 
-const messageIdSchema = z.string().regex(/^msg_[A-Za-z0-9]{8,64}$/);
-
-
-const entrySchema = z.object({
-  id: z.string().min(1),
-  parentSessionId: sessionIdSchema,
-  sessionId: sessionIdSchema,
-  dispatchedAt: timeSchema,
-  afterIdleId: afterIdleSchema.optional(),
-  messageId: messageIdSchema.optional(),
-  reportId: messageIdSchema.optional(),
-  follow: z.literal(true).optional(),
-  awaitingTurn: z.literal(true).optional(),
-  deliveryProblem: z.literal(true).optional(),
-  targetIdleId: z.string().min(1).optional(),
-  held: z.object({ since: timeSchema, bodies: z.array(z.string()).min(1), asked: z.literal(true).optional(), askedNow: z.literal(true).optional() }).optional(),
-  watching: z.literal(true).optional(),
-  remoteOwner: remoteEntryOwnerSchema.optional(),
-  closing: z.literal(true).optional(),
-  lastMessage: z.literal(true).optional(),
-  chosenByAuto: z.literal(true).optional(),
-  outgoing: z.object({
-    text: z.string(),
-    description: z.string(),
-    metadata: z.object({ source: z.literal(DISPATCH_RESULT_SOURCE), sessionID: z.string(), assignment: assignmentSchema.optional(), state: z.enum(['completed', 'error', 'cancelled']), status: z.enum(REPORT_STATES).optional(), title: z.string().optional(), wakesLead: z.literal(true).optional(), cause: z.enum(REPORT_CAUSES).optional().catch(undefined), wait: waitNoteSchema.optional() }),
-  }).optional(),
-  ...statusEntryFields,
-});
-
 const storedFileSchema = z.object({ entries: z.array(z.unknown()) });
 
 const recordIdSchema = z.object({ id: z.string() });
@@ -89,22 +64,8 @@ const messagePageSchema = z.object({ data: z.array(z.unknown()), cursor: z.objec
 
 const errorCodeSchema = z.object({ code: z.string() });
 
-export type DispatchEntry = z.infer<typeof entrySchema>;
-
-export interface DispatchRegistration {
-  parentSessionId: string;
-  sessionId: string;
-  dispatchedAt: number;
-  afterIdleId?: string | null;
-  remoteOwner?: RemoteEntryOwner;
-  follow?: boolean;
-  chosenByAuto?: true;
-  prompt?: SentPrompt;
-}
-
-export type ParentMessage = Pick<DispatchRegistration, 'parentSessionId' | 'sessionId' | 'dispatchedAt' | 'remoteOwner'> & { prompt: SentPrompt };
-
 export interface DispatchResultsOptions extends LeadReportSources {
+  providerClient?: () => SessionClient;
   globalEventHub: {
     subscribeEvent: (listener: (event: DispatchEventSource) => void) => () => void;
     subscribeStatus: (listener: (status: { type: string }) => void) => () => void;
@@ -138,6 +99,9 @@ interface ReadyResult {
 }
 
 interface DispatchEventSource {
+  payload?: unknown;
+  nodeId?: string | null | undefined;
+  spaceId?: string | null | undefined;
   translated?: () => unknown[];
 }
 
@@ -157,6 +121,7 @@ const retryDelay = (failures: number) => Math.min(RETRY_BASE_DELAY_MS * 2 ** Mat
 const httpError = (message: string, status: number) => Object.assign(new Error(message), { status });
 
 export function createDispatchResultsRuntime({
+  providerClient,
   watchReports,
   readRemoteTeam = async () => [],
   globalEventHub,
@@ -217,6 +182,13 @@ export function createDispatchResultsRuntime({
   const activityProbe = createSessionActivityProbe({ buildOpenCodeUrl, getOpenCodeAuthHeaders, timeoutMs: FETCH_TIMEOUT_MS, fetchImpl, signal: undefined });
   const busyHere = (sessionId: string) => timers.has(sessionId) || ticking.has(sessionId);
   const { load, register: saveRegistration, noteSent, persist, flush } = createDispatchResultStore({ filePath, entries, readFile, version: FILE_VERSION, maxEntries: MAX_ENTRIES, readRunning: activityProbe.fetchActiveSessionStatuses, busyHere });
+  const provider = createProviderRecovery({
+    client: providerClient, watch: watchReports, now, persist, arm, entries, stopped: () => stopped,
+    hasWork: async (session, active) => {
+      const work = await ownWork.read(session, active);
+      return !work || work.waitsOnAnswer || work.running.length > 0;
+    },
+  });
 
   const openCodeRequest = async <Schema extends z.ZodType>(fetchPath: string, schema: Schema, { method = 'GET', body, query }: {
     method?: string;
@@ -442,6 +414,7 @@ export function createDispatchResultsRuntime({
     if (entry.closing) await persist([entry.id]);
     const result = await deliver(entry, message);
     if (result === 'aborted') return 'aborted' as const;
+    if (message.metadata.status === 'done' || message.metadata.status === 'failed') delete entry.provider;
     nothingRunsSince.delete(entry.id);
     const cursor = entry.targetIdleId ?? turnsAfter(records, entry).at(-1)?.idleId;
     if (entry.closing || entry.lastMessage || result === 'parent-gone' || !cursor) {
@@ -549,6 +522,9 @@ export function createDispatchResultsRuntime({
         const following = new Set(pendingFor(sessionId).filter((entry) => entry.follow).map((entry) => entry.id));
         await persist(reconcileFollowers(sessionId, watched.ownerId, watched.archived));
         for (const entry of pendingFor(sessionId)) if (entry.follow && !following.has(entry.id)) void upgradeChild(entry);
+      }
+      if (watched.kind !== 'deleted' && !watched.archived) for (const entry of sendable(sessionId)) {
+        if (await provider.check(entry, watched)) return;
       }
       if (watched.kind === 'ended' && !watched.archived) for (const entry of sendable(sessionId)) await statusDelivery.sendSavedCheckIn(entry, watched);
       let holdMs: number | undefined;
@@ -668,6 +644,8 @@ export function createDispatchResultsRuntime({
   const admit = async (entry: DispatchEntry) => {
     await load();
     const registration = await saveRegistration(entry);
+    const saved = entries.get(registration.id);
+    if (saved) provider.track(saved);
     arm(entry.sessionId);
     return registration;
   };
@@ -680,9 +658,13 @@ export function createDispatchResultsRuntime({
   };
   const deferRegistration = (request: DispatchRegistration) => recovery.defer(dispatchReceipt(request, now));
 
-  const noteParentMessage = async ({ parentSessionId, sessionId, dispatchedAt, remoteOwner, prompt }: ParentMessage) => {
+  const noteParentMessage = async ({ parentSessionId, sessionId, dispatchedAt, remoteOwner, prompt, handoff }: ParentMessage) => {
     await load();
-    if (await noteSent({ parentSessionId, sessionId, dispatchedAt, remoteOwner, asked: [prompt] })) arm(sessionId);
+    const recovery = handoff && !remoteOwner ? { handoff, attempt: 0, progress: dispatchedAt } : undefined;
+    if (await noteSent({ parentSessionId, sessionId, dispatchedAt, remoteOwner, asked: [prompt], provider: recovery })) {
+      for (const entry of pendingFor(sessionId)) provider.track(entry);
+      arm(sessionId);
+    }
   };
 
   const processPayload = (payload: z.infer<typeof dispatchEventSchema>) => {
@@ -736,6 +718,7 @@ export function createDispatchResultsRuntime({
   };
 
   const start = () => {
+    if (providerClient) provider.listen(globalEventHub);
     const unsubscribe = hub.attach(globalEventHub, {
       onPayload: (payload) => { if (isDispatchEvent(payload)) processPayload(payload); },
       onConnect: () => reconcileAll({ resetRetries: true }),
@@ -743,6 +726,7 @@ export function createDispatchResultsRuntime({
     void load()
       .then(async () => {
         if (entries.size > 0) console.log(`[dispatch-results] restored ${entries.size} pending result(s)`);
+        for (const entry of entries.values()) provider.track(entry);
         reconcileAll();
         await recovery.restore();
         restored = true;
@@ -764,6 +748,7 @@ export function createDispatchResultsRuntime({
 
   const stop = () => {
     stopped = true;
+    provider.stop();
     hub.stop();
     recovery.stop();
     timers.stop();
@@ -771,6 +756,7 @@ export function createDispatchResultsRuntime({
 
   return {
     load,
+    setProviderReplacement: provider.setReplacement,
     prepareTakeover: createTakeoverReporter({
       outbox, machineLabel, now,
       hasFollower: async (sessionId, ownerKey) => {

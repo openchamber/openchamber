@@ -5,21 +5,20 @@ import type { Attempt, Pool, Report } from './contracts.js';
 import { shownId } from './names.js';
 import { resourcesFor } from './queue.js';
 import { coordinatorTask } from './coordinator.js';
+import { progressEvents, PROVIDER_TIMEOUT, type Probe } from '../watch/provider.js';
 
 const MINUTE = 60_000;
 const QUIET = 15 * MINUTE;
 const quietFor = (stalls = 0) => QUIET * 2 ** Math.min(stalls, 3);
-const progressEvents = new Set([
-  'session.usage.updated', 'session.text.delta', 'session.reasoning.delta', 'session.tool.input.delta',
-  'session.tool.called', 'session.tool.progress', 'session.tool.success', 'session.tool.failed',
-]);
 
 export type PoolEvents = Pick<GlobalMessageStreamHub, 'subscribeEvent'>;
 interface Options {
+  interrupt: (directory: string, sessionId: string) => Promise<void>;
   events: PoolEvents | undefined;
   update: (id: string, change: (pool: Pool) => boolean) => boolean;
   wake: () => void;
   runsCommand?: ((sessionId: string) => Promise<boolean>) | undefined;
+  unanswered?: ((sessionId: string) => Promise<Probe>) | undefined;
 }
 
 export function recordReport(attempt: Attempt, report: Report) {
@@ -50,7 +49,7 @@ interface Watch {
 const sessionKey = (id: string, node?: string | null) => node ? `${node}:${id}` : id;
 const waiting = (attempt: Attempt) => !attempt.report && attempt.updates?.at(-1)?.state === 'waiting';
 
-export function createSupervision({ events, update, wake, runsCommand }: Options) {
+export function createSupervision({ events, update, wake, runsCommand, unanswered, interrupt }: Options) {
   const attempts = new Map<string, Watch>();
   const sessions = new Map<string, Watch>();
   let unsubscribe: (() => void) | undefined;
@@ -58,18 +57,20 @@ export function createSupervision({ events, update, wake, runsCommand }: Options
   function arm(entry: Watch, due: number) {
     entry.timer = setTimeout(() => {
       entry.timer = undefined;
-      if (entry.at + QUIET > Date.now()) return arm(entry, entry.at + QUIET);
+      if (entry.at + PROVIDER_TIMEOUT > Date.now()) return arm(entry, entry.at + PROVIDER_TIMEOUT);
       const { local } = entry;
       if (!local || !runsCommand) return alert(entry, false);
-      void runsCommand(local).catch(() => true).then(busy => {
-        if (attempts.get(entry.fence) === entry && !entry.timer) alert(entry, busy);
+      void runsCommand(local).catch(() => true).then(async busy => {
+        const probe = !busy && await unanswered?.(local).catch(() => 'busy' as const);
+        if (attempts.get(entry.fence) === entry && !entry.timer) alert(entry, busy || probe === 'busy', probe);
       });
     }, Math.max(0, due - Date.now()));
     entry.timer.unref?.();
   }
 
-  function alert(entry: Watch, busy: boolean) {
+  function alert(entry: Watch, busy: boolean, stalled: Probe = false) {
     const now = Date.now();
+    let directory: string | undefined;
     try {
       const changed = update(entry.poolId, pool => {
         const item = pool.tasks.find(task => task.attempt?.fence === entry.fence);
@@ -81,15 +82,26 @@ export function createSupervision({ events, update, wake, runsCommand }: Options
           arm(entry, now + QUIET);
           return false;
         }
-        if (waiting(attempt)) return false;
-        if (busy) {
+        if (waiting(attempt) && attempt.updates?.at(-1)?.waitingOn?.length) return false;
+        if (busy || stalled === 'retry' || stalled === 'busy') {
+          if (busy && unanswered) entry.at = now;
+          arm(entry, now + MINUTE);
+          return false;
+        }
+        if (stalled && attempt.admitted && !attempt.report && !attempt.resolution && now - entry.at >= PROVIDER_TIMEOUT) {
+          attempt.providerStall ??= { ...stalled, since: Math.max(entry.at, stalled.since) };
+          directory = pool.directory;
+          return true;
+        }
+        if (attempt.providerStall) return false;
+        if (waiting(attempt)) {
           arm(entry, now + MINUTE);
           return false;
         }
         if (attempt.stallAt !== undefined && entry.at - attempt.stallAt > quietFor(attempt.stalls)) delete attempt.stalls;
         const deadline = entry.at + quietFor(attempt.stalls);
         if (deadline > now) {
-          arm(entry, deadline);
+          arm(entry, Math.min(deadline, now + MINUTE));
           return false;
         }
         if (attempt.stallAt !== undefined && attempt.stallAt >= entry.at) return false;
@@ -110,7 +122,10 @@ export function createSupervision({ events, update, wake, runsCommand }: Options
             : ` If the worker cannot continue, squad.resolve with squad:{key:"${item.key}",attempt:${item.attempts},decision:"retry" or "cancel",reason} stops it.`}` });
         return true;
       });
-      if (changed) wake();
+      if (changed && directory && entry.local) {
+        arm(entry, now + 2 * MINUTE);
+        void interrupt(directory, entry.local);
+      } else if (changed) wake();
     } catch {
       if (!entry.timer) arm(entry, now + MINUTE);
     }
@@ -127,7 +142,7 @@ export function createSupervision({ events, update, wake, runsCommand }: Options
       pool.outbox = pool.outbox.filter(n => n.kind !== 'stall' || n.key !== manager.key);
       return true;
     });
-    if (!entry.timer) arm(entry, entry.at + QUIET);
+    if (!entry.timer) arm(entry, entry.at + PROVIDER_TIMEOUT);
   }
 
   function watch(poolId: string, attempt: Attempt) {
@@ -137,14 +152,14 @@ export function createSupervision({ events, update, wake, runsCommand }: Options
       const at = attempt.progressAt ?? attempt.claimedAt ?? Date.now();
       entry = { poolId, fence, at };
       attempts.set(fence, entry);
-      if (!waiting(attempt) && (attempt.stallAt === undefined || attempt.stallAt < at)) arm(entry, at + QUIET);
+      if (attempt.stallAt === undefined || attempt.stallAt < at) arm(entry, at + PROVIDER_TIMEOUT);
     }
     if (!sessionId) return;
     entry.session = sessionKey(sessionId, placed?.nodeId);
     if (!placed) entry.local = sessionId;
     sessions.set(entry.session, entry);
     unsubscribe ??= events?.subscribeEvent(({ payload, nodeId, spaceId }) => {
-      if (spaceId || !isRecord(payload) || !isString(payload.type) || !progressEvents.has(payload.type) ||
+      if (spaceId || !isRecord(payload) || !isString(payload.type) || !(progressEvents.has(payload.type) || payload.type === 'session.usage.updated') ||
         !isRecord(payload.data) || !isString(payload.data.sessionID)) return;
       const current = sessions.get(sessionKey(payload.data.sessionID, nodeId));
       if (current) progress(current);

@@ -173,7 +173,7 @@ describe('agent tool action allowlist', () => {
     ['folder.move', { folder: null }],
     ['machines.list', {}],
     ['session.create', { prompt: 'Fix it', ownWork: true, target: { kind: 'node', node: 'island' } }],
-    ['session.create', { prompt: 'Fix it', target: { kind: 'auto' } }],
+    ['session.create', { prompt: 'Fix it', target: { kind: 'local' } }],
     ['models.search', { query: 'glm', directory: '/nodes/a1b2c3d4e5f6/srv/app', target: { kind: 'node', node: 'island' } }],
   ])('delegates %s to the shared control service', async (action, parameters) => {
     const { runtime, executeAction } = await createRuntime();
@@ -195,6 +195,13 @@ describe('agent tool action allowlist', () => {
     const result = await runtime.execute({ tool: 'openchamber_report', input, sessionID: 'ses_1' });
     expect(result.ok).toBe(true);
     expect(executeAction).toHaveBeenCalledWith('report.send', input, undefined, { contextSessionId: 'ses_1' });
+  });
+
+  it.each(['session.create', 'session.fork', 'models.search'])('refuses an old automatic target for %s before dispatch', async action => {
+    const { runtime, executeAction } = await createRuntime();
+    const result = await runtime.execute({ input: { action, target: { kind: 'auto' } } });
+    expect(result).toMatchObject({ ok: false, error: { kind: 'usage', message: expect.stringContaining('Automatic machine choice is not available to agents') } });
+    expect(executeAction).not.toHaveBeenCalled();
   });
 
   it('refuses a misspelled field inside target before dispatch', async () => {
@@ -761,7 +768,7 @@ describe('managed agent tool runtime', () => {
     const outbox = createDispatchOutboxStore({ dataDir, onWrite: () => { delivered = delivered.then(deliver); } });
     const agents = createNodeWorkflowAgents({
       dataDir, sessions: local, poolMailbox: node.mailbox, outbox: () => outbox,
-      reserveSlot: async () => ({ bind() {}, release() {} }),
+      trackStart: async () => ({ bind() {}, release() {} }),
     });
     if (remote) attachMachineAgentPort({
       candidates: async () => [{ nodeId: machine.id, name: machine.name, directory: `/nodes/${machine.id}/repo` }],

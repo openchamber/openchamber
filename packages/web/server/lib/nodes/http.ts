@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { activityOf } from '../node-self/resources.js';
 import { machineIcon, type MachineIcon } from '../node-self/machine-icon.js';
 
 import type { Application, ExpressFactory, Request, Response } from '../shared/http-contracts.js';
@@ -67,7 +68,7 @@ interface AutoChoice {
   passed: { name: string; reason: string }[];
 }
 
-export function registerNodesRoutes(app: Application, { express, getHost, blockedMessage, previews, domainPreviews, isHubCaller, setSlots, setIcon, chooseAuto, isHubComputer, localName, renewAccountNode }: {
+export function registerNodesRoutes(app: Application, { express, getHost, blockedMessage, previews, domainPreviews, isHubCaller, setIcon, chooseAuto, localActivity, isHubComputer, localName, renewAccountNode }: {
   setIcon: (nodeId: string, icon: MachineIcon) => Promise<void>;
   express: ExpressFactory;
   localName: () => string;
@@ -76,7 +77,7 @@ export function registerNodesRoutes(app: Application, { express, getHost, blocke
   previews: PreviewListeners;
   domainPreviews: ReturnType<typeof createDomainPreviews>;
   isHubCaller: (req: Request) => Promise<boolean>;
-  setSlots: (nodeId: string, total: number) => Promise<void>;
+  localActivity?: () => Promise<ReturnType<typeof activityOf>>;
   chooseAuto: (directory: string, model: string | null) => Promise<AutoChoice>;
   isHubComputer: (req: Request) => Promise<boolean>;
   renewAccountNode?: ((id: string, serverId: string) => ReturnType<NodesHost['retry']>) | undefined;
@@ -96,7 +97,7 @@ export function registerNodesRoutes(app: Application, { express, getHost, blocke
   const nodeIdOf = (value: string | undefined) => (value && NODE_ID.test(value) ? value : null);
 
   app.get(NODES_ROUTE, (_req, res) => withHost(res, async (host) => {
-    res.json({ nodes: await host.list() });
+    res.json({ nodes: await host.list(), localActivity: await localActivity?.() });
   }));
 
   app.post(NODES_ROUTE, express.json({ limit: '64kb' }), (req, res) => withHost(res, async (host) => {
@@ -182,7 +183,6 @@ export function registerNodesRoutes(app: Application, { express, getHost, blocke
     if (parsed.data.auto !== undefined) changed = await host.setAuto(nodeId, parsed.data.auto);
     if (parsed.data.agents !== undefined) changed = await host.setAgents(nodeId, parsed.data.agents);
     if (parsed.data.slots !== undefined && await host.isKnown(nodeId)) {
-      await setSlots(nodeId, parsed.data.slots);
       changed = true;
     }
     if (!changed) {

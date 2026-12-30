@@ -8,7 +8,7 @@ export const sessionIdSchema = z.string().regex(/^[A-Za-z0-9_-]{4,128}$/);
 export const timeSchema = z.number().finite().nonnegative();
 export const afterIdleSchema = z.string().min(1).nullable();
 
-export function dispatchReceipt({ parentSessionId, sessionId, dispatchedAt, afterIdleId, remoteOwner, follow, chosenByAuto, prompt }: DispatchRegistration, now: () => number) {
+export function dispatchReceipt({ parentSessionId, sessionId, dispatchedAt, afterIdleId, remoteOwner, follow, chosenByAuto, prompt, handoff }: DispatchRegistration, now: () => number) {
   if (!sessionIdSchema.safeParse(parentSessionId).success || !sessionIdSchema.safeParse(sessionId).success) throw new TypeError('parentSessionId and sessionId must be session ids');
   if (parentSessionId === sessionId) throw new TypeError('a session cannot return its result to itself');
   if (!timeSchema.safeParse(dispatchedAt).success) throw new TypeError('dispatchedAt must be a timestamp');
@@ -17,6 +17,7 @@ export function dispatchReceipt({ parentSessionId, sessionId, dispatchedAt, afte
   if (follow) entry.follow = true;
   if (chosenByAuto) entry.chosenByAuto = true;
   if (prompt) entry.asked = [prompt];
+  if (handoff && !remoteOwner) entry.provider = { handoff, attempt: 0, progress: dispatchedAt };
   const baseline = afterIdleSchema.safeParse(afterIdleId);
   if (afterIdleId !== undefined && baseline.success) entry.afterIdleId = baseline.data;
   return entry;

@@ -6,12 +6,12 @@ import type { poolStatus } from './status.js';
 
 export function composeResult(pool: Pool): Pool['result'] {
   if (pool.requests || !['done', 'stopped'].includes(pool.state)) return;
-  return composeRecords(pool.tasks);
+  return composeRecords(members(pool));
 }
 
 export function manualBatches(pool: Pool) {
   const groups = new Map<number, Pool['tasks']>();
-  for (const task of pool.tasks) {
+  for (const task of members(pool)) {
     if (!task.batch && task.source) continue;
     const batch = task.batch ?? 1;
     const group = groups.get(batch) ?? [];
@@ -36,8 +36,9 @@ export function unitStatus(pool: Pool, status: ReturnType<typeof poolStatus>) {
   return {
     squadId: shownId(pool.poolId), goal: pool.goal, state: pool.state, revision: pool.revision,
     running: status.running, blocked: status.blocked,
+    stalled: pool.tasks.flatMap(t => t.attempt?.providerStall ? [{ key: t.key, state: 'stalled-on-provider', ...t.attempt.providerStall }] : []),
     pace: { planned: tasks.length, ended: tasks.filter(t => t.state === 'done' || t.state === 'cancelled' || (t.state === 'blocked' && !t.continueAfterQuestion)).length,
-      working: tasks.filter(t => t.attempt).length, waiting: tasks.filter(t => t.state === 'blocked' || t.state === 'queued').length },
+      working: tasks.filter(t => t.attempt && !t.attempt.providerStall).length, waiting: tasks.filter(t => t.state === 'blocked' || t.state === 'queued').length },
     tokens: status.tokens, cost: status.cost, spendMissing: status.spendMissing, needsLead: Boolean(why), why,
   };
 }

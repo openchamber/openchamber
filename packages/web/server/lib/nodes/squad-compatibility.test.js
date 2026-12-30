@@ -18,18 +18,18 @@ const input = { runId: 'pool_example', requestId: 'request', agentKey: 'audit', 
   text: 'Inspect', title: 'Inspect', signal: new AbortController().signal, onSession() {},
   readDelivered: () => ({ state: 'completed', text: '', errorMessage: '' }) };
 
-function paired({ downgrade = false, v1 = false, includeLocal = false } = {}) {
+function paired({ downgrade = false, v1 = false } = {}) {
   const sent = [];
   const placed = [];
   const nodes = [old, current, { ...current, id: 'c1b2c3d4e5f6', agents: false }];
   const supported = new Set([current.id]);
-  const status = id => ({ slots: { free: id === current.id ? 1 : 5, total: 5 }, capabilities: supported.has(id) ? NODE_CAPABILITIES : v1 ? ['node.hub.v1', 'node.squad.v1'] : ['node.hub.v1'] });
+  const status = id => ({ slots: { busy: id === current.id ? 4 : 0, free: id === current.id ? 1 : 5, total: 5 }, capabilities: supported.has(id) ? NODE_CAPABILITIES : v1 ? ['node.hub.v1', 'node.squad.v1'] : ['node.hub.v1'] });
   const host = { known: async () => nodes, isBlocked: () => false, liveOf: id => ({
     reach: 'online', route: 'direct', projects: [project], status: status(id), checkedAt: Date.now(),
   }) };
   const port = createMachineAgentPort({
     host, localName: () => 'Local', drain() {},
-    autoSources: { local: async () => ({ included: includeLocal, free: 1, total: 1 }), askStatus: async id => status(id) },
+    askStatus: async id => status(id),
     delegation: {
       resolveNodeForAgents: async ref => nodes.find(n => n.id === ref || n.name === ref),
       callerIdentity: async () => project.identity, projectsOf: async () => [project], matchingFolders: folders => folders,
@@ -48,11 +48,35 @@ function paired({ downgrade = false, v1 = false, includeLocal = false } = {}) {
   return { router, start, supported, sent, placed, port };
 }
 
+it('refuses a new automatic role and blocks a saved one before dispatch', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'squad-target-'));
+  const store = createPoolStore(dir);
+  const { port, sent } = paired();
+  const runtime = createPoolRuntime({ dataDir: dir, local: {}, machines: () => port, enabled: async () => true,
+    ownerDirectory: async () => dir, postSynthetic: async () => {}, changed() {} });
+  try {
+    const role = { name: 'execute', model: 'provider/model', target: { kind: 'auto' } };
+    const squad = { goal: 'Inspect', approvedModels: [role.model], tasks: [{ key: 'inspect', brief: 'Inspect' }] };
+    await expect(runtime.executeAction('squad.create', { squad: { ...squad, roles: [role] } }, 'owner'))
+      .rejects.toThrow(/Automatic machine choice is not available to agents/);
+    const pool = create('owner', dir, squad);
+    pool.roles.find(r => r.name === role.name).target = role.target;
+    store.transaction(save => save(pool));
+    runtime.wake();
+    await vi.waitFor(() => expect(store.get(pool.poolId).tasks[0].question).toMatch(/Automatic machine choice.*squad.configure/));
+    expect(sent).toEqual([]);
+  } finally {
+    runtime.shutdown();
+    store.close();
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
 it('keeps v1 members but requires coordinator reports for planning and resuming', async () => {
   const { port, sent, start, router, supported } = paired({ v1: true });
-  await start({ kind: 'auto' });
+  await start({ kind: 'node', node: old.name });
   expect(sent[0].id).toBe(old.id);
-  await start({ kind: 'auto' }, { agentKey: 'coordinator', coordinator: true });
+  await start({ kind: 'node', node: current.name }, { agentKey: 'coordinator', coordinator: true });
   expect(sent[1].id).toBe(current.id);
   expect(sent[1].body.action).toBe('node.squad.coordinator.v1');
   supported.clear();
@@ -68,19 +92,12 @@ it('keeps v1 members but requires coordinator reports for planning and resuming'
   }
 });
 
-it('falls back to this machine when the other candidates only support member reports', async () => {
-  const { port, supported } = paired({ v1: true, includeLocal: true });
-  supported.clear();
-  const query = { target: { kind: 'auto' }, directory: '/repo', model: null, squad: true, coordinator: true };
-  expect(await port.candidates(query)).toEqual([null]);
-});
-
-it('skips an older machine with more slots only for Squad', async () => {
+it('skips an older machine with fewer running agents only for Squad', async () => {
   const { start, sent, placed } = paired();
-  await start({ kind: 'auto' }, { readOnly: true });
+  await start({ kind: 'node', node: current.name }, { readOnly: true });
   expect(placed.map(p => p.nodeId)).toEqual([current.id]);
   expect(sent[0].body).toMatchObject({ action: 'node.squad.v1', input: { action: 'workflow-agent.start', input: { readOnly: true } } });
-  await start({ kind: 'auto' }, { runId: 'wf_regular' });
+  await start({ kind: 'node', node: old.name }, { runId: 'wf_regular' });
   expect(sent[1]).toMatchObject({ id: old.id, body: { action: 'workflow-agent.start' } });
 });
 
@@ -95,7 +112,7 @@ it('refuses an explicit old machine before placement and allows it after an upda
   expect(sent.map(call => call.id)).toEqual([old.id]);
 });
 
-it('alerts the owner about a pinned old machine without starting an agent or holding a slot', async () => {
+it('alerts the owner about a pinned old machine without starting an agent or reserving a start', async () => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'squad-update-'));
   const { port, sent } = paired();
   const notes = [];
@@ -120,19 +137,19 @@ it('alerts the owner about a pinned old machine without starting an agent or hol
 
 it('checks saved placements and follow-ups again but can attach to a previously admitted turn', async () => {
   const { router, start, sent, supported } = paired();
-  await start({ kind: 'auto' });
+  await start({ kind: 'node', node: current.name });
   supported.clear();
   const prior = { ...input, directory, sessionId: 'ses_worker', afterIdleId: null };
   await expect(router.followUp(prior)).rejects.toThrow(/Update OpenChamber on Updated/);
-  await expect(start({ kind: 'auto' }, { placement: { nodeId: current.id, directory, name: current.name } })).rejects.toThrow(/Update OpenChamber on Updated/);
-  await expect(start({ kind: 'auto' })).rejects.toThrow(/update OpenChamber/i);
+  await expect(start({ kind: 'node', node: current.name }, { placement: { nodeId: current.id, directory, name: current.name } })).rejects.toThrow(/Update OpenChamber on Updated/);
+  await expect(start({ kind: 'node', node: current.name })).rejects.toThrow(/update OpenChamber/i);
   await router.attach(prior);
   expect(sent.map(call => call.body.action)).toEqual(['node.squad.v1', 'workflow-agent.attach']);
 });
 
 it('never retries with an ordinary start if the selected machine downgrades before admission', async () => {
   const { start, sent } = paired({ downgrade: true });
-  await expect(start({ kind: 'auto' })).rejects.toThrow(/Update OpenChamber on Updated/);
+  await expect(start({ kind: 'node', node: current.name })).rejects.toThrow(/Update OpenChamber on Updated/);
   expect(sent.map(call => call.body.action)).toEqual(['node.squad.v1']);
 });
 

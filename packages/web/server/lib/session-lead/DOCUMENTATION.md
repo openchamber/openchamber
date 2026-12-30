@@ -6,6 +6,14 @@ one squad result. Overview reads the result before the existing task list via
 `lead.poolDetails`. The coordinator's attempts contribute to spend and stay
 out of the member task count. Manual queues keep their task controls.
 
+The lead gives each squad a checkable result and uses `squad.enqueue` for
+follow-up work that needs the squad's prior knowledge. The lead coordinates
+dependencies across squads and delegates proof that the pieces work together.
+Team rules name shared resources once. The lead chooses how much heavy work
+to run together and monitors disk and memory. Local provider stalls trigger
+automatic recovery; remote work keeps the silence notice when the server
+cannot verify active commands.
+
 `lead.publish({ text })` sends a complete Markdown reply on a background turn.
 Calls run in arrival order per lead. The tool reads the invoking step and its
 inputs back to the previous completed answer or idle boundary. A direct reply
@@ -393,7 +401,7 @@ with nonzero or unknown usage and no observed interval, not missing minutes.
   Review compares the first recorded objective with current constraints and
   challenges methods and measurements. Each experiment needs a success check.
   Capacity advice requires a parallelism objective, a ready task and cited
-  feasibility. A concurrency limit alone says nothing about free machines.
+  feasibility. The squad limit controls how many agents run at once, independently of machine load.
   Empty advice is valid. Reviews never request progress reports.
   New nonempty advice goes straight to the lead as one `openchamber-strategy`
   synthetic input with the review ID and recommendations. It queues behind a

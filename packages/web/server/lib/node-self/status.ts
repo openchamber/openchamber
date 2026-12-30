@@ -1,6 +1,7 @@
-import { createSlotReservations } from './slots.js';
+import { createPendingStarts } from './pending-starts.js';
 import type { MachineIcon } from './machine-icon.js';
-import type { SlotReservations } from './slots.js';
+import type { PendingStarts } from './pending-starts.js';
+import type { Resources } from './resources.js';
 import type { SatelliteStatus } from './satellite.js';
 
 import { SEALED_PROJECT_FILES_CAPABILITY } from './file-seal.js';
@@ -18,9 +19,7 @@ export const NODE_SESSION_MOVE_WORKTREE_CAPABILITY = 'node.session-move-worktree
 
 export const NODE_CAPABILITIES = Object.freeze(['node.hub.v1', 'node.delegation.v1', 'node.satellite.v1', SEALED_PROJECT_FILES_CAPABILITY, NODE_UPDATE_CAPABILITY, NODE_QUOTA_CAPABILITY, NODE_QUOTA_LIMIT_RESETS_CAPABILITY, NODE_AGENT_TOOLS_CAPABILITY, NODE_SCHEDULE_APPROVAL_CAPABILITY, NODE_SECRET_ANSWER_CAPABILITY, NODE_SQUAD_CAPABILITY, NODE_SQUAD_COORDINATOR, NODE_SESSION_MOVE_WORKTREE_CAPABILITY]);
 
-const GIB = 1024 ** 3;
-
-export interface NodeSlots {
+export interface LegacySlots {
   total: number;
   busy: number;
   free: number;
@@ -34,35 +33,29 @@ export interface NodeStatus {
   version: string;
   platform: string;
   capabilities: string[];
-  slots: NodeSlots;
+  running: number;
+  resources?: Resources | undefined;
+  slots: LegacySlots;
   models: string[];
   satellite: SatelliteStatus[];
   agentsOff: string[];
 }
 
-const MAX_SLOTS = 64;
-
-export const defaultSlotCount = ({ cores, totalMemoryBytes }: { cores: number; totalMemoryBytes: number }) => Math.max(
-  1,
-  Math.min(MAX_SLOTS, Math.floor(cores / 2), Math.floor(totalMemoryBytes / GIB / 4)),
-);
-
 const BUSY_STATES = new Set(['busy', 'retry']);
 
 export interface NodeStatusDependencies {
+  readResources?: () => Promise<Resources>;
   readIcon?: () => Promise<MachineIcon | undefined>;
   readServerId: () => Promise<string | null>;
   readName: () => string;
   version: string;
   platform: string;
-  readSlotSetting: () => Promise<number | null>;
-  machine: () => { cores: number; totalMemoryBytes: number };
   readSessionStates: () => Readonly<Record<string, { status: string }>>;
   readSessionParent: (sessionId: string) => Promise<string | null>;
   readModels: () => Promise<string[]>;
   readSatellite?: () => SatelliteStatus[];
   readAgentsOff?: () => Promise<string[]>;
-  reservations?: SlotReservations;
+  reservations?: PendingStarts;
 }
 
 export function createNodeStatusReader(dependencies: NodeStatusDependencies) {
@@ -79,14 +72,13 @@ export function createNodeStatusReader(dependencies: NodeStatusDependencies) {
     }
   };
 
-  const reservations = dependencies.reservations ?? createSlotReservations();
+  const reservations = dependencies.reservations ?? createPendingStarts();
 
   const busyIds = () => Object.entries(dependencies.readSessionStates())
       .filter(([, state]) => BUSY_STATES.has(state.status))
       .map(([sessionId]) => sessionId);
 
-  const readSlots = async (): Promise<NodeSlots> => {
-    const total = (await dependencies.readSlotSetting()) ?? defaultSlotCount(dependencies.machine());
+  const readLoad = async () => {
     const resolved = new Map<string, string | null>();
     let busySessions = busyIds();
     for (;;) {
@@ -96,23 +88,27 @@ export function createNodeStatusReader(dependencies: NodeStatusDependencies) {
       busySessions = busyIds();
     }
     const roots = new Set(busySessions.filter((id) => resolved.get(id) === null));
-    const busy = roots.size + reservations.outstanding(roots);
-    return { total, busy, free: Math.max(0, total - busy) };
+    return { running: roots.size, load: roots.size + reservations.outstanding(roots) };
   };
 
-  const read = async (): Promise<NodeStatus> => ({
-    v: 1,
-    serverId: (await dependencies.readServerId()) ?? '',
-    name: dependencies.readName(),
-    ...(dependencies.readIcon && { icon: await dependencies.readIcon() }),
-    version: dependencies.version,
-    platform: dependencies.platform,
-    capabilities: [...NODE_CAPABILITIES],
-    slots: await readSlots(),
-    models: await dependencies.readModels().catch(() => []),
-    satellite: dependencies.readSatellite?.() ?? [],
-    agentsOff: (await dependencies.readAgentsOff?.()) ?? [],
-  });
+  const read = async (): Promise<NodeStatus> => {
+    const [{ running, load }, resources] = await Promise.all([readLoad(), dependencies.readResources?.().catch(() => undefined)]);
+    return {
+      resources,
+      v: 1,
+      serverId: (await dependencies.readServerId()) ?? '',
+      name: dependencies.readName(),
+      ...(dependencies.readIcon && { icon: await dependencies.readIcon() }),
+      version: dependencies.version,
+      platform: dependencies.platform,
+      capabilities: [...NODE_CAPABILITIES],
+      running,
+      slots: { busy: load, total: load + 1, free: 1 },
+      models: await dependencies.readModels().catch(() => []),
+      satellite: dependencies.readSatellite?.() ?? [],
+      agentsOff: (await dependencies.readAgentsOff?.()) ?? [],
+    };
+  };
 
-  return { read, readSlots, reserveSlot: () => reservations.reserve(readSlots) };
+  return { read, readLoad, trackStart: reservations.reserve };
 }

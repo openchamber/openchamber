@@ -50,6 +50,7 @@ import type { createFileOpenRequester } from './file-open.js';
 import type { createSessionLinker } from '../openchamber-sessions/session-link.js';
 import type { createLaterPages } from './later-pages.js';
 import { createResultReturns } from './result-returns.js';
+import { connectProviderRecovery, recoveryHandoff, sessionPayload } from './session-handoff.js';
 import type { createDispatchResultsRuntime } from '../dispatch-results/runtime.js';
 import type { createWatchRuntime } from '../watch/runtime.js';
 import type { createBrowserControlRouter } from '../browser-control/provider.js';
@@ -139,22 +140,6 @@ const hasText = (value: unknown): value is string => Boolean(asNonEmptyString(va
 const isText = (value: unknown): value is string => typeof value === 'string';
 type Mutable<Value> = { -readonly [Key in keyof Value]: Value[Key] };
 type ControlSession = SessionInfo & { directory?: string; time: SessionInfo['time'] & { archived?: number } };
-interface SessionPayload {
-  directory?: string;
-  projectId?: string;
-  title?: string;
-  prompt?: string;
-  model?: string;
-  agent?: string;
-  variant?: string;
-  goal?: boolean;
-  goalTokenBudget?: unknown;
-  worktree?: { name?: string; branchName?: string; startRef?: string; existingBranch?: string };
-  setUpstream?: boolean;
-  messageId?: string;
-  pullRequest?: unknown;
-  promptedBySessionId?: string;
-}
 type PermissionReply = Mutable<PermissionReplyInput>;
 type FormCancellation = Mutable<SessionFormCancelInput>;
 type SessionCreateOptions = NonNullable<Parameters<ControlDependencies['sessionService']['create']>[1]>;
@@ -592,6 +577,7 @@ export const createOpenChamberControlService = (dependencies: ControlDependencie
   };
 
   const resultReturns = createResultReturns({ dispatchResults, readSession });
+  connectProviderRecovery(dispatchResults, sessionService);
   const { assertReturnResult, scheduleResultDelivery } = resultReturns;
 
   const executeSessionAction = async (action: string, input: ControlInput, contextDirectory: ControlInput['directory'], signal: AbortSignal | undefined, contextSessionId: string | undefined, startedByExtension: string | undefined, remoteCreate: RemoteCreateOptions | null = null, chosenByAuto?: true, bindWake?: ControlOptions['bindWake']) => {
@@ -619,30 +605,8 @@ export const createOpenChamberControlService = (dependencies: ControlDependencie
       const resolvedSessionDirectory = await resolveSessionDirectory(sessionID);
       if (resolvedSessionDirectory) directory = resolvedSessionDirectory;
     }
-    const payload: SessionPayload = {};
-    if (directory) payload.directory = directory;
-    if (hasText(input.projectId)) payload.projectId = input.projectId.trim();
-    if (hasText(input.title)) payload.title = input.title.trim();
-    if (hasText(input.prompt)) payload.prompt = input.prompt.trim();
-    if (hasText(input.model)) payload.model = input.model.trim();
-    if (hasText(input.agent)) payload.agent = input.agent.trim();
-    if (hasText(input.variant)) payload.variant = input.variant.trim();
-    if (input.goal === true) payload.goal = true;
-    if (input.goalTokenBudget !== undefined) payload.goalTokenBudget = input.goalTokenBudget;
-    if (hasText(input.worktree) || input.pullRequest !== undefined || hasText(input.existingBranch)) {
-      const worktree: NonNullable<SessionPayload['worktree']> = {};
-      if (hasText(input.worktree)) worktree.name = input.worktree.trim();
-      if (hasText(input.branch)) worktree.branchName = input.branch.trim();
-      if (hasText(input.startRef)) worktree.startRef = input.startRef.trim();
-      if (hasText(input.existingBranch)) worktree.existingBranch = input.existingBranch.trim();
-      payload.worktree = worktree;
-    }
-    if (isBoolean(input.setUpstream)) payload.setUpstream = input.setUpstream;
-    if (hasText(input.messageId)) payload.messageId = input.messageId.trim();
-    if (input.pullRequest !== undefined) payload.pullRequest = input.pullRequest;
-    if (parentSessionID && !(action === 'session.send' && sessionID === parentSessionID)) {
-      payload.promptedBySessionId = parentSessionID;
-    }
+    const promptedBy = action === 'session.send' && sessionID === parentSessionID ? null : parentSessionID;
+    const payload = sessionPayload(input, directory, promptedBy);
     const startedAt = now();
     let result: SessionActionResult;
     if (action === 'session.create') {
@@ -679,8 +643,15 @@ export const createOpenChamberControlService = (dependencies: ControlDependencie
     delete publicResult.baselineAssistantMessageId;
     if (input.remoteOwner === undefined) delete publicResult.commandPosition;
     if (delivery || input.remoteOwner === undefined) delete publicResult.baselineIdleRecordId;
-    if (delivery) return { ...publicResult, resultDelivery: await scheduleResultDelivery(result, delivery, startedAt, chosenByAuto, input.answerNow === true) };
-    if (action === 'session.send' && parentSessionID) await resultReturns.noteParentMessage(result, parentSessionID, startedAt, input.answerNow === true);
+    const assignment = (ownWork || action === 'session.send') && !remoteCreate
+      ? recoveryHandoff(payload, result, input.authority)
+      : undefined;
+    if (delivery) {
+      return { ...publicResult, resultDelivery: await scheduleResultDelivery(result, delivery, startedAt, chosenByAuto, input.answerNow === true, assignment) };
+    }
+    if (action === 'session.send' && parentSessionID) {
+      await resultReturns.noteParentMessage(result, parentSessionID, startedAt, input.answerNow === true, assignment);
+    }
     if (input.wait !== true) return publicResult;
     const client = await getClient(result.directory);
     const status = await waitForIdle({

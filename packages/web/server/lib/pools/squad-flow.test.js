@@ -470,7 +470,7 @@ it('keeps the lead’s delegation across restart and replaces authority when a n
   });
 }, 1, true));
 
-it('lets only the owner assign help and resumes with evidence or a refusal on one shared slot', () => runSquad([
+it('lets only the owner assign help and resumes with evidence or a refusal at a concurrency limit of one', () => runSquad([
   { key: 'build', brief: 'Build package', resources: ['checkout'] },
 ], async ({ prompts, notes, tick, act, report, idle }) => {
   const [worker] = prompts;
@@ -492,7 +492,7 @@ it('lets only the owner assign help and resumes with evidence or a refusal on on
   expect(notes).toMatchObject([{ resume: true, text: expect.stringContaining(help.task) }]);
   expect(notes[0].text).toContain(help.reason);
   expect(notes[0].text).toContain('attempt:1');
-  expect(await act('squad.status')).toMatchObject({ free: 1, total: 1, blocked: 1 });
+  expect(await act('squad.status')).toMatchObject({ running: 0, limit: 1, total: 1, blocked: 1 });
   await expect(act('squad.answer', approve, worker)).rejects.toThrow(/worker/i);
   await expect(act('squad.answer', { key: 'build', answer: 'Yes' })).rejects.toThrow(/attempt/);
   await expect(act('squad.answer', { ...approve, helper: { ...helper, role: 'unknown' } })).rejects.toThrow(/role/);

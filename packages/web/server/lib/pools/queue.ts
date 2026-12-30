@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
+import { providerFailure } from '../watch/provider.js';
+import { resumeStep } from '../watch/continuation.js';
 import type { JsonValue } from '../shared/json-values.js';
 import { createMessageId } from '../dispatch-results/message.js';
 import { lastReplyExcerpt } from '../dispatch-results/result-text.js';
@@ -90,7 +92,8 @@ function validate(pool: Pool) {
     visiting.delete(id);
     complete.add(id);
   }
-  if (pool.tasks.length > 200 || pool.roles.length > 32) throw new Error(`A squad holds 200 tasks in all, finished ones included, and 32 roles; this would make ${pool.tasks.length} and ${pool.roles.length}. Put new work in a new squad with squad.create.`);
+  const count = members(pool).length;
+  if (count > 200 || pool.roles.length > 32) throw new Error(`A squad holds 200 tasks in all, finished ones included, and 32 roles; this would make ${count} and ${pool.roles.length}. Put new work in a new squad with squad.create.`);
   for (const role of pool.roles) {
     if (!pool.approvedModels.includes(role.model)) throw new Error(`Model not approved: ${role.model}`);
   }
@@ -122,7 +125,7 @@ export function enqueue(pool: Pool, tasks: Task[], source?: string) {
     if (target && pool.tasks.some(t => t.dependsOn.includes(target) && t.state !== 'queued')) {
       throw new Error('Add verification before dependent work begins');
     }
-    pool.tasks.push({ ...input, source, state: 'queued', attempts: 0, queuedAt: Date.now() });
+    pool.tasks.push({ ...input, source, batch: currentRequest(pool)?.batch, state: 'queued', attempts: 0, queuedAt: Date.now() });
   }
   validate(pool);
   if (!tasks.length) return;
@@ -516,9 +519,10 @@ function reviewLine(pool: Pool, item: Item) {
 }
 
 function prompt(pool: Pool, item: Item, profile: Profile, recent: ReturnType<typeof latest>, fence: string, resumed: boolean) {
+  if (item.providerRetry === 'resume' && resumed) return [resumeStep, messagePrompt(pool, item), artifactPrompt(fence)].filter(Boolean).join('\n');
   if (item === coordinatorTask(pool)) {
     delete pool.changedInstructions;
-    return [coordinatorPrompt(pool, item, resumed), profile.instructions, messagePrompt(pool, item)].filter(Boolean).join('\n');
+    return [coordinatorPrompt(pool, item, resumed), profile.instructions, messagePrompt(pool, item), item.continuation].filter(Boolean).join('\n');
   }
   const phase = item.phases?.[item.phaseIndex ?? 0];
   const more = (item.phaseIndex ?? 0) + 1 < (item.phases?.length ?? 0);
@@ -541,6 +545,7 @@ function prompt(pool: Pool, item: Item, profile: Profile, recent: ReturnType<typ
     item.acceptance && `Acceptance: ${item.acceptance}`,
     item.answer && `Owner answer: ${item.answer}`, (item.dependsOn.length || item.verifies || item.replyTo) && taskInputs(pool, item),
     recent.facts.length && `Shared facts: ${JSON.stringify(recent)}`,
+    item.continuation,
   ].filter(Boolean).join('\n');
 }
 
@@ -688,6 +693,22 @@ export function settle(pool: Pool, item: Item, text: string, failure?: string, u
     return;
   }
   let result = item.attempt?.report;
+  const stall = item.attempt?.providerStall;
+  if (stall && !result && pool.state !== 'stopping') {
+    failure = providerFailure(stall);
+    const resume = !item.providerRetry && idleId;
+    const fresh = item.providerRetry !== 'fresh' && (item.reworks ?? 0) < (item.maxRework ?? 2);
+    if (resume || fresh) {
+      item.continuation = stall.continuation;
+      closeAttempt(pool, item, undefined, failure, usage, resume ? idleId : undefined, context);
+      item.providerRetry = resume ? 'resume' : 'fresh';
+      if (!resume) item.reworks = (item.reworks ?? 0) + 1;
+      requeue(item);
+      return;
+    }
+  }
+  delete item.providerRetry;
+  delete item.continuation;
   if (!result && item.attempt?.reportRequired) failure ??= 'The worker ended without submitting a final report. What should it retry?';
   if (!failure && pool.state !== 'stopping') {
     if (!result) {

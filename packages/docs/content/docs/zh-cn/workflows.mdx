@@ -98,14 +98,11 @@ return `Fixed the flaky tests found at ${checkedAt}.`
 
 ## 在其他机器上运行智能体
 
-先[添加机器](/zh-cn/remote-instances/)并[准备项目](/zh-cn/projects-on-machines/)。在 `agent(prompt, { target: { kind: 'node', node: 'studio' } })` 中填写 **机器** 列表里的名称。使用 `target: { kind: 'auto' }` 可**自动选择机器**：选择符合条件且空闲智能体名额最多的机器，也可能选本机。
+先[添加机器](/zh-cn/remote-instances/)并[准备项目](/zh-cn/projects-on-machines/)。在 `agent(prompt, { target: { kind: 'node', node: 'studio' } })` 中填写 **机器** 列表里的名称。
 
 ```js
 const readme = await agent('Summarize README.md.', {
   target: { kind: 'node', node: 'studio' },
-})
-const license = await agent('Summarize LICENSE.', {
-  target: { kind: 'auto' },
 })
 ```
 

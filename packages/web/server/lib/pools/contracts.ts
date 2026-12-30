@@ -1,3 +1,4 @@
+import { rejectAutomaticTarget } from '../nodes/agent-target.js';
 import { z } from 'zod';
 import { contextLine } from '../dispatch-results/context.js';
 import type { JsonValue } from '../shared/json-values.js';
@@ -30,7 +31,10 @@ export const taskDefinition = task.strip();
 const taskPatch = task.partial().extend({ key });
 const tasks = z.array(task).max(200);
 const facts = z.array(text).max(32);
-const roles = z.array(role).max(32);
+const roles = z.array(role.extend({ target: z.preprocess(value => {
+  rejectAutomaticTarget(value, ' Change target in the squad role.');
+  return value;
+}, z.discriminatedUnion('kind', [z.object({ kind: z.literal('local') }), z.object({ kind: z.literal('node'), node: text })]).optional()) })).max(32);
 export const poolState = z.enum(['running', 'paused', 'stopping', 'stopped', 'done']);
 const config = z.strictObject({
   approvedModels: z.array(model).min(1).max(32), roles, limit, title,
@@ -147,9 +151,12 @@ const attempt = z.object({
   knowledgeAfter: z.number().int().nonnegative().optional(),
   delivered: z.object({ turn: z.string(), outcome: outcomeSchema, usage: usage.nullable().optional() }).optional(),
   claimedAt: time, progressAt: time, waitSince: time, lastOutputAt: time, stallAt: time, stalls: time,
+  providerStall: z.object({ since: z.number(), at: z.number(), error: z.string().optional(), continuation: z.string().optional() }).optional(),
   resolution: savedResolution.optional(),
 });
 export const itemSchema = task.strip().extend({
+  providerRetry: z.enum(['resume', 'fresh']).optional(),
+  continuation: z.string().optional(),
   batch: z.number().int().positive().optional(),
   firstEnding: z.object({ state: z.enum(['finished', 'failed', 'stopped', 'silent', 'partial', 'blocked']), reason: z.string().optional() }).optional(),
   messageDepth: z.number().int().positive().optional(),
@@ -181,6 +188,7 @@ export const poolMessage = messageInput.extend({
 });
 export const poolMessages = z.array(poolMessage).default([]);
 export const poolSchema = config.extend({
+  roles: z.array(role).max(32),
   authority: text.optional(), instructions: z.array(text).optional(),
   requests: z.array(assignment.extend({
     batch: z.number().int().positive(), result: unitResult.optional(),
@@ -193,7 +201,7 @@ export const poolSchema = config.extend({
   goal: text, state: poolState,
   closedAt: time, explicitVerification: z.literal(true).optional(),
   bindings: z.array(binding.extend({ name: z.string() })).optional(),
-  revision: z.number().int(), tasks: z.array(itemSchema).max(200),
+  revision: z.number().int(), tasks: z.array(itemSchema).max(400),
   knowledge: z.array(publication),
   knowledgeNewest: z.number().int().nonnegative().optional(),
   messages: poolMessages,

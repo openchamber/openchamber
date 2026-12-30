@@ -1,3 +1,4 @@
+import { rejectAutomaticTarget } from '../nodes/agent-target.js';
 import { readLead } from '../session-lead/metadata.js';
 import { z } from 'zod';
 import { childOwnerOf } from '../session-lineage.js';
@@ -17,7 +18,7 @@ export function remoteAssignments(dependencies: ControlDependencies, readSession
   const { machineWork, dispatchResults, now = Date.now } = dependencies;
   return createRemoteChildren({
     syncTeam: dependencies.syncTeam,
-    reserveSlot: () => (machineWork ? machineWork.reserveSlot() : Promise.reject(new OpenChamberControlError('Agent slots are not kept on this server', 503))),
+    trackStart: () => (machineWork ? machineWork.trackStart() : Promise.reject(new OpenChamberControlError('Machine placements are not kept on this server', 503))),
     register: (entry) => (dispatchResults ? dispatchResults.register(entry) : Promise.reject(new OpenChamberControlError('Returning a session result is not available on this server', 503))),
     defer: entry => dispatchResults?.deferRegistration(entry) ?? Promise.resolve(),
     registered: (hub, parent, sessionId) => dispatchResults?.registeredForHub(hub, parent, sessionId) ?? false,
@@ -34,6 +35,7 @@ export function routeAssignments<Answer>(dependencies: ControlDependencies, work
   const { machineWork, leadActions = null, watchRuntime, now = Date.now } = dependencies;
   return async (action: string, input: ControlInput = {}, contextDirectory?: ControlInput['directory'], options: ControlOptions = {}) => {
     const caller = await worker.assertAllowed(action, options);
+    rejectAutomaticTarget(input.target);
     const lead = !options.hubCaller && Boolean(caller && readLead(caller));
     if (!options.hubCaller && (action === 'session.create' || action.startsWith('squad.'))) {
       input = prepareHandoff(action, input, lead);

@@ -98,14 +98,11 @@ Er werken hoogstens 8 agents tegelijk, en één run start over al zijn pogingen 
 
 ## Agents op andere machines uitvoeren
 
-[Voeg de machine toe](/nl/remote-instances/) en [zet het project klaar](/nl/projects-on-machines/). Gebruik `agent(prompt, { target: { kind: 'node', node: 'studio' } })` met de naam uit **Machines**. Met `target: { kind: 'auto' }` kiest OpenChamber de geschikte machine met de meeste vrije agentplaatsen. Dat kan ook deze computer zijn. Dit is **Automatische machinekeuze**.
+[Voeg de machine toe](/nl/remote-instances/) en [zet het project klaar](/nl/projects-on-machines/). Gebruik `agent(prompt, { target: { kind: 'node', node: 'studio' } })` met de naam uit **Machines**.
 
 ```js
 const readme = await agent('Summarize README.md.', {
   target: { kind: 'node', node: 'studio' },
-})
-const license = await agent('Summarize LICENSE.', {
-  target: { kind: 'auto' },
 })
 ```
 

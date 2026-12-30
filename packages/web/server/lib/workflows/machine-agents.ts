@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { contextLine } from '../dispatch-results/context.js';
 
+import { rejectAutomaticTarget } from '../nodes/agent-target.js';
 import type { WorkTarget } from '../nodes/delegation.js';
 import { failureCode } from '../nodes/errors.js';
 import { parseNodeKey } from '../nodes/paths.js';
@@ -13,7 +14,7 @@ import type { AgentPlacement, WorkflowAgentSessions, WorkflowSchema, WorkflowTur
 
 export const MACHINE_AGENT_PATH = '/api/openchamber/node/workflow-agent';
 export const REARM_MS = 60_000;
-export const SLOT_RETRY_MS = 10_000;
+export const MACHINE_RETRY_MS = 10_000;
 
 const idSchema = z.string().min(1).max(200);
 const addressSchema = z.object({ runId: idSchema, agentKey: idSchema, directory: z.string().min(1), schema: z.custom<WorkflowSchema>(isWorkflowSchema).optional() });
@@ -53,7 +54,7 @@ export type MachineAgentRequest = z.input<typeof machineAgentRequestSchema>;
 type MachineStartInput = Extract<MachineAgentRequest, { action: 'workflow-agent.start' }>['input'];
 
 export interface MachineAgentPort {
-  candidates: (input: { target: WorkTarget; directory: string; model: string | null; squad?: boolean; coordinator?: boolean }) => Promise<(AgentPlacement | null)[]>;
+  candidates: (input: { target: WorkTarget; directory: string; model: string | null; squad?: boolean; coordinator?: boolean }) => Promise<Iterable<AgentPlacement | null>>;
   requireCoordinator?: (node: string) => Promise<void>;
   call: (nodeId: string, request: MachineAgentRequest) => Promise<JsonValue>;
   drain: (nodeId: string) => void;
@@ -109,11 +110,11 @@ const pause = (ms: number, signal: AbortSignal) => new Promise<void>((resolve) =
   signal.addEventListener('abort', done, { once: true });
 });
 
-export function createWorkflowAgentRouter({ local, machines, rearmMs = REARM_MS, slotRetryMs = SLOT_RETRY_MS }: {
+export function createWorkflowAgentRouter({ local, machines, rearmMs = REARM_MS, retryMs = MACHINE_RETRY_MS }: {
   local: WorkflowAgentSessions;
   machines: () => MachineAgentPort | null;
   rearmMs?: number;
-  slotRetryMs?: number;
+  retryMs?: number;
 }): WorkflowAgentSessions {
   const waiters = new Map<string, Set<() => void>>();
 
@@ -156,10 +157,10 @@ export function createWorkflowAgentRouter({ local, machines, rearmMs = REARM_MS,
       } catch (error) {
         if (signal.aborted) throw stopped();
         const code = failureCode(error);
-        const waitingForSlot = code === 'no_free_slot' && request.action === 'workflow-agent.follow-up' && request.input.runId.startsWith('pool_');
-        if (!waitingForSlot && error instanceof OpenChamberControlError && code && ADMISSION_REFUSALS.has(code)) throw error;
+        const retryLegacyFollowUp = code === 'no_free_slot' && request.action === 'workflow-agent.follow-up' && request.input.runId.startsWith('pool_');
+        if (!retryLegacyFollowUp && error instanceof OpenChamberControlError && code && ADMISSION_REFUSALS.has(code)) throw error;
       }
-      await pause(slotRetryMs, signal);
+      await pause(retryMs, signal);
     }
   };
 
@@ -250,10 +251,8 @@ export function createWorkflowAgentRouter({ local, machines, rearmMs = REARM_MS,
       });
       const retryPlacement = previous !== undefined;
       previous = undefined;
-      let incompatible: OpenChamberControlError | undefined;
-      let busy = false;
       for (const placement of candidates) {
-        if (!placement) return withPermit(input, null, async () => {
+        if (!placement) return await withPermit(input, null, async () => {
           if (hasPlacement) await input.onPlaced?.(undefined);
           return local.start(input);
         });
@@ -266,21 +265,15 @@ export function createWorkflowAgentRouter({ local, machines, rearmMs = REARM_MS,
             return startOn(machine.nodeId, machine.path, input);
           });
         } catch (error) {
-          if (!retryPlacement && target.kind === 'auto' && error instanceof OpenChamberControlError &&
-            (error.code === 'squad_update_required' || error.code === 'squad_status_unavailable')) {
-            incompatible = error;
-            continue;
-          }
           if (failureCode(error) !== 'no_free_slot') throw error;
-          busy = true;
         }
       }
-      if (incompatible && !busy) throw incompatible;
-      if (!retryPlacement) await pause(slotRetryMs, input.signal);
+      if (!retryPlacement) await pause(retryMs, input.signal);
     }
   };
 
   const start: WorkflowAgentSessions['start'] = async (input) => {
+    rejectAutomaticTarget(input.target, ' Change target in the workflow agent() call.');
     const machine = onMachine(input.directory);
     if (machine) {
       for (;;) {
@@ -288,7 +281,7 @@ export function createWorkflowAgentRouter({ local, machines, rearmMs = REARM_MS,
           return await withPermit(input, machine.nodeId, () => startOn(machine.nodeId, machine.path, input));
         } catch (error) {
           if (failureCode(error) !== 'no_free_slot' || input.signal.aborted) throw error;
-          await pause(slotRetryMs, input.signal);
+          await pause(retryMs, input.signal);
         }
       }
     }

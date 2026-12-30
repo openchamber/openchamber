@@ -87,7 +87,7 @@ A PR whose verdict needs more than a review — deep investigation of a core pat
 
 **Recover an unconfirmed push without pushing again.** If a push reports success but the fork branch cannot be confirmed, run `python3 .agents/skills/github-triage/scripts/push-pending.py --confirm-only <PR>:<commit>` using the same receipt and exact SHA. This records `pushed.txt` only if the live PR head and the exact fork ref both match the candidate. It never pushes or polls. If either check fails, leave the state as it is and investigate before publishing any revision.
 
-Run useful checks on the candidate SHA. `workers-pool` describes remote capacity.
+Run useful checks on the candidate SHA. See `workers-pool` for choosing a remote machine.
 
 - **Take the essence.** When `main` has moved under a PR, or the PR bundles extras, land the part that fixes the problem and leave the rest: the 6-line fix out of 250 lines of instrumentation, the concurrency cap without the profiler scenario, the bug fix without the limit bump. A PR that mixes a fix with a change to how the app looks lands the fix; the look goes to the maintainer as a decision. The comment to the author names what was left out and why.
 - **A dropped concern is checked in the whole diff.** Conflict hunks are not the whole PR: auto-merged hunks of a concern you decided to leave out still land. Before finishing, grep the staged diff for that concern by its own terms.

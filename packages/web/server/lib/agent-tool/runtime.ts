@@ -2,6 +2,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 import { asNonEmptyString, isBoolean, isRecord, isString } from '../shared/guards.js';
+import { automaticTarget, automaticTargetError } from '../nodes/agent-target.js';
 import {
   AGENT_TOOL_ACTION_TITLES,
   OPENCHAMBER_AGENT_TOOL_ACTION_DEFINITIONS,
@@ -146,7 +147,7 @@ const ALL_PARAMETER_PROPERTIES = {
   messageId: { type: 'string', description: 'Fork boundary' },
   link: LINK_PARAMETER,
   taskId: { type: 'string' },
-  target: { type: 'object', description: 'Machine to use. Defaults to local.', properties: { kind: { type: 'string', enum: ['local', 'node', 'auto'] }, node: { type: 'string' } }, required: ['kind'], additionalProperties: false },
+  target: { type: 'object', description: 'Name a machine only when the user requested it. Omit to run here.', properties: { kind: { type: 'string', enum: ['local', 'node'] }, node: { type: 'string' } }, required: ['kind'], additionalProperties: false },
   targetSessionId: { type: 'string', description: 'Run in this session instead of a new one; empty on update clears it' },
   title: { type: 'string' },
   prompt: { type: 'string' },
@@ -769,7 +770,8 @@ export const createAgentToolRuntime = (dependencies: AgentToolDependencies) => {
     const poolFence = (action === 'report.send' && tool === REPORT_TOOL) || action.startsWith('squad.') ? asNonEmptyString(payload.poolFence) : null;
     const allowed = poolFence && action === 'report.send' ? workerReport.keyof().options
       : action === 'wait.start' && asNonEmptyString(input.source) === 'pr' ? [...names, 'url'] : names;
-    const usageError = agentOnlyUsageError(action, input)
+    const usageError = (input.target && automaticTarget.safeParse(input.target).success ? automaticTargetError : null)
+      ?? agentOnlyUsageError(action, input)
       ?? leadFieldError(action, input)
       ?? unknownParameterError(input, allowed, NESTED_PARAMETER_SCHEMAS, action, { isRecord, isString }, SHARED_PARAMETER_NAMES.get(tool ?? ''))
       ?? nonBooleanParameterError(input);

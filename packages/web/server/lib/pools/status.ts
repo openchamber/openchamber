@@ -3,6 +3,7 @@ import { blockers, heldResources, projection, type Held } from './queue.js';
 import { shown } from './names.js';
 import type { PoolPlan } from './store.js';
 import { delta } from './workers.js';
+import { coordinatorTask } from './coordinator.js';
 
 export interface LiveUsage { tokens?: number | undefined; cost?: number | undefined; updatedAt?: number | undefined }
 export type UsageOf = (sessionId: string, nodeId: string | null) => LiveUsage | null;
@@ -22,7 +23,7 @@ function taskStatus(pool: Pool, item: Item, held: Held, usageOf: UsageOf, now: n
   const progress = Math.max(attempt?.progressAt ?? 0, live?.updatedAt ?? 0);
   const update = attempt?.updates?.at(-1);
   return {
-    key: item.key, title: item.title, role: item.role, state: item.state, attempts: item.attempts, accepted: item.accepted,
+    key: item.key, title: item.title, role: item.role, state: attempt?.providerStall ? 'stalled-on-provider' as const : item.state, attempts: item.attempts, accepted: item.accepted,
     outcome: item.outcome, phaseIndex: item.phaseIndex, reworks: item.reworks, verifies: item.verifies,
     escalated: item.escalated, requireAcceptance: item.requireAcceptance, replyTo: item.replyTo, replyAttempt: item.replyAttempt,
     queuedAt: item.queuedAt, startedAt: item.startedAt, finishedAt: item.finishedAt,
@@ -31,7 +32,8 @@ function taskStatus(pool: Pool, item: Item, held: Held, usageOf: UsageOf, now: n
     question: item.question?.slice(0, 240),
     truncated: [item.brief, item.summary, item.acceptance, item.question, update?.summary].some(s => s && s.length > 240) || undefined,
     spent: spending(item, live), worker: attempt?.worker ?? item.history?.at(-1)?.worker ?? item.worker,
-    progress: update && { state: update.state, summary: update.summary.slice(0, 240) },
+    progress: attempt?.providerStall ? { state: 'stalled-on-provider', summary: 'model provider did not answer', ...attempt.providerStall }
+      : update && { state: update.state, summary: update.summary.slice(0, 240) },
     reported: attempt?.report ? true : undefined, stopping: attempt?.resolution?.decision,
     sessionId: attempt ? attempt.sessionId : item.sessionId,
     context: attempt ? undefined : item.history?.at(-1)?.context,
@@ -50,12 +52,13 @@ function taskStatus(pool: Pool, item: Item, held: Held, usageOf: UsageOf, now: n
 export function poolStatus(pool: Pool, plans: PoolPlan[], usageOf: UsageOf, now: number) {
   const held = heldResources(plans);
   const tasks = pool.tasks.map(item => taskStatus(pool, item, held, usageOf, now));
-  const queued = tasks.filter(task => task.state === 'queued');
+  const manager = coordinatorTask(pool)?.key;
+  const queued = tasks.filter(task => task.state === 'queued' && !task.replyTo && task.key !== manager);
   const times = queued.flatMap(task => task.queuedAt ?? []);
   const summary = shown(projection(pool));
   return {
     ...summary, now, limit: pool.limit,
-    free: Math.max(0, pool.limit - pool.tasks.filter(task => task.attempt).length),
+    running: tasks.filter(t => t.state === 'running' && !t.replyTo && t.key !== manager).length,
     queued: queued.length,
     claimable: queued.filter(task => !task.waitingFor?.length).length,
     oldestQueuedAt: times.length ? Math.min(...times) : undefined,

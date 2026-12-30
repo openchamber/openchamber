@@ -50,7 +50,15 @@ export async function runSquad(tasks, scenario, limit = 2, lead = false, wakeOnD
   const { local, prompts, notes, sessions } = workers();
   const owner = 'ses_owner';
   let deliveryHeld = false;
-  const client = () => ({ session: { get: async ({ sessionID }) => ({
+  const listeners = new Set();
+  const events = { subscribeEvent(fn) { listeners.add(fn); return () => listeners.delete(fn); } };
+  const emit = (worker, type, data = {}) => {
+    for (const fn of listeners) fn({ payload: { type, data: { sessionID: worker.id, ...data } } });
+  };
+  const client = () => ({ message: { list: async ({ sessionID }) => ({ data: sessions.get(sessionID).state.records }) },
+    shell: { list: async () => ({ data: [...sessions.values()].flatMap(s => Object.values(s.state.shells)) }) },
+    experimental: { job: { list: async ({ sessionID }) => sessions.get(sessionID).state.jobs } },
+    session: { active: async () => Object.fromEntries([...sessions].filter(([, s]) => s.state.active).map(([id]) => [id, { type: 'running' }])), get: async ({ sessionID }) => ({
     id: sessionID, location: { directory: dataDir }, metadata: lead && sessionID === owner
       ? { openchamber: { lead: { at: 1 } } } : sessions.get(sessionID)?.state.metadata,
   }) } });
@@ -73,7 +81,7 @@ export async function runSquad(tasks, scenario, limit = 2, lead = false, wakeOnD
     if (pool.running) watchRuntime?.started(id);
     watchRuntime?.reports.check(id);
   },
-    undefined, undefined, watchRuntime?.reports.acceptNote, lead ? { readTeamRules: async () => 'Use a scratch folder.', syncTeam: knowledge.syncTeam } : undefined);
+    undefined, events, watchRuntime?.reports.acceptNote, lead ? { readTeamRules: async () => 'Use a scratch folder.', syncTeam: knowledge.syncTeam } : undefined);
   let runtime = open();
   const poolRuntime = { executeAction: (...args) => runtime.executeAction(...args), readCaller: (id) => runtime.readCaller(id),
     details: (...args) => runtime.details(...args) };
@@ -131,7 +139,7 @@ export async function runSquad(tasks, scenario, limit = 2, lead = false, wakeOnD
       if (!result.ok) throw new Error(result.error.message);
       return result.data;
     };
-    await scenario({ runtime: poolRuntime, restart, owner, prompts, notes, tick, act, report, idle, instructions, squads: () => runtime.squads(owner), call, squadId,
+    await scenario({ emit, runtime: poolRuntime, restart, owner, prompts, notes, tick, act, report, idle, instructions, squads: () => runtime.squads(owner), call, squadId,
       hold: value => { deliveryHeld = value; }, flush: () => watchRuntime.reconcile(),
       saved: () => JSON.parse(db.get('SELECT body FROM pools WHERE id=?', [prompts[0].poolId]).body) });
   } finally {

@@ -1,5 +1,7 @@
 import { z } from 'zod';
-import { machineIcon, type MachineIcon } from '../node-self/machine-icon.js';
+import { activityOf } from '../node-self/resources.js';
+import type { MachineIcon } from '../node-self/machine-icon.js';
+import { statusSchema } from './live-status.js';
 
 import { createNodeEnrollment, readRelayCandidate, revokeOnNode } from './enroll.js';
 import type { EnrollRequest, HubIdentity } from './enroll.js';
@@ -12,7 +14,7 @@ import { chooseRoute } from './route-choice.js';
 import type { RouteChoice } from './route-choice.js';
 import { INSECURE_FILE_ROUTE, routeCarriesSecrets } from './route-privacy.js';
 import { classifyNodeRoute, isClassifierWrite, isMachineProviderSetup, isMachineSignInRoute, isPluginContentWrite } from './policy.js';
-import { bindingsOf, satelliteStatusSchema, satelliteViewsOf } from './satellites.js';
+import { bindingsOf, satelliteViewsOf } from './satellites.js';
 import type { SatelliteView } from './satellites.js';
 import { createRelayTunnels } from './routes/relay.js';
 import type { RelayTunnels } from './routes/relay.js';
@@ -38,20 +40,6 @@ const DEMAND_COOLDOWN_MS = 2_000;
 export type NodeReach = 'checking' | 'online' | 'unreachable' | 'needs_update' | 'refused';
 
 const healthSchema = z.object({ serverId: z.string().optional() }).passthrough();
-const slotsSchema = z.object({ total: z.number(), busy: z.number(), free: z.number() });
-const statusSchema = z.object({
-  icon: machineIcon.optional().catch(undefined),
-  v: z.literal(1),
-  serverId: z.string(),
-  name: z.string(),
-  version: z.string(),
-  platform: z.string(),
-  capabilities: z.array(z.string()),
-  slots: slotsSchema,
-  models: z.array(z.string()).optional().catch(undefined),
-  satellite: z.array(satelliteStatusSchema).optional().catch(undefined),
-  agentsOff: z.array(z.string()).optional().catch(undefined),
-});
 
 export type NodeLiveStatus = z.infer<typeof statusSchema>;
 export type { NodeProjectEntry, NodeSidebarEntry };
@@ -103,6 +91,8 @@ export interface NodeView {
   route: NodeRoute['kind'] | null;
   error: string | null;
   errorCode: string | null;
+  running: number | null;
+  activity: ReturnType<typeof activityOf>;
   slots: NodeLiveStatus['slots'] | null;
   models: string[] | null;
   projects: NodeProjectEntry[] | null;
@@ -395,6 +385,8 @@ export function createNodesHost({ registry, hubIdentity, controlDirectory, insta
       route: state?.route ? publicKind(state.route) : null,
       error: accessRevoked?.message ?? state?.error ?? null,
       errorCode: accessRevoked?.code ?? state?.errorCode ?? null,
+      activity: activityOf(state?.reach === 'online' ? state.status : null),
+      running: state?.status?.running ?? state?.status?.slots.busy ?? null,
       slots: state?.status?.slots ?? null,
       models: state?.status?.models ?? null,
       projects: state?.projects ?? null,

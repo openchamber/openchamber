@@ -64,6 +64,7 @@ export const createWatchRuntime = ({ dataDir, now = Date.now, archiveState, send
     }
   };
   const reports: WatchReports = {
+    replaceChild: (owner, previous, next) => existing()?.attention.replaceChild(owner, previous, next),
     isLead: lead.check,
     completed: (owner, child, machine) => existing()?.completed(owner, child, machine) ?? false,
     observeSessions: (read) => { sessionsBusy = read; },

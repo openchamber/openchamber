@@ -10,6 +10,12 @@ role models stay pinned. With `outcome` and `authority`, roles set the models
 and instructions available to the coordinator. Only supplying tasks selects
 manual scheduling. `goal` alone still starts legacy discovery.
 
+The lead groups work by checkable result and reuses a squad for related
+requests. The coordinator lists each shared cache, port, checkout or other
+resource in `resources` under the exact name from the outcome or team rules.
+The server serializes tasks that reserve the same name across its squads.
+The lead manages machine load and arranges checks across squad results.
+
 The coordinator uses a named binding and the same fenced attempts, reservations
 and machine routing as other workers. Its report can add tasks and decide pending
 questions. The server checks the plan before accepting it. A dependency condition
@@ -36,6 +42,14 @@ branches, commits and files), remaining work and decision. Agent calls to
 `squad.result` read the current result, `batch` selects an earlier assignment,
 `key` selects a worker and `all:true` requests records. Pages accept up to 200.
 `squad.status` gives progress, spend and the reason the lead is needed.
+
+The coordinator sees the current request's briefs, results and evidence,
+standing instructions and unresolved findings. Each earlier request adds
+one line with its batch, outcome, conclusion and remaining work. The active
+coordinator and owner can read `squad.result` by batch or task key. The
+200-task limit counts work, including completed work. The coordinator and
+legacy standby replies do not consume it. Direct messages, broadcasts and
+instructions use the message log or standing instructions.
 `all:true` includes diagnostics. Older control clients retain the full view.
 Manual results summarize task verdicts and explicitly leave integration unproven.
 `squad.result {squadId,batch}` also reads a manual batch after subsequent
@@ -189,7 +203,7 @@ writes. `squad-names.test.js` runs a store written before the rename.
 Coordinators additionally require `node.squad.coordinator.v1` for decisions
 and conclusions. The hub checks compatibility at creation and admission.
 New remote Squad turns require `node.squad.v1` for fenced reports, worker
-permissions and read-only replies. Auto skips older machines. A named
+permissions and read-only replies. Change an unsupported stored role target with `squad.configure`. A named
 machine must be updated before the task can start there. The hub checks
 again on retries and follow-ups and sends a versioned admission request,
 so a downgrade after selection cannot start a less restricted worker.
@@ -242,6 +256,22 @@ known `lastOutputAt` describe the wait. The machine sends only the command ID
 and output timestamp through the claim's outbox. The hub checks the machine,
 session, task and fence before updating the board.
 
+For local claims, after ten minutes without output the server checks the
+active session, latest assistant step, running tools, shells and jobs. A
+named wait, running command or tool, or unavailable probe defers recovery.
+A retry notification alone is not progress. A scheduled OpenCode retry
+allows ten minutes from the latest retry time. An uninterrupted series
+has a thirty-minute ceiling from the first failure. The server records
+`stalled-on-provider` before interrupting. It waits for the old turn to end,
+then asks the same worker to continue from its interrupted step. If the
+rework budget permits a fresh worker, it receives the assignment, previous
+session ID, bounded tool history and last text. It must check existing work
+and avoid repeating documented external actions. A further stall reports
+`model provider did not answer` with timestamps and the last available
+provider error to the coordinator, or to the owner for manual work and
+coordinator failures. Remote claims retain the silence notice when the hub
+cannot confirm live commands on their machine.
+
 Outside a reported wait, 15 minutes without activity can raise a silence
 notice. A running local command or a paused squad defers that check. One
 silence raises one notice. A worker that moves briefly and goes silent again
@@ -254,7 +284,7 @@ owner for a decision. A completed negative audit is a result.
 
 Local and remote tool, output and usage events move only the matching
 machine and session's activity time in memory. Repeated busy status and
-other tasks do not. No model call or new status request checks a deadline.
+other tasks do not. Deadline checks make no model calls.
 The runtime saves observed progress on shutdown. The silence marker and
 outbox note commit together under the attempt fence, so recovery retries
 the same message ID. After a confirmed 409 the note gets one new ID
@@ -349,8 +379,8 @@ worker bindings while keeping results readable.
 `help:{task,reason}` asks the owner for another worker. The request cannot
 include tasks or target a role. The server saves the question in the existing
 report format and marks the attempt and its history entry with `requestedHelp`.
-At idle the worker releases its slot and resources before the owner wakes.
-Holding the claim while waiting would strand the helper in a one-slot squad.
+At idle the worker stops counting toward the squad limit and releases its resources before the owner wakes.
+Holding the claim while waiting would strand the helper in a squad limited to one agent at once.
 
 `node.squad.v1` also covers machines whose strict report schema predates
 `help`. When that field is absent, send `question:"[squad-help] <task>"`
