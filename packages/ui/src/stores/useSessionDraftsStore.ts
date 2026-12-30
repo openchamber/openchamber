@@ -100,10 +100,10 @@ const keyOf = (runtimeKey: string, draftId: string): string => `${runtimeKey}\u0
 const uploadKey = (draftId: string): string => keyOf(getRuntimeKey(), draftId);
 
 const writeQueues = new Map<string, Promise<void>>();
-const enqueue = (draftId: string, task: () => Promise<void>): Promise<void> => {
-  const previous = writeQueues.get(draftId) ?? Promise.resolve();
+const enqueue = (key: string, task: () => Promise<void>): Promise<void> => {
+  const previous = writeQueues.get(key) ?? Promise.resolve();
   const next = previous.then(task, task);
-  writeQueues.set(draftId, next.catch(() => undefined));
+  writeQueues.set(key, next.catch(() => undefined));
   return next;
 };
 
@@ -248,7 +248,7 @@ export const useSessionDraftsStore = create<SessionDraftsState & SessionDraftsAc
   const retryUnsynced = (runtimeKey: string): void => {
     for (const [key, entry] of unsyncedDrafts) {
       if (entry.runtimeKey !== runtimeKey || entry.tooLarge) continue;
-      void enqueue(entry.draft.id, async () => {
+      void enqueue(key, async () => {
         const current = unsyncedDrafts.get(key);
         if (!current || current.tooLarge || finishedDraftKeys.has(key) || runtimeKey !== getRuntimeKey()) return;
         bumpRevision(runtimeKey);
@@ -279,9 +279,9 @@ export const useSessionDraftsStore = create<SessionDraftsState & SessionDraftsAc
 
     save: (draftId, content) => {
       const runtimeKey = getRuntimeKey();
+      const key = keyOf(runtimeKey, draftId);
       const unloaded = storedAttachmentsOutsideComposer(draftId, content.attachments.map(attachmentIdOf));
-      return enqueue(draftId, async () => {
-        const key = keyOf(runtimeKey, draftId);
+      return enqueue(key, async () => {
         if (finishedDraftKeys.has(key) || runtimeKey !== getRuntimeKey()) return;
         bumpRevision(runtimeKey);
         const uploaded = uploadedAttachmentIds.get(key) ?? new Set<string>();
@@ -316,45 +316,51 @@ export const useSessionDraftsStore = create<SessionDraftsState & SessionDraftsAc
       });
     },
 
-    discard: (draftId, options) => enqueue(draftId, async () => {
-      const key = uploadKey(draftId);
-      if (options?.final) finishedDraftKeys.add(key);
-      forgetUnsynced(key);
-      uploadedAttachmentIds.delete(key);
-      composerAttachmentIds.delete(key);
+    discard: (draftId, options) => {
       const runtimeKey = getRuntimeKey();
-      bumpRevision(runtimeKey);
-      const previous = draftsOf(runtimeKey);
-      if (get().runtimeKey === runtimeKey) set({ drafts: previous.filter((draft) => draft.id !== draftId) });
-      const response = await runtimeFetch(`/api/session-drafts/${encodeURIComponent(draftId)}`, { method: 'DELETE' }).catch(() => null);
-      const onServer = serverDraftKeys.has(key);
-      if (response?.ok) serverDraftKeys.delete(key);
-      if (response?.ok || !onServer) heldNoteIds.delete(key);
-      if (response?.ok || !onServer || runtimeKey !== getRuntimeKey()) return;
-      const removed = previous.find((draft) => draft.id === draftId);
-      if (removed && get().runtimeKey === runtimeKey) {
-        set((state) => ({ drafts: state.drafts.some((draft) => draft.id === draftId) ? state.drafts : [...state.drafts, removed] }));
-      }
-      throw new Error('Failed to discard the draft');
-    }),
-
-    move: (draftId, directory) => enqueue(draftId, async () => {
-      const key = uploadKey(draftId);
-      const runtimeKey = getRuntimeKey();
-      const draft = draftsOf(runtimeKey).find((entry) => entry.id === draftId);
-      if (!draft || finishedDraftKeys.has(key) || draft.directory === directory) return;
-      bumpRevision(runtimeKey);
-      const unsynced = unsyncedDrafts.get(key);
-      await put(draftId, runtimeKey, unsynced ? { ...unsynced.body, directory } : {
-        directory,
-        projectId: draft.projectId,
-        text: draft.text,
-        mentions: draft.mentions,
-        attachments: draft.attachments.map(({ id, filename, mimeType, size }) => ({ id, filename, mimeType, size })),
-      }, false).catch(() => {
-        throw new Error('Failed to move the draft');
+      const key = keyOf(runtimeKey, draftId);
+      return enqueue(key, async () => {
+        if (runtimeKey !== getRuntimeKey()) return;
+        if (options?.final) finishedDraftKeys.add(key);
+        forgetUnsynced(key);
+        uploadedAttachmentIds.delete(key);
+        composerAttachmentIds.delete(key);
+        bumpRevision(runtimeKey);
+        const previous = draftsOf(runtimeKey);
+        if (get().runtimeKey === runtimeKey) set({ drafts: previous.filter((draft) => draft.id !== draftId) });
+        const response = await runtimeFetch(`/api/session-drafts/${encodeURIComponent(draftId)}`, { method: 'DELETE' }).catch(() => null);
+        const onServer = serverDraftKeys.has(key);
+        if (response?.ok) serverDraftKeys.delete(key);
+        if (response?.ok || !onServer) heldNoteIds.delete(key);
+        if (response?.ok || !onServer || runtimeKey !== getRuntimeKey()) return;
+        const removed = previous.find((draft) => draft.id === draftId);
+        if (removed && get().runtimeKey === runtimeKey) {
+          set((state) => ({ drafts: state.drafts.some((draft) => draft.id === draftId) ? state.drafts : [...state.drafts, removed] }));
+        }
+        throw new Error('Failed to discard the draft');
       });
-    }),
+    },
+
+    move: (draftId, directory) => {
+      const runtimeKey = getRuntimeKey();
+      const key = keyOf(runtimeKey, draftId);
+      return enqueue(key, async () => {
+        if (runtimeKey !== getRuntimeKey()) return;
+        const draft = draftsOf(runtimeKey).find((entry) => entry.id === draftId);
+        if (!draft || finishedDraftKeys.has(key) || draft.directory === directory) return;
+        bumpRevision(runtimeKey);
+        const unsynced = unsyncedDrafts.get(key);
+        await put(draftId, runtimeKey, unsynced ? { ...unsynced.body, directory } : {
+          directory,
+          projectId: draft.projectId,
+          text: draft.text,
+          mentions: draft.mentions,
+          attachments: draft.attachments.map(({ id, filename, mimeType, size }) => ({ id, filename, mimeType, size })),
+        }, false).catch(() => {
+          throw new Error('Failed to move the draft');
+        });
+      });
+    },
   };
 });
 
