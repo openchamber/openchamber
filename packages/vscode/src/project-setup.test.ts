@@ -215,9 +215,11 @@ describe('project setup bridge', () => {
         scheduledTasks: [{ id: 'keep' }],
         'setup-worktree': ['old'],
       }));
+      // The bridge reads shared config from this path, so a fixed one could be a real checkout.
+      const projectPath = path.join(dir, 'repo');
 
       const updated = await handleProjectSetupBridgeMessage(
-        { id: '1', type: 'api:project-setup:update', payload: { projectId: 'project-a', patch: { setupWorktree: ['bun install'], projectPath: '/repo' } } },
+        { id: '1', type: 'api:project-setup:update', payload: { projectId: 'project-a', patch: { setupWorktree: ['bun install'], projectPath } } },
         store,
       );
       assert.equal(updated?.success, true);
@@ -229,7 +231,7 @@ describe('project setup bridge', () => {
       const raw = JSON.parse(await fs.promises.readFile(path.join(dir, 'project-a.json'), 'utf8'));
       assert.deepEqual(raw, { version: 1, scheduledTasks: [{ id: 'keep' }] });
       const setup = JSON.parse(await fs.promises.readFile(path.join(dir, 'project-a', 'setup.json'), 'utf8'));
-      assert.equal(setup.projectPath, '/repo');
+      assert.equal(setup.projectPath, projectPath);
       assert.deepEqual(setup['setup-worktree'], ['bun install']);
 
       const read = await handleProjectSetupBridgeMessage({ id: '2', type: 'api:project-setup:get', payload: { projectId: 'project-a' } }, store);
