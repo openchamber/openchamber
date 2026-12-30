@@ -3,6 +3,7 @@ import { describe, expect, test } from 'bun:test';
 import { DISPATCH_GUIDANCE, KNOWLEDGE_ENTRY_KEYS, LEAD_ASKING_GUIDANCE, RENDER_PAGE_GUIDANCE, REPLY_COMMAND_GUIDANCE, SECRET_REQUEST_GUIDANCE, SESSION_LINK_GUIDANCE, WAIT_GUIDANCE, WAKE_REPLY_GUIDANCE, WORK_NAME_GUIDANCE, WORKFLOW_GUIDANCE, PROJECT_ACTIONS_GUIDANCE, MACHINES_GUIDANCE, WORKFLOW_MACHINES_GUIDANCE, buildKnowledgeEntries, createSessionKnowledgeRuntime, directToolsGuidance } from './runtime.js';
 import { UI_BLOCKS_ASKING_GUIDANCE, UI_BLOCKS_GUIDANCE } from './ui-blocks-guidance.js';
 import { createManagedSessionKnowledgeRuntime } from './managed-runtime.js';
+import { createOpenCodeSessionMetadata } from '../openchamber-sessions/session-metadata-store.js';
 
 const DIRECTORY = '/work/project';
 const PROJECT_ID = 'path_project';
@@ -112,6 +113,21 @@ const agentClient = (agents, session = {}) => ({
 
 const pinnedStore = () => createMetadataStub({
   ses_a: { openchamber: { project_context_pins: PINS } },
+});
+
+test('first sync ignores a copied lead mark even before the index has seen the subagent', async () => {
+  const instructionEntries = createEntriesStub();
+  const metadata = { openchamber: { lead: { at: 1 } } };
+  const reader = createOpenCodeSessionMetadata({
+    buildOpenCodeUrl: () => 'http://localhost', getOpenCodeAuthHeaders: () => ({}),
+    createOpenCodeClient: () => ({ session: { get: async ({ sessionID }) =>
+      ({ metadata, parentID: sessionID === 'child' ? 'parent' : undefined }) } }),
+  });
+  const runtime = createRuntime({ readSessionMetadata: reader.read, instructionEntries, isSessionLinkingAvailable: () => true });
+  await runtime.sync('child', DIRECTORY);
+  expect(instructionEntries.held.has(KNOWLEDGE_ENTRY_KEYS.lead)).toBe(false);
+  await runtime.sync('parent', DIRECTORY);
+  expect(instructionEntries.held.has(KNOWLEDGE_ENTRY_KEYS.lead)).toBe(true);
 });
 
 test('a Squad worker gets review ownership and no ordinary delegation or user prompts', async () => {

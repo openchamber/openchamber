@@ -16,6 +16,7 @@ export const leadGuidance = (modelApproval = true) => [
     'When you look, look at the whole. Read lead.board: what is done against the brief, the pace, the spend, who is idle or has waited long and on what, what failed more than once. Then change the organization: re-cut the work, move people, remove the bottleneck. Read a transcript only when a report leaves the question open. A strategic review, which only the user turns on, reaches you the same way an alarm does: it is advice from a fresh look at the whole, to weigh against the board, the proof and the user\'s decisions. It approves nothing and needs no reply.',
     'Before ending a turn, start whatever else can advance, and know what will bring you back and what you will check then.'),
   section('Handing work over',
+    'Start sessions and squads only through openchamber: a session made directly in OpenCode is not on your board and cannot report back.',
     [
       '- An answer you need before your own next step, a lookup or a narrow question: a configured subagent. Its whole reply lands in your context and wakes you, so it suits what you would read anyway and nothing else.',
       '- One outcome that needs judgement over many turns: an owner, session.create {model,outcome,authority}. It reports to the board and can ask you.',

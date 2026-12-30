@@ -66,6 +66,7 @@ import type { ProjectActionsDependencies } from '../openchamber-control/project-
 import { createCallbackAddress } from './callback-address.js';
 import { LEAD_COMPACTION_HOOK, refusalThrownInScript } from '../session-lead/agent-tool-plugin.js';
 import { leadFieldError } from '../session-lead/actions.js';
+import { LEAD_POLICY_HOOK } from '../session-lead/lead-policy.js';
 import { KNOWLEDGE_TOOL_DESCRIPTION, PLAN_SAVE_NOTE_HELPER } from './knowledge-guidance.js';
 import { controlErrorFields } from '../openchamber-control/error.js';
 import type { ControlInput } from '../openchamber-control/contracts.js';
@@ -640,7 +641,7 @@ export default {
   setup: async (ctx) => {
     exemptCallbackFromProxy()
     await ctx.tool.transform((tools) => {
-${entries.join('')}    })${includeRender || includeSecret ? `
+${entries.join('')}    })${LEAD_POLICY_HOOK}${includeRender || includeSecret ? `
     await ctx.session.hook("prompt", (event) => {
       // An agent's prompt is not the user writing, and a queued one arrives
       // only after the turn: the page keeps waiting for the user.

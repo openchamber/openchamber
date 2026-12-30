@@ -27,6 +27,7 @@ type Projection = ReturnType<ReturnType<typeof createLeadOverview>['overview']> 
 
 interface LeadSession {
   id: string;
+  parentID?: string | null | undefined;
   metadata: SessionMetadata | null | undefined;
   directory: string;
 }
@@ -115,7 +116,7 @@ export const createLeadActions = ({ publish, board, userBoard, getSession, updat
     if (!sessionId) throw createError('Call this from the lead session itself', 400);
     const session = await getSession(sessionId);
     if (!session) throw createError(`Session not found: ${sessionId}`, 404);
-    if (!readLead(session.metadata)) {
+    if (!readLead(session.metadata, session.parentID)) {
       throw createError('This session is not a lead. Only the user makes an existing session a lead, from its menu.', 409);
     }
     return session;
@@ -131,7 +132,7 @@ export const createLeadActions = ({ publish, board, userBoard, getSession, updat
     const fields = digestInputSchema.safeParse(input);
     if (!fields.success) throw createError('questions and suggestions are lists. Nothing was saved.', 400);
     const session = await requireLead(sessionId);
-    const lead = readLead(session.metadata);
+    const lead = readLead(session.metadata, session.parentID);
     const retired = input.news == null ? null : 'News was ignored. Overview summarizes changes automatically. Send news to Chat with lead.publish.';
     if (DIGEST_SECTIONS.every((name) => fields.data[name] === undefined || fields.data[name] === null)) {
       if (retired) return { sessionId: session.id, note: retired };
@@ -271,7 +272,7 @@ export const createLeadActions = ({ publish, board, userBoard, getSession, updat
       if (!anchor || !contextSessionId || input.sessionId !== undefined) throw createError('Call lead.publish without a target from the lead itself', 403);
       return inCallOrder(contextSessionId, async () => {
         const session = await requireLead(contextSessionId);
-        const lead = readLead(session.metadata);
+        const lead = readLead(session.metadata, session.parentID);
         if (!lead) throw createError('This session is no longer a lead', 409);
         const text = z.string().optional().safeParse(input.text);
         if (!text.success) throw createError('Pass the Markdown answer as a string in text.', 400);
@@ -289,7 +290,7 @@ export const createLeadActions = ({ publish, board, userBoard, getSession, updat
     }
     if (action === 'lead.team') {
       const session = await requireLead(contextSessionId);
-      return readTeam(session.id, readLead(session.metadata)?.digest);
+      return readTeam(session.id, readLead(session.metadata, session.parentID)?.digest);
     }
     if (action === 'lead.poolDetails') {
       if (contextSessionId) throw createError('Only the user reads squad details by session', 403);
@@ -345,7 +346,7 @@ export const createLeadActions = ({ publish, board, userBoard, getSession, updat
       if (decisionInput.keyof().options.every((key) => input[key] === undefined)) return journal.page(session.id, page.data.before);
       const parsed = decisionInput.safeParse(input);
       if (!parsed.success || page.data.before) throw createError('Send topic, decision and reason, or before alone to read a page.', 400);
-      if (parsed.data.directionId && !directions.read(session.id, readLead(session.metadata)?.digest).has(parsed.data.directionId)) {
+      if (parsed.data.directionId && !directions.read(session.id, readLead(session.metadata, session.parentID)?.digest).has(parsed.data.directionId)) {
         throw createError('Use a track id from this lead', 409);
       }
       const decision = journal.add(session.id, parsed.data, now());

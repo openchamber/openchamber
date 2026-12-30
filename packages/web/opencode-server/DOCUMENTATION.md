@@ -70,6 +70,25 @@ Rejected alternatives:
 - **Recompressing PNGs** needs the original deflate stream back. Node's zlib reproduced none of 249 sampled images. Keeping pixels instead saves about half of their size, but costs about 23 ms of blocked server time per image on every read.
 - **Text blocks shared by neighbouring sessions** took 15 to 20% less space at 8 MB on a 420 MB sample and took three to five times longer to decode. Deleting one session would also mean rewriting blocks its neighbours use. Sessions keep their own blocks, so deleting one deletes its text.
 
+### Lead sessions
+
+`leadPolicyPlugin` applies `server/lib/session-lead/lead-policy.ts` to tool
+selection and permission checks in OpenCode. Filtering the tool snapshot
+removes direct creation from both Code Mode discovery and direct tools.
+Execution checks the current session again, including for `opencode://`
+requests, so a role change applies to a call from an older snapshot.
+The Code Mode loader also handles `create` and `fork` through `unlisted`.
+The inventory is shared, so only the active `Run` looks up the caller.
+An external OpenCode server retains its native unknown-tool diagnostic.
+
+The internal HTTP handler sets `@opencode/server/InternalRequest` for
+`opencode://` requests. The session handlers use that context to validate
+the decoded payload before any side effects. The projector preserves the
+stored `openchamber` value on replacement, including concurrent changes,
+and excludes it from new script-created sessions. Normal HTTP and internal
+subagent operations retain their original behavior. On upgrades verify the
+context reference, handler schemas, projector and Code Mode route list.
+
 ### Why Code Mode publishes a child ID before the tool returns
 
 OpenCode 2.6 omits the child ID in `toolCalls` and discards nested progress.

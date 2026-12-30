@@ -1830,6 +1830,7 @@ const scheduledTaskService = createScheduledTaskService({
   readModelCatalog,
 });
 const openChamberSessionService = createOpenChamberSessionService({
+  indexCreated: sessionIndexRuntime.index.created,
   getSessionDirectoryCanonicalizer,
   onSessionArchived: (sessionID, archivedAt) => {
     sessionIndexRuntime.noteArchiveChange(sessionID);

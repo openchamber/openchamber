@@ -89,6 +89,7 @@ describe('lead history', () => {
     const readSessionMetadata = async id => id === owner ? { openchamber: { lead: { at: 1 } } } : {};
     const server = createSessionLeadServer({
       ...localeSources, ...sources, dataDir, readSessionMetadata, createError, broadcast, onTeamRulesChanged,
+      indexed: () => null,
       resolveSessionDirectory: async () => dataDir, readOverviewLocale: async () => 'en',
       syncBriefEntry: (...args) => knowledge.syncLeadBrief(...args),
     });

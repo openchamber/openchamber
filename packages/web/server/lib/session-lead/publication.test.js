@@ -361,6 +361,12 @@ describe('a background reply the user has not seen', () => {
     expect(metadata.openchamber.leadPublished).toEqual({ answer: true });
   });
 
+  it('never reminds a child whose copied lead marker has not been cleared yet', async () => {
+    session.parentID = 'ses_parent';
+    await settle([[idle, answer, tool, report, start]], [card]);
+    expect(synthetic).not.toHaveBeenCalled();
+  });
+
   it('reminds the lead once about a question card it did not publish, even when the turn spans pages', async () => {
     await settle([[idle, answer, tool], [extra, report, start]], [card]);
     expect(synthetic).toHaveBeenCalledTimes(1);

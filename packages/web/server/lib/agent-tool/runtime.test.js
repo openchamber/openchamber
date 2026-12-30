@@ -680,6 +680,92 @@ describe('managed agent tool runtime', () => {
     expect(off.openchamber_workflow_answer).toBeUndefined();
   });
 
+  it.each(['existing', 'toggle'])('limits direct creation only while the session is a lead: %s', async mode => {
+    const { runtime, dataDir } = await createRuntime();
+    await prepareManagedEnv(runtime, { includeControl: true });
+    const lead = { openchamber: { lead: { at: 1 } } };
+    const session = { metadata: mode === 'existing' ? lead : {}, permissions: [{ action: '*', resource: '*', effect: 'allow' }] };
+    const hooks = {};
+    const evaluations = [];
+    await loadTools(dataDir, 'lead-policy', hooks, [], [], {
+      session: { get: async ({ sessionID }) => ({ data: sessionID === 'ses_other' ? {} : session }) },
+      permission: { hook: (name, fn) => { if (name === 'evaluate') evaluations.push(fn); } },
+    });
+    const check = async (action, resource) => {
+      const event = { sessionID: 'ses_lead', action, resources: [resource], effect: 'allow' };
+      for (const fn of evaluations) await fn(event);
+      return event;
+    };
+    const creation = [['opencode_session_create', '/repo'], ['opencode_session_fork', 'ses_other'],
+      ['opencode_api', 'POST /api/session'], ['opencode_api', 'POST /api/session/ses_other/fork']];
+    const ordinary = async () => {
+      for (const [action, resource] of creation) expect((await check(action, resource)).effect).toBe('allow');
+    };
+    if (mode === 'toggle') {
+      await ordinary();
+      session.metadata = lead;
+    }
+    for (const [action, resource] of creation) expect(await check(action, resource)).toMatchObject({
+      effect: 'deny', message: expect.stringContaining('A lead starts work through openchamber'),
+    });
+    for (const resource of ['GET /api/session', 'POST /api/session/ses_other/prompt', 'GET /api/model']) {
+      expect((await check('opencode_api', resource)).effect).toBe('allow');
+    }
+    for (const action of ['subagent', 'openchamber', 'opencode_session_move', 'opencode_worktree_list', 'opencode_worktree_remove', 'automation_create']) {
+      expect((await check(action, '*')).effect).toBe('allow');
+    }
+    const draft = { sessionID: 'ses_lead', tools: { opencode_session_create: {}, opencode_session_move: {} }, system: [] };
+    await hooks.context(draft);
+    expect(draft.tools).toEqual({ opencode_session_move: {} });
+    expect(session.permissions).toEqual([{ action: '*', resource: '*', effect: 'allow' }]);
+    session.parentID = 'ses_parent';
+    await ordinary();
+    const tools = { opencode_session_create: {} };
+    await hooks.context({ ...draft, tools });
+    expect(tools.opencode_session_create).toBeDefined();
+    delete session.parentID;
+    for (const metadata of [{}, { openchamber: { kind: 'operator-child' } }, { openchamber: { kind: 'workflow-agent', poolId: 'pool_a' } }]) {
+      session.metadata = metadata;
+      await ordinary();
+    }
+  });
+
+  it('protects the target session metadata for script calls from ordinary sessions', async () => {
+    const { runtime, dataDir } = await createRuntime();
+    await prepareManagedEnv(runtime, { includeControl: true });
+    const evaluations = [];
+    const link = { kind: 'operator-child', parentID: 'ses_parent' };
+    await loadTools(dataDir, 'script-metadata', {}, [], [], {
+      session: { get: async ({ sessionID }) => ({ metadata: sessionID === 'ses_owned' ? { openchamber: link } : {} }) },
+      permission: { hook: (name, fn) => { if (name === 'evaluate') evaluations.push(fn); } },
+    });
+    const check = async (resource, body) => {
+      const event = { sessionID: 'ses_plain', action: 'opencode_api', effect: 'allow', resources: [resource],
+        metadata: { input: { body } } };
+      for (const evaluate of evaluations) await evaluate(event);
+      return event;
+    };
+    for (const [resource, body] of [
+      ['PATCH /api/session/ses_owned', { metadata: {} }],
+      ['PATCH /api/session/ses_owned', { metadata: { openchamber: { ...link, parentID: 'ses_plain' } } }],
+      ['PATCH /api/session/ses_plain', { metadata: { openchamber: null } }],
+      ['POST /api/session', { metadata: { openchamber: link } }],
+      ['POST /api/session', { parentID: 'ses_owned' }],
+      ['POST /api/session/ses_owned/fork', {}],
+    ]) expect(await check(resource, JSON.stringify(body))).toMatchObject({ effect: 'deny',
+      message: 'Session metadata under "openchamber" is managed by OpenChamber and cannot be changed from a script.' });
+    for (const preview of ['<120 bytes>', '{"title":"…']) {
+      expect((await check('PATCH /api/session/ses_owned', preview)).effect).toBe('deny');
+    }
+    for (const [resource, body] of [
+      ['PATCH /api/session/ses_owned', { title: 'Updated' }],
+      ['PATCH /api/session/ses_owned', { metadata: { openchamber: { parentID: link.parentID, kind: link.kind }, custom: 1 } }],
+      ['PATCH /api/session/ses_plain', { metadata: { custom: 1 } }],
+      ['POST /api/session', { metadata: { custom: 1 } }],
+      ['POST /api/session/ses_plain/fork', {}],
+    ]) expect((await check(resource, JSON.stringify(body))).effect).toBe('allow');
+  });
+
   it('declares the report tool with the control tool, direct, and the managed config denies it outside sessions another agent runs', async () => {
     const { runtime, dataDir } = await createRuntime();
     await prepareManagedEnv(runtime, { includeControl: true });

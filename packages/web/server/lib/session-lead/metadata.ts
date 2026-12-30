@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { storedId } from '../pools/names.js';
+import { isLeadSession } from './lead-policy.js';
 import type { SessionMetadata } from '../openchamber-sessions/session-metadata-store.js';
 import type { SessionMetadata as KnowledgeSessionMetadata } from '../session-knowledge/contracts.js';
 
@@ -137,7 +138,10 @@ const metadataSchema = z.object({ openchamber: z.object({ lead: leadSchema }) })
 
 export type Lead = z.infer<typeof leadSchema>;
 
-export const readLead = (metadata: SessionMetadata | KnowledgeSessionMetadata | null | undefined): Lead | null => metadataSchema.safeParse(metadata).data?.openchamber.lead ?? null;
+export const readLead = (metadata: SessionMetadata | KnowledgeSessionMetadata | null | undefined, parentID?: string | null): Lead | null => {
+  const parsed = metadataSchema.safeParse(metadata).data;
+  return parsed && isLeadSession({ metadata: parsed, parentID }) ? parsed.openchamber.lead : null;
+};
 
 export const answeredKey = ({ id, at }: Pick<LeadQuestion, 'id' | 'at'>) => `${id}@${at}`;
 

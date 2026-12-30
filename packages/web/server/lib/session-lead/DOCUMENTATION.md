@@ -92,6 +92,28 @@ entries (`../session-knowledge/`), the control service routes the actions
 
 ## Invariants
 
+- A lead starts sessions and forks through OpenChamber so its assignments
+  reach the board. The bundled server reads the current lead marker when
+  selecting tools and evaluating permissions. It hides direct session creation
+  and denies creation and forks through `opencode_api` by method and path.
+  A session with a parent is never a lead, even before inherited metadata
+  is cleared. These rules never enter the user's agent configuration or
+  the session's stored permissions.
+- Scripts cannot change `metadata.openchamber` on any session. Metadata
+  updates replace the whole object, so callers must retain the current
+  value when changing other keys. Creating a session with control data,
+  inheriting it via `parentID` or copying it via fork is refused.
+- Both rules cover agent tools and script calls. A shell command an agent
+  runs inherits the server's credentials (see `opencode/DOCUMENTATION.md`)
+  and can call the HTTP API directly; that path is open. Closing it means
+  giving agent processes a separate, narrower credential.
+- The external plugin checks `permission.evaluate` and filters direct
+  request tools. It can compare a complete JSON preview with the target
+  session and rejects unreadable or truncated create/update bodies. It
+  cannot arbitrate concurrent writes at storage time, filter Code Mode's
+  own catalog or replace the native error for a missing tool. Only the
+  bundled server has those integration points.
+
 ### Decisions and Overview
 
 - Workflow announcements keep their public summary. The server passes run
@@ -464,7 +486,11 @@ page and lets other clients pay only for the digest they already show.
   runtime's `session.created` handler clears what a new child copied from its
   parent (`inheritedFromParentPatch`, owned by `openchamber-sessions`) and the
   `openchamber_report` allow rule it copied (`dropInheritedReportRule`), and the
-  UI never counts a session with a parent as a lead. A fork drops the
+  UI never counts a session with a parent as a lead. The server checks
+  `isLeadSession` before using a marker. Metadata-only readers get a view
+  without an inherited lead, even before the first index event. Updates
+  still read the original record so cleanup can remove the stored copy.
+  A fork drops the
   mark through `sourceOwnedLinksPatch`.
 - Only the lead edits `<data-dir>/leads/<id>.md` on its own machine, using
   ordinary file tools. The brief holds the goal, agreed outcomes, rules and

@@ -38,6 +38,7 @@ describe('lead guidance on background turns', () => {
     const text = leadGuidance();
     expect(text).toContain('a squad when it has its result');
     expect(text).toContain('session.create {model,outcome,authority}');
+    expect(text).toContain('Start sessions and squads only through openchamber: a session made directly in OpenCode is not on your board and cannot report back.');
     expect(text).toContain('squad.create {outcome,authority}');
     expect(text).toContain('a decision outside its authority or when its coordinator fails');
     expect(text).toContain('squad.message {squadId,text} goes to its coordinator, who acts on it and passes on what concerns whom');

@@ -34,9 +34,10 @@ type ExecuteHere<Answer> = (action: string, input: ControlInput, directory: Cont
 export function routeAssignments<Answer>(dependencies: ControlDependencies, worker: ReturnType<typeof createWorkerGate>, executeHere: ExecuteHere<Answer>, readSession: RemoteOptions['readSession']) {
   const { machineWork, leadActions = null, watchRuntime, now = Date.now } = dependencies;
   return async (action: string, input: ControlInput = {}, contextDirectory?: ControlInput['directory'], options: ControlOptions = {}) => {
-    const caller = await worker.assertAllowed(action, options);
+    const session = await worker.assertAllowed(action, options);
+    const caller = session?.metadata;
     rejectAutomaticTarget(input.target);
-    const lead = !options.hubCaller && Boolean(caller && readLead(caller));
+    const lead = !options.hubCaller && Boolean(caller && readLead(caller, session?.parentID));
     if (!options.hubCaller && (action === 'session.create' || action.startsWith('squad.'))) {
       input = prepareHandoff(action, input, lead);
     }

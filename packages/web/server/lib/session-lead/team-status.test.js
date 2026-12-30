@@ -5,6 +5,10 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { claim, create } from '../pools/queue.js';
 import { poolStatus } from '../pools/status.js';
 import { createSessionLeadServer } from './server.js';
+import { createSessionIndex } from '../session-index/index.js';
+import { createSession } from '../openchamber-sessions/create-session.js';
+import { createOpenChamberControlService } from '../openchamber-control/service.js';
+import { createPoolRuntime } from '../pools/runtime.js';
 
 const owner = 'ses_owner';
 const MINUTE = 60_000;
@@ -26,7 +30,7 @@ afterEach(async () => {
 });
 
 const child = (id, extra = {}) => ({ id, parentID: owner, kind: 'operator-child', title: id, leadDirectory: null, created: 1, idle: 0, tokens: 10, cost: 1, ...extra });
-const start = async ({ rows = [], waits = [], pools = [], delegations = [], ready = true, connect = true } = {}) => {
+const start = async ({ rows = [], waits = [], pools = [], delegations = [], ready = true, connect = true, sources = {} } = {}) => {
   const state = { ready };
   const all = [{ id: owner, parentID: null, kind: null, title: 'Lead', leadDirectory: dataDir, tokens: 1000, cost: 50 }, ...rows];
   vi.stubGlobal('fetch', async () => Response.json({ data: {} }));
@@ -40,6 +44,7 @@ const start = async ({ rows = [], waits = [], pools = [], delegations = [], read
     listLeads: async () => [{ id: owner, directory: dataDir }], pendingRequests: () => ({}),
     readInstanceSettings: async () => ({ leadsAutoCompact: false }),
     readWaits: async () => waits, readPoolStatus: () => pools,
+    ...sources,
   });
   server.observeDelegations(() => delegations, async () => {});
   const read = () => server.actions.execute('lead.team', {}, owner);
@@ -62,6 +67,61 @@ const waitingEntry = (sessionId, ageMinutes, extra = {}) => ({
   waiting: { since: NOW - ageMinutes * MINUTE, at: NOW, minutes: 60, first: 20, reports: 3, waitingFor: 'the build', summary: 'Building', checkIns: 0, ...extra },
 });
 const node = { id: 'node1', name: 'Linux' };
+
+it('shows a newly created ownWork session on the very next board read without a stream event', async () => {
+  const root = { id: owner, directory: dataDir, metadata: { openchamber: { lead: { at: 1 } } } };
+  const index = createSessionIndex({
+    listPage: async () => ({ data: [root], next: null }), readArchiveOverlay: async () => null,
+    getSession: async () => { throw new Error('No refresh before the next call'); },
+  });
+  await index.rebuild();
+  await start({ connect: false, sources: { indexed: index.get, entries: index.tree } });
+  const client = { session: { create: async input => ({ ...input, id: 'ses_new', time: { created: NOW } }), synthetic: async () => {} } };
+  const service = createOpenChamberControlService({
+    leadActions: server.actions, poolRuntime: { readCaller: async () => root },
+    dispatchResults: { register: async () => ({ id: 'dispatch' }) },
+    sessionService: {
+      create: async (payload, options) => ({
+        sessionId: await createSession({ client, directory: dataDir, ...options, title: payload.title, indexCreated: index.created }),
+        directory: dataDir, assignmentId: 'msg_start', promptDispatched: true,
+      }),
+    },
+  });
+  const context = { contextSessionId: owner };
+  const { sessionId: id } = await service.execute('session.create', {
+    title: 'Tracked', outcome: 'Verify delivery', authority: 'Read only',
+  }, dataDir, context);
+  const result = await service.execute('lead.board', {}, dataDir, context);
+  expect(result.board).toContain(id);
+  expect(result.board).toContain('Tracked');
+  expect(index.get(id).parentID).toBe(owner);
+});
+
+it('shows a created squad on the very next board read before a worker starts', async () => {
+  vi.useFakeTimers();
+  const runtime = createPoolRuntime({ dataDir, local: {}, machines: () => null, changed() {},
+    enabled: async () => true, ownerDirectory: async () => dataDir });
+  try {
+    await start({ connect: false, sources: { readSquads: runtime.squads } });
+    const { squadId } = await runtime.executeAction('squad.create', { squad: {
+      goal: 'Verify delivery', authority: 'Read only', approvedModels: ['fixture/model'],
+    } }, owner);
+    const result = await server.actions.execute('lead.board', {}, owner);
+    expect(result.board).toContain(squadId);
+  } finally {
+    runtime.shutdown();
+  }
+});
+
+it('uses the ordinary board and rejects lead commands for a child with a copied mark', async () => {
+  const executeControl = vi.fn(async () => ({ sessions: [] }));
+  await start({ connect: false, rows: [child('ses_child')], sources: {
+    executeControl, readSessionMetadata: async () => ({ openchamber: { lead: { at: 1 } } }),
+  } });
+  await server.actions.execute('lead.board', {}, 'ses_child');
+  expect(executeControl).toHaveBeenCalledWith('session.list', { mine: true }, undefined, { contextSessionId: 'ses_child' });
+  await expect(server.actions.execute('lead.team', {}, 'ses_child')).rejects.toMatchObject({ status: 409 });
+});
 const delegation = (sessionId, extra = {}) => ({ sessionId, nodeId: node.id, parentSessionId: owner, recipient: { kind: 'session', sessionId: owner }, createdAt: new Date(1).toISOString(), closedAt: null, title: 'Remote work', ...extra });
 
 it('shows a registration problem on the affected board item until recovery', async () => {

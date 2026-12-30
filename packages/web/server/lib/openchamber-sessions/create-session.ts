@@ -3,7 +3,7 @@ import { OPERATOR_CHILD_KIND } from '../session-lineage.js';
 import type { RemoteOwner } from '../session-lineage.js';
 import { asNonEmptyString } from '../shared/guards.js';
 import { hasMessage } from './contracts.js';
-import type { OpenCodeClient, SessionCreateInput } from '@opencode/client';
+import type { OpenCodeClient, SessionCreateInput, SessionInfo } from '@opencode/client';
 
 export const OPERATOR_CHILD_NOTE_SOURCE = 'openchamber-operator-child';
 
@@ -51,6 +51,7 @@ const remoteChildMetadata = ({ chosenByAuto, ...owner }: RemoteOwner) => {
 };
 
 export interface CreateSessionOptions {
+  indexCreated?: ((session: SessionInfo) => void) | undefined;
   client: OpenCodeClient;
   directory: string;
   title?: string;
@@ -69,7 +70,7 @@ export interface CreateSessionOptions {
 type MutableCreateInput = { -readonly [Key in keyof SessionCreateInput]: SessionCreateInput[Key] };
 type SessionMetadata = NonNullable<SessionCreateInput['metadata']>;
 
-export const createSession = async ({ client, directory, title, titleByUser = false, startedByExtension = null, operatorParentId = null, authority, remoteOwner = null, remoteHubLabel = null, chosenByAuto, lead = false, model, variant }: CreateSessionOptions) => {
+export const createSession = async ({ client, directory, title, titleByUser = false, startedByExtension = null, operatorParentId = null, authority, remoteOwner = null, remoteHubLabel = null, chosenByAuto, lead = false, model, variant, indexCreated }: CreateSessionOptions) => {
   const input: MutableCreateInput = { location: { directory } };
   if (model) {
     const selectedModel = { providerID: model.providerID, id: model.modelID };
@@ -92,6 +93,7 @@ export const createSession = async ({ client, directory, title, titleByUser = fa
   const session = await client.session.create(input);
   const sessionID = asNonEmptyString(session?.id);
   if (!sessionID) throw new Error('failed to create session');
+  if (operatorParentId) indexCreated?.(session);
   if (ownerId) await admitOperatorChildNote(client, sessionID, ownerId, remoteOwner && !operatorParentId ? { directory, hubLabel: remoteOwner.hubLabel } : null);
   else if (remoteHubLabel !== null) await admitRemotePlaceNote(client, sessionID, { directory, hubLabel: remoteHubLabel });
   return sessionID;

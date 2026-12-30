@@ -115,7 +115,7 @@ export const createSessionLeadServer = ({
     if (eligible(id)) return true;
     if (await ready()) return eligible(id);
     try {
-      return readLead(await readSessionMetadata(id, { directory: '' })) !== null;
+      return readLead(await readSessionMetadata(id, { directory: '' }), indexed(id)?.parentID) !== null;
     } catch (error) {
       if (isSessionNotFound(error)) return false;
       throw error;
@@ -183,7 +183,7 @@ export const createSessionLeadServer = ({
       if (!directory) return null;
       const session = await openCode(directory).session.get({ sessionID }, { signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]) });
       const model = session.model;
-      if (!model || session.parentID || session.time.archived || !readLead(session.metadata)) return null;
+      if (!model || session.time.archived || !readLead(session.metadata, session.parentID)) return null;
       const [current, rules] = await Promise.all([board.items(sessionID), briefs.readTeamRules(sessionID).catch(() => undefined)]);
       signal.throwIfAborted();
       const records = await reviewRecords(summaryFacts(session.metadata, current), rules,
@@ -350,7 +350,10 @@ export const createSessionLeadServer = ({
   };
   const readTeam = createTeamStatus({ journal, directions, roster, steps, isHeld: team.isHeld, complete, readWaits, readPoolStatus });
   const ownerTeam = async (owner: string, fullReports = false) => {
-    if (await isLead(owner)) return readTeam(owner, readLead(await readSessionMetadata(owner, { directory: '' }))?.digest, undefined, fullReports);
+    if (await isLead(owner)) {
+      const lead = readLead(await readSessionMetadata(owner, { directory: '' }), indexed(owner)?.parentID);
+      if (lead) return readTeam(owner, lead.digest, undefined, fullReports);
+    }
     const own = ownSessionsSchema.parse(await executeControl('session.list', { mine: true }, undefined, { contextSessionId: owner }));
     return readTeam(owner, undefined, observedTeam(own, Date.now()), fullReports);
   };
@@ -406,7 +409,7 @@ export const createSessionLeadServer = ({
     },
     getSession: async (sessionId) => {
       const directory = await resolveSessionDirectory(sessionId) ?? '';
-      return { id: sessionId, directory, metadata: await readSessionMetadata(sessionId, { directory }) };
+      return { id: sessionId, directory, metadata: await readSessionMetadata(sessionId, { directory }), parentID: indexed(sessionId)?.parentID };
     },
     updateMetadata,
     hasAvailableIcon,
