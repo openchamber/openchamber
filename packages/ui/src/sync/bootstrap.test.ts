@@ -6,6 +6,7 @@ import { bootstrapDirectory } from "./bootstrap"
 import { resetGlobalBlockingRequests, settleBlockingRequest, useGlobalBlockingRequestsStore } from "./global-blocking-requests"
 import { flushPendingSessionWrites, persistSessions, readDirCache } from "./persist-cache"
 import { setSessionLineageLoaders } from "./session-lineage-loader"
+import { subscribeToSyncConfigChanges } from "./sync-refs"
 import { INITIAL_STATE, type State } from "./types"
 import { getBackgroundNetworkState, runBackgroundNetworkTask } from "../lib/background-network"
 import { resetRecoverableQuestions, useRecoverableQuestionsStore } from "./recoverable-questions"
@@ -106,6 +107,23 @@ describe("bootstrapDirectory", () => {
     const input = { ...inputFor(), directory: key }
     expect(await bootstrapDirectory(input).environment).toBe("complete")
     expect(input.store.getState().path).toMatchObject({ directory: key, worktree: "/nodes/f0f00f5875a1/home/me/app" })
+  })
+
+  test("announces the seeded config only after the render that started the bootstrap", async () => {
+    const input = inputFor()
+    input.global.config = { default_agent: "review" }
+    const announced: string[] = []
+    const unsubscribe = subscribeToSyncConfigChanges((directory) => { announced.push(directory) })
+    try {
+      const { environment } = bootstrapDirectory(input)
+      expect(input.store.getState().config).toEqual({ default_agent: "review" })
+      expect(announced).toEqual([])
+      await Promise.resolve()
+      expect(announced).toEqual(["/repo"])
+      await environment
+    } finally {
+      unsubscribe()
+    }
   })
 
   test("finishes session loading while the config read is unresolved", async () => {

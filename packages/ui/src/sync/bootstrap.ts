@@ -124,7 +124,9 @@ async function initializeDirectory(input: DirectoryBootstrapInput, sessions: Pro
   if (seededProject) commit({ project: seededProject })
   const paired = locationOf(directory).kind === "node"
   if (!paired && Object.keys(state.config ?? {}).length === 0 && Object.keys(g.config ?? {}).length > 0) {
-    if (commit({ config: g.config })) emitSyncConfigChanged(directory, g.config)
+    if (commit({ config: g.config })) queueMicrotask(() => {
+      if (!input.isStale?.()) emitSyncConfigChanged(directory, g.config)
+    })
   }
   commit({ status: "partial" })
   if (input.isStale?.()) return "stale"
