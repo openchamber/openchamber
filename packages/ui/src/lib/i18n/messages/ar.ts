@@ -3413,6 +3413,7 @@ export const dict: Record<I18nKey, string> = {
   'chat.permissionCard.summary.grep': 'البحث في محتوى الملفات',
   'chat.permissionCard.summary.webfetch': 'فتح صفحة ويب',
   'chat.permissionCard.summary.websearch': 'البحث في الويب',
+  'chat.tool.readSkill': 'قراءة مهارة',
   'chat.permissionCard.summary.skill': 'تحميل مهارة',
   'chat.permissionCard.summary.tool': 'استخدام {tool}',
   'chat.permissionCard.summary.inPath': 'في {path}',

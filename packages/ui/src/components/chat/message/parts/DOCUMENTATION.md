@@ -942,9 +942,12 @@ native, unusable-patch and long-diagnostic cases.
 - `read` and `skill` use compact navigation rows until a failure. A failed call
   expands to show `state.error` even when the full result is unavailable.
   Look up skill IDs and names separately in the transcript directory's catalog.
-  An unknown skill shows its ID as text until a file or settings target exists.
-  Reading `skills/<name>/SKILL.md` shows the book and opens that file. The call
-  remains a read, so Work Status does not count it as a loaded skill.
+  When the catalog has no path, Load Skill uses the metadata directory, then
+  `path`, `filePath` or `file_path` from the input. A folder implies `SKILL.md`;
+  a Markdown file opens directly. With no target, the skill stays plain text.
+  Reading `skills/<name>/SKILL.md` shows the book, “Read Skill” and the short
+  name. A custom tool title still wins. Opening the file preserves the read
+  offset. Work Status counts only loads, never reads.
   A `read` of an image adds a fullscreen icon after the title, placed and
   styled like the open icon of the edit rows; it opens the image with the files zone expanded beside the chat
   (`openContextFile` with `expanded`). Only web and desktop show it: VS Code

@@ -16,9 +16,9 @@ own data fetching and reconciliation; Work status owns its column width.
 - Loaded-skill rows include disabled installed skills, because a skill loaded
   before being disabled must still open. Their history subscription watches parts
   because a skill call can finish after its message arrives.
-- Installed skills resolve loaded-skill files by id, then name. The tool-reported
-  folder supplies a file before the installed list arrives; built-ins and entries
-  without a file open in Settings.
+- Installed skills resolve loaded-skill files by id, then name. The tool's
+  metadata directory and input path are fallbacks, in that order. Built-ins
+  and entries without a file open in Settings.
 - Session knowledge reads its server summary independently of the notes panel.
   OpenChamber metadata, source content and memory invalidate it; whole-session
   updates would refetch it on every step without changing its contents.
@@ -1323,18 +1323,23 @@ catalog. A partial answer cannot replace a confirmed count.
 ### Skills the session loaded
 
 One row per skill, in the order it first loaded, read from the session's
-loaded history (`loadedSkills.ts`): completed `skill` tool calls, skills
+loaded history (`loadedSkills.ts`): completed `skill` tool calls with an ID, skills
 attached to a prompt (`$name`, the user message's `skills`), and skill
 activations (`role: "skill"`). A pending, running or failed call loaded
-nothing. A later load of the same skill keeps the first one's place and adds
-the folder an attached skill lacks. History the session has not paged in is not read, so a skill loaded
+nothing. Reading `skills/<name>/SKILL.md` does not load a skill.
+A later load keeps the first one's place and can supply a missing path.
+History the session has not paged in is not read, so a skill loaded
 only there has no row. The Skills count below stays the number of skills the
 session could load.
 
-A row opens the skill's `SKILL.md` the way the transcript's Load Skill row
+A row opens the skill file the way the transcript's Load Skill row
 does: an editor tab in VS Code, the Files pane on the phone, the context panel
 elsewhere. The file comes from the skills of the session's own directory, so
-a worktree session opens its own copy. A built-in skill has no file, so it
+a worktree session opens its own copy. Without a catalog entry or metadata
+directory, the row uses `path`, `filePath` or `file_path` from the skill input.
+Relative paths start in the session directory. Folders resolve to `SKILL.md`
+and Markdown paths open directly.
+A built-in skill has no file, so it
 opens in Settings > Skills on that skill, which shows OpenCode's text
 read-only; in VS Code the Settings tab gets the skill in its navigation
 request.
