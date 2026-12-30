@@ -7,6 +7,7 @@ import { Button, ButtonFeedback } from '@/components/ui/button';
 import { MobileOverlayPanel } from '@/components/ui/MobileOverlayPanel';
 import { MobileSheetRow, MobileSheetSection } from '@/components/ui/MobileSheetList';
 import { OpenChamberLogo } from '@/components/ui/OpenChamberLogo';
+import { PasswordInput } from '@/components/ui/password-input';
 import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
 import { useWaitingBlink } from '@/hooks/useDurationTicker';
 import { useI18n } from '@/lib/i18n';
@@ -442,13 +443,14 @@ export const MobileConnectionsView: React.FC<Props> = (props) => {
           {isRelayOnly(pendingConnection) ? t('mobile.connect.relay.badge') : connectionDisplayUrl(pendingConnection)}
         </p>
       </div>
-      <input
+      <PasswordInput
+        key={pendingConnection.id}
         {...mobileInputKeyboardProps}
         value={password}
         onChange={(event) => setPassword(event.target.value)}
         placeholder={t('mobile.connect.password.placeholder')}
         aria-label={t('mobile.connect.password.label')}
-        type="password"
+        maskOnly={isPasswordBusy}
         autoFocus
         className={mobileConnectionInputClass}
       />

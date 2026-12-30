@@ -4,6 +4,7 @@ import { SettingsStackedPanels } from '@/components/sections/shared/SettingsStac
 import { Button, ButtonFeedback } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
+import { PasswordInput } from '@/components/ui/password-input';
 import { Textarea } from '@/components/ui/textarea';
 import { useI18n } from '@/lib/i18n';
 import { addMachine, type AddMachineRequest, type Machine } from '@/lib/locations/nodes-api';
@@ -102,7 +103,7 @@ export function AddMachineDialog({ onClose, onAdded }: AddMachineDialogProps) {
                       <Input id="machine-address" name="url" type="url" placeholder={t('settings.machines.add.urlPlaceholder')} maxLength={2_000} required />
                     </SettingsStackedField>
                     <SettingsStackedField controlClassName="max-w-none" label={<label htmlFor="machine-password">{t('settings.machines.add.passwordLabel')}</label>}>
-                      <Input id="machine-password" name="password" type="password" maxLength={1_000} autoComplete="off" />
+                      <PasswordInput id="machine-password" name="password" maxLength={1_000} disabled={adding || method !== 'password'} />
                     </SettingsStackedField>
                   </div>
                 )],

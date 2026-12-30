@@ -3,7 +3,7 @@ import { browserSupportsWebAuthn } from '@simplewebauthn/browser';
 import { Button } from '@/components/ui/button';
 import { StableLabel } from '@/components/ui/StableLabel';
 import { Checkbox } from '@/components/ui/checkbox';
-import { Input } from '@/components/ui/input';
+import { PasswordInput } from '@/components/ui/password-input';
 import { toast } from '@/components/ui';
 import { isDesktopLocalOriginActive, isDesktopShell, isVSCodeRuntime } from '@/lib/desktop';
 import { syncDesktopSettings, initializeAppearancePreferences } from '@/lib/persistence';
@@ -661,11 +661,10 @@ export const SessionAuthGate: React.FC<SessionAuthGateProps> = ({
               )}
               <div className="flex items-center gap-2">
                 <div className="relative flex-1">
-                  <Icon name="lock" className="absolute inset-s-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-                  <Input
+                  <Icon name="lock" className="pointer-events-none absolute inset-s-3 top-1/2 z-10 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+                  <PasswordInput
                     id="openchamber-ui-password"
                     ref={passwordInputRef}
-                    type="password"
                     autoComplete="current-password"
                     placeholder={t('sessionAuth.password.placeholder')}
                     value={password}
