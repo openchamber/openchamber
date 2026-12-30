@@ -32,7 +32,7 @@ import { useInlineCommentDraftStore, type InlineCommentDraftTarget } from '@/sto
 import { useSnippetsStore } from '@/stores/useSnippetsStore';
 import { captureRuntimeInstance, getRuntimeKey } from '@/lib/runtime-switch';
 import { getChatDraftIdentityKey } from '@/lib/chatDraftPersistence';
-import { parseAgentMentions } from '@/lib/messages/agentMentions';
+import { alignAgentMentions, parseAgentMentions } from '@/lib/messages/agentMentions';
 import { CONTEXT_METADATA_KEY, draftFromContextPayload } from '@/lib/messages/contextParts';
 import { toast } from '@/components/ui';
 import { collectRunningActions, planRunningActionsNote } from '../../lib/runningActionsNote';
@@ -222,7 +222,7 @@ export function useComposerQueueActions({
         const linked = referencesLinkedIn(messageToQueue, connectedComposerReferences(linkedReferences));
         const linkedToQueue = markSharedPages(withReferencesFromText(linked, referenceLinksIn(messageToQueue)));
         const markedMessage = withSharedPageMarkers(messageToQueue, linkedToQueue);
-        const agentMention = parseAgentMentions(markedMessage, mentionableAgents());
+        const agents = parseAgentMentions(markedMessage, mentionableAgents());
         const { attachments: extractedMentionAttachments } = extractInlineFileMentions(markedMessage, readOnSendMentions.prepared, composerAttachments);
         // external: #3898 OpenCode rejects the entire prompt when an inline file mention does not exist.
         const { sendable: mentionAttachments } = await filterMissingInlineAttachments(
@@ -297,7 +297,7 @@ export function useComposerQueueActions({
             await addToQueue(queueTarget, {
                 content: markedMessage,
                 text: textToQueue,
-                agentMention,
+                agentMentions: agents.length ? alignAgentMentions(markedMessage, textToQueue, agents) : undefined,
                 skills: skillNames.length > 0 ? skillNames : undefined,
                 attachments: attachmentsToQueue.length > 0 ? attachmentsToQueue : undefined,
                 context: context.length > 0 ? context : undefined,

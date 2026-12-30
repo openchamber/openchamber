@@ -18,7 +18,8 @@ import { markPlainTextLineDirections } from '../../../message/parts/plainTextLin
 import { inlineReferenceRanges, type ReferenceLinkChips } from '../../../message/parts/referenceLinkChips';
 import type { SessionMentionChips } from '../../../message/parts/sessionMentionChips';
 import { SKILL_TOKEN_PATTERN } from '../../../message/parts/userTextPartContent';
-import type { AgentMentionInfo } from '../../../message/types';
+import type { AgentMention } from '@/lib/opencode/model';
+import { agentMentionRanges } from '@/lib/messages/agentMentions';
 import { isSkillFilePath } from '../../../work-status/loadedSkills';
 import { el, iconElement } from '../dom';
 import type { NativeContext } from '../types';
@@ -102,22 +103,15 @@ function splitSkills(text: string, context: NativeContext): InlineNode[] {
     return runs;
 }
 
-function insertAgent(nodes: InlineNode[], mention: AgentMentionInfo | undefined): InlineNode[] {
-    if (!mention?.token) return nodes;
-    for (let index = 0; index < nodes.length; index++) {
-        const text = nodes[index];
-        if (isChip(text)) continue;
-        const offset = text.indexOf(mention.token);
-        if (offset === -1) continue;
+function splitAgents(text: string, mentions: AgentMention[]): InlineNode[] {
+    return splitChips(text, agentMentionRanges(text, mentions), (mention) => {
         const agent = el('a', 'text-primary hover:underline [unicode-bidi:isolate]', {
             href: buildAgentMentionUrl(mention.name), dir: 'ltr', target: '_blank', rel: 'noopener noreferrer',
         });
         agent.textContent = mention.token;
         agent.onclick = (event) => event.stopPropagation();
-        nodes.splice(index, 1, text.slice(0, offset), agent, text.slice(offset + mention.token.length));
-        break;
-    }
-    return nodes;
+        return agent;
+    });
 }
 
 export function attachmentCitationNodes(
@@ -147,14 +141,16 @@ export function attachmentCitationNodes(
 
 export function plainUserText(
     text: string,
-    mention: AgentMentionInfo | undefined,
+    mentions: AgentMention[] | undefined,
     filenames: readonly string[],
     isOpenable: (name: string) => boolean,
     sessions: SessionMentionChips,
     references: ReferenceLinkChips,
     context: NativeContext,
 ): InlineNode[] {
-    let nodes = insertAgent(splitSkills(text, context), mention);
+    let nodes = mentions?.length
+        ? splitStrings(splitAgents(text, mentions), (run) => splitSkills(run, context))
+        : splitSkills(text, context);
     if (sessions.size) {
         const origins = appOwnOrigins();
         nodes = splitStrings(nodes, (run) => splitChips(run, findSessionLinks(run, origins), ({ target }) => sessionChip(target, sessions)));

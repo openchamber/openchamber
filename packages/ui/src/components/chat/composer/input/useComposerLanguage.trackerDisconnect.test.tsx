@@ -266,7 +266,7 @@ describe('composer pasted tracker link chips after account disconnect', () => {
             synthetic: [],
             references: latestLanguage!.referenceLinksIn(`Follow up on ${URL_A}`).map(toContextReference),
         }, {
-            parseAgentMention: (text) => ({ text }),
+            parseAgentMentions: () => [],
             extractFileMentions: (text) => ({ text, attachments: [] }),
             sanitizeAttachments: (files) => [...(files ?? [])],
             collectSkillNames: () => [],
@@ -281,7 +281,7 @@ describe('composer pasted tracker link chips after account disconnect', () => {
             synthetic: [],
             references: latestLanguage!.referenceLinksIn(`Follow up on ${URL_A} and ${URL_B}`).map(toContextReference),
         }, {
-            parseAgentMention: (text) => ({ text }),
+            parseAgentMentions: () => [],
             extractFileMentions: (text) => ({ text, attachments: [] }),
             sanitizeAttachments: (files) => [...(files ?? [])],
             collectSkillNames: () => [],

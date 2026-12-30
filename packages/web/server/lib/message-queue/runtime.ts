@@ -16,6 +16,7 @@ import { attachmentHint } from '../routing/runtime.js';
 import { buildGoalIntroText, createSessionGoal } from '../session-goal/create.js';
 import { attachmentWireName, parseAttachment, toPublicAttachment, type PublicQueuedAttachment, type QueuedAttachment } from './attachments.js';
 import { createQueuedSkills, parseQueuedSkills, parseSkillInstructions, type SkillInstruction } from './skills.js';
+import { parseQueuedAgents, promptAgents, type QueuedAgents } from './agent-mentions.js';
 import { parseScheduledProvenance, scheduledPromptMetadata } from './scheduled-provenance.js';
 import { resolveQueuedSlashCommand } from './slash-command.js';
 import { parseSendConfig, switchesQueuedModel, type QueueSendConfig } from './send-config.js';
@@ -49,10 +50,9 @@ export type QueuedContextPart =
   | { kind: 'context'; text: string; metadata: QueueRecord; instructions?: string }
   | { kind: 'instruction' | 'synthetic'; text: string; id?: string; metadata?: never };
 
-export interface QueuedItemInput extends QueuedCompactFields {
+export interface QueuedItemInput extends QueuedCompactFields, QueuedAgents {
   content: string;
   text: string;
-  agentMention?: string;
   skills?: string[];
   attachments: QueuedAttachment[];
   context: QueuedContextPart[];
@@ -193,9 +193,8 @@ const queuedItemInputSchema = z.unknown().transform((value): QueuedItemInput => 
   if (!sendConfig && !provenance && !compactAction.action) throw new TypeError('item sendConfig with providerID and modelID is required');
   const goal = parseGoal(raw.goal);
   if (goal && !text.trim()) throw new TypeError('a goal needs message text');
-  const item: Omit<QueuedItemInput, 'attachments' | 'context' | 'sendConfig'> & Partial<Pick<QueuedItemInput, 'attachments' | 'context' | 'sendConfig'>> = { content, text, ...compactAction };
-  const agentMention = asNonEmptyString(raw.agentMention);
-  if (agentMention) item.agentMention = agentMention;
+  const agents = parseQueuedAgents({ agentMentions: raw.agentMentions, agentMention: raw.agentMention, text });
+  const item: Omit<QueuedItemInput, 'attachments' | 'context' | 'sendConfig'> & Partial<Pick<QueuedItemInput, 'attachments' | 'context' | 'sendConfig'>> = { content, text, ...compactAction, ...agents };
   const skills = parseQueuedSkills(raw.skills);
   if (skills.length > 0) item.skills = skills;
   item.attachments = attachments;
@@ -235,6 +234,7 @@ const toPublicItem = (item: QueuedItem) => {
   const publicItem: Omit<PublicQueuedItem, 'attachments' | 'sendConfig'> & Partial<Pick<PublicQueuedItem, 'attachments' | 'sendConfig'>> = { id: item.id, createdAt: item.createdAt, content: item.content, text: item.text, ...publicQueuedCompactFields(item) };
   if (item.clientKey) publicItem.clientKey = item.clientKey;
   if (item.agentMention) publicItem.agentMention = item.agentMention;
+  if (item.agentMentions) publicItem.agentMentions = item.agentMentions;
   if (item.skills) publicItem.skills = [...item.skills];
   publicItem.attachments = item.attachments.map(toPublicAttachment);
   const contextPreview = item.contextPreview || item.context
@@ -613,7 +613,7 @@ export function createMessageQueueRuntime({
         body,
       });
     } else {
-      await skills.sendPrompt(item.text, promptFiles, item.agentMention, item.scheduledTask && scheduledPromptMetadata(item.scheduledTask));
+      await skills.sendPrompt(item.text, promptFiles, promptAgents(item), item.scheduledTask && scheduledPromptMetadata(item.scheduledTask));
     }
   };
 

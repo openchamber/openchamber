@@ -2,11 +2,6 @@ export type StreamPhase = 'streaming' | 'cooldown' | 'completed';
 
 export type DiffViewMode = 'side-by-side' | 'unified';
 
-export interface AgentMentionInfo {
-    name: string;
-    token: string;
-}
-
 export type PopupImageSource = {
     url: string;
     blob?: Blob;

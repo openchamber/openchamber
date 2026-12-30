@@ -22,7 +22,7 @@ const MessageBody = React.memo(({ isUser, ...props }: MessageBodyProps) => {
                 onSaveAsSnippet={props.onSaveAsSnippet}
                 onSelectMessages={props.onSelectMessages}
                 onShowPopup={props.onShowPopup}
-                agentMention={props.agentMention}
+                agentMentions={props.agentMentions}
                 onRevert={props.onRevert}
                 onFork={props.onFork}
                 contextPinned={props.contextPinned}

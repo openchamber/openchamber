@@ -343,6 +343,7 @@ export function projectUserParts(
       messageID: owner.messageID,
       type: "agent",
       name: agent.name,
+      ...(agent.mention && { source: { value: agent.mention.text, start: agent.mention.start, end: agent.mention.end } }),
     })
   })
   return parts

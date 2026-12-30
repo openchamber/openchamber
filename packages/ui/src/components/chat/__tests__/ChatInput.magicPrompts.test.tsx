@@ -6,7 +6,7 @@ import { pathToFileURL } from 'node:url';
 import { Window } from 'happy-dom';
 import type { RuntimeAPIs } from '@/lib/api/types';
 import type { AttachedFile } from '@/stores/types/sessionTypes';
-import type { ModelSelection, Session } from '@/lib/opencode/model';
+import type { AgentMention, ModelSelection, Session } from '@/lib/opencode/model';
 import { createProjectIdFromPath } from '@/lib/projectId';
 
 /**
@@ -145,7 +145,7 @@ const sdk = OpenCode.make({
 // object's identity here; no runtime API method is invoked.
 const runtimeAPIs = { runtime: { platform: 'web', isDesktop: false, isVSCode: false }, sourceControl: {} } as RuntimeAPIs;
 
-type SentMessage = { content: string; synthetic: string[]; attachments: AttachedFile[] };
+type SentMessage = { content: string; synthetic: string[]; attachments: AttachedFile[]; agentMentions?: AgentMention[] };
 let sent: SentMessage[] = [];
 
 beforeEach(() => {
@@ -158,8 +158,8 @@ beforeEach(() => {
   useSessionUIStore.setState({
     currentSessionId: 'ses_feature',
     currentSessionDirectory: WORKTREE,
-    sendMessage: async (content, _providerID, _modelID, _agent, attachments, _agentMention, additionalParts) => {
-      sent.push({ content, attachments: attachments ?? [], synthetic: (additionalParts ?? []).filter((part) => part.synthetic).map((part) => part.text) });
+    sendMessage: async (content, _providerID, _modelID, _agent, attachments, agentMentions, additionalParts) => {
+      sent.push({ content, agentMentions, attachments: attachments ?? [], synthetic: (additionalParts ?? []).filter((part) => part.synthetic).map((part) => part.text) });
     },
   });
   useConfigStore.setState({
@@ -247,6 +247,30 @@ test("sends the command with the prompts that apply in the session's directory",
   expect(sent).toHaveLength(1);
   expect(sent[0].content).toBe('Project review');
   expect(sent[0].synthetic).toContain('Project review rules');
+});
+
+test('prompt commands keep tagged agents even when the template omits the argument', async () => {
+  const previous = useConfigStore.getState().agents;
+  const setup = () => useConfigStore.setState({
+    agents: ['reviewer', 'security-reviewer'].map((name) => ({
+      id: name, name, displayName: name, mode: 'subagent', hidden: false,
+      request: { settings: {}, headers: {}, body: {} }, permissions: [],
+    })),
+  });
+  try {
+    await submitInComposer('/workspace-review @security-reviewer @Reviewer', undefined, setup);
+    expect(sent[0].content).toBe('Project review');
+    expect(sent[0].agentMentions).toEqual([{ name: 'security-reviewer' }, { name: 'reviewer' }]);
+
+    await submitInComposer('/summary @security-reviewer @Reviewer', undefined, setup);
+    expect(sent[1].content).toBe('Summarize this session focused on: @security-reviewer @Reviewer.');
+    expect(sent[1].agentMentions).toEqual([
+      { name: 'security-reviewer', source: { value: '@security-reviewer', start: 35, end: 53 } },
+      { name: 'reviewer', source: { value: '@Reviewer', start: 54, end: 63 } },
+    ]);
+  } finally {
+    useConfigStore.setState({ agents: previous });
+  }
 });
 
 test('a notice blocks the attachment save before submitting', async () => {

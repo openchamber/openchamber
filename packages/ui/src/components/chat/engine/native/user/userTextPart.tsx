@@ -6,14 +6,13 @@ import {
 } from '@/lib/messages/attachmentPreview';
 import { parseSkillHref } from '@/lib/messages/inlineMessageLinks';
 import { extractTerminalContexts } from '@/lib/messages/terminalContext';
-import type { FilePart, TextPart } from '@/lib/opencode/model';
+import type { AgentMention, FilePart, TextPart } from '@/lib/opencode/model';
 import { appOwnOrigins } from '@/lib/router/appOrigins';
 import { hasTextSelectionInside } from '@/lib/textSelection';
 import { onNextFrame } from '@/lib/timing/onNextFrame';
 import { hasLiteralPage, pageMarkdown, type ReferenceLinkChips } from '../../../message/parts/referenceLinkChips';
 import type { SessionMentionChips } from '../../../message/parts/sessionMentionChips';
 import { prepareUserMarkdownContent } from '../../../message/parts/userTextPartContent';
-import type { AgentMentionInfo } from '../../../message/types';
 import { el, syncAttribute, syncClass } from '../dom';
 import { NativeMarkdownView } from '../markdown';
 import type { NativeContext } from '../types';
@@ -30,11 +29,11 @@ export type TextPartDependencies = {
     openAttachment(target: AttachmentOpenTarget, event: MouseEvent | KeyboardEvent): void;
 };
 
-function mountMarkdown(text: HTMLElement, part: TextPart, content: string, mention: AgentMentionInfo | undefined,
+function mountMarkdown(text: HTMLElement, part: TextPart, content: string, agentMentions: AgentMention[] | undefined,
     { filenames, isOpenable, sessions, references }: TextPartDependencies, context: NativeContext) {
     const prepared = prepareUserMarkdownContent({
         textContent: content,
-        agentMention: mention,
+        agentMentions,
         skillNames: new Set(context.user?.skillPaths.keys()),
         attachments: filenames.map((filename) => ({
             filename,
@@ -60,7 +59,7 @@ function mountMarkdown(text: HTMLElement, part: TextPart, content: string, menti
 export type TextPartMeasure = { readonly truncated: boolean; readonly lines: number };
 
 export function buildUserTextPart(
-    part: TextPart, mention: AgentMentionInfo | undefined, deps: TextPartDependencies, context: NativeContext,
+    part: TextPart, agentMentions: AgentMention[] | undefined, deps: TextPartDependencies, context: NativeContext,
     measured?: TextPartMeasure,
 ) {
     const { visibleText, contexts } = extractTerminalContexts(part.text);
@@ -70,9 +69,9 @@ export function buildUserTextPart(
     root.append(text);
     const markdown = context.settings?.userMessageRenderingMode !== 'plain' && !hasLiteralPage(visibleText, deps.references);
     const markdownView = markdown
-        ? mountMarkdown(text, part, visibleText, mention, deps, context)
+        ? mountMarkdown(text, part, visibleText, agentMentions, deps, context)
         : null;
-    if (!markdown) text.append(...plainUserText(visibleText, mention, deps.filenames, deps.isOpenable, deps.sessions, deps.references, context));
+    if (!markdown) text.append(...plainUserText(visibleText, agentMentions, deps.filenames, deps.isOpenable, deps.sessions, deps.references, context));
 
     const terminalIslands = contexts.map((terminal, index) => {
         if (index === 0) root.append(el('div', 'mt-2 space-y-1.5'));

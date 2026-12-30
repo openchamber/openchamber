@@ -29,7 +29,7 @@ interface SkillCarrier {
 interface PromptBody {
   text: string;
   files?: { uri: string; name?: string }[];
-  agents?: { name: string }[];
+  agents?: { name: string; mention?: { start: number; end: number; text: string } }[];
   skills?: { id: string }[];
   metadata?: ScheduledPromptMetadata;
 }
@@ -136,11 +136,11 @@ export function createQueuedSkills<Result>({ openCodeFetch, persist, now }: {
       admitUnresolved: async () => {
         if (skills.unresolved.length > 0) await admitInstructions(skills.unresolved);
       },
-      sendPrompt: async (text: string, files: NonNullable<PromptBody['files']>, agentMention: string | undefined, metadata?: ScheduledPromptMetadata) => {
+      sendPrompt: async (text: string, files: NonNullable<PromptBody['files']>, agents: NonNullable<PromptBody['agents']>, metadata?: ScheduledPromptMetadata) => {
         const body: PromptBody = { text };
         if (metadata) body.metadata = metadata;
         if (files.length > 0) body.files = files;
-        if (agentMention) body.agents = [{ name: agentMention }];
+        if (agents.length) body.agents = agents;
         if (skills.attached.length === 0) {
           await prompt(body);
           return;

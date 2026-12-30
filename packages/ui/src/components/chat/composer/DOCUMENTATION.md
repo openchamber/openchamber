@@ -1561,6 +1561,11 @@ copy.
   or a slash is only a candidate: it draws as a file once something confirms
   it (*Why a file chip needs confirming*). A send treats a candidate as a file
   either way and drops the ones that do not exist.
+  Agent mentions keep the original text and one range per occurrence, in
+  typing order. The queue captures those ranges with the agent names. When
+  prompts are joined, each range moves by the preceding text and separators.
+  Snippet expansion and share key removal can also shift ranges. Only names
+  captured before those edits can become links in the sent message.
 - `prefixTokens.ts` — `/command`, `$skill`, `#snippet`. Scanning is deliberately
   generous; **membership in the command, skill or snippet registry is the
   authority**, not the pattern. An unknown `/token` or `$token` stays plain
@@ -2046,8 +2051,9 @@ command can leave the queue untouched and delivery can take only part of it.
   attached context is consumed. Commands that act on session or UI state
   (`/undo`, `/redo`, `/compact`, `/timeline`, `/handoff-review`, `/fork`) take
   only their command text and leave comments, files, and linked context attached;
-   magic prompt commands send that
-  context with the prompt they produce. Their text comes from one read of
+  magic prompt commands send that context with the prompt they produce.
+  If the visible prompt omits a typed mention, the command still sends the
+  agent's name without a text range. The prompt text comes from one read of
   the Magic Prompts that apply in the directory the send lands in, chosen
   when the send starts: the `/btw` fork, the session, else the new-session
   draft; a new chat has no folder yet and reads the global prompts. A failed

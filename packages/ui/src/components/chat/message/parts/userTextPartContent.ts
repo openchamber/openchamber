@@ -2,7 +2,8 @@ import type { Root, RootContent } from 'mdast';
 import remarkParse from 'remark-parse';
 import { defaultRemarkPlugins } from 'streamdown';
 import { unified } from 'unified';
-import type { AgentMentionInfo } from '../types';
+import type { AgentMention } from '@/lib/opencode/model';
+import { agentMentionRanges } from '@/lib/messages/agentMentions';
 import { applyHardLineBreaks, mapNonFencedSegments } from '../../markdown/hardLineBreaks';
 import { markdownMath, remarkLiteralText } from '../../markdown/streamdownPlugins';
 import {
@@ -69,14 +70,14 @@ const literalSourceParser = unified().use(remarkParse).use(remarkLiteralText).us
 const CODE_SOURCE_NODES: ReadonlySet<string> = new Set(['code', 'inlineCode']);
 const LITERAL_SOURCE_NODES: ReadonlySet<string> = new Set(['code', 'inlineCode', 'math', 'inlineMath', 'image', 'definition']);
 
-export const literalSourceRanges = (markdown: string, kind: 'literal' | 'code' = 'literal'): Array<[number, number]> => {
+export const literalSourceRanges = (markdown: string, kind: 'literal' | 'code' | 'links' = 'literal'): Array<[number, number]> => {
     const ranges: Array<[number, number]> = [];
     const nodes = kind === 'code' ? CODE_SOURCE_NODES : LITERAL_SOURCE_NODES;
     const walk = (node: Root | RootContent): void => {
         const start = node.position?.start.offset;
         const end = node.position?.end.offset;
         if (start === undefined || end === undefined) return;
-        if (nodes.has(node.type) || (kind === 'literal' && node.type === 'link' && markdown[start] !== '[')) {
+        if (nodes.has(node.type) || (kind === 'links' && (node.type === 'link' || node.type === 'linkReference')) || (kind === 'literal' && node.type === 'link' && markdown[start] !== '[')) {
             ranges.push([start, end]);
             return;
         }
@@ -103,15 +104,31 @@ const escapeBackslashesBeforePunctuation = (text: string): string => {
     return output + doubleBackslashRuns(text.slice(cursor));
 };
 
+const withAgentLinks = (text: string, agents?: AgentMention[]): string => {
+    const mentions = agentMentionRanges(text, agents);
+    if (!mentions.length) return text;
+    const protectedRanges = literalSourceRanges(text, 'links');
+    let next = 0;
+    let cursor = 0;
+    let output = '';
+    for (const { start, end, token, name } of mentions) {
+        while (next < protectedRanges.length && protectedRanges[next][1] <= start) next++;
+        if (next < protectedRanges.length && protectedRanges[next][0] < end) continue;
+        output += text.slice(cursor, start) + `[${escapeMarkdownLinkText(token)}](<${buildAgentHref(name)}>)`;
+        cursor = end;
+    }
+    return output + text.slice(cursor);
+};
+
 export const prepareUserMarkdownContent = ({
     textContent,
-    agentMention,
+    agentMentions,
     skillNames,
     attachments = [],
     sessionMentions,
 }: {
     textContent: string;
-    agentMention?: AgentMentionInfo;
+    agentMentions?: AgentMention[];
     skillNames: ReadonlySet<string>;
     attachments?: ReadonlyArray<AttachmentCitationLink>;
     sessionMentions?: { chips: SessionMentionChips; origins: readonly string[] };
@@ -119,16 +136,12 @@ export const prepareUserMarkdownContent = ({
     const loneListMarker = LONE_LIST_MARKER_PATTERN.exec(textContent);
     if (loneListMarker) return `\\${loneListMarker[1]}`;
 
-    let content = mapNonFencedSegments(escapeBackslashesBeforePunctuation(textContent), (segment) => withSessionMentionLinks(
+    const linked = withAgentLinks(textContent, agentMentions);
+    let content = mapNonFencedSegments(escapeBackslashesBeforePunctuation(linked), (segment) => withSessionMentionLinks(
         segment,
         sessionMentions,
         (rest) => withAttachmentCitations(rest, attachments),
     ));
-
-    if (agentMention?.token && content.includes(agentMention.token)) {
-        const mentionMarkdown = `[${agentMention.token}](${buildAgentHref(agentMention.name)})`;
-        content = content.replace(agentMention.token, mentionMarkdown);
-    }
 
     content = content.replace(SKILL_TOKEN_PATTERN, (match, prefix: string, scanned: string, offset: number, whole: string) => {
         const skillName = resolveKnownName(scanned, (name) => skillNames.has(name));

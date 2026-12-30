@@ -79,13 +79,19 @@ describe('prepareUserMarkdownContent', () => {
     test('preserves mention conversion', () => {
         const content = prepareUserMarkdownContent({
             textContent: '@agent hello\n/skill-name',
-            agentMention: { name: 'build-agent', token: '@agent' },
+            agentMentions: [{ name: 'build-agent', source: { value: '@agent', start: 0, end: 6 } }],
             skillNames: new Set(['skill-name']),
         });
 
-        expect(content).toContain('[@agent](#openchamber-agent:build-agent)');
+        expect(content).toContain('[@agent](<#openchamber-agent:build-agent>)');
         expect(content).toContain('[/skill-name](#openchamber-skill:skill-name)');
         expect(content).toContain('hello  \n[/skill-name]');
+    });
+
+    test('leaves code, existing links and unrelated longer names intact', () => {
+        const textContent = '`@review` [@review](https://example.org) @review-long @review';
+        const content = prepareUserMarkdownContent({ textContent, agentMentions: [{ name: 'review' }], skillNames: new Set() });
+        expect(content).toBe('`@review` [@review](https://example.org) @review-long [@review](<#openchamber-agent:review>)');
     });
 
     test('links a skill an MCP server serves, named <server>:<skill>', () => {

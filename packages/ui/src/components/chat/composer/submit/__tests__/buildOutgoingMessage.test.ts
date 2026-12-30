@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import { alignAgentMentions, parseAgentMentions } from '@/lib/messages/agentMentions';
 
 import type { AttachedFile } from '@/stores/types/sessionTypes';
 import type { InlineCommentDraft } from '@/stores/useInlineCommentDraftStore';
@@ -17,17 +18,13 @@ import {
 
 const attachment = (id: string) => ({ id, filename: `${id}.txt` } as unknown as AttachedFile);
 
-/**
- * Resolvers with just enough behavior to observe ordering: `@agent:name`
- * names an agent, `@file:x` resolves to an attachment, `/skill` is a skill.
- */
 const deps = (overrides: Partial<OutgoingMessageDeps> = {}): OutgoingMessageDeps => ({
-    parseAgentMention: (text) => {
-        const match = /@agent:(\w+)\s*/.exec(text);
-        return match
-            ? { text: text.replace(match[0], ''), agentName: match[1] }
-            : { text };
-    },
+    parseAgentMentions: (text) => parseAgentMentions(text, [
+        { name: 'reviewer', mode: 'subagent' },
+        { name: 'security', mode: 'subagent' },
+        { name: 'security-reviewer', mode: 'subagent' },
+        { name: 'build', mode: 'primary' },
+    ]),
     extractFileMentions: (text) => {
         const attachments = [...text.matchAll(/@file:(\w+)/g)].map((m) => attachment(m[1]));
         return { text, attachments };
@@ -165,11 +162,11 @@ describe('queued messages', () => {
 
     test('a queued message is placed as captured, never re-resolved', () => {
         const result = buildOutgoingMessage(input({
-            queued: [{ text: '@agent:plan see @file:doc and /deploy' }],
+            queued: [{ text: '@reviewer see @file:doc and /deploy' }],
         }), deps());
-        expect(result.primaryText).toBe('@agent:plan see @file:doc and /deploy');
+        expect(result.primaryText).toBe('@reviewer see @file:doc and /deploy');
         expect(result.primaryAttachments).toEqual([]);
-        expect(result.agentMentionName).toBe(undefined);
+        expect(result.agentMentions).toBe(undefined);
         expect(result.additionalParts).toEqual([]);
     });
 
@@ -188,28 +185,47 @@ describe('queued messages', () => {
 });
 
 describe('agent mentions', () => {
-    test('an agent named in the composer routes the send', () => {
-        expect(buildOutgoingMessage(input({ composerText: '@agent:build do it' }), deps())
-            .agentMentionName).toBe('build');
+    test('keeps complete tokens, casing and repeated mentions in text order', () => {
+        const composerText = '@security-reviewer @Reviewer, @reviewer';
+        const result = buildOutgoingMessage(input({ composerText }), deps());
+        expect(result.primaryText).toBe(composerText);
+        expect(result.agentMentions).toEqual([
+            { name: 'security-reviewer', source: { start: 0, end: 18, value: '@security-reviewer' } },
+            { name: 'reviewer', source: { start: 19, end: 28, value: '@Reviewer' } },
+            { name: 'reviewer', source: { start: 30, end: 39, value: '@reviewer' } },
+        ]);
     });
 
-    test('the first mention wins across queued messages', () => {
+    test('keeps mentions from legacy queued messages in order', () => {
         const result = buildOutgoingMessage(input({
             queued: [{ text: 'a', agentMention: 'plan' }, { text: 'b', agentMention: 'build' }],
         }), deps());
-        expect(result.agentMentionName).toBe('plan');
+        expect(result.agentMentions).toEqual([{ name: 'plan' }, { name: 'build' }]);
     });
 
-    test('a queued mention outranks one typed later', () => {
+    test('positions follow each queued row and the draft through joining and expansion', () => {
+        const queued = buildOutgoingMessage(input({ composerText: '@security-reviewer' }), deps());
         const result = buildOutgoingMessage(input({
-            queued: [{ text: 'a', agentMention: 'plan' }],
-            composerText: '@agent:build b',
+            queued: [{ text: '#note' }, { text: queued.primaryText, agentMentions: queued.agentMentions }],
+            composerText: '@reviewer',
         }), deps());
-        expect(result.agentMentionName).toBe('plan');
+        expect(result.agentMentions?.map((item) => item.source?.start)).toEqual([7, 27]);
+        const expanded = result.primaryText.replace('#note', 'a longer note');
+        expect(alignAgentMentions(result.primaryText, expanded, result.agentMentions ?? []).map((item) => item.source?.start)).toEqual([15, 35]);
     });
 
-    test('no mention leaves the routing unset', () => {
-        expect(buildOutgoingMessage(input({ composerText: 'plain' }), deps()).agentMentionName)
+    test('only the typed occurrence stays linked when a snippet inserts the same name', () => {
+        const original = '#note @reviewer @security-reviewer';
+        const expanded = '@reviewer added a note @reviewer @security-reviewer';
+        const agents = deps().parseAgentMentions(original);
+        expect(alignAgentMentions(original, expanded, agents).map((item) => item.source?.start)).toEqual([23, 33]);
+        expect(alignAgentMentions(original, 'Next @security-reviewer', agents)).toEqual([
+            { name: 'security-reviewer', source: { value: '@security-reviewer', start: 5, end: 23 } },
+        ]);
+    });
+
+    test('ignores primary agents, emails, unknown names and file paths', () => {
+        expect(buildOutgoingMessage(input({ composerText: '@build x@reviewer @security-other @reviewer.ts' }), deps()).agentMentions)
             .toBe(undefined);
     });
 });

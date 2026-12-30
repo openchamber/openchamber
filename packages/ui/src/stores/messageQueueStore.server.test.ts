@@ -287,6 +287,18 @@ describe("server-owned message queue", () => {
     expect(useMessageQueueStore.getState().queuedMessages[key]).toBe(undefined)
   })
 
+  test("agent ranges survive enqueue and the server snapshot with the first name for older clients", async () => {
+    const text = "@one @two"
+    const agentMentions = [
+      { name: "one", source: { value: "@one", start: 0, end: 4 } },
+      { name: "two", source: { value: "@two", start: 5, end: 9 } },
+    ]
+    respond = () => json({ revision: 5, session: session([serverItem("srv-1", text, { agentMentions })]), itemId: "srv-1" })
+    await useMessageQueueStore.getState().addToQueue(target, { content: text, text, agentMentions, sendConfig: { providerID: "p", modelID: "m" } })
+    expect(calls[0].body).toMatchObject({ item: { agentMentions, agentMention: "one" } })
+    expect(useMessageQueueStore.getState().queuedMessages[key]?.[0]).toMatchObject({ id: "srv-1", agentMentions })
+  })
+
   test("addToQueue shows the message at once and settles on the server's copy", async () => {
     respond = () => json({ revision: 5, session: session([serverItem("srv-1", "hi @reviewer", { agentMention: "reviewer", skills: ["setup"] })]), itemId: "srv-1" })
     const pending = useMessageQueueStore.getState().addToQueue(target, {
