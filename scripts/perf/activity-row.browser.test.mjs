@@ -16,6 +16,7 @@ const FONT = path.join(
   'standard_fonts/LiberationSans-Regular.ttf',
 );
 const PHRASE_ROOM_PX = 10.5 * 13;
+const LONG_PHRASE_ROOM_PX = 20 * 13;
 
 const STUBBED = [
   /^@\/components\/(?:layout\/zoneInteractiveContext|connection\/.*|dictation\/.*|session\/.*|ui\/ProviderLogo)$/,
@@ -64,7 +65,7 @@ async function createActivityRowFixture() {
     export const useConfigStore = store({ providers: [], currentAgentName: undefined });
     export const useProjectsStore = store({ projects: [] });
     export const useSessionUIStore = store({ availableWorktreesByProject: new Map() });
-    export const useUIStore = store({ shortcutOverrides: {}, openContextPanelTab: nothing });
+    export const useUIStore = (select) => select({ shortcutOverrides: {}, openContextPanelTab: nothing, isMobile: useScene((scene) => scene.phone) });
     export const useAutoReviewStore = (select) => select({ run: useScene((scene) => scene.review) ? run : null, removeRun: nothing });
     export const selectAutoReviewRun = () => (state) => state.run;
     export const useRepositoryUrlMatcher = nothing;
@@ -119,7 +120,7 @@ async function createActivityRowFixture() {
       document.documentElement.lang = locale;
       const i18n = { locale, direction, locales: [locale], setLocale() {}, label: (value) => value, t: (key, params) => formatTemplate(dicts[locale][key], params) };
       flushSync(() => {
-        useScene.setState({ phrase: 'chat.agentStatus.command', model: 'opus', working: true, review: true, ...scene });
+        useScene.setState({ phrase: 'chat.agentStatus.command', model: 'opus', phone: true, working: true, review: true, ...scene });
         useExtensionWaitsStore.setState({ bySession: many(1, () => ({ waitId: 'w', sessionID: 'ses_fixture', directory: '/repo', source: 'kit/reply', extension: 'Wait Kit', title: waitTitle, label: null, startedAt: 1, status: 'waiting' })) });
         usePrWatchStore.setState({ bySession: many(watches, (index) => ({ sessionID: 'ses_fixture', directory: '/repo', url: 'https://example.com/pull/' + index, number: 5000 + index, title: '', status: 'pending', startedAt: 1 })) });
         root.render(<I18nContext.Provider key={++revision} value={i18n}>
@@ -227,10 +228,10 @@ async function assertActivityRow(client, url) {
         const where = `${locale} ${returnShown ? 'return button' : 'status'} at ${width}px: ${JSON.stringify(row)}`;
         assert.equal(row.column, width - 24, `the row has the phone's width, ${where}`);
         assertChips(row, where);
-        assert.deepEqual([row.shown, row.folded], [['review', 'watch'], '+1'], `the last entry folds into a count without the model, ${where}`);
+        assert.deepEqual([row.shown, row.folded], [['review', 'watch'], '+1'], `the last entry folds into a count, ${where}`);
         if (row.phraseWidth <= PHRASE_ROOM_PX) assert.ok(row.phraseWhole, `the phrase shows whole, ${where}`);
         if (locale === 'en') assert.ok(row.phrase === 'Running a command' && row.phraseWhole, `the phrase shows whole, ${where}`);
-        assert.deepEqual(row.sections, ['model', 'review', 'watch', 'wait'], `the card names the model the status leaves out, ${where}`);
+        assert.deepEqual(row.sections, ['review', 'watch', 'wait'], `the card holds every entry, ${where}`);
       }
     }
   }
@@ -251,29 +252,38 @@ async function assertActivityRow(client, url) {
   assert.deepEqual([three.shown, three.folded, three.phraseWhole], [['review', 'watch', 'wait'], null, true], `three entries fit beside the phrase: ${JSON.stringify(three)}`);
 
   await load(440);
-  const named = await draw({ locale: 'en', watches: 0 });
-  assert.equal(named.phrase, 'Opus is running a command', JSON.stringify(named));
-  assert.ok(named.phraseWhole);
-  assert.deepEqual(named.sections, ['review', 'wait'], 'the card does not repeat the model');
+  const phone = await draw({ locale: 'en', watches: 0 });
+  assert.deepEqual([phone.phrase, phone.words], ['Running a command', false], `a phone names no model where it would fit: ${JSON.stringify(phone)}`);
+  const named = await draw({ locale: 'en', watches: 0, scene: { phone: false } });
+  assert.deepEqual([named.phrase, named.phraseWhole, named.pill], ['Opus is running a command', true, phone.pill], JSON.stringify(named));
   const change = async (phrase, text) => {
     const row = await show({ phrase }, text);
     assert.deepEqual([row.pill, row.shown], [named.pill, named.shown], `the pill stays as the phrase changes to "${text}"`);
-    return row;
   };
-  assert.deepEqual((await change('chat.agentStatus.thinking', 'Opus is thinking')).sections, ['review', 'wait']);
-  assert.deepEqual((await change('chat.agentStatus.secretRun', 'Running a command with secrets')).sections, ['model', 'review', 'wait'], 'a cut phrase moves the model to the card');
-  assert.deepEqual((await change('chat.agentStatus.thinking', 'Thinking')).sections, ['model', 'review', 'wait'], 'the model stays off while the agent keeps working');
+  await change('chat.agentStatus.thinking', 'Opus is thinking');
+  await change('chat.agentStatus.secretRun', 'Running a command with secrets');
+  await change('chat.agentStatus.thinking', 'Thinking');
 
   await client.send('Emulation.setDeviceMetricsOverride', { width: 812, height: 440, deviceScaleFactor: 2, mobile: true });
   await settle();
   const turned = await evaluate('window.measureRow(false)');
-  assert.deepEqual([turned.phrase, turned.sections], ['Opus is thinking', ['review', 'wait']], `the model comes back once the row is wider than where it was cut: ${JSON.stringify(turned)}`);
+  assert.equal(turned.phrase, 'Opus is thinking', `the model comes back once the row is wider than where it was cut: ${JSON.stringify(turned)}`);
 
   await load(472);
   const oneWait = { locale: 'en', watches: 0, waitTitle: 'the build' };
-  const unnamed = await draw({ ...oneWait, scene: { model: null, review: false } });
-  assert.ok(unnamed.words && unnamed.phrase === 'Running a command', `the words fit while no model was ever known: ${JSON.stringify(unnamed)}`);
-  await evaluate(`window.renderRow(${JSON.stringify({ ...oneWait, scene: { model: 'claude-sonnet-4', working: false, review: false } })})`);
+  await draw({ ...oneWait, scene: { review: false } });
+  const drawnAs = new Set();
+  for (let width = 480; width <= 620; width += 5) {
+    await client.send('Emulation.setDeviceMetricsOverride', { width, height: 844, deviceScaleFactor: 2, mobile: true });
+    await settle();
+    const row = await evaluate('window.measureRow(false)');
+    drawnAs.add(row.words ? 'words' : 'icons');
+    const phraseRoom = row.column - 8 - row.pill.width - (row.chip.width - row.phraseWidth);
+    if (row.words) assert.ok(phraseRoom >= LONG_PHRASE_ROOM_PX - 1, `the pill keeps words only beside 20em and the background button, at ${width}px: ${phraseRoom}`);
+  }
+  assert.deepEqual([...drawnAs], ['icons', 'words'], 'the widths cover both forms of the pill');
+  await load(472);
+  await evaluate(`window.renderRow(${JSON.stringify({ ...oneWait, scene: { model: 'claude-sonnet-4', phone: false, working: false, review: false } })})`);
   await settle();
   const started = await evaluate(`(window.setScene({ working: true }), new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve(window.measureRow(false))))))`);
   assert.deepEqual([started.words, started.phrase, started.phraseWhole, started.sections], [false, 'Claude Sonnet 4 is running a command', true, ['wait']], `a turn starts with icons beside the model: ${JSON.stringify(started)}`);
@@ -287,7 +297,7 @@ try {
 } catch (error) {
   if (process.env.OPENCHAMBER_TEST_CHROME) throw error;
 }
-test('the status and the activity pill share a phone\'s row whole in every locale, and keep the model where it fits', {
+test('the status and the activity pill share a phone\'s row whole in every locale, and a wider layout keeps the model where it fits', {
   skip: !chrome && 'Set OPENCHAMBER_TEST_CHROME to run the browser regression', timeout: 240_000,
 }, async () => {
   const fixture = await createActivityRowFixture();

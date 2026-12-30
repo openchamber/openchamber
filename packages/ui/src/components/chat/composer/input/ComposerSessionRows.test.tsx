@@ -19,6 +19,7 @@ const { useExtensionWaitsStore } = await import('@/sync/extension-waits');
 const { usePrWatchStore } = await import('@/sync/pr-watch');
 const { retainTranscript, selectSession, useReadyTranscript } = await import('@/sync/session-select');
 const { useSessionUIStore } = await import('@/sync/session-ui-store');
+const { useUIStore } = await import('@/stores/useUIStore');
 const { SyncProvider } = await import('@/sync/sync-context');
 const { getSyncChildStores } = await import('@/sync/sync-refs');
 const { ChatColumnSessionContext } = await import('../../chatColumnSession');
@@ -253,32 +254,39 @@ const work = async (entries: 'wait' | 'none', riders: 'status' | 'return' = 'sta
 };
 const activity = {
   card: () => host.querySelector<HTMLElement>('.oc-activity-card'),
-  model: () => host.querySelector('[data-section=model]')?.textContent,
-  parts: () => [...host.querySelectorAll<HTMLElement>('[data-activity-part]')].map((part) => part.dataset.activityPart),
+  sections: () => [...host.querySelectorAll<HTMLElement>('.oc-activity-card > [data-section]')].map((section) => section.dataset.section),
   toggle: () => host.querySelector<HTMLButtonElement>('[data-activity-toggle]')!,
   status: () => host.querySelector('[role=status][aria-label]')?.getAttribute('aria-label'),
 };
 const isOpen = () => activity.card()?.hasAttribute('inert') === false;
 
-test('the card names the model once the status drops it, without an entry in the pill', async () => {
+test('the card holds only the entries after the status drops the model', async () => {
   await work('wait');
   expect(activity.status()).toBe('Opus is running a command');
-  expect(activity.model()).toBeUndefined();
-  expect(activity.parts()).toEqual(['wait']);
   await act(async () => activityRow.dropModel());
   expect(activity.status()).toBe('Running a command');
-  expect(activity.model()).toBe('Opus');
-  expect(activity.card()?.firstElementChild?.getAttribute('data-section')).toBe('model');
-  expect(activity.parts()).toEqual(['wait']);
+  expect(activity.sections()).toEqual(['wait']);
 });
 
-test('a retry reads the same in the status and the return button, and its model is in the card', async () => {
+for (const entries of ['wait', 'none'] as const) test(`the phone names no model in the status or the return button, with ${entries === 'wait' ? 'a' : 'no'} pill`, async () => {
+  useUIStore.setState({ isMobile: true });
+  try {
+    await work(entries, 'return');
+    expect(activity.status()).toBe('Running a command');
+    expect(host.querySelector('[data-scroll-return]')?.textContent).toBe('Running a command');
+    expect(host.querySelectorAll('.oc-activity-pill')).toHaveLength(entries === 'wait' ? 1 : 0);
+  } finally {
+    useUIStore.setState({ isMobile: false });
+  }
+});
+
+test('a retry reads the same in the status and the return button', async () => {
   await work('wait', 'return');
   await act(async () => getSyncChildStores().getChild('/repo')!.setState({ session_status: { a: { type: 'retry', attempt: 3, next: 0, message: '' } } }));
   expect(activity.status()).toBe('Retrying (attempt 3)');
   expect(host.querySelector('[role=status][aria-label]')?.textContent).toBe('Retrying');
   expect(host.querySelector('[data-scroll-return]')?.textContent).toBe('Retrying');
-  expect(activity.model()).toBe('Opus');
+  expect(activity.sections()).toEqual(['wait']);
 });
 
 test('the status opens the card at the first entry and closes it again', async () => {
@@ -293,38 +301,21 @@ test('the status opens the card at the first entry and closes it again', async (
   expect(activity.toggle().getAttribute('aria-expanded')).toBe('false');
 });
 
-test('with nothing pending the status opens a card that holds only the dropped model', async () => {
+test('with nothing pending the status is no button, also after it drops the model', async () => {
   await work('none');
+  await act(async () => activityRow.dropModel());
+  expect(activity.status()).toBe('Running a command');
   expect(activity.card()).toBeNull();
   expect(activity.toggle()).toBeNull();
-  await act(async () => activityRow.dropModel());
-  expect(host.querySelector('.oc-activity-pill')).toBeNull();
-  await act(async () => activity.toggle().click());
-  expect(isOpen()).toBe(true);
-  expect(activity.card()?.textContent).toBe('Opus');
-  await act(async () => host.querySelector('p')!.click());
-  expect(isOpen()).toBe(false);
 });
 
-test('a permission opens the card that held only the model', async () => {
-  await work('none');
-  await act(async () => activityRow.dropModel());
-  expect(isOpen()).toBe(false);
-  await act(async () => getSyncChildStores().getChild('/repo')!.setState({
-    permission: { a: [{ id: 'per_a', sessionID: 'a', action: 'webfetch', resources: ['https://example.com/'] }] },
-  }));
-  expect(isOpen()).toBe(true);
-  expect(host.querySelector('[data-activity-part=permission]')?.getAttribute('aria-expanded')).toBe('true');
-});
-
-test('an open card closes when its last entry leaves, also with the model still in it', async () => {
+test('an open card and the status button go when the last entry leaves', async () => {
   await work('wait');
-  await act(async () => activityRow.dropModel());
   await act(async () => activity.toggle().click());
   expect(isOpen()).toBe(true);
   await act(async () => useExtensionWaitsStore.setState({ bySession: new Map() }));
-  expect(host.querySelector('.oc-activity-pill')).toBeNull();
-  expect(isOpen()).toBe(false);
+  expect(activity.card()).toBeNull();
+  expect(activity.toggle()).toBeNull();
 });
 
 test('entries show a count from two up, pull request watches included', async () => {
@@ -351,23 +342,6 @@ test('a composer kept behind the read-only banner draws no pill or card and leav
   expect(drawn()).toEqual([1, 1]);
   await act(async () => activity.toggle().click());
   expect(isOpen()).toBe(true);
-});
-
-test('an open card that holds only the model closes with a switch to another working chat', async () => {
-  await work('none');
-  const store = getSyncChildStores().getChild('/repo')!;
-  const { a } = store.getState().message;
-  const retry = { type: 'retry' as const, attempt: 1, next: 0, message: '' };
-  await act(async () => store.setState({
-    session_status: { a: retry, b: retry },
-    message: { a, b: a!.map((message) => ({ ...message, id: 'msg_b', sessionID: 'b' })) },
-  }));
-  await act(async () => activity.toggle().click());
-  expect(isOpen()).toBe(true);
-  await open('b');
-  await column('b', { activity: true, riders: 'status' });
-  expect(activity.model()).toBe('Opus');
-  expect(isOpen()).toBe(false);
 });
 
 test('the status and the return button count a relative retry down to one deadline', async () => {

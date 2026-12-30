@@ -4,8 +4,8 @@ import { useActivityRowView, useReportActivityStatus } from '@/hooks/useActivity
 import { useAssistantStatus } from '@/hooks/useAssistantStatus';
 import { useBackgroundSessionWork } from '@/hooks/useBackgroundSessionWork';
 import { useKeybind } from '@/hooks/useKeybind';
+import { useStatusModelName } from '@/hooks/useStatusModelName';
 import { useConfigStore } from '@/stores/useConfigStore';
-import { getProviderModelDisplayName } from '@/lib/modelDisplay';
 import { useChatSessionSelection } from './chatColumnSession';
 import { selectNamesModel } from './composer/state/activityRow';
 import { StatusRow } from './StatusRow';
@@ -13,7 +13,6 @@ import { StatusRow } from './StatusRow';
 export const StatusRowContainer: React.FC = React.memo(() => {
     const { activeModel, working } = useAssistantStatus();
     const currentAgentName = useConfigStore((state) => state.currentAgentName);
-    const providers = useConfigStore((state) => state.providers);
     const backgroundWork = useBackgroundSessionWork();
     const { sessionId } = useChatSessionSelection();
     const namesModel = useActivityRowView(selectNamesModel);
@@ -24,21 +23,11 @@ export const StatusRowContainer: React.FC = React.memo(() => {
         backgroundWork();
     });
 
-    const modelDisplayName = React.useMemo(() => {
-        if (!activeModel) {
-            return null;
-        }
-        const provider = providers.length > 0
-            ? providers.find((candidate) => candidate.id === activeModel.providerId)
-            : undefined;
-        return getProviderModelDisplayName(provider, activeModel.modelId) || null;
-    }, [activeModel, providers]);
-    const providerId = activeModel?.providerId ?? null;
+    const modelName = useStatusModelName(activeModel);
     useReportActivityStatus({
         session: sessionId,
         working: working.isWorking,
-        model: modelDisplayName,
-        providerId,
+        model: modelName,
         retrying: working.retryInfo !== null,
     });
 
@@ -51,8 +40,8 @@ export const StatusRowContainer: React.FC = React.memo(() => {
             abortActive={working.abortActive}
             retryInfo={working.retryInfo}
             agentName={currentAgentName}
-            modelName={namesModel ? modelDisplayName : null}
-            providerId={providerId}
+            modelName={namesModel ? modelName : null}
+            providerId={activeModel?.providerId ?? null}
             onBackground={working.canBackground ? backgroundWork : undefined}
             card={card}
         />

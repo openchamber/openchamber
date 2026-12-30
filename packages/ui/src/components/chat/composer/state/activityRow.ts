@@ -9,8 +9,6 @@ const IDLE_PLAN: ActivityRowPlan = { model: true, words: true, kept: Infinity, p
 interface ActivityRowStatus {
     session: string | null;
     model: string | null;
-    providerId: string | null;
-    retrying: boolean;
 }
 
 export interface ActivityCard {
@@ -21,7 +19,6 @@ export interface ActivityCard {
 
 export interface ActivityRowView {
     status: ActivityRowStatus | null;
-    measuredModel: string | null;
     namesModel: boolean;
     statusRoomPx: number;
     card: ActivityCard | null;
@@ -34,7 +31,7 @@ interface ActivityPill {
 }
 
 export const createActivityRow = () => {
-    const view = createStore<ActivityRowView>(() => ({ status: null, measuredModel: null, namesModel: true, statusRoomPx: 0, card: null }));
+    const view = createStore<ActivityRowView>(() => ({ status: null, namesModel: true, statusRoomPx: 0, card: null }));
     const retries = new Map<string | null, { attempt: number | undefined; next: number; deadline: number }>();
     let ruler: HTMLElement | null = null;
     let pill: ActivityPill | null = null;
@@ -62,22 +59,22 @@ export const createActivityRow = () => {
     const show = (status: ActivityRowStatus | null) => {
         cancelSettling?.();
         cancelSettling = undefined;
-        const before = view.getState();
-        if (!status && !before.status) return;
-        const sameSession = before.status?.session === status?.session;
-        const measuredModel = status?.model ?? (sameSession ? before.measuredModel : null);
-        if (!sameSession || measuredModel !== before.measuredModel) modelCutAtPx = 0;
-        view.setState({ status, measuredModel });
+        const before = view.getState().status;
+        if (!status && !before) return;
+        if (before?.session !== status?.session || before?.model !== status?.model) modelCutAtPx = 0;
+        view.setState({ status });
         fit();
     };
 
     return {
         view,
         fit,
-        setStatus: (session: string | null, next: Omit<ActivityRowStatus, 'session'> | null) => {
+        setStatus: (session: string | null, next: { model: string | null; retrying: boolean } | null) => {
             if (!next?.retrying) retries.delete(session);
-            if (next) show({ ...next, session });
-            else if (view.getState().status?.session === session) cancelSettling ??= afterDelay(SETTLE_MS, () => show(null));
+            const before = view.getState().status;
+            const same = before?.session === session;
+            if (next) show({ session, model: next.model ?? (same ? before.model : null) });
+            else if (same) cancelSettling ??= afterDelay(SETTLE_MS, () => show(null));
             else show(null);
         },
         clearStatus: () => show(null),
@@ -128,4 +125,3 @@ export const createActivityRow = () => {
 export type ActivityRow = ReturnType<typeof createActivityRow>;
 
 export const selectNamesModel = (view: ActivityRowView) => view.namesModel;
-export const selectModelInCard = ({ status, namesModel }: ActivityRowView) => (status?.model && (!namesModel || status.retrying) ? status : null);

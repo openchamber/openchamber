@@ -43,7 +43,6 @@
   display: flex;
   justify-content: flex-end;
   width: 100%;
-  min-height: 1.75rem;
 }
 
 .oc-composer-riders .chat-input-column > div {
@@ -51,7 +50,8 @@
 }
 
 /* Two widths of the status chip, with its logo and edges: a short phrase beside
-   the background button, and the model with a usual phrase. */
+   the background button, and the model with a usual phrase or, without a
+   model, a long phrase beside the button. */
 .oc-status-ruler {
   --oc-status-chrome: 2.25rem;
   --oc-status-background: 1.625rem;
@@ -66,6 +66,7 @@
 .oc-status-ruler > span { flex: none; }
 .oc-status-ruler > :first-child { width: calc(10.5em + var(--oc-status-chrome) + var(--oc-status-background)); }
 .oc-status-ruler > :last-child { padding-inline-end: calc(12em + var(--oc-status-chrome)); }
+.oc-status-ruler > [data-prefix=""] { padding-inline-end: calc(20em + var(--oc-status-chrome) + var(--oc-status-background)); }
 .oc-status-ruler > :last-child::before { content: attr(data-prefix); }
 
 :root.mobile-pointer:not(.desktop-runtime) .oc-status-ruler {
@@ -100,7 +101,6 @@
   transition: width var(--oc-motion-layout-duration) var(--oc-motion-layout-easing);
 }
 
-:root.mobile-pointer:not(.desktop-runtime) .oc-activity-rail { min-height: max(1.75rem, 38px); }
 :root.mobile-pointer:not(.desktop-runtime) .oc-activity-pill {
   height: max(1.75rem, 38px); /* 36px touch target plus the border */
 }

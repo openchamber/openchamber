@@ -8,8 +8,7 @@ import { useI18n } from '@/lib/i18n';
 import { useAgentStatusLabel } from '@/hooks/useAgentStatusLabel';
 import { useAssistantStatus } from '@/hooks/useAssistantStatus';
 import { useBackgroundSessionWork } from '@/hooks/useBackgroundSessionWork';
-import { useConfigStore } from '@/stores/useConfigStore';
-import { getProviderModelDisplayName } from '@/lib/modelDisplay';
+import { useStatusModelName } from '@/hooks/useStatusModelName';
 import { BackgroundWorkButton } from './BackgroundWorkButton';
 import { registerFloatingPanelClearanceReader } from '@/components/chat/composer/state/composerInsetReaders';
 import { selectNamesModel } from '@/components/chat/composer/state/activityRow';
@@ -41,15 +40,8 @@ const ScrollAction: React.FC<{ onClick: () => void; children?: React.ReactNode }
 
 const WorkingPillBody: React.FC<{ onClick: () => void }> = ({ onClick }) => {
     const { activeModel, working } = useAssistantStatus();
-    const providers = useConfigStore((state) => state.providers);
     const backgroundWork = useBackgroundSessionWork();
-
-    const modelName = React.useMemo(() => {
-        if (!activeModel) return null;
-        const provider = providers.find((candidate) => candidate.id === activeModel.providerId);
-        return getProviderModelDisplayName(provider, activeModel.modelId) || null;
-    }, [activeModel, providers]);
-
+    const modelName = useStatusModelName(activeModel);
     const namesModel = useActivityRowView(selectNamesModel);
     const shownModel = namesModel ? modelName : null;
     const statusLabel = useAgentStatusLabel(working.isWorking ? working.status : null, shownModel);

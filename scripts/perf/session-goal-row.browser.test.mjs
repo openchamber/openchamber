@@ -72,7 +72,6 @@ async function createGoalRowFixture() {
     export const useGlobalSessionsStore = (select) => select({ entityById: new Map() });
     const shown = { session: { sessionId: 'ses_fixture', directory: '/repo' }, early: false };
     export const useShownSession = () => shown;
-    export const ProviderLogo = () => null;
   `);
   const imports = LOCALES.map((locale, index) => `import { dict as d${index} } from '@/lib/i18n/messages/${locale}';`).join('\n');
   writeFileSync(path.join(fixture, 'fixture.tsx'), `
@@ -189,7 +188,6 @@ async function createGoalRowFixture() {
     { find: /^@\/sync\/global-session-status$/, replacement: stub },
     { find: /^@\/stores\/useGlobalSessionsStore$/, replacement: stub },
     { find: /^(?:\.\.\/)+column\/useShownSession$/, replacement: stub },
-    { find: /^@\/components\/ui\/ProviderLogo$/, replacement: stub },
   ] }) };
 }
 

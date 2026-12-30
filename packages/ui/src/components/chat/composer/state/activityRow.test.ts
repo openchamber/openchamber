@@ -3,9 +3,9 @@ import { installDom } from '@/components/chat/engine/native/testing/dom';
 import type { ActivityRowPlan } from './activityRowPlan';
 
 const dom = installDom();
-const { createActivityRow, selectModelInCard } = await import('./activityRow');
+const { createActivityRow } = await import('./activityRow');
 
-const OPUS = { model: 'Opus', providerId: 'anthropic', retrying: false };
+const OPUS = { model: 'Opus', retrying: false };
 const box = (tag: string, width: number, height = 0) => {
     const node = document.createElement(tag);
     Object.defineProperty(node, 'clientWidth', { value: width });
@@ -102,7 +102,6 @@ describe('a model the status dropped', () => {
         row.setStatus('a', OPUS);
         row.fit();
         expect(view().namesModel).toBe(false);
-        expect(selectModelInCard(view())?.model).toBe('Opus');
     });
 
     test('comes back with the next turn', () => {
@@ -124,31 +123,6 @@ describe('a model the status dropped', () => {
         row.setStatus('a', { ...OPUS, model: 'GPT' });
         expect(view().namesModel).toBe(true);
     });
-});
-
-test('the card names the model while the status does not, and during a retry', () => {
-    const wide = setUp();
-    expect(selectModelInCard(wide.view())).toBeNull();
-    wide.row.setStatus('a', OPUS);
-    expect(selectModelInCard(wide.view())).toBeNull();
-    wide.row.setStatus('a', { ...OPUS, retrying: true });
-    expect(selectModelInCard(wide.view())).toMatchObject({ model: 'Opus', providerId: 'anthropic' });
-
-    const narrow = setUp({ width: 336 });
-    narrow.row.setStatus('a', { ...OPUS, model: null });
-    expect(narrow.view().namesModel).toBe(false);
-    expect(selectModelInCard(narrow.view())).toBeNull();
-    narrow.row.setStatus('a', OPUS);
-    expect(selectModelInCard(narrow.view())?.model).toBe('Opus');
-});
-
-test('the card names no model while the status reports none, also after one it dropped', () => {
-    const { row, view } = setUp();
-    row.setStatus('a', OPUS);
-    row.dropModel();
-    expect(selectModelInCard(view())?.model).toBe('Opus');
-    row.setStatus('a', { ...OPUS, model: null });
-    expect(selectModelInCard(view())).toBeNull();
 });
 
 test('the idle pill leaves room for the return arrow only while it shows', () => {

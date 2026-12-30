@@ -94,7 +94,9 @@ read through `hooks/useActivityRow.ts`) for both, and
 `planActivityRow` (`state/activityRowPlan.ts`) decides from measured widths:
 
 1. While the pill with its words fits beside the status naming the model, with
-   12em for the phrase, both show whole.
+   12em for the phrase, both show whole. A status without a model reserves
+   20em and the "Move to background" button instead, so a long phrase fits
+   beside the words too.
 2. Otherwise every entry is an icon, requests and blockers included, with its
    count from 2 up, and quick actions stay in the card.
 3. Entries fold from the end of the order into "+N" on the arrow until 10.5em
@@ -113,20 +115,20 @@ is measured on a copy that is gone before the next paint: hiding a label in
 the live pill and showing it again would replay its entrance. It takes its icon
 width without a transition, because the status arrives at full width beside it.
 
-A compaction reports no model, since another one can do it. Neither the status
-nor the card names one then, and only the ruler keeps the last width, so the
-pill stays as it is.
+The mobile composer's status never names the model (`useStatusModelName`).
+Subagents can work with other models, the model line shows the one the next
+message goes to, and the reply's footer names the one that answered. Elsewhere
+nothing replaces a name that doesn't fit. A compaction reports no model, since
+another one can do it; the ruler keeps the last width then, so the pill stays
+as it is.
 
 The plan keeps the status for a second after it leaves, so the words do not
 flash between steps or queued turns. Another session takes its own state at
 once. While the chat idles the pill shortens its lower-priority entries first
 and leaves room for the return arrow only while that shows.
 
-While the status does not name the model, during a retry too, the card starts
-with the provider's logo and the model. That row is no entry of the pill. The
-status opens the card whenever there is one, so with nothing pending a
-dropped model name is still one tap away. An open card closes when its last
-entry leaves and when the chat changes. A composer kept mounted behind the
+The status opens the card while there is one and is no button with nothing
+pending. A composer kept mounted behind the
 read-only banner draws no pill or card, since the banner's rows own the row.
 
 ### Request panels

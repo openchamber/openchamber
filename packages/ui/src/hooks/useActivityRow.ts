@@ -17,17 +17,16 @@ export const useFitActivityRowTo = (prefix: string) => {
     React.useLayoutEffect(() => row.fit(), [row, prefix]);
 };
 
-export const useReportActivityStatus = ({ session, working, model, providerId, retrying }: {
+export const useReportActivityStatus = ({ session, working, model, retrying }: {
     session: string | null;
     working: boolean;
     model: string | null;
-    providerId: string | null;
     retrying: boolean;
 }) => {
     const row = useActivityRow();
     React.useLayoutEffect(() => {
-        row.setStatus(session, working ? { model, providerId, retrying } : null);
-    }, [row, session, working, model, providerId, retrying]);
+        row.setStatus(session, working ? { model, retrying } : null);
+    }, [row, session, working, model, retrying]);
     React.useLayoutEffect(() => row.clearStatus, [row]);
 };
 

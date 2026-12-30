@@ -41,7 +41,7 @@ import { ComposerPromptReadOnlyContext, ComposerRecordingSlotContext, useSlotCom
 const StatusRuler: React.FC = () => {
     const { t } = useI18n();
     const row = useActivityRow();
-    const model = useActivityRowView((view) => view.measuredModel);
+    const model = useActivityRowView((view) => view.status?.model);
     const prefix = model ? `${t('chat.statusRow.modelStatus', { model, status: '' }).trim()} ` : '';
     useFitActivityRowTo(prefix);
     return <span ref={row.attachRuler} className="oc-status-ruler" aria-hidden="true"><span /><span data-prefix={prefix} /></span>;

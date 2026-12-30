@@ -4,7 +4,6 @@ import { useActivityRow } from './useActivityRow';
 interface ActivityPillLayout {
     rail: React.RefObject<HTMLElement | null>;
     layoutKey: string;
-    hasPill: boolean;
     onFit: (doneFits: boolean) => void;
 }
 
@@ -49,11 +48,11 @@ const measurePill = (pill: HTMLElement) => {
     return sizes;
 };
 
-export function useActivityPillLayout({ rail, layoutKey, hasPill, onFit }: ActivityPillLayout) {
+export function useActivityPillLayout({ rail, layoutKey, onFit }: ActivityPillLayout) {
     const row = useActivityRow();
     React.useLayoutEffect(() => {
         const node = rail.current;
-        const pill = hasPill ? node?.querySelector<HTMLElement>('.oc-activity-pill') : null;
+        const pill = node?.querySelector<HTMLElement>('.oc-activity-pill');
         if (!node || !pill) return;
         return row.attachPill({
             node,
@@ -88,9 +87,7 @@ export function useActivityPillLayout({ rail, layoutKey, hasPill, onFit }: Activ
                 return { widthPx };
             },
         });
-    }, [row, rail, hasPill, onFit]);
+    }, [row, rail, onFit]);
 
-    React.useLayoutEffect(() => {
-        if (hasPill) row.fit();
-    }, [row, hasPill, layoutKey]);
+    React.useLayoutEffect(() => row.fit(), [row, layoutKey]);
 }
