@@ -43,7 +43,6 @@ import {
 } from '@/components/ui/command';
 import { Spinner } from "@/components/ui/spinner";
 import { Button } from '@/components/ui/button';
-
 import { useRuntimeAPIs } from '@/hooks/useRuntimeAPIs';
 import { useUIStore, type PendingDiffScope } from '@/stores/useUIStore';
 import { useWalkthroughStore } from '@/stores/useWalkthroughStore';
@@ -88,6 +87,7 @@ import {
   type BranchIntegrationTarget,
 } from './git/branchIntegration';
 import { deriveBaseBranch } from './git/baseBranch';
+import { isBranchScopeOffered } from './branchDiffScope';
 import { isConflictedStatusFile } from './git/changeStatus';
 import { getFreshestSourceControlStatusForBranch, useGitHubPrStatusStore } from '@/stores/useGitHubPrStatusStore';
 import { getSourceControlAuthKey, getSourceControlReadContextAuthState, useSourceControlAuthStore, useConnectedAccountIds } from '@/stores/useSourceControlAuthStore';
@@ -1634,7 +1634,7 @@ const GitViewBody: React.FC<GitViewProps> = ({
   const showWorkingWalkthroughAction = hasWorkingChanges && !isMobile && !isVSCodeRuntime();
 
   const { scopeControl: workingScopeControl, trailingControls: workingTrailingControls } = useWorkingHeaderControls({
-    workingCount: totalWorkingFileCount, stagedCount, turnCount: lastTurnCount, showBranchOption: Boolean(branches?.all?.length),
+    workingCount: totalWorkingFileCount, stagedCount, turnCount: lastTurnCount, showBranchOption: isBranchScopeOffered(currentBranch, null, branches?.all ?? [], binding.contexts[0]?.primaryRemote),
     changeRequestTerm: prChangeRequestTerm, onScopeChange: handleScopeChange,
     unreviewedOnly: changeGroups.length > 0 ? unreviewedOnly : undefined, onChangeUnreviewedOnly: setUnreviewedOnly,
     showAllRepositories, onChangeShowAllRepositories: setShowAllRepositories,

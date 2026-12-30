@@ -1941,8 +1941,16 @@ test('Branch keeps the base picker open when Git cannot detect a base', async ()
       : comparison(request),
   });
   await view.until(() => view.container.textContent?.includes('Working tree clean') === true);
+  const { useUIStore } = await import('@/stores/useUIStore');
+  const lastScope = useUIStore.getState().lastGitPanelScope;
+  cleanups.push(() => { useUIStore.setState({ lastGitPanelScope: lastScope }); });
 
-  await view.scope('branch');
+  await view.scope('commit');
+  await view.until(() => view.button('Select change mode') !== null);
+  await view.click(view.button('Select change mode'));
+  await view.until(() => [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].some((item) => item.textContent?.startsWith('Branch')));
+  const branchItem = [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].find((item) => item.textContent?.startsWith('Branch'));
+  await view.click(branchItem);
   await view.until(() => view.container.textContent?.includes('Select a base branch') === true);
   await view.click(view.button('Base branch'));
   await view.click(document.querySelector<HTMLElement>('[data-value="refs/heads/main"]'));

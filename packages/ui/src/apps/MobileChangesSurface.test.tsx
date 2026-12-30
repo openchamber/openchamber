@@ -333,6 +333,128 @@ test('mobile comparisons drill into files, retry, resume, change source, and yie
   // test processes at once, and there it crossed the 5 second default on Windows.
 }, 30_000);
 
+test('mobile Changes offers Branch without a recorded base and keeps its picker open', async () => {
+  const dom = new Window({ url: 'http://localhost' });
+  dom.happyDOM.setWindowSize({ width: 390, height: 844 });
+  const originals = new Map<string, PropertyDescriptor | undefined>();
+  const globals = {
+    window: dom, document: dom.document, navigator: dom.navigator, location: dom.location, localStorage: dom.localStorage,
+    Element: dom.Element, HTMLElement: dom.HTMLElement, HTMLInputElement: dom.HTMLInputElement, Node: dom.Node,
+    customElements: dom.customElements, CSSStyleSheet: dom.CSSStyleSheet,
+    Event: dom.Event, CustomEvent: dom.CustomEvent, KeyboardEvent: dom.KeyboardEvent, MouseEvent: dom.MouseEvent,
+    MutationObserver: dom.MutationObserver, ResizeObserver: dom.ResizeObserver,
+    getComputedStyle: dom.getComputedStyle.bind(dom), requestAnimationFrame: dom.requestAnimationFrame.bind(dom),
+    cancelAnimationFrame: dom.cancelAnimationFrame.bind(dom), IS_REACT_ACT_ENVIRONMENT: true,
+  };
+  for (const [name, value] of Object.entries(globals)) {
+    originals.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
+    Object.defineProperty(globalThis, name, { configurable: true, writable: true, value });
+  }
+  const requests: URL[] = [];
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = Object.assign(async (input: RequestInfo | URL) => {
+    const url = new URL(input instanceof Request ? input.url : String(input), 'http://localhost');
+    if (url.pathname === '/api/fs/home' || url.pathname === '/api/session-folders') return new Promise<Response>(() => {});
+    requests.push(url);
+    switch (url.pathname) {
+      case '/api/git/remotes': return Response.json([]);
+      case '/api/git/identities': return Response.json([]);
+      case '/api/git/global-identity': return Response.json(null);
+      case '/api/git/branch-base': return Response.json({ base: null });
+      case '/api/git/branches': return Response.json({ all: ['feature', 'main', 'remotes/origin/main'], current: 'feature', branches: {}, defaultBranches: {} });
+      case '/api/git/range-files': return Response.json({ files: [{ path: 'branch-only.ts', status: 'A' }] });
+      case '/api/source-control/binding': return Response.json({
+        status: 'bound', revision: 1,
+        repository: { supported: true, repositoryId: 'repo-no-base', configRevision: 'rev', bare: false,
+          remotes: [{ name: 'origin', fetch: ENDPOINT, push: ENDPOINT }] },
+        binding: { repositoryId: 'repo-no-base', configRevision: 'rev', revision: 1, state: 'bound',
+          providers: [{ provider: 'github', instance: 'github.com', accountId: ACCOUNT_ID, primaryRemote: 'origin', readiness: 'ready', endpoint: ENDPOINT }],
+          remotes: [], auxiliary: [] },
+      });
+      case '/api/source-control/github/pr/status': return Response.json({ identity: GITHUB, project: UPSTREAM, branch: 'feature', changeRequest: null } satisfies ChangeRequestStatus);
+      case '/api/source-control/github/pulls/list': return Response.json({ items: [], page: 1, hasMore: false } satisfies PageResult<ChangeRequest>);
+      default: return new Response('{}', { status: 404 });
+    }
+  }, originalFetch);
+  const { createRoot } = await import('react-dom/client');
+  const { I18nProvider } = await import('@/lib/i18n');
+  const { RuntimeAPIContext } = await import('@/contexts/runtimeAPIContext');
+  const { createWebAPIs } = await import('../../../web/src/api/index');
+  const { useGitStore } = await import('@/stores/useGitStore');
+  const { getSourceControlAuthKey, useSourceControlAuthStore } = await import('@/stores/useSourceControlAuthStore');
+  useSourceControlAuthStore.setState({
+    entries: { [getSourceControlAuthKey({ provider: 'github', instance: 'github.com' })]: { status: CONNECTED, isLoading: false, hasChecked: true } },
+  });
+  const { useSourceControlProviderRegistry } = await import('@/lib/source-control/providers/registry');
+  const { githubLikeDescriptor } = await import('@/lib/source-control/providers/descriptor.fixture');
+  const servedGitHub = githubLikeDescriptor();
+  useSourceControlProviderRegistry.setState({ ordered: [servedGitHub], byId: new Map([[servedGitHub.id, servedGitHub]]), status: 'ready', holdsList: true });
+  const { MobileChangesPane } = await import('./MobileChangesSurface');
+  const apis = createWebAPIs();
+  const directory = '/repo-no-base';
+  const status: GitStatus = { current: 'feature', tracking: null, ahead: 0, behind: 0, files: [], isClean: true, diffStats: { staged: {}, working: {} } };
+  const previousGit = { directories: useGitStore.getState().directories, activeDirectory: useGitStore.getState().activeDirectory };
+  useGitStore.getState().setActiveDirectory(directory);
+  const previous = useGitStore.getState().getDirectoryState(directory);
+  if (!previous) throw new Error('Missing repository state');
+  const now = Date.now();
+  const directories = new Map(useGitStore.getState().directories);
+  directories.set(directory, {
+    ...previous, status, isGitRepo: true,
+    branches: { all: ['feature', 'main', 'remotes/origin/main'], current: 'feature', branches: {}, defaultBranches: {} },
+    log: { all: [], latest: null, total: 0 }, identity: { userName: 'Test Author', userEmail: 'test@example.com' },
+    lastStatusFetch: now, lastBranchesFetch: now, lastLogFetch: now, lastIdentityFetch: now, lastRepoCheckAt: now,
+  });
+  useGitStore.setState({ directories });
+  const container = document.createElement('div');
+  document.body.append(container);
+  const root = createRoot(container);
+  const until = async (done: () => boolean) => {
+    if (done()) return;
+    await new Promise<void>((resolve) => {
+      const observer = new MutationObserver(() => {
+        if (!done()) return;
+        observer.disconnect();
+        resolve();
+      });
+      observer.observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
+    });
+  };
+  try {
+    await act(async () => {
+      root.render(<SyncProvider sdk={SYNC_SDK} directory={directory}><I18nProvider><RuntimeAPIContext.Provider value={apis}>
+        <MobileChangesPane rootDirectory={directory}
+          repository={{ rootIsGitRepo: true, gitDirectory: directory, nestedRepos: null, nestedRepoSelection: null, repositoryOptions: null, repositoriesKnown: true, unreadable: null }}
+          visible />
+      </RuntimeAPIContext.Provider></I18nProvider></SyncProvider>);
+    });
+    const trigger = container.querySelector<HTMLElement>('[aria-label="Select change mode"]');
+    if (!trigger) throw new Error('Missing change mode trigger');
+    await act(async () => { trigger.click(); });
+    await until(() => [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].some((item) => item.textContent === 'Branch'));
+    const branchItem = [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].find((item) => item.textContent === 'Branch');
+    await act(async () => { branchItem?.click(); });
+    await until(() => container.textContent?.includes('Select a base branch') === true);
+    expect(container.querySelector('[aria-label="Base branch"]')).not.toBeNull();
+    const baseTrigger = container.querySelector<HTMLElement>('[aria-label="Base branch"]');
+    await act(async () => { baseTrigger?.click(); });
+    await until(() => document.querySelector('[cmdk-item][data-value="refs/heads/main"]') !== null);
+    const mainOption = document.querySelector<HTMLElement>('[cmdk-item][data-value="refs/heads/main"]');
+    await act(async () => { mainOption?.click(); });
+    await until(() => requests.some((url) => url.pathname === '/api/git/range-files' && url.searchParams.get('base') === 'refs/heads/main'));
+    await until(() => container.textContent?.includes('branch-only.ts') === true);
+  } finally {
+    await act(async () => root.unmount());
+    useGitStore.setState(previousGit);
+    globalThis.fetch = originalFetch;
+    await dom.happyDOM.abort();
+    for (const [name, descriptor] of originals) {
+      if (descriptor) Object.defineProperty(globalThis, name, descriptor);
+      else Reflect.deleteProperty(globalThis, name);
+    }
+  }
+}, 30_000);
+
 const mountWorkingChanges = async (
   files: GitStatus['files'],
   revert: (init: RequestInit | undefined, url: URL) => Promise<Response>,
