@@ -35,7 +35,9 @@ export function useActivityCardDismiss(anchor: React.RefObject<HTMLElement | nul
             onEscape();
         };
         const outside = (event: MouseEvent) => {
-            if (event.target instanceof Node && !anchor.current?.contains(event.target)) onOutside();
+            if (!(event.target instanceof Element) || anchor.current?.contains(event.target)) return;
+            if (column.contains(event.target) && event.target.closest('[data-activity-toggle]')) return;
+            onOutside();
         };
         column.addEventListener('keydown', escape);
         document.addEventListener('click', outside, true);

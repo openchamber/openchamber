@@ -123,6 +123,8 @@ import { tooltipsChatI18n } from './tooltips-chat.i18n';
 
 export const dict: Record<I18nKey, string> = {
   'chat.activity.title': 'Події сесії',
+  'chat.activity.titleMore': 'Події сесії, ще {count}',
+  'chat.activity.status': 'Деталі стану',
   'chat.activity.permission': 'Дозвіл',
   'chat.activity.question': 'Запитання',
   'chat.activity.queue': 'У черзі: {count}',
@@ -3598,6 +3600,7 @@ export const dict: Record<I18nKey, string> = {
   'chat.permissionCard.summary.grep': "Пошук у вмісті файлів",
   'chat.permissionCard.summary.webfetch': "Відкрити вебсторінку",
   'chat.permissionCard.summary.websearch': "Пошук в інтернеті",
+  'chat.tool.readSkill': 'Прочитати скіл',
   'chat.permissionCard.summary.skill': "Завантажити скіл",
   'chat.permissionCard.summary.tool': "Використати {tool}",
   'chat.permissionCard.summary.inPath': "у {path}",

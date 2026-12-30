@@ -122,6 +122,8 @@ import { tooltipsChatI18n } from './tooltips-chat.i18n';
 
 export const dict = {
   'chat.activity.title': 'Attività della sessione',
+  'chat.activity.titleMore': 'Attività della sessione, altre {count}',
+  'chat.activity.status': 'Dettagli dello stato',
   'chat.activity.permission': 'Autorizzazione',
   'chat.activity.question': 'Domanda',
   'chat.activity.queue': '{count} in coda',
@@ -3564,6 +3566,7 @@ export const dict = {
   'chat.permissionCard.summary.grep': "Cerca nel contenuto dei file",
   'chat.permissionCard.summary.webfetch': "Apri una pagina web",
   'chat.permissionCard.summary.websearch': "Cerca sul web",
+  'chat.tool.readSkill': 'Leggi skill',
   'chat.permissionCard.summary.skill': "Carica una skill",
   'chat.permissionCard.summary.tool': "Usa {tool}",
   'chat.permissionCard.summary.inPath': "in {path}",

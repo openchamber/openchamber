@@ -123,6 +123,8 @@ import { tooltipsChatI18n } from './tooltips-chat.i18n';
 
 export const dict: Record<I18nKey, string> = {
   'chat.activity.title': 'セッションのアクティビティ',
+  'chat.activity.titleMore': 'セッションのアクティビティ、ほか{count}件',
+  'chat.activity.status': 'ステータスの詳細',
   'chat.activity.permission': '許可',
   'chat.activity.question': '質問',
   'chat.activity.queue': '{count} 件待機中',
@@ -3597,6 +3599,7 @@ export const dict: Record<I18nKey, string> = {
   'chat.permissionCard.summary.grep': "ファイル内容を検索",
   'chat.permissionCard.summary.webfetch': "Webページを開く",
   'chat.permissionCard.summary.websearch': "Webを検索",
+  'chat.tool.readSkill': 'スキルを読む',
   'chat.permissionCard.summary.skill': "スキルを読み込む",
   'chat.permissionCard.summary.tool': "{tool} を使用",
   'chat.permissionCard.summary.inPath': "場所: {path}",

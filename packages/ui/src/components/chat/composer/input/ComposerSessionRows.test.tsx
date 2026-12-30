@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeEach, expect, spyOn, test } from 'bun:test';
+import { afterAll, afterEach, beforeEach, expect, jest, spyOn, test } from 'bun:test';
 import { act, useEffect } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { OpenCode } from '@opencode/client';
@@ -19,6 +19,7 @@ const { useExtensionWaitsStore } = await import('@/sync/extension-waits');
 const { usePrWatchStore } = await import('@/sync/pr-watch');
 const { retainTranscript, selectSession, useReadyTranscript } = await import('@/sync/session-select');
 const { useSessionUIStore } = await import('@/sync/session-ui-store');
+const { useUIStore } = await import('@/stores/useUIStore');
 const { SyncProvider } = await import('@/sync/sync-context');
 const { getSyncChildStores } = await import('@/sync/sync-refs');
 const { ChatColumnSessionContext } = await import('../../chatColumnSession');
@@ -28,6 +29,12 @@ const { getInlineCommentDraftKey, useInlineCommentDraftStore } = await import('@
 const sessionActions = await import('@/sync/session-actions');
 const { useSelectionStore } = await import('@/sync/selection-store');
 const { useFolderMissing } = await import('@/components/session/sidebar/projects/useProjectFolderMissing');
+const { ActivityRowContext } = await import('@/hooks/useActivityRow');
+const { createActivityRow } = await import('../state/activityRow');
+const { ComposerPromptReadOnlyContext } = await import('@/lib/dictation/composerRecording');
+const { ExtensionWaitStrip } = await import('../../ExtensionWaitStrip');
+const { StatusRowContainer } = await import('../../StatusRowContainer');
+const { default: ScrollToBottomButton } = await import('../../components/ScrollToBottomButton');
 const { ComposerSessionContext, ComposerSessionHints, ComposerSessionRows } = await import('./ComposerSessionRows');
 
 const session = (id: string): Session => ({
@@ -59,9 +66,14 @@ const sentReplies: string[][] = [];
 let replyGate: Promise<void> | undefined;
 let host: HTMLDivElement;
 let root: Root;
-const column = (id: string, own: { folderMissing?: boolean; agentStatus?: string; settled?: boolean; activity?: boolean } = {}) => act(async () => root.render(
-  <SyncProvider sdk={sdk} directory="/repo"><I18nProvider><Probe gone={own.folderMissing === true} /><ChatColumnSessionContext.Provider value={{ sessionId: id, directory: '/repo' }}>
+let activityRow = createActivityRow();
+const column = (id: string, own: { folderMissing?: boolean; agentStatus?: string; settled?: boolean; activity?: boolean; riders?: 'status' | 'return'; keptComposer?: boolean } = {}) => act(async () => root.render(
+  <SyncProvider sdk={sdk} directory="/repo"><I18nProvider><Probe gone={own.folderMissing === true} /><ChatColumnSessionContext.Provider value={{ sessionId: id, directory: '/repo' }}><ActivityRowContext.Provider value={activityRow}>
     <Transcript id="a" />
+    {own.riders && <div data-composer-riders="true">
+      <ScrollToBottomButton visible={own.riders === 'return'} working onClick={() => {}} />
+      <StatusRowContainer />
+    </div>}
     <SessionActivity enabled={Boolean(own.activity)}>
     <ComposerSessionRows sessionId={id} directory="/repo" draftOpen={false} folderMissing={own.folderMissing === true} busy={false} agentStatus={own.agentStatus} agentSettled={own.settled !== false}
       composerRows={<p>composer of {id}</p>} composerAgentName={undefined} onEditQueued={() => {}} onSendQueued={() => {}} />
@@ -71,7 +83,10 @@ const column = (id: string, own: { folderMissing?: boolean; agentStatus?: string
     <ComposerSessionContext target={null} className="context" isMobile={false} onOpenAttachment={() => {}} surfaceActive />
     <SessionDocks directory="/repo" hidden={false} />
     </SessionActivity>
-  </ChatColumnSessionContext.Provider></I18nProvider></SyncProvider>,
+    {own.keptComposer && <ComposerPromptReadOnlyContext.Provider value={true}>
+      <SessionActivity enabled><ExtensionWaitStrip sessionId={id} /></SessionActivity>
+    </ComposerPromptReadOnlyContext.Provider>}
+  </ActivityRowContext.Provider></ChatColumnSessionContext.Provider></I18nProvider></SyncProvider>,
 ));
 useSessionUIStore.setState({ setCurrentSession: async (id) => { useSessionUIStore.setState({ currentSessionId: id }); } });
 const open = (currentSessionId: string | null) => act(async () => useSessionUIStore.setState({ currentSessionId }));
@@ -82,6 +97,7 @@ beforeEach(async () => {
   host = document.createElement('div');
   document.body.append(host);
   root = createRoot(host);
+  activityRow = createActivityRow();
   resetBackgroundShells();
   useProjectsStore.setState({ projects: [{ id: 'project', path: '/repo' }] });
   useSelectionStore.setState({ sessionPickedAgents: new Map() });
@@ -217,6 +233,164 @@ test('desktop activity opens the chosen section without folding its neighbours o
   expect(part('queue')).toBeNull();
   expect(part('permission')).toBeNull();
   expect(arrow().getAttribute('aria-expanded')).toBe('false');
+});
+
+const work = async (entries: 'wait' | 'none', riders: 'status' | 'return' = 'status') => {
+  await act(async () => {
+    resetBackgroundShells();
+    if (entries === 'none') useExtensionWaitsStore.setState({ bySession: new Map() });
+    usePrWatchStore.setState({ bySession: new Map() });
+    useMessageQueueStore.setState({ queuedMessages: {} });
+    getSyncChildStores().getChild('/repo')!.setState({
+      session: IDS.map((id) => ({ ...session(id), metadata: {} })),
+      session_status: { a: { type: 'busy' } },
+      message: { a: [{ id: 'msg_1', sessionID: 'a', role: 'assistant', agent: 'build', providerID: 'p', modelID: 'opus', time: { created: 1 } }] },
+      part: { msg_1: [{ id: 'call_1', sessionID: 'a', messageID: 'msg_1', callID: 'call_1', type: 'tool', tool: 'shell', state: { status: 'running', input: {}, time: { start: 1 } } }] },
+    });
+  });
+  await open('a');
+  await column('a', { activity: true, riders });
+  activityRow.attachRuler(host.querySelector<HTMLElement>('[data-composer-riders]')!);
+};
+const activity = {
+  card: () => host.querySelector<HTMLElement>('.oc-activity-card'),
+  sections: () => [...host.querySelectorAll<HTMLElement>('.oc-activity-card > [data-section]')].map((section) => section.dataset.section),
+  toggle: () => host.querySelector<HTMLButtonElement>('[data-activity-toggle]')!,
+  status: () => host.querySelector('[role=status][aria-label]')?.getAttribute('aria-label'),
+};
+const isOpen = () => activity.card()?.hasAttribute('inert') === false;
+
+test('the card holds only the entries after the status drops the model', async () => {
+  await work('wait');
+  expect(activity.status()).toBe('Opus is running a command');
+  await act(async () => activityRow.dropModel());
+  expect(activity.status()).toBe('Running a command');
+  expect(activity.sections()).toEqual(['wait']);
+});
+
+for (const entries of ['wait', 'none'] as const) test(`the phone names the model in the status and the return button until it is cut, with ${entries === 'wait' ? 'a' : 'no'} pill`, async () => {
+  useUIStore.setState({ isMobile: true });
+  try {
+    await work(entries, 'return');
+    const lines = () => [activity.status(), host.querySelector('[data-scroll-return]')?.textContent];
+    expect(lines()).toEqual(['Opus is running a command', 'Opus is running a command']);
+    await act(async () => activityRow.dropModel());
+    expect(lines()).toEqual(['Running a command', 'Running a command']);
+    expect(host.querySelectorAll('.oc-activity-pill')).toHaveLength(entries === 'wait' ? 1 : 0);
+  } finally {
+    useUIStore.setState({ isMobile: false });
+  }
+});
+
+test('a retry reads the same in the status and the return button', async () => {
+  await work('wait', 'return');
+  await act(async () => getSyncChildStores().getChild('/repo')!.setState({ session_status: { a: { type: 'retry', attempt: 3, next: 0, message: '' } } }));
+  expect(activity.status()).toBe('Retrying (attempt 3)');
+  expect(host.querySelector('[role=status][aria-label]')?.textContent).toBe('Retrying (attempt 3)');
+  expect(host.querySelector('[data-scroll-return]')?.textContent).toBe('Retrying (attempt 3)');
+  expect(activity.sections()).toEqual(['wait']);
+});
+
+const idle = () => act(async () => {
+  const store = getSyncChildStores().getChild('/repo')!;
+  store.setState({ session_status: { a: { type: 'idle' } }, part: {}, message: {} });
+});
+
+test('the focus of a status that leaves goes to the arrow, or to the slot without a pill', async () => {
+  host.dataset.composerSlot = '';
+  await work('wait');
+  const arrow = host.querySelector('[data-activity-arrow]');
+  expect(activity.toggle().getAttribute('aria-label')).not.toBe(arrow?.getAttribute('aria-label'));
+  activity.toggle().focus();
+  await idle();
+  expect(activity.toggle()).toBeNull();
+  expect(document.activeElement).toBe(arrow);
+
+  await work('wait');
+  activity.toggle().focus();
+  await act(async () => useExtensionWaitsStore.setState({ bySession: new Map() }));
+  expect(activity.toggle()).toBeNull();
+  expect(document.activeElement).toBe(host);
+  await act(async () => host.blur());
+  expect(host.hasAttribute('tabindex')).toBe(false);
+});
+
+test('a status that leaves without the focus does not take it', async () => {
+  await work('wait');
+  await idle();
+  expect(document.activeElement).toBe(document.body);
+});
+
+test('the status opens the card at the first entry and closes it again', async () => {
+  await work('wait');
+  expect(activity.toggle().getAttribute('aria-controls')).toBe(activity.card()!.id);
+  await act(async () => activity.toggle().click());
+  expect(isOpen()).toBe(true);
+  expect(activity.toggle().getAttribute('aria-expanded')).toBe('true');
+  expect(host.querySelector('[data-activity-part=wait]')?.getAttribute('aria-current')).toBe('true');
+  await act(async () => activity.toggle().click());
+  expect(isOpen()).toBe(false);
+  expect(activity.toggle().getAttribute('aria-expanded')).toBe('false');
+});
+
+test('with nothing pending the status is no button, also after it drops the model', async () => {
+  await work('none');
+  await act(async () => activityRow.dropModel());
+  expect(activity.status()).toBe('Running a command');
+  expect(activity.card()).toBeNull();
+  expect(activity.toggle()).toBeNull();
+});
+
+test('an open card and the status button go when the last entry leaves', async () => {
+  await work('wait');
+  await act(async () => activity.toggle().click());
+  expect(isOpen()).toBe(true);
+  await act(async () => useExtensionWaitsStore.setState({ bySession: new Map() }));
+  expect(activity.card()).toBeNull();
+  expect(activity.toggle()).toBeNull();
+});
+
+test('entries show a count from two up, pull request watches included', async () => {
+  await work('wait');
+  const [wait] = useExtensionWaitsStore.getState().bySession.get('a')!;
+  const watch = { sessionID: 'a', directory: '/repo', url: 'https://example.com/a/pull/1', number: 71, title: 'a', status: 'pending' as const, startedAt: 1 };
+  const show = (waits: number, watches: number) => act(async () => {
+    useExtensionWaitsStore.setState({ bySession: new Map([['a', Array.from({ length: waits }, (_, n) => ({ ...wait, waitId: `w${n}` }))]]) });
+    usePrWatchStore.setState({ bySession: new Map([['a', Array.from({ length: watches }, (_, n) => ({ ...watch, url: `https://example.com/a/pull/${n}` }))]]) });
+  });
+  const counts = () => ['wait', 'watch'].map((kind) => host.querySelector(`[data-activity-part=${kind}] small`)?.textContent);
+  await show(1, 1);
+  expect(counts()).toEqual([undefined, undefined]);
+  await show(2, 3);
+  expect(counts()).toEqual(['2', '3']);
+});
+
+test('a composer kept behind the read-only banner draws no pill or card and leaves those on screen working', async () => {
+  await work('wait');
+  const drawn = () => ['.oc-activity-pill', '.oc-activity-card'].map((part) => host.querySelectorAll(part).length);
+  await column('a', { activity: true, riders: 'status', keptComposer: true });
+  expect(drawn()).toEqual([1, 1]);
+  await column('a', { activity: true, riders: 'status' });
+  expect(drawn()).toEqual([1, 1]);
+  await act(async () => activity.toggle().click());
+  expect(isOpen()).toBe(true);
+});
+
+test('the status and the return button count a relative retry down to one deadline', async () => {
+  const retry = (attempt: number) => act(async () => getSyncChildStores().getChild('/repo')!.setState({ session_status: { a: { type: 'retry', attempt, next: 30_000, message: '' } } }));
+  const lines = () => ['[role=status][aria-label]', '[data-scroll-return]'].map((line) => host.querySelector(line)?.textContent);
+  await work('wait');
+  jest.useFakeTimers();
+  try {
+    await retry(1);
+    await act(async () => { jest.advanceTimersByTime(10_000); });
+    await column('a', { activity: true, riders: 'return' });
+    expect(lines()).toEqual(['Retrying in 20s', 'Retrying in 20s']);
+    await retry(2);
+    expect(lines()).toEqual(['Retrying in 30s (attempt 2)', 'Retrying in 30s (attempt 2)']);
+  } finally {
+    jest.useRealTimers();
+  }
 });
 
 test('permission and question coexist, direct choice sends once and a multi-select still waits for submit', async () => {

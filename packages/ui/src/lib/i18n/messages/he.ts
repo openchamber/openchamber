@@ -122,6 +122,8 @@ import { tooltipsChatI18n } from './tooltips-chat.i18n';
 
 export const dict = {
   'chat.activity.title': 'פעילות בשיחה',
+  'chat.activity.titleMore': 'פעילות בשיחה, עוד {count}',
+  'chat.activity.status': 'פרטי הסטטוס',
   'chat.activity.permission': 'הרשאה',
   'chat.activity.question': 'שאלה',
   'chat.activity.queue': 'בתור: {count}',
@@ -3412,6 +3414,7 @@ export const dict = {
   'chat.permissionCard.summary.grep': 'חיפוש בתוכן קבצים',
   'chat.permissionCard.summary.webfetch': 'פתיחת דף אינטרנט',
   'chat.permissionCard.summary.websearch': 'חיפוש באינטרנט',
+  'chat.tool.readSkill': 'קריאת מיומנות',
   'chat.permissionCard.summary.skill': 'טעינת מיומנות',
   'chat.permissionCard.summary.tool': 'שימוש ב-{tool}',
   'chat.permissionCard.summary.inPath': 'ב-{path}',
