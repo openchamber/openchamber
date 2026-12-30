@@ -1,5 +1,16 @@
 # Shared pages
 
+## Published walkthroughs
+
+`POST /api/openchamber/share-pages/walkthrough` reads, creates, updates or
+revokes one read-only link per source. `walkthroughs.ts` keeps the link key,
+optional PIN, original relay and expiry in an owner-only file. It checks the
+current policy for that relay on each operation. The signed `/w` upload
+contains encrypted HTML. Only the host knows the key until the owner shares
+the URL fragment. Updates reuse the key, access mode and expiry, with a fresh
+IV. The relay enforces expiry and revocation even while the host is offline.
+There is no session, answer slot or automatic republication.
+
 ## Ownership
 
 An agent's `openchamber_render` call with `share` sends its page to other

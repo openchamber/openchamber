@@ -16,6 +16,7 @@ export interface ControlOptions {
   startedByExtension?: string;
   secretRunAuthorized?: boolean;
   onAccepted?: () => void;
+  bindWake?: (item: string) => void;
   hubCaller?: HubCaller;
   hubStanding?: () => Promise<HubStanding>;
 }
@@ -109,7 +110,12 @@ export interface ControlInput {
   taskId?: unknown;
   wait?: unknown;
   returnResult?: unknown;
+  wakeOnDone?: unknown;
+  answerNow?: unknown;
   ownWork?: unknown;
+  teamRules?: string | undefined;
+  outcome?: unknown;
+  authority?: unknown;
   lead?: unknown;
   timeout?: unknown;
   lastAssistant?: unknown;
@@ -132,10 +138,12 @@ export interface ControlInput {
   minutes?: unknown;
   question?: unknown;
   leads?: unknown;
-  brief?: unknown;
   before?: unknown;
   compact?: unknown;
   locale?: unknown;
+  item?: unknown;
+  lists?: unknown;
+  judged?: unknown;
   topic?: unknown;
   decision?: unknown;
   supersedes?: unknown;
@@ -143,8 +151,6 @@ export interface ControlInput {
   reply?: unknown;
   confirm?: unknown;
   enabled?: unknown;
-  edits?: unknown;
-  strands?: unknown;
   tracks?: unknown;
   questions?: unknown;
   news?: unknown;

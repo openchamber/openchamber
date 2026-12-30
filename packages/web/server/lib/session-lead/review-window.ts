@@ -5,6 +5,7 @@ import { evidenceSchema } from './overview.js';
 import type { PageRequest } from './review-contract.js';
 
 const PAGE = 5;
+export const REVIEW_PAGE_LIMIT = 6500;
 const compact = (value: string) => value.length > 750 ? `${value.slice(0, 749)}…` : value;
 const report = (value: z.infer<typeof evidenceSchema>) => ({
   id: shownEvidenceId(value.id), source: value.source === 'pool' ? 'squad' : value.source, state: value.state, at: value.at, sessionId: value.sessionId,
@@ -60,7 +61,8 @@ export function reviewWindow(journal: LeadJournal, owner: string, through: numbe
     if (read === 'advice' || read === 'decisions') {
       const table = read === 'advice' ? 'lead_reviews' : 'lead_decisions';
       const timestamp = read === 'advice' ? 'at' : "json_extract(body,'$.at')";
-      const rows = db.all(`SELECT id,${timestamp} AS at,body FROM ${table} WHERE owner=? AND ${timestamp}<=?
+      const content = read === 'decisions' ? "json_remove(body,'$.directionId')" : 'body';
+      const rows = db.all(`SELECT id,${timestamp} AS at,${content} AS body FROM ${table} WHERE owner=? AND ${timestamp}<=?
         ORDER BY ${timestamp} ${direction},rowid ${direction} LIMIT ? OFFSET ?`, [owner, end, PAGE + 1, offset]);
       return { rows: rows.slice(0, PAGE).map(({ id, at, body }) => ({ id, at, excerpt: compact(String(body)) })),
         next: rows.length > PAGE ? offset + PAGE : null, reports: [] };

@@ -15,6 +15,7 @@ import type { createPoolRuntime } from './runtime.js';
 const actionName = z.enum(['squad.knowledge', 'squad.message', 'squad.messages', 'squad.status', 'squad.result', 'report.send']);
 const address = z.object({ fence: z.string().min(1), directory: z.string().min(1) });
 const request = z.discriminatedUnion('kind', [
+  address.extend({ kind: z.literal('pool-output'), jobId: z.string().min(1), at: z.number().int().nonnegative() }),
   address.extend({ kind: z.literal('pool-knowledge'), input: knowledgeInput }),
   address.extend({ kind: z.literal('pool-request'), action: actionName, input: z.json(), captured: capturedArtifacts.optional(), reportId: z.string().max(512).optional() }),
 ]);
@@ -109,7 +110,19 @@ export function createPoolMailbox(post: (session: string, message: SyntheticMess
     wait.chunks.push(text);
     if (last) wait.resolve({ ...input, page: z.json().parse(JSON.parse(wait.chunks.join(''))) });
   }
-  return { bind, exchange, answer, notice, active: (session: string) => claims.has(session) };
+  async function recordOutput(runId: string, sessionId: string, jobId: string, at: number) {
+    const claim = claims.get(sessionId);
+    if (!claim || claim.route.runId !== runId || !claim.route.requestId || !await enabled()) return;
+    const { hub, agentKey, directory, requestId: fence } = claim.route;
+    const store = claim.outbox();
+    if (!store) throw new Error('The machine outbox is unavailable');
+    await store.write({
+      id: createMessageId(Date.now()), hub, sessionId, recipient: { kind: 'workflow-agent', runId, agentKey },
+      metadata: { source: 'openchamber-session', sessionID: sessionId, state: 'completed', outcome: { kind: 'pool-output', directory, fence, jobId, at } },
+      text: '', description: 'Squad command output time', wake: false, at: new Date().toISOString(), acked: false,
+    });
+  }
+  return { bind, exchange, answer, notice, recordOutput, active: (session: string) => claims.has(session) };
 }
 
 export function receivePoolKnowledge(
@@ -123,6 +136,12 @@ export function receivePoolKnowledge(
     if (!data.success) return fallback(entry, node);
     const port = machines();
     if (!port || !node.agents) return 'skipped';
+    if (data.data.kind === 'pool-output') {
+      if (!await enabled()) return 'skipped';
+      const { jobId, at, fence } = data.data;
+      pools.recordOutput(recipient.runId, entry.sessionId, jobId, at, { key: recipient.agentKey, nodeId: node.id, fence });
+      return 'delivered';
+    }
     const { input, fence, directory } = data.data;
     const action = data.data.kind === 'pool-request' ? data.data.action : 'squad.knowledge';
     const captured = data.data.kind === 'pool-request' ? data.data.captured : undefined;

@@ -13,6 +13,7 @@ import { useEffectiveDirectory } from '@/hooks/useEffectiveDirectory';
 import { isChatDirectoryPath } from '@/lib/chatDirectories';
 import { useI18n } from '@/lib/i18n';
 import { useSessionUIStore } from '@/sync/session-ui-store';
+import { useDirectoryStore } from '@/stores/useDirectoryStore';
 import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
 
 export const MobileStatusPane: React.FC<{
@@ -23,7 +24,9 @@ export const MobileStatusPane: React.FC<{
 }> = ({ visible, onLeave, sectionsDialogOpen, onSectionsDialogOpenChange }) => {
   const { t } = useI18n();
   const sessionId = useSessionUIStore((state) => state.currentSessionId);
-  const directory = useEffectiveDirectory() ?? null;
+  const directory = useEffectiveDirectory() || null;
+  const windowDirectory = useDirectoryStore((state) => state.currentDirectory);
+  const directoryKnown = Boolean(directory || windowDirectory);
   const layout = useWorkStatusSectionLayout();
   useLoadSessionTodos(
     sessionId,
@@ -38,7 +41,7 @@ export const MobileStatusPane: React.FC<{
 
   return (
     <div data-theme-part="work-status" className="relative flex h-full min-h-0 flex-col">
-      {visible && !layout.allSectionsHidden ? (
+      {visible && directoryKnown && !layout.allSectionsHidden ? (
         <LeaveWorkStatusContext.Provider value={onLeave}>
           <WorkStatusTouchContext.Provider value>
             <WorkStatusPresenceProvider onChange={setRenderedSections}>

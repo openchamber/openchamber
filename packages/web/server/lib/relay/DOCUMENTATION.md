@@ -497,4 +497,4 @@ Hop-by-hop headers and content lengths describe the original transport, so loopb
 
 A buffered-body timeout settles the waiting task so its chunks and call frame are released; crossing the live-stream threshold transfers ownership to forwarding and clears that deadline. Completed buffered bodies use a single buffer so Bun supplies a content length, and a paused WebSocket resumes before close so it can read the peer's closing handshake.
 
-For the operational rules that keep future changes (new WebSocket endpoints, transport refactors, terminal/voice porting) from breaking this, load the `relay-transport` skill.
+For the operational rules that keep future changes (new WebSocket endpoints, transport refactors, terminal/voice porting) from breaking this, see [relay transport](../../../../../.agents/skills/openchamber-change-discipline/references/relay-transport.md).

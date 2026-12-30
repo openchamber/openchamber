@@ -116,7 +116,7 @@ export function getTrustRefusal(cause: unknown) {
   return null;
 }
 
-export async function listModelInfos(client: OpenCodeClient, directory?: string | null) {
+export async function listModelInfos(client: OpenCodeClient, directory?: string | null, selection?: 'configured-only' | 'explicit-only') {
   const key = isDirectory(directory) ? directory : '';
   if (modelCache && modelCacheKey === key && Date.now() - modelCacheAt < MODEL_CACHE_TTL_MS) {
     return modelCache;
@@ -132,6 +132,7 @@ export async function listModelInfos(client: OpenCodeClient, directory?: string 
   } catch (error) {
     const refusal = getTrustRefusal(error);
     if (refusal) throw refusal;
+    if (selection === 'configured-only') throw error;
     return modelCacheKey === key && modelCache ? modelCache : [];
   }
 }
@@ -169,7 +170,7 @@ const readUserTitleModelRef = async (client: OpenCodeClient): Promise<SmallModel
   return null;
 };
 
-export async function getConfiguredSmallModelRef(client: OpenCodeClient) {
+export async function getConfiguredSmallModelRef(client: OpenCodeClient, selection?: 'configured-only') {
   try {
     const { model } = (await client.agent.get({ agentID: 'title' })).data;
     if (!model) return null;
@@ -182,6 +183,7 @@ export async function getConfiguredSmallModelRef(client: OpenCodeClient) {
   } catch (error) {
     const refusal = getTrustRefusal(error);
     if (refusal) throw refusal;
+    if (selection === 'configured-only') throw error;
     return null;
   }
 }

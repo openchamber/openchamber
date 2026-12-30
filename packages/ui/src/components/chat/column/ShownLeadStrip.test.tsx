@@ -12,6 +12,8 @@ const { retainTranscript, selectSession, useReadyTranscript } = await import('@/
 const { useSessionUIStore } = await import('@/sync/session-ui-store');
 const { SyncProvider } = await import('@/sync/sync-context');
 const { ChatColumnSessionContext } = await import('../chatColumnSession');
+const { useUIStore } = await import('@/stores/useUIStore');
+const { useWorkflowRunsStore } = await import('@/lib/workflows/store');
 const { ShownLeadStrip } = await import('./LeadDigestRow');
 
 const IDS = ['ordinary', 'lead', 'busy-lead'];
@@ -82,4 +84,21 @@ test('the badge belongs to the pressed lead', async () => {
   expect(waiting()).toBeUndefined();
   await press('busy-lead');
   expect(waiting()).toBe('1');
+});
+
+test('a workflow waiting for approval counts with the questions, and one that runs does not', async () => {
+  const run = (id: string, state: 'awaiting-approval' | 'running') => ({
+    id, parentSessionId: 'busy-lead', directory: '/repo', name: id, description: '', state, attempt: 1, createdAt: 1, currentPhase: null, phases: [], agents: [], steps: [], questions: [], logs: [],
+  });
+  const before = { ui: useUIStore.getState(), runs: useWorkflowRunsStore.getState() };
+  await act(async () => {
+    useUIStore.setState({ agentWorkflowFeatureAvailable: true, agentWorkflowToolEnabled: true });
+    useWorkflowRunsStore.setState({ bySession: { 'busy-lead': { status: 'ready', runs: [run('asks', 'awaiting-approval'), run('runs', 'running')] } } });
+  });
+  await open('busy-lead');
+  expect(waiting()).toBe('2');
+  await act(async () => {
+    useUIStore.setState(before.ui);
+    useWorkflowRunsStore.setState(before.runs);
+  });
 });

@@ -81,8 +81,8 @@ it('rejects a late attachment when the lead was deleted during the worker turn',
 });
 
 it('upgrades a v8 squad and opens its earlier report after the original files and the connection are gone', async () => {
-  expect(db.get('PRAGMA user_version').user_version).toBe(9);
-  db.exec('DROP TRIGGER pool_artifact_cleanup; DROP TABLE pool_artifacts; DROP TABLE pool_artifact_revocations; PRAGMA user_version=8');
+  expect(db.get('PRAGMA user_version').user_version).toBe(13);
+  db.exec('DROP TABLE board_marks; DROP TRIGGER pool_artifact_cleanup; DROP TABLE pool_artifacts; DROP TABLE pool_artifact_revocations; PRAGMA user_version=8');
   for (const [table, rows] of Object.entries(fixture)) for (const row of rows) {
     const columns = Object.keys(row);
     db.run(`INSERT INTO ${table}(${columns}) VALUES(${columns.map(() => '?')})`, Object.values(row));

@@ -1,5 +1,5 @@
 import type { Part } from '@/lib/opencode/model';
-import { isShownInPlace } from '@/lib/opencode/tools';
+import { isShownInPlace, normalizeToolName } from '@/lib/opencode/tools';
 import { mcpAppViews } from '@/lib/opencode/mcp-apps';
 import { filterVisibleParts, isEmptyTextPart } from '../../message/partUtils';
 import { AFTER_LAST_PART, type TimelineRow } from './timelineRows';
@@ -41,12 +41,13 @@ const patchFileCount = (part: Part & { type: 'tool' }): number => {
 };
 
 const toolHeight = (part: Part & { type: 'tool' }, metrics: RowSizeMetrics): number => {
-    const files = part.tool === 'patch' ? patchFileCount(part) : 0;
+    const tool = normalizeToolName(part.tool);
+    const files = tool === 'patch' ? patchFileCount(part) : 0;
     if (files > 1) {
         const perRow = Math.max(1, metrics.columnWidth / PATCH_FILE_CHIP_PX);
         return metrics.lineHeight + PATCH_FILES_EXTRA_PX + (Math.ceil(files / perRow) - 1) * PATCH_FILE_ROW_PX;
     }
-    return metrics.lineHeight + (DETAILED_TOOLS.has(part.tool) ? DETAILED_TOOL_EXTRA_PX : 0);
+    return metrics.lineHeight + (DETAILED_TOOLS.has(tool) ? DETAILED_TOOL_EXTRA_PX : 0);
 };
 
 const textLines = (text: string, charsPerLine: number): number => {

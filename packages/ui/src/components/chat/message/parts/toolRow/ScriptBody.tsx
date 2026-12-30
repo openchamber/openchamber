@@ -131,7 +131,7 @@ function CallRow({ part, call, directory, onOpen }: { part: ToolPart; call: Scri
         <button type="button" aria-expanded={open} onClick={toggle}
             className={`group/call flex w-full min-w-0 items-center gap-1.5 rounded-xl py-1.5 ps-px pe-2 text-start sm:py-1 ${TOOL_ROW_DESCRIPTION_CLASS}`}>
             <span className="flex h-5 w-3.5 shrink-0 items-center text-[var(--tools-icon)]">
-                {!open ? <span className="group-hover/call:hidden">{getToolIcon(call.tool)}</span> : null}
+                {!open ? <span className="group-hover/call:hidden">{getToolIcon(call.tool, null, true)}</span> : null}
                 <Icon name={open ? 'arrow-down-s' : 'arrow-right-s'} className={open ? 'size-3.5' : 'hidden size-3.5 group-hover/call:block'} />
             </span>
             <span className="max-w-[45%] truncate text-[var(--tools-description)]">{title}</span>

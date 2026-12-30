@@ -1,5 +1,6 @@
 import React from 'react';
 import { Icon } from '@/components/icon/Icon';
+import { ActivityItem } from './composer/ui/SessionActivity';
 import { toast } from '@/components/ui';
 import { Button, ButtonFeedback } from '@/components/ui/button';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
@@ -41,10 +42,7 @@ export const SessionDoneHintRow: React.FC<SessionDoneHintRowProps> = React.memo(
     }
   };
 
-  return (
-    <div className="flex oc-composer-row items-center gap-2 border-b border-edge ps-3 pe-1.5">
-      <Icon name="check" className="size-3.5 shrink-0 text-muted-foreground" />
-      <span className="min-w-0 flex-1 truncate typography-meta text-muted-foreground">{t('chat.work.doneHint.text')}</span>
+  const action = (
       <Tooltip>
         <TooltipTrigger asChild>
           <span className="inline-flex shrink-0">
@@ -64,7 +62,15 @@ export const SessionDoneHintRow: React.FC<SessionDoneHintRowProps> = React.memo(
         </TooltipTrigger>
         <TooltipContent side="top" sideOffset={6}>{t('contextTooltips.chat.markDone')}</TooltipContent>
       </Tooltip>
-    </div>
+  );
+  return (
+    <ActivityItem kind="done" icon="check" label={t('chat.activity.done')} title={t('chat.work.doneHint.text')} color="var(--status-success)" quick={action}>
+      <div className="flex oc-composer-row items-center gap-2 border-b border-edge ps-3 pe-1.5">
+        <Icon name="check" className="size-3.5 shrink-0 text-muted-foreground" />
+        <span className="min-w-0 flex-1 truncate typography-meta text-muted-foreground">{t('chat.work.doneHint.text')}</span>
+        {action}
+      </div>
+    </ActivityItem>
   );
 });
 

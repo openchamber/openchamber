@@ -50,9 +50,10 @@ tab the child's own folder.
   `ContextPanel`). A closed zone keeps drawing its last tab under `inert`,
   which for this surface would keep every row's store selectors running for
   nothing on screen.
-- On web and desktop a lead shares this context surface between Overview and
-  Subagents. On mobile and VS Code the lead's Overview dialog hosts the same
-  two tabs. Ordinary sessions keep the work-status rows.
+- For a lead the Subagents surface opens Overview, which includes direct
+  agents. The mobile workspace uses its drawer; compact chat and VS Code
+  use a dialog. VS Code has no squad board. Ordinary sessions keep this
+  Subagents panel and its expandable reports.
 
 ## Decisions
 

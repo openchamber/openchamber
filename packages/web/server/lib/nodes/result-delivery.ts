@@ -39,12 +39,18 @@ export function createResultDelivery({ delegations, buildOpenCodeUrl, getOpenCod
       origin: { kind: 'node', id: node.id, name: node.name },
       chosenByAuto: entry.metadata.chosenByAuto,
       wakesLead: entry.metadata.wakesLead,
+      cause: entry.metadata.cause,
     });
     if (entry.metadata.assignment) message.metadata.assignment = entry.metadata.assignment;
+    if (entry.metadata.lastReply !== undefined) message.metadata.lastReply = entry.metadata.lastReply;
     if (entry.metadata.wait) message.metadata.wait = entry.metadata.wait;
+    if (entry.metadata.leftover) message.metadata.leftover = true;
+    if (entry.metadata.oneShot) message.metadata.oneShot = true;
     const deferred = await watchReports?.accept(parentId, entry.id, message, entry.wake);
     onSessionReport(parentId);
     if (deferred) return 'delivered';
+    delete message.metadata.leftover;
+    delete message.metadata.oneShot;
     const archived = await Promise.resolve(isSessionArchived(parentId)).catch(() => false);
     const resume = entry.wake && archived !== true;
     try {

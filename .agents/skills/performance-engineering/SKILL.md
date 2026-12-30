@@ -7,7 +7,7 @@ description: "Measure performance, investigate slow startup, lag, freezes, CPU, 
 
 **Core principle:** Make expensive work structurally unnecessary. A fast inner function still freezes the app when called millions of times on the main thread.
 
-See `sync-state-invariants` when an optimization changes state authority, reconciliation, optimistic data, event ordering, cache lifecycle, or destructive cleanup. This skill owns measured cost; `sync-state-invariants` owns state correctness.
+See [sync rules](../openchamber-change-discipline/references/sync-state-invariants.md) when an optimization changes state authority, reconciliation, optimistic data, event ordering, cache lifecycle, or destructive cleanup. This skill owns measured cost; [sync rules](../openchamber-change-discipline/references/sync-state-invariants.md) owns state correctness.
 
 For correctness work on a hot path, apply the relevant cost and stability constraints. Use the measurement workflow and performance verification for optimizations, performance claims and changes to how work scales. Keep behavior proof under `openchamber-change-discipline`.
 
@@ -33,7 +33,7 @@ Treat hidden fanout as real work. Equality checks may prevent renders while sele
 
 ### Sources, derived state and lifetimes
 
-Cache correctness depends on authority, frequency, freshness, scope and invalidation. For destructive consumers distinguish complete, partial, failed and empty reads per scope (`sync-state-invariants`, *Failure Is Not Empty*).
+Cache correctness depends on authority, frequency, freshness, scope and invalidation. For destructive consumers distinguish complete, partial, failed and empty reads per scope ([sync rules](../openchamber-change-discipline/references/sync-state-invariants.md), *Failure Is Not Empty*).
 
 ### Ways to reduce work
 
@@ -145,7 +145,7 @@ it as free. Measure the cost with process CPU and frames drawn.
 - **One clock for every indicator** (`hooks/useDurationTicker.ts`): spinners
   step four times a second, blinks, dots and counters once, on the same
   beats, so the page pays for the fastest indicator on screen, not the sum.
-  The styling rules live in `theme-system`, "Animation Contract".
+  The styling rules live in [theme system](../openchamber-ui-guidance/references/theme-system.md), "Animation Contract".
 - **A tick re-renders its subscriber and everything under it.** Call the
   clock hook in the leaf that shows the change (the dot, the counter), make
   `active` true only while the readout moves, and keep it out of a page or a

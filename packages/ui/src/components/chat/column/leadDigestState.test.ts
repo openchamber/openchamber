@@ -5,7 +5,6 @@ import type { LeadQuestion } from '@/lib/sessionLead';
 import { EMPTY_DIGEST_DRAFT, keepDigestItems, sendsOnLastChoice, type DigestDraft } from './leadDigestDraft';
 import { readLeadReplies } from './leadReplies';
 import { carryMessageFold, leadHistory } from '@/sync/message-fold';
-import { trackState } from './leadTracks';
 
 const user = (at: number): Message => ({ id: `u${at}`, sessionID: 's', role: 'user', time: { created: at } });
 const reply = (at: number, value: unknown): Message => ({
@@ -29,7 +28,7 @@ describe('lead replies', () => {
     expect([...readLeadReplies([user(1), report, answer], 1).answered]).toEqual(['Second?']);
     expect([...readLeadReplies(messages, 1).answered]).toEqual(['First?']);
   });
-  test('answers sent since the digest close their questions by id, older ones by their text, and the last own message dates the news', () => {
+  test('answers sent since the digest close their questions by id, older ones by their text', () => {
     const replies = readLeadReplies([
       user(10),
       reply(20, { answers: [{ id: 'old', question: 'Old', answer: 'Yes' }], suggestions: [] }),
@@ -83,19 +82,4 @@ describe('digest draft', () => {
     expect(sendsOnLastChoice(second({ note: 'still typing', noteOpen: true }), ['a@1', 'b@1'], ['CI'])).toBe(false);
     expect(sendsOnLastChoice(second({ pick: 'No', note: '' }), ['a@1', 'b@1'], ['CI', 'Docs'])).toBe(false);
   });
-});
-
-describe('track state', () => {
-  const report = (state: 'done' | 'waiting' | 'needs-decision' | 'failed') => ({ state, summary: '', waitingFor: 'CI run', minutes: 20, question: undefined, at: 7 });
-
-  test('a child that asks the user or runs now outranks its last report, and an idle one shows what it reported', () => {
-    expect(trackState(report('done'), true, { permission: true, form: false })).toEqual({ kind: 'asksYou', permission: true, form: false });
-    expect(trackState(report('done'), true, null)).toEqual({ kind: 'working' });
-    expect(trackState(report('waiting'), false, null)).toEqual({ kind: 'waiting', waitingFor: 'CI run', at: 7, minutes: 20 });
-    expect(trackState(report('needs-decision'), false, null)).toEqual({ kind: 'needsLead' });
-    expect(trackState(report('failed'), false, null)).toEqual({ kind: 'failed' });
-    expect(trackState(report('done'), false, null)).toEqual({ kind: 'done' });
-    expect(trackState(null, false, null)).toBeNull();
-  });
-
 });

@@ -43,6 +43,7 @@ const directoryFieldSchema = z.object({ directory: z.string() }).passthrough();
 const machineStatusSchema = z.object({ serverId: z.string().min(1), capabilities: z.array(z.string()) });
 
 interface MachineWorkContext {
+  bindWake?: ((item: string) => void) | undefined;
   contextSessionId: string | null;
   contextDirectory: string | null;
 }
@@ -145,7 +146,7 @@ export function createMachineWork(dependencies: MachineWorkDependencies) {
     if (input.folder !== undefined) throw new OpenChamberControlError('Sidebar folders are kept on this computer; create a session on another machine without folder', 400);
     if (input.wait === true) throw new OpenChamberControlError('wait is not available for a session on another machine', 400);
     const owned = input.ownWork === true;
-    return delegation.start({ node, chosenBy, parentSessionId: context.contextSessionId, input, contextDirectory: context.contextDirectory, owned, requireSlot })
+    return delegation.start({ node, chosenBy, parentSessionId: context.contextSessionId, input, contextDirectory: context.contextDirectory, owned, requireSlot, bindWake: context.bindWake })
       .then((answer) => {
         dependencies.reread(node.id);
         return answer;
@@ -234,12 +235,18 @@ export function createMachineWork(dependencies: MachineWorkDependencies) {
     const closed = action === 'session.send' && !owned ? ownedBy(delegations.findClosed(nodeId, sessionId), context) : null;
     const child = owned ?? closed;
     if (input.returnResult === true && !child) throw new OpenChamberControlError(`${sessionId} runs on another machine and was not created by you with ownWork, so its answer cannot come back here`, 400);
-    const forwarded = withoutFields(input, ['returnResult', 'ownWork', 'target', 'directory', 'projectId']);
+    const forwarded = withoutFields(input, ['returnResult', 'ownWork', 'target', 'directory', 'projectId', 'teamRules']);
     const startDelivery = input.returnResult === true && child?.returnResult === false;
     if (input.returnResult === false) forwarded.returnResult = false;
-    if (input.returnResult === true && child) forwarded.remoteOwner = { sessionId: child.parentSessionId };
-    else if (action === 'session.send' && child && child.returnResult !== false) forwarded.remoteOwner = { sessionId: child.parentSessionId, returnResult: false };
+    if (action === 'session.send' && child && (input.returnResult === true || child.returnResult !== false || input.teamRules !== undefined)) {
+      forwarded.remoteOwner = {
+        sessionId: child.parentSessionId, teamRules: input.teamRules,
+        returnResult: input.returnResult === true ? undefined : false,
+        rulesOnly: child.returnResult === false && input.returnResult !== true ? true : undefined,
+      };
+    }
     try {
+      if (action === 'session.send') context.bindWake?.(`${nodeId}:${sessionId}`);
       const answer = asKeyed(nodeId, await delegation.control(nodeId, action, forwarded, action === 'session.status' ? STATUS_TIMEOUT_MS : undefined));
       if (action === 'session.status') {
         const { session: _, ...status } = answer;

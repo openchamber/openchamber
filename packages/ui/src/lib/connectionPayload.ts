@@ -1,27 +1,13 @@
 import { z } from 'zod';
 import { compressP256PublicJwk, decompressP256PublicJwk } from './p256Point';
+import { normalizeHttpUrl, normalizePairingCandidate, normalizeWsUrl, type PairingDirectCandidate, type PairingEndpointCandidate, type PairingRelayCandidate } from './pairingCandidates';
 import { pairingHeaderOrigin, pairingHeadersSchema, type PairingHeaderRefusal } from './pairingHeaders';
+
+export { normalizePairingCandidate, type PairingEndpointCandidate };
 
 const MAX_PAIRING_PAYLOAD_LENGTH = 16_384;
 const MAX_DATE_MS = 8_640_000_000_000_000;
 const DEFAULT_RELAY_URL = 'wss://relay.openchamber.dev/ws';
-
-type PairingDirectCandidate = {
-  type: 'lan' | 'tunnel';
-  url: string;
-  priority?: number;
-};
-
-type PairingRelayCandidate = {
-  type: 'relay';
-  relayUrl: string;
-  serverId: string;
-  hostEncPubJwk: JsonWebKey;
-  grant?: string;
-  priority?: number;
-};
-
-export type PairingEndpointCandidate = PairingDirectCandidate | PairingRelayCandidate;
 
 export type PairingConnectionPayload = {
   v: 2;
@@ -69,79 +55,6 @@ export const base64UrlDecode = (value: string): string | null => {
   } catch {
     return null;
   }
-};
-
-const normalizeHttpUrl = (value: unknown): string | null => {
-  if (typeof value !== 'string') return null;
-  const trimmed = value.trim();
-  if (!trimmed) return null;
-  try {
-    const parsed = new URL(trimmed);
-    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
-    parsed.hash = '';
-    return parsed.toString().replace(/\/+$/g, '');
-  } catch {
-    return null;
-  }
-};
-
-const normalizeWsUrl = (value: unknown): string | null => {
-  if (typeof value !== 'string') return null;
-  const trimmed = value.trim();
-  if (!trimmed) return null;
-  try {
-    const parsed = new URL(trimmed);
-    if (parsed.protocol !== 'ws:' && parsed.protocol !== 'wss:') return null;
-    parsed.hash = '';
-    return parsed.toString();
-  } catch {
-    return null;
-  }
-};
-
-const isNonEmptyString = (value: unknown): value is string => typeof value === 'string' && value.length > 0;
-
-const normalizeEcPublicJwk = (value: unknown): JsonWebKey | null => {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
-  const jwk = value as Record<string, unknown>;
-  if (jwk.kty !== 'EC' || jwk.crv !== 'P-256') return null;
-  if (!isNonEmptyString(jwk.x) || !isNonEmptyString(jwk.y)) return null;
-  return { kty: 'EC', crv: 'P-256', x: jwk.x, y: jwk.y };
-};
-
-const normalizePriority = (value: unknown): number | undefined =>
-  typeof value === 'number' && Number.isFinite(value) ? value : undefined;
-
-export const normalizePairingCandidate = (value: unknown): PairingEndpointCandidate | null => {
-  if (!value || typeof value !== 'object') return null;
-  const record = value as Record<string, unknown>;
-  const priority = normalizePriority(record.priority);
-
-  if (record.type === 'lan' || record.type === 'tunnel') {
-    const url = normalizeHttpUrl(record.url);
-    if (!url) return null;
-    return priority === undefined ? { type: record.type, url } : { type: record.type, url, priority };
-  }
-
-  if (record.type === 'relay') {
-    const relayUrl = normalizeWsUrl(record.relayUrl);
-    if (!relayUrl) return null;
-    const serverId = typeof record.serverId === 'string' ? record.serverId.trim() : '';
-    if (!serverId) return null;
-    const hostEncPubJwk = normalizeEcPublicJwk(record.hostEncPubJwk);
-    if (!hostEncPubJwk) return null;
-    const grant = typeof record.grant === 'string' && record.grant.trim() ? record.grant.trim() : undefined;
-    return {
-      type: 'relay',
-      relayUrl,
-      serverId,
-      hostEncPubJwk,
-      ...(grant ? { grant } : {}),
-      ...(priority === undefined ? {} : { priority }),
-    };
-  }
-
-  return null;
 };
 
 const isPairingCandidate = (candidate: PairingEndpointCandidate | null): candidate is PairingEndpointCandidate => Boolean(candidate);

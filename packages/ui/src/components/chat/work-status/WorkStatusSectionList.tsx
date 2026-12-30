@@ -31,10 +31,10 @@ export const WorkStatusSectionList: React.FC<{
   useSessionRecordDemand(sessionId, visible && sectionVisible('contextSources'));
 
   const secondarySections = {
-    recap: <WorkStatusRecapSection sessionId={sessionId} directory={directory} />,
+    recap: <WorkStatusRecapSection sessionId={sessionId} directory={directory} visible={visible} />,
     usage: <GuestMachine nodeId={nodeIdOfLocation(directory)}><WorkStatusUsageSection visible={visible} directory={directory} /></GuestMachine>,
     telemetry: <WorkStatusTelemetrySection sessionId={sessionId} directory={directory} />,
-    subagents: <WorkStatusSubagentsSection sessionId={sessionId} directory={directory} />,
+    subagents: <WorkStatusSubagentsSection sessionId={sessionId} directory={directory} visible={visible} />,
     tasks: <WorkStatusTasksSection sessionId={sessionId} />,
     workflows: <WorkStatusWorkflowsSection sessionId={sessionId} directory={directory} />,
     mcp: <WorkStatusMcpSection sessionId={sessionId} directory={directory} />,

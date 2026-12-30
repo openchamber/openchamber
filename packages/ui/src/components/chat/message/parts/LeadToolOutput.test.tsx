@@ -29,6 +29,12 @@ const render = (data: JsonValue, strands: Record<string, string | boolean>[] = [
   return textContent;
 };
 
+test('a file lookup shows its size without the body and has no open action before creation', () => {
+  const data = { file: '/data/leads/ses_a.md', limit: 12000, length: 403, empty: false };
+  expect(render(data)).toContain('403 of 12000');
+  expect(render({ ...data, length: 0, empty: true })).toBe('No brief yet');
+});
+
 test('the brief card names each strand that was set with its new text, and each closed one', () => {
   const shown = render({ saved: true, length: 40, limit: 12000 }, [{ id: 'ci', text: 'Waits on the VM' }, { id: 'relay', close: true }]);
   expect(shown).toContain('ciWaits on the VM');

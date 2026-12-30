@@ -45,3 +45,11 @@ test('a relative colors the code', async () => {
   const input = highlightsNow('closure-templates', '<!-- note -->');
   expect(input && highlightsLineHtml(input)).toEqual(['<span style="color:var(--md-syntax-comment)">&lt;!-- note --&gt;</span>']);
 });
+
+test('Blood code blocks use the active theme for attributes and function names', async () => {
+  await loadHighlights();
+  const input = highlightsNow('blood', '@derive(Copy)\npriv fn line(t: u64) {}');
+  const lines = input && highlightsLineHtml(input);
+  expect(lines?.[0]).toContain('var(--md-token-tagAttribute)">@derive');
+  expect(lines?.[1]).toContain('var(--md-syntax-function)');
+});

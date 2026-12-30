@@ -108,7 +108,7 @@ export function usePoolDetails<T extends PoolRequest & { key?: string; messages?
   const [failed, setFailed] = React.useState(false);
   const [retry, reload] = React.useReducer((n: number) => n + 1, 0);
   React.useEffect(() => {
-    if (!visible || supplied) return;
+    if (!visible || supplied || !poolId) return;
     if (data && data.sessionId === sessionId && data.poolId === poolId && data.key === key) {
       if (data.revision >= revision || (messages && messageCount !== undefined && data.messages?.length === messageCount)) return;
     }
@@ -130,5 +130,13 @@ export function usePoolDetails<T extends PoolRequest & { key?: string; messages?
     void read().catch(() => { if (!signal.aborted) setFailed(true); });
     return () => controller.abort();
   }, [sessionId, directory, poolId, revision, schema, key, retry, visible, supplied, data, messages, messageCount]);
-  return { data: supplied ?? data, failed: !supplied && failed, reload };
+  const own = data?.poolId === poolId && data.sessionId === sessionId && data.key === key ? data : undefined;
+  return { data: supplied ?? own, failed: !supplied && failed, reload };
 }
+
+export function useSquadQueue({ sessionId, directory, poolId = '', revision = 0, selectedKey }: {
+  sessionId: string; directory: string; poolId?: string; revision?: number; selectedKey?: string;
+}) {
+  return usePoolDetails({ sessionId, poolId, revision }, directory, queueSchema, undefined, selectedKey);
+}
+export type SquadQueue = ReturnType<typeof useSquadQueue>;

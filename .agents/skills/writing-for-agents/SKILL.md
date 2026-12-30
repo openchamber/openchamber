@@ -72,29 +72,29 @@ For a behavior comparison, use fresh runs on the same realistic request before a
 
 ## Skill ownership in this repository
 
-| Concern | Canonical skill |
+| Concern | Skill or reference |
 |---|---|
 | Product authority and contribution policy | root `AGENTS.md` |
-| Issue triage, advisories and [product decisions](../triage-issues/references/product-stances.md) | `triage-issues` |
-| PR queue, rounds and approved actions | `triage-prs` |
+| Issue triage, advisories and [product decisions](../github-triage/references/product-stances.md) | [Issue triage](../github-triage/references/issues.md) |
+| PR queue, rounds and approved actions | [PR triage](../github-triage/references/pull-requests.md) |
 | Release notes | `update-changelog` |
-| CLI prompts and output | `clack-cli-patterns` |
-| Drag reordering | `drag-to-reorder` |
-| OpenCode contracts and versions | `opencode-v2` |
+| CLI prompts and output | [CLI output](../openchamber-change-discipline/references/clack-cli-patterns.md) |
+| Drag reordering | [drag reordering](../openchamber-ui-guidance/references/drag-to-reorder.md) |
+| OpenCode contracts and versions | [OpenCode 2.x](../openchamber-change-discipline/references/opencode-v2.md) |
 | iOS Simulator operation | `serve-sim` |
 | PR verdicts, pickup mode, review output | `pr-review` |
 | Change scope, abstraction discipline, and validation risk | `openchamber-change-discipline` |
-| State authority, reconciliation, optimistic state, and lifecycle correctness | `sync-state-invariants` |
-| Isolated-space trust boundaries and the evidence that each one holds | `isolated-space-boundary` |
-| Enterprise mode: what counts as egress or exposure, how it is gated, and administrator knobs | `enterprise-boundary` |
+| State authority, reconciliation, optimistic state, and lifecycle correctness | [sync rules](../openchamber-change-discipline/references/sync-state-invariants.md) |
+| Isolated-space trust boundaries and the evidence that each one holds | [isolated spaces](../security-boundaries/references/isolated-spaces.md) |
+| Enterprise mode: what counts as egress or exposure, how it is gated, and administrator knobs | [enterprise policy](../security-boundaries/references/enterprise.md) |
 | Measurement, hot-path cost, caching performance, and optimization evidence | `performance-engineering` |
-| Shared UI API, runtime boundaries and the five-runtime assessment | `ui-api-decoupling` |
-| WebSocket/SSE and private relay mechanics | `relay-transport` |
+| Shared UI API, runtime boundaries and the five-runtime assessment | [runtime APIs](../openchamber-change-discipline/references/ui-api-decoupling.md) |
+| WebSocket/SSE and private relay mechanics | [relay transport](../openchamber-change-discipline/references/relay-transport.md) |
 | Electron native ownership and privilege boundary | `desktop-shell` |
-| UI tokens, primitives, icons, and animation styling | `theme-system` |
+| UI tokens, primitives, icons, and animation styling | [theme system](../openchamber-ui-guidance/references/theme-system.md) |
 | Visual language and interaction patterns: depth, surfaces, stability, sizing, composition, density | `openchamber-ui-guidance` |
-| Layout direction: logical sides, physical exceptions, and direction-aware geometry | `rtl-layout` |
-| Settings composition and search behavior | `settings-ui-patterns` |
+| Layout direction: logical sides, physical exceptions, and direction-aware geometry | [RTL layout](../openchamber-ui-guidance/references/rtl-layout.md) |
+| Settings composition and search behavior | [Settings controls and layout](../openchamber-ui-guidance/references/settings-ui-patterns.md) |
 | How human-facing text and replies read | `communication-style` |
-| UI strings and localization | `locale-ui-patterns` |
+| UI strings and localization | [UI language](../openchamber-ui-guidance/references/localization.md) |
 | Agent-facing document structure and context pointers | `writing-for-agents` |

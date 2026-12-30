@@ -118,6 +118,9 @@ own data fetching and reconciliation; Work status owns its column width.
 - Built-in section ids stay stable because saved order and visibility use them.
   Hidden-state checks test membership of available sections because stale ids
   from removed sections can inflate a count.
+- On leads outside VS Code, Subagents adds squads to the same list, count and
+  fold. Squad progress uses Overview's reads and formatter. The header opens
+  Overview and each squad opens its tasks. Workflows keeps its own section.
 - Subagent permission requests remain visible in the work-status section because
   the parent transcript has no representation of those child blockers.
 - Presence reports clear on section unmount, so an absent section cannot keep the
@@ -820,7 +823,21 @@ The default order is by durability:
 2. **Subagents**, **Tasks** and **Workflows** — what is happening right now;
 3. **MCP** and **Pinned messages** provide supporting material.
 
-Recap shows the session's last complete summary throughout a new turn. A fresh
+Recap uses the same paragraph and inline Markdown cleanup for all sessions.
+For a lead, it reads the team summary and date from `openchamber.lead.summary`
+on the first render. The date uses the section header's trailing metadata slot.
+Only Overview shows an outdated label or a refresh failure.
+The reader mounts only for a lead with a known directory. A change of
+lead mark discards any earlier summary, including a late server response.
+The visible expanded section follows Overview's change signals, language,
+15-minute cooldown and shared server generation. A hidden panel, background
+tab or collapsed section requests no refresh. Without a saved summary the
+section takes no space. Its first read depends on the open panel, so even
+a dock with no other sections can show the first result. Once text arrives
+from metadata or Overview, the paragraph must be in view for refreshes. A newer summary
+updates the paragraph and date in place. VS Code keeps the ordinary recap.
+
+Ordinary Recap shows the session's last complete summary throughout a new turn. A fresh
 summary replaces the text in place. Recap starts expanded and keeps the user's
 choice across summary updates. With generation disabled, no summary yet,
 or a reverted session, the section takes no space.
@@ -1297,6 +1314,11 @@ a tab.
 The plan the session works on and linked issues and change requests first,
 then pinned knowledge, the skills the session loaded, memory, skills and MCP
 counts.
+
+The skill count uses the session directory's last confirmed OpenCode list,
+excluding skills without descriptions, manual-only skills and denials from
+integration, agent and session rules. Disk scans only populate the installed
+catalog. A partial answer cannot replace a confirmed count.
 
 ### Skills the session loaded
 

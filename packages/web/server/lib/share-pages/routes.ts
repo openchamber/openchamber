@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { asControlError, OpenChamberControlError } from '../openchamber-control/error.js';
 import type { Application, Request, RequestHandler } from '../shared/http-contracts.js';
 import type { createReceivedPagesRuntime } from './received-runtime.js';
+import { parsePublicationRequest, type createWalkthroughPublications } from './walkthroughs.js';
 import { SharingOffError, type createSharePagesRuntime } from './runtime.js';
 
 interface PageBody {
@@ -65,7 +66,11 @@ export const registerReceivedPageRoutes = (app: Application, runtime: ReturnType
   )));
 };
 
-export const registerSharePageRoutes = (app: Application, runtime: ReturnType<typeof createSharePagesRuntime>) => {
+export const registerSharePageRoutes = (app: Application, runtime: ReturnType<typeof createSharePagesRuntime> & { publications?: ReturnType<typeof createWalkthroughPublications> }) => {
+  const { publications } = runtime;
+  if (publications) app.post('/api/openchamber/share-pages/walkthrough', express.json({ limit: '40mb' }), handle('Could not manage publication', async (req) => (
+    { publication: await publications(parsePublicationRequest(req.body)) }
+  )));
   app.get('/api/openchamber/share-pages/waiting', handle('Could not read the pages waiting for answers', () => runtime.listWaiting()));
   app.get('/api/openchamber/share-pages/sent', handle('Could not read sent pages', () => runtime.listSent()));
 

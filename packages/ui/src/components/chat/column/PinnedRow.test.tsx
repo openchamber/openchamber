@@ -88,6 +88,11 @@ const answer = async (input: Request | string | URL, init?: RequestInit): Promis
   return Response.json([]);
 };
 
+const pinMetadata = (messages: string[], pins: Pins) => ({
+  context_obligatory_messages: messages.map((messageId, index) => ({ id: messageId, createdAt: 10 + index, role: 'user' })),
+  project_context_pins: pins,
+});
+
 const sessionWith = (id: string, messages: string[], pins: Pins = { notes: [], plans: [] }, revertMessageId?: string): Session => ({
   id,
   projectID: projectId,
@@ -96,12 +101,7 @@ const sessionWith = (id: string, messages: string[], pins: Pins = { notes: [], p
   cost: 0,
   tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
   time: { created: 1, updated: 1 },
-  metadata: {
-    openchamber: {
-      context_obligatory_messages: messages.map((messageId, index) => ({ id: messageId, createdAt: 10 + index, role: 'user' })),
-      project_context_pins: pins,
-    },
-  },
+  metadata: { openchamber: pinMetadata(messages, pins) },
   ...(revertMessageId ? { revert: { messageID: revertMessageId } } : null),
 });
 
@@ -120,6 +120,7 @@ describe('the pinned row above the chat', () => {
   const load = async () => ({
     ...(await import('@/components/chat/engine/native/testing/ParityProviders')),
     ...(await import('./PinnedRow')),
+    ...(await import('./ColumnStrips')),
     ...(await import('@/apps/mobileAppContext')),
     ...(await import('@/lib/mobileWorkspaceTabs')),
     ...(await import('@/lib/mobileBackLayers')),
@@ -151,8 +152,19 @@ describe('the pinned row above the chat', () => {
     return <output data-knowledge-pins="">{[...pinnedNoteIds, ...pinnedPlanIds].sort().join(',')}</output>;
   };
 
-  const render = async (sessionId: string | null, options: { canUnpin?: boolean; surfaces?: boolean } = {}) => {
-    const { ParityProviders, PinnedRow, DedicatedMobileAppProvider, WorkStatusContextSection, useSessionUIStore } = modules;
+  const render = async (sessionId: string | null, options: { canUnpin?: boolean; surfaces?: boolean; strips?: { readOnly?: boolean; showPins?: boolean } } = {}) => {
+    const { ParityProviders, PinnedRow, ColumnStrips, DedicatedMobileAppProvider, WorkStatusContextSection, useSessionUIStore } = modules;
+    const pins = {
+      draftOpen: sessionId === null,
+      sessionId,
+      directory,
+      carriesDraft: false,
+      canUnpin: options.canUnpin ?? true,
+      onReveal: (messageId: string) => {
+        revealed.push(messageId);
+        if (sessionId) modules.requestMessageFocus(sessionId, messageId);
+      },
+    };
     await act(async () => useSessionUIStore.setState({ currentSessionId: sessionId, currentSessionDirectory: directory }));
     await act(async () => root.render(
       <ParityProviders sessionId={sessionId ?? ''} directory={directory}>
@@ -160,17 +172,9 @@ describe('the pinned row above the chat', () => {
           openChanges: () => {}, openFiles: () => {}, openSourceBoard: () => {}, openSharedPage: () => {},
           openPlan: (plan) => { openedPlans.push(plan.id); openedPlanProjects.push(plan.projectRef.path); },
         }}>
-          <PinnedRow
-            draftOpen={sessionId === null}
-            sessionId={sessionId}
-            directory={directory}
-            carriesDraft={false}
-            canUnpin={options.canUnpin ?? true}
-            onReveal={(messageId) => {
-              revealed.push(messageId);
-              if (sessionId) modules.requestMessageFocus(sessionId, messageId);
-            }}
-          />
+          {options.strips
+            ? <ColumnStrips {...pins} visible compact={false} showPins={options.strips.showPins ?? true} readOnly={options.strips.readOnly ?? false} />
+            : <PinnedRow {...pins} />}
           {options.surfaces ? (
             <>
               <section data-work-status=""><WorkStatusContextSection sessionId={sessionId} directory={directory} /></section>
@@ -583,6 +587,84 @@ describe('the pinned row above the chat', () => {
 
       await openSheet();
       expect(control('Unpin: A note').hasAttribute('disabled')).toBe(false);
+    });
+  });
+
+  describe('with a lead strip above the chat', () => {
+    const PHONE = { width: 390, height: 844 };
+    const TABLET = { width: 820, height: 1180 };
+    const lead = (id: string, messages: string[]): Session => ({
+      ...sessionWith(id, messages),
+      metadata: { openchamber: {
+        ...pinMetadata(messages, { notes: [], plans: [] }),
+        lead: { at: 1, digest: { questions: [], news: [], suggestions: [], updatedAt: 1 } },
+      } },
+    });
+    const leadStrip = () => document.querySelector('[data-lead-digest]')?.closest('[data-chat-strip]') ?? null;
+    const strips = () => document.querySelectorAll('[data-chat-strip]').length;
+
+    beforeEach(() => {
+      dom.window.happyDOM.setViewport(PHONE);
+      server.messages.set('msg_1', 'First').set('msg_2', 'Second');
+    });
+
+    test('a phone counts the pins of a lead chat inside its strip and opens the same sheet from there', async () => {
+      await render('ses_lead', { strips: {} });
+      await publish(lead('ses_lead', []));
+      expect(leadStrip()).not.toBeNull();
+      expect(row()).toBeNull();
+
+      await publish(lead('ses_lead', ['msg_1']));
+      expect(row()?.getAttribute('aria-label')).toBe('Pinned items: 1');
+      await publish(lead('ses_lead', ['msg_1', 'msg_2']));
+      expect(row()?.textContent).toBe('2');
+      expect(leadStrip()?.contains(row())).toBe(true);
+      expect(strips()).toBe(1);
+
+      const count = row();
+      if (!count) throw new Error('The pin count is not on screen');
+      await press(count);
+      expect(count.getAttribute('aria-expanded')).toBe('true');
+      expect(sheetRows()).toEqual(['First', 'Second']);
+      await press(control('Go to message: First'));
+      expect(sheet()).toBeNull();
+      expect(revealed).toEqual(['msg_1']);
+    });
+
+    for (const { name, viewport, readOnly } of [
+      { name: 'a read-only lead chat', viewport: PHONE, readOnly: true },
+      { name: 'a lead chat on a tablet', viewport: TABLET, readOnly: false },
+    ]) {
+      test(`${name} keeps the pinned row under its strip`, async () => {
+        dom.window.happyDOM.setViewport(viewport);
+        await render('ses_lead', { strips: { readOnly } });
+        await publish(lead('ses_lead', ['msg_1', 'msg_2']));
+
+        expect(rowText()).toBe('Second');
+        expect(leadStrip()?.contains(row())).toBe(false);
+        expect(strips()).toBe(2);
+      });
+    }
+
+    test('an ordinary chat keeps the pinned row, also right after a lead chat and before the next one', async () => {
+      await render('ses_lead', { strips: {} });
+      await publish(lead('ses_lead', ['msg_1', 'msg_2']), sessionWith('ses_plain', ['msg_1']));
+      expect(leadStrip()?.contains(row())).toBe(true);
+
+      await render('ses_plain', { strips: {} });
+      expect(leadStrip()).toBeNull();
+      expect(rowText()).toBe('First');
+
+      await render('ses_lead', { strips: {} });
+      expect(leadStrip()?.contains(row())).toBe(true);
+      expect(strips()).toBe(1);
+    });
+
+    test('a column that shows no pins has the lead strip alone', async () => {
+      await render('ses_lead', { strips: { showPins: false } });
+      await publish(lead('ses_lead', ['msg_1', 'msg_2']));
+      expect(leadStrip()).not.toBeNull();
+      expect(row()).toBeNull();
     });
   });
 
