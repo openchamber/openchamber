@@ -7,7 +7,7 @@ import { openZipArchive, writeStoredZip } from './theme-archive.js';
 import { ThemePackageError } from './theme-package.js';
 import { createThemeRuntime } from './theme-runtime.js';
 
-const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3, 4]);
+const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64');
 const WOFF2 = Buffer.concat([Buffer.from('wOF2', 'latin1'), Buffer.alloc(12, 7)]);
 
 const theme = (id, extra = {}) => ({
@@ -69,7 +69,7 @@ describe('theme packages', () => {
     expect(installed.metadata.id).toBe('forest');
     expect(installed.background.image).toMatch(/^forest-background-[0-9a-f]{8}\.png$/);
     expect(installed.fontFiles.ui).toMatch(/^forest-ui-[0-9a-f]{8}\.woff2$/);
-    expect(installed.backgroundImageRevision).toMatch(/^forest-background-[0-9a-f]{8}\.png-12-\d+$/);
+    expect(installed.backgroundImageRevision).toMatch(/^forest-background-[0-9a-f]{8}\.png-68-\d+$/);
     expect(owned(await fs.readdir(themesDir), 'forest')).toEqual(['forest-background-<hash>.png', 'forest-ui-<hash>.woff2', 'forest.json']);
     expect(await runtime.readThemeBackgroundImage('forest')).toMatchObject({ bytes: PNG, type: 'image/png' });
   });
@@ -159,6 +159,14 @@ describe('theme packages', () => {
     expect(reinstalled).toMatchObject({ background: { image: installed.background.image, dim: 0.6 }, fontFiles: installed.fontFiles, parts: { composer: { background: '#101010' } } });
   });
 
+  it('exports a photo without the place it was taken and leaves the installed file alone', async () => {
+    const exif = Buffer.concat([Buffer.from([0xff, 0xe1, 0, 11]), Buffer.from('Exif\0\0GPS', 'latin1')]);
+    const photo = Buffer.concat([Buffer.from([0xff, 0xd8]), exif, Buffer.from([0xff, 0xda, 0, 2, 1, 2, 3, 0xff, 0xd9])]);
+    await install(pack(theme('trip', { background: { image: 'a.jpg' } }), { 'a.jpg': photo }));
+    expect((await runtime.exportThemePackage('trip')).bytes.includes('GPS')).toBe(false);
+    expect((await runtime.readThemeBackgroundImage('trip')).bytes).toEqual(photo);
+  });
+
   it('downloads packages only from the website over https and follows redirects only there', async () => {
     const requested = [];
     const fetchImpl = async (url) => {
@@ -167,7 +175,14 @@ describe('theme packages', () => {
       return new Response(PNG);
     };
     expect(await runtime.downloadThemePackage('https://openchamber.dev/themes/x.octheme', fetchImpl)).toEqual(PNG);
-    expect(await runtime.downloadThemePackage('https://themes.openchamber.dev/x.octheme', fetchImpl)).toEqual(PNG);
+    const gallery = 'https://api.openchamber.dev/v1/gallery';
+    const id = '3f2b8a52-6f0e-4c1b-9d57-0a4c2f7e9b11';
+    for (const file of ['install', 'download']) {
+      expect(await runtime.downloadThemePackage(`${gallery}/themes/${id}/${file}.octheme`, fetchImpl)).toEqual(PNG);
+    }
+    for (const url of [`${gallery}/handoff/${id}`, `${gallery}/themes/${id}/review`, `${gallery}/themes/${id}/../../handoff/${id}`, 'https://themes.openchamber.dev/x.octheme']) {
+      expect(await errorCode(runtime.downloadThemePackage(url, fetchImpl))).toBe('source');
+    }
     for (const url of ['http://openchamber.dev/x', 'https://openchamber.dev.evil.example/x', 'https://evilopenchamber.dev/x', 'https://openchamber.dev:8443/x', 'https://user@openchamber.dev/x', 'not a url']) {
       expect(await errorCode(runtime.downloadThemePackage(url, fetchImpl))).toBe('source');
     }
