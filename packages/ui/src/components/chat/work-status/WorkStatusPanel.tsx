@@ -103,6 +103,13 @@ export const WorkStatusPanel: React.FC<Props> = ({ sessionId, directory, visible
     setScrollTop(0);
   }, [sessionId, setScrollTop]);
 
+  const overlayFadeStyle: React.CSSProperties = {
+    opacity: interactive ? 1 : 0,
+    transitionProperty: 'opacity',
+    transitionDuration: `${panelTransitionMs}ms`,
+    transitionTimingFunction: PANEL_TRANSITION_EASING,
+  };
+
   const overlayRef = React.useRef<HTMLElement | null>(null);
   React.useEffect(() => {
     if (!overlay || !visible || sectionsDialogOpen) return undefined;
@@ -155,14 +162,10 @@ export const WorkStatusPanel: React.FC<Props> = ({ sessionId, directory, visible
       }}
     >
       <DockedPanelSurfaceContext.Provider value={!overlay}>
+      {overlay ? <div aria-hidden="true" className="oc-glass-panel pointer-events-none absolute inset-0 rounded-[inherit]" style={overlayFadeStyle} /> : null}
       <div
-        className={cn('relative flex min-h-0 flex-1 flex-col', overlay && 'oc-glass-panel rounded-[inherit]')}
-        style={overlay ? {
-          opacity: interactive ? 1 : 0,
-          transitionProperty: 'opacity',
-          transitionDuration: `${panelTransitionMs}ms`,
-          transitionTimingFunction: PANEL_TRANSITION_EASING,
-        } : { width: WORK_STATUS_COLUMN_WIDTH }}
+        className={cn('relative flex min-h-0 flex-1 flex-col', overlay && 'oc-glass-panel-content')}
+        style={overlay ? overlayFadeStyle : { width: WORK_STATUS_COLUMN_WIDTH }}
       >
       <Tooltip>
         <TooltipTrigger asChild>

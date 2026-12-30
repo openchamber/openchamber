@@ -168,6 +168,8 @@ them makes Chromium extend the backdrop-filter layer by the shadow blur and pain
 a grey band past the edge. The glass and edge fade independently while the outer
 overlay keeps full opacity.
 
+The glass layer sits below the content as its sibling. Chromium can drop descendants of a backdrop-filtered element in a transparent window when an extension status section renders an out-of-process iframe. In that state, tiles and plain rows disappear while positioned elements remain. Sections drawn from `source` do not create a frame.
+
 ## Structure
 
 Every readout is a **labelled row**: icon, name, trailing value. A number
