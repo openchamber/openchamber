@@ -252,6 +252,15 @@ function mergeMaterializedPart(existing: Part | undefined, next: Part): Part {
     }
   }
 
+  if (
+    ((existing.type === "text" && next.type === "text") || (existing.type === "reasoning" && next.type === "reasoning"))
+    && existing.time?.end !== undefined
+    && next.time?.end === undefined
+    && existing.text.startsWith(next.text)
+  ) {
+    return existing
+  }
+
   if (getPartEndTime(next) !== undefined) {
     const existingAttachments = getPartStateAttachments(existing)
     if (existingAttachments?.length && getPartStateAttachments(next) === undefined) {
