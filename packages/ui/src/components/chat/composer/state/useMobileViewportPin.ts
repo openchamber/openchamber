@@ -1,12 +1,10 @@
 
 import React from 'react';
 
-import { isCapacitorApp, isIPadDevice } from '@/lib/platform';
+import { isAndroidBrowser, isCapacitorApp, isIPadDevice } from '@/lib/platform';
 import type { ComposerEditorHandle } from '../editor/ComposerEditor';
 import { getPinnedComposerVisibleHeight } from '../editor/heightLimit';
 import { MOBILE_COMPOSER_BOUND_GAP_PX } from '../input/composerInputLimits';
-
-const isAndroidBrowser = (): boolean => /Android/i.test(navigator.userAgent);
 
 // external: #4326 iPad standalone Safari can reopen the keyboard without revealing the field or firing a viewport resize.
 const isIPadHomeScreenApp = (): boolean => (

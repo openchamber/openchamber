@@ -262,6 +262,10 @@ CameraX previews behind the WebView, while independent portal roots can still pa
 
 The softer visual inset is sized for iOS's home indicator, a thin overlay. On an edge-to-edge Android WebView a three-button navigation bar is a taller opaque bar that eats the sheet's action row, so the sheet's bottom padding uses the whole `--oc-safe-area-bottom` there. Android 14 and older keep the visual value: their WebView already sits above the bar.
 
+### Why the Android browser shell sometimes caps its height
+
+With Chrome's split toolbar visible, `100dvh`, `100svh` and the visual viewport can all include the covered area until the keyboard opens. On the affected phone `100lvh` exceeded the entire screen. Only in that case, in a portrait Android browser tab, `useAndroidBrowserViewportHeight` estimates the largest usable height from `screen.availHeight` plus the maximum bottom gesture inset that `viewport-fit=cover` can reclaim. It subtracts the excess from `100dvh` when that estimate falls between the small viewport and the screen height. The cap clears when the measurements return to normal. Keyboard focus and bottom padding remain independent of this correction.
+
 ### Why tablet app pages use dialogs and not full-width pages
 
 Settings and Instances contain little content for a tablet-wide page, and a centered card preserves the visible chat context. App-level dialogs center on the window; content opened from chat centers on its column.
