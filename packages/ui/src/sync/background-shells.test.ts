@@ -249,6 +249,64 @@ describe('ended commands', () => {
     expect(endedIds()).toEqual([]);
   });
 
+  test('an out-of-order end before start prevents a late start from tracking the finished command', () => {
+    applyBackgroundShellEvents('/repo', [ended('sh_race')]);
+    const before = useBackgroundShellsStore.getState();
+    applyBackgroundShellEvents('/repo', [started(shell('sh_race'))]);
+    expect(useBackgroundShellsStore.getState()).toBe(before);
+    expect(ids()).toEqual([]);
+    expect(endedIds()).toEqual([]);
+  });
+
+  test('a shell completion synthetic message removes a tracked command if shell.ended was missed', () => {
+    const completionMsg = (
+      shellID: string,
+      metadata: Record<string, unknown>,
+      created = 8000,
+    ): SyncEvent => ({
+      type: 'message.updated',
+      properties: {
+        info: {
+          id: `msg_${shellID}`,
+          sessionID: 'ses_1',
+          role: 'synthetic',
+          text: 'done',
+          metadata: { source: 'shell', shellID, ...metadata },
+          time: { created },
+        },
+      },
+    });
+    applyBackgroundShellEvents('/repo', [
+      started(shell('sh_done')),
+      settledInBackground('sh_done'),
+      started(shell('sh_timeout')),
+      settledInBackground('sh_timeout'),
+      started(shell('sh_killed')),
+      settledInBackground('sh_killed'),
+      started(shell('sh_cancelled')),
+      settledInBackground('sh_cancelled'),
+    ]);
+    applyBackgroundShellEvents('/repo', [
+      completionMsg('sh_done', { state: 'completed', exit: 0 }, 8100),
+      completionMsg('sh_timeout', { state: 'error', timeout: true }, 8200),
+      completionMsg('sh_killed', { state: 'error', signal: 'SIGKILL' }, 8300),
+      completionMsg('sh_cancelled', { state: 'cancelled' }, 8400),
+    ]);
+    expect(ids()).toEqual([]);
+    const { ended: endedMap } = useBackgroundShellsStore.getState();
+    expect(endedMap.get('sh_done')?.status).toBe('exited');
+    expect(endedMap.get('sh_done')?.exit).toBe(0);
+    expect(endedMap.get('sh_done')?.endedAt).toBe(8100);
+    expect(endedMap.get('sh_timeout')?.status).toBe('timeout');
+    expect(endedMap.get('sh_killed')?.status).toBe('killed');
+    expect(endedMap.get('sh_cancelled')?.status).toBe('stopped');
+
+    // A later duplicate completion message publishes nothing and keeps the first end.
+    const after = useBackgroundShellsStore.getState();
+    applyBackgroundShellEvents('/repo', [completionMsg('sh_done', { state: 'error', exit: 1 }, 9999)]);
+    expect(useBackgroundShellsStore.getState()).toBe(after);
+  });
+
   test('only the latest ends are kept, and a runtime switch forgets them', () => {
     const count = ENDED_SHELLS_MAX + 5;
     const ids = Array.from({ length: count }, (_, index) => `sh_${index}`);

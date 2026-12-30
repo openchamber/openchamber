@@ -48,6 +48,7 @@ import { settledPageKeys, useGlobalBlockingRequestsStore } from "./global-blocki
 import { requestHostTurnStarts } from "./host-session-status-seed"
 import { setHostTurnStartRequester } from "./session-activity-timing"
 import { refreshBackgroundImages } from "./background-images"
+import { directoriesWithRunningShells, refreshBackgroundShells } from "./background-shells"
 import { CHAT_LOCATION_RELEASE_DELAY_MS, PROJECT_LOCATION_RELEASE_DELAY_MS, WORKTREE_LOCATION_RELEASE_DELAY_MS, createRealLocationRelease, directoryUse, isWorktreeDirectory, type LocationRelease } from "./location-release"
 import { subscribeSessionAssistSettled } from "./pending-session-assists"
 import { useWorkflowRunsStore } from "@/lib/workflows/store"
@@ -522,6 +523,12 @@ export function SyncProvider(props: {
     })
     const unsubscribeSpaceCatalogs = subscribeSpaceCatalogs(runtimeKey)
     const unsubscribeSpaceSessionProject = subscribeSpaceSessionProject(runtimeKey)
+    const refreshTrackedBackgroundShells = () => {
+      for (const dir of directoriesWithRunningShells()) {
+        void runBackgroundNetworkTask(() => refreshBackgroundShells(dir, (target) => opencodeClient.listRunningShells(target)))
+          .catch(() => undefined)
+      }
+    }
     const resyncAfterStreamGap = (reason: SessionMaterializationReason) => {
       retireStatusPolls()
       messageLoader.markHistoryStale()
@@ -576,6 +583,7 @@ export function SyncProvider(props: {
         renewWatchedFiles()
         void runBackgroundNetworkTask(() => refreshBackgroundImages(() => opencodeClient.listRunningMediaJobs()))
           .catch(() => undefined)
+        refreshTrackedBackgroundShells()
         useConfigStore.setState({
           isConnected: true,
           hasEverConnected: true,
@@ -607,6 +615,7 @@ export function SyncProvider(props: {
       },
       onTransportSwitch: () => {
         void useMessageQueueStore.getState().resync().catch(() => undefined)
+        refreshTrackedBackgroundShells()
         resyncAfterStreamGap("transport-switch")
       },
     })

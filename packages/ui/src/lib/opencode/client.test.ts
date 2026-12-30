@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, jest, mock, test } from "bun:test"
 import { z } from "zod"
 import { isAmbiguousSendFailure } from '@/sync/send-failure-classification'
+import { applyBackgroundShellEvents, resetBackgroundShells, useBackgroundShellsStore } from "@/sync/background-shells"
 import { adoptRelayTunnel, deactivateRelayTunnel } from "@/lib/relay/runtime-tunnel"
 import type { RelayTunnelClient } from "@/lib/relay/tunnel-client"
 import { useSpacesStore } from "@/lib/spaces/spaces-store"
@@ -2317,36 +2318,96 @@ describe("stopBackgroundShells", () => {
   ] as const
 
   const runningJobs = (...ids: string[]) => json({ data: ids.map((id) => ({ kind: "shell", id, sessionID: "ses_1", status: "running", title: id, shellID: id, command: id, time: { started: 1 } })) })
+  const runningShells = (...ids: string[]) => json({
+    location: { directory: "/repo/app" },
+    data: ids.map((id) => ({
+      id,
+      status: "running",
+      command: `run ${id}`,
+      file: `/tmp/${id}.out`,
+      metadata: { sessionID: "ses_1" },
+      time: { started: 1 },
+    })),
+  })
+
+  beforeEach(() => resetBackgroundShells())
 
   test("tells the agent first, then cancels an agent's command and removes one the user ran", async () => {
-    responses.push(runningJobs("sh_1"), json({ id: "syn_1" }), noContent(), noContent())
+    responses.push(runningJobs("sh_1"), runningShells("sh_1", "sh_2"), json({ id: "syn_1" }), noContent(), noContent())
     await opencodeClient.stopBackgroundShells({ sessionID: "ses_1", sessionDirectory: "/repo/app", shells })
     expect(requests.map((r) => `${r.method} ${r.url.pathname}`)).toEqual([
       "GET /api/experimental/job",
+      "GET /api/shell",
       "POST /api/session/ses_1/synthetic",
       "POST /api/experimental/job/sh_1/cancel",
       "DELETE /api/shell/sh_2",
     ])
-    expect(requests[2].url.searchParams.get("quiet")).toBe("true")
+    expect(requests[3].url.searchParams.get("quiet")).toBe("true")
   })
 
   test("removes every command on an OpenCode without a job list", async () => {
-    responses.push(new Response(null, { status: 404 }), json({ id: "syn_1" }), noContent())
+    responses.push(new Response(null, { status: 404 }), runningShells("sh_1"), json({ id: "syn_1" }), noContent())
     await opencodeClient.stopBackgroundShells({ sessionID: "ses_1", sessionDirectory: "/repo/app", shells: [shells[0]] })
     expect(requests.map((r) => `${r.method} ${r.url.pathname}`)).toEqual([
       "GET /api/experimental/job",
+      "GET /api/shell",
       "POST /api/session/ses_1/synthetic",
       "DELETE /api/shell/sh_1",
     ])
   })
 
   test("removes an agent's command on an OpenCode without job cancel", async () => {
-    responses.push(runningJobs("sh_1"), json({ id: "syn_1" }), new Response(null, { status: 404 }), noContent())
+    responses.push(runningJobs("sh_1"), runningShells("sh_1"), json({ id: "syn_1" }), new Response(null, { status: 404 }), noContent())
     await opencodeClient.stopBackgroundShells({ sessionID: "ses_1", sessionDirectory: "/repo/app", shells: [shells[0]] })
     expect(requests.map((r) => `${r.method} ${r.url.pathname}`)).toEqual([
       "GET /api/experimental/job",
+      "GET /api/shell",
       "POST /api/session/ses_1/synthetic",
       "POST /api/experimental/job/sh_1/cancel",
+      "DELETE /api/shell/sh_1",
+    ])
+  })
+
+  test("reconciles already-finished shells out of the store without posting a synthetic note or removing them", async () => {
+    applyBackgroundShellEvents("/repo/app", [{
+      type: "shell.started",
+      properties: { shell: { id: "sh_1", sessionID: "ses_1", command: "sleep 100", file: "/tmp/sh_1.out", startedAt: 1 } },
+    }])
+    responses.push(runningJobs(), runningShells())
+    await opencodeClient.stopBackgroundShells({ sessionID: "ses_1", sessionDirectory: "/repo/app", shells: [shells[0]] })
+    expect(requests.map((r) => `${r.method} ${r.url.pathname}`)).toEqual([
+      "GET /api/experimental/job",
+      "GET /api/shell",
+    ])
+    expect(useBackgroundShellsStore.getState().byId.has("sh_1")).toBe(false)
+  })
+
+  test("only notifies and stops shells that are still running when a batch includes stale rows", async () => {
+    applyBackgroundShellEvents("/repo/app", [
+      { type: "shell.started", properties: { shell: { id: "sh_1", sessionID: "ses_1", command: "sleep 100", file: "/tmp/sh_1.out", startedAt: 1 } } },
+      { type: "shell.started", properties: { shell: { id: "sh_2", sessionID: "ses_1", command: "sleep 200", file: "/tmp/sh_2.out", startedAt: 2 } } },
+    ])
+    responses.push(runningJobs("sh_1"), runningShells("sh_1"), json({ id: "syn_1" }), noContent())
+    await opencodeClient.stopBackgroundShells({ sessionID: "ses_1", sessionDirectory: "/repo/app", shells })
+    expect(requests.map((r) => `${r.method} ${r.url.pathname}`)).toEqual([
+      "GET /api/experimental/job",
+      "GET /api/shell",
+      "POST /api/session/ses_1/synthetic",
+      "POST /api/experimental/job/sh_1/cancel",
+    ])
+    expect(useBackgroundShellsStore.getState().byId.has("sh_2")).toBe(false)
+    expect(useBackgroundShellsStore.getState().byId.has("sh_1")).toBe(true)
+    const noteBody = requests[2].body as { metadata?: { openchamberShellCancellation?: { shellIDs?: string[] } } }
+    expect(noteBody.metadata?.openchamberShellCancellation?.shellIDs).toEqual(["sh_1"])
+  })
+
+  test("falls back to stopping requested shells when the shell list endpoint fails", async () => {
+    responses.push(runningJobs(), new Response(null, { status: 500 }), json({ id: "syn_1" }), noContent())
+    await opencodeClient.stopBackgroundShells({ sessionID: "ses_1", sessionDirectory: "/repo/app", shells: [shells[0]] })
+    expect(requests.map((r) => `${r.method} ${r.url.pathname}`)).toEqual([
+      "GET /api/experimental/job",
+      "GET /api/shell",
+      "POST /api/session/ses_1/synthetic",
       "DELETE /api/shell/sh_1",
     ])
   })
@@ -2355,22 +2416,22 @@ describe("stopBackgroundShells", () => {
     responses.push(() => {
       runtimeKey = "other"
       return runningJobs("sh_1")
-    })
+    }, runningShells("sh_1", "sh_2"))
     await expect(
       opencodeClient.stopBackgroundShells({ sessionID: "ses_1", sessionDirectory: "/repo/app", shells }),
     ).rejects.toThrow("runtime changed")
-    expect(requests.map((r) => r.url.pathname)).toEqual(["/api/experimental/job"])
+    expect(requests.map((r) => r.url.pathname)).toEqual(["/api/experimental/job", "/api/shell"])
   })
 
   // The kills would reach the new server: the note stays on the old one.
   test("removes nothing when the runtime changes while the note is on its way", async () => {
-    responses.push(runningJobs("sh_1"), () => {
+    responses.push(runningJobs("sh_1"), runningShells("sh_1", "sh_2"), () => {
       runtimeKey = "other"
       return json({ id: "syn_1" })
     })
     await expect(
       opencodeClient.stopBackgroundShells({ sessionID: "ses_1", sessionDirectory: "/repo/app", shells }),
     ).rejects.toThrow("runtime changed")
-    expect(requests.map((r) => r.url.pathname)).toEqual(["/api/experimental/job", "/api/session/ses_1/synthetic"])
+    expect(requests.map((r) => r.url.pathname)).toEqual(["/api/experimental/job", "/api/shell", "/api/session/ses_1/synthetic"])
   })
 })

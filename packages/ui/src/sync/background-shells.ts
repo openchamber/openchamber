@@ -1,6 +1,14 @@
 import { useCallback } from 'react';
 import { create } from 'zustand';
-import { readBackgroundShellIDFromMetadata, readShellCancellation, shellTitleFromCallInput, type RunningShell, type ShellEnd } from '@/lib/opencode/background-shell';
+import {
+  readBackgroundShellIDFromMetadata,
+  readShellCancellation,
+  readShellCompletion,
+  shellTitleFromCallInput,
+  type RunningShell,
+  type ShellCompletion,
+  type ShellEnd,
+} from '@/lib/opencode/background-shell';
 import type { SyncEvent } from '@/lib/opencode/events';
 import type { Part } from '@/lib/opencode/model';
 import { normalizeProjectPath } from '@/lib/projectResolution';
@@ -54,6 +62,7 @@ const touch = (shellID: string): void => {
 const touchedSince = (shellID: string, since: number): boolean => (touchedAt.get(shellID) ?? 0) > since;
 
 const settledInBackground = new Set<string>();
+const endedBeforeStart = new Set<string>();
 const titlesByCallID = new Map<string, string>();
 
 const callTitleKey = (sessionID: string, callID: string): string => `${sessionID}\u0000${callID}`;
@@ -99,6 +108,22 @@ const rememberSettledInBackground = (shellID: string): void => {
     const oldest = settledInBackground.values().next().value;
     if (oldest !== undefined) settledInBackground.delete(oldest);
   }
+};
+
+const rememberEndedBeforeStart = (shellID: string): void => {
+  endedBeforeStart.delete(shellID);
+  endedBeforeStart.add(shellID);
+  if (endedBeforeStart.size > MAX_TOUCHED) {
+    const oldest = endedBeforeStart.values().next().value;
+    if (oldest !== undefined) endedBeforeStart.delete(oldest);
+  }
+};
+
+const shellEndFromCompletion = (completion: ShellCompletion): ShellEnd => {
+  if (completion.state === 'cancelled') return { kind: 'removed' };
+  if (completion.timeout) return { kind: 'exited', status: 'timeout', exit: completion.exit };
+  if (completion.signal !== undefined) return { kind: 'exited', status: 'killed', exit: completion.exit };
+  return { kind: 'exited', status: 'exited', exit: completion.exit };
 };
 
 const backgroundedShellID = (payload: SyncEvent): string | undefined => {
@@ -194,10 +219,28 @@ export const applyBackgroundShellEvents = (rawDirectory: string, payloads: reado
   const ended: EndedShell[] = [];
   const settled: Array<[string, SettleOutcome]> = [];
   const current = (): ReadonlyMap<string, TrackedShell> => draft ?? useBackgroundShellsStore.getState().byId;
+  const finishShell = (shellID: string, end: ShellEnd, endedAt: number): void => {
+    touch(shellID);
+    settledInBackground.delete(shellID);
+    if (settleWaiters.has(shellID)) settled.push([shellID, 'ended']);
+    const tracked = current().get(shellID);
+    if (!tracked) {
+      rememberEndedBeforeStart(shellID);
+      return;
+    }
+    draft ??= new Map(current());
+    draft.delete(shellID);
+    ended.push(endedFrom(tracked, end, endedAt));
+    stopNoted.delete(shellID);
+  };
   for (const payload of payloads) {
     if (payload.type === 'shell.started') {
       const listed = payload.properties.shell;
       const { id } = listed;
+      if (endedBeforeStart.delete(id)) {
+        touch(id);
+        continue;
+      }
       const existing = current().get(id);
       const background = existing?.background ?? settledInBackground.has(id);
       const listedTitle = listed.title?.trim() || undefined;
@@ -217,15 +260,7 @@ export const applyBackgroundShellEvents = (rawDirectory: string, payloads: reado
     }
     if (payload.type === 'shell.ended') {
       const { shellID, end, endedAt } = payload.properties;
-      touch(shellID);
-      settledInBackground.delete(shellID);
-      if (settleWaiters.has(shellID)) settled.push([shellID, 'ended']);
-      const tracked = current().get(shellID);
-      if (!tracked) continue;
-      draft ??= new Map(current());
-      draft.delete(shellID);
-      ended.push(endedFrom(tracked, end, endedAt));
-      stopNoted.delete(shellID);
+      finishShell(shellID, end, endedAt);
       continue;
     }
     if (payload.type === 'message.part.updated') {
@@ -251,6 +286,8 @@ export const applyBackgroundShellEvents = (rawDirectory: string, payloads: reado
     if (payload.type === 'message.updated') {
       const stopped = readShellCancellation(payload.properties.info);
       if (stopped) stopped.shellIDs.forEach(rememberStopNoted);
+      const completion = readShellCompletion(payload.properties.info);
+      if (completion) finishShell(completion.shellID, shellEndFromCompletion(completion), completion.endedAt);
       continue;
     }
     const backgroundedID = backgroundedShellID(payload);
@@ -343,6 +380,7 @@ export const resetBackgroundShells = (): void => {
   revision = 0;
   touchedAt.clear();
   settledInBackground.clear();
+  endedBeforeStart.clear();
   titlesByCallID.clear();
   stopNoted.clear();
   for (const waiter of [...settleWaiters.values()]) waiter.reject(new Error('The runtime changed.'));
