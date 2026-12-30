@@ -7,6 +7,7 @@ import { clearLastActiveSession, persistLastActiveSession, readLastActiveSession
 import { beginLastSessionRestore, restoreLastActiveSession } from './last-session-restore';
 import type { SetCurrentSessionOptions } from './session-selection-options';
 import { useSessionUIStore } from './session-ui-store';
+import { endAppStart, isStartChat } from './start-chat';
 
 const session = (id: string): Session => ({
     id,
@@ -24,6 +25,7 @@ let selected: Array<{ id: string | null; directory: string | null | undefined }>
 let selectedOptions: Array<SetCurrentSessionOptions | undefined> = [];
 
 beforeEach(() => {
+    endAppStart();
     useProjectsStore.setState({ projects: [{ id: 'repo', path: '/repo' }, { id: 'other', path: '/other-project' }] });
     selected = [];
     selectedOptions = [];
@@ -57,6 +59,7 @@ describe('restoreLastActiveSession', () => {
         expect(await restoreLastActiveSession({ refresh: false })).toBe('restored');
         expect(selected).toEqual([{ id: 'ses_open', directory: '/repo' }]);
         expect(selectedOptions).toEqual([{ keepSingleProject: true }]);
+        expect(isStartChat(getRuntimeKey(), 'ses_open')).toBe(true);
     });
 
     test('does not reopen a session outside every project, which would admit its folder', async () => {
@@ -194,6 +197,7 @@ describe('beginLastSessionRestore', () => {
             // Selected synchronously, before the list was even asked for.
             expect(selected).toEqual([{ id: 'ses_open', directory: '/repo' }]);
             expect(selectedOptions).toEqual([{ keepSingleProject: true }]);
+            expect(isStartChat(getRuntimeKey(), 'ses_open')).toBe(true);
             expect(list.loads()).toBe(0);
 
             const result = attempt();

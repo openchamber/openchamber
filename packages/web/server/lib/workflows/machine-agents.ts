@@ -18,9 +18,14 @@ export const SLOT_RETRY_MS = 10_000;
 const idSchema = z.string().min(1).max(200);
 const addressSchema = z.object({ runId: idSchema, agentKey: idSchema, directory: z.string().min(1), schema: z.custom<WorkflowSchema>(isWorkflowSchema).optional() });
 const sessionTargetSchema = z.object({ directory: z.string().min(1), sessionId: idSchema });
-const admissionSchema = addressSchema.extend({ requestId: idSchema });
+const admissionSchema = addressSchema.extend({
+  requestId: idSchema, team: z.object({ authority: z.string(), rules: z.string().optional() }).optional(),
+});
 
 export const machineAgentRequestSchema = z.discriminatedUnion('action', [
+  z.object({ action: z.literal('workflow-agent.team-rules'), input: z.object({
+    directory: z.literal(''), rules: z.string(), members: z.array(z.object({ sessionId: idSchema, owner: idSchema })).min(1).max(100),
+  }) }),
   z.object({ action: z.literal('workflow-agent.pool-reply'), input: reply }),
   z.object({ action: z.literal('workflow-agent.pool-notice'), input: workerNotice }),
   z.object({
@@ -211,6 +216,7 @@ export function createWorkflowAgentRouter({ local, machines, rearmMs = REARM_MS,
       requireSlot: true,
     };
     if (input.agent) request.agent = input.agent;
+    if (input.admission?.team) request.team = input.admission.team;
     if (input.model) request.model = input.model;
     const started = await admit(nodeId, { action: 'workflow-agent.start', input: request }, input.signal, startedSchema);
     await input.onSession(started.sessionId);
@@ -290,7 +296,7 @@ export function createWorkflowAgentRouter({ local, machines, rearmMs = REARM_MS,
     const machine = onMachine(input.directory);
     if (!machine) return local.followUp(input);
     const address = { ...addressOf(input, machine.path), requestId: admissionIdOf(input), sessionId: input.sessionId };
-    const prompted = await admit(machine.nodeId, { action: 'workflow-agent.follow-up', input: { ...address, text: input.text } }, input.signal, promptedSchema);
+    const prompted = await admit(machine.nodeId, { action: 'workflow-agent.follow-up', input: { ...address, text: input.text, team: input.admission?.team } }, input.signal, promptedSchema);
     await input.onPrompt?.(prompted.afterIdleId);
     machines()?.drain(machine.nodeId);
     const rearm = () => portOf().call(machine.nodeId, { action: 'workflow-agent.attach', input: { ...address, afterIdleId: prompted.afterIdleId } });

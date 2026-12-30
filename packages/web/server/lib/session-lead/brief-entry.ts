@@ -1,34 +1,14 @@
+import { briefDirection, briefFill } from './brief-document.js';
 import type { LeadBriefStore } from './brief-store.js';
-import { createKeyedSerializer } from '../shared/keyed-serializer.js';
 
-interface LeadBriefEntryOptions {
-  briefs: Pick<LeadBriefStore, 'read' | 'readDelivered' | 'writeDelivered' | 'forgetDelivered'>;
-  putEntry: (sessionId: string, directory: string, brief: string) => Promise<boolean>;
-}
-
-const NO_BRIEF = '';
-
-export const createLeadBriefEntry = ({ briefs, putEntry }: LeadBriefEntryOptions) => {
-  const oneAtATime = createKeyedSerializer();
-
-  const forEntry = (sessionId: string) => oneAtATime(sessionId, async () => {
-    const delivered = await briefs.readDelivered(sessionId);
-    if (delivered !== null) return delivered === NO_BRIEF ? null : delivered;
-    const current = await briefs.read(sessionId);
-    await briefs.writeDelivered(sessionId, current ?? NO_BRIEF);
-    return current;
-  });
-
-  const refresh = (sessionId: string, directory: string, isLead: boolean) => oneAtATime(sessionId, async () => {
-    if (!isLead) {
-      await briefs.forgetDelivered(sessionId);
-      return;
-    }
-    const current = await briefs.read(sessionId);
-    if (current === null) return;
-    await briefs.writeDelivered(sessionId, current);
-    await putEntry(sessionId, directory, current);
-  });
-
-  return { forEntry, refresh };
+export const leadBriefEntry = async (briefs: LeadBriefStore, id: string) => {
+  const file = await briefs.readRaw(id) ?? '';
+  const direction = briefDirection(file);
+  return [
+    `Your brief: ${briefs.pathOf(id)}. Edit this Markdown file with your file tools. Keep the goal, agreed outcomes, rules and user corrections here. Work status lives on lead.board.`,
+    `Team rules: ${briefs.teamPathOf(id)}. Aim for 1,000 characters: every edit adds the whole file to each worker's history.`,
+    direction !== file ? 'Read the file for older work notes omitted here.' : '',
+    briefFill(file).warning,
+    direction.trim() ? `Current brief:\n${direction}` : 'No brief yet.',
+  ].filter(Boolean).join('\n');
 };

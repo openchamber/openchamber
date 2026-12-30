@@ -4,7 +4,7 @@ Use the elevation levels in `packages/ui/src/styles/design-system.css` and share
 
 ## Actions and feedback
 
-Choose the primary action in context. Several independent actions in a toolbar usually need no primary. `theme-system` owns the Button variant table. Archive is reversible. Use a normal primary for confirmation, red text to offer deletion, solid red to confirm permanent deletion and a quiet Cancel.
+Choose the primary action in context. Several independent actions in a toolbar usually need no primary. [theme system](theme-system.md) owns the Button variant table. Archive is reversible. Use a normal primary for confirmation, red text to offer deletion, solid red to confirm permanent deletion and a quiet Cancel.
 
 Keep the action's width through loading, success and retry. In a text button, keep `ButtonFeedback` mounted around the original label and change its `state` between `null`, `pending` and `success`. In an icon button swap glyphs in the existing slot. Preserve the label, expose busy state and announce the outcome. Progress belongs on the action the user triggered. If a check must stay beside a chosen answer, reserve its space before selection. Leave useful errors visible. Test the neighbouring button's position too.
 

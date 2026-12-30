@@ -51,6 +51,7 @@ import { useConfigStore } from '@/stores/useConfigStore';
 import { refreshGlobalSessionsWhenShown } from '@/stores/useGlobalSessionsStore';
 import { GLOBAL_SESSIONS_FULL_REFRESH_INTERVAL_MS } from '@/hooks/useGlobalSessionsPolling';
 import { useProjectsStore } from '@/stores/useProjectsStore';
+import { useProjectListConfirmed } from '@/hooks/useProjectListConfirmed';
 import { resolveSidebarGrouping, useSessionDisplayStore, type ProjectSortOrder } from '@/stores/useSessionDisplayStore';
 import { useUIStore } from '@/stores/useUIStore';
 import { GuestIcon } from '@/components/layout/GuestRailIcon';
@@ -78,7 +79,7 @@ import { MobileSessionList } from './mobileSidebar/MobileSessionList';
 import { MobileRowDisplayItems } from './mobileSidebar/MobileRowDisplayItems';
 import { useMobileSessionsSearch } from './mobileSidebar/useMobileSessionsSearch';
 import { MobileSidebarActionsProvider, useMobileSidebarRowsStore, type MobileSidebarActions } from './mobileSidebar/mobileSidebarState';
-import { useEdgeSwipe } from './useEdgeSwipe';
+import { useDrawerDrag, useEdgeSwipe, type DrawerDragRef } from './useEdgeSwipe';
 import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
 import { MOBILE_HEADER_BUTTON_CLASS, MOBILE_HEADER_CLASS } from '@/components/ui/mobileHeader';
 
@@ -86,6 +87,7 @@ type MobileSessionsSheetProps = {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   variant?: 'drawer' | 'sidebar';
+  dragRef?: DrawerDragRef;
   footer?: {
     instanceLabel: string | null;
     onOpenInstances?: () => void;
@@ -112,6 +114,8 @@ const GROUPING_OPTIONS = [
   ['time', 'sessions.sidebar.header.listGrouping.time'],
 ] as const;
 
+const SESSIONS_HEADER_CLASS = '@container/sessions-header';
+const HEADER_ICON_BUTTON_CLASS = 'max-w-[var(--oc-mobile-header-height)]';
 const MOBILE_MENU_ITEM_CLASS = 'min-h-10 items-center justify-between';
 
 function MobileMarkAllReadItem(): React.ReactNode {
@@ -167,9 +171,11 @@ const SortableProjectRow: React.FC<{ project: ReorderProject }> = ({ project }) 
   );
 };
 
-export const MobileSessionsSheet: React.FC<MobileSessionsSheetProps> = ({ open, onOpenChange, variant = 'drawer', footer }) => {
+export const MobileSessionsSheet: React.FC<MobileSessionsSheetProps> = ({ open, onOpenChange, variant = 'drawer', footer, dragRef }) => {
   const { t } = useI18n();
-  const listActive = useActiveAfterSlideStarts(open);
+  const [dragging, setDragging] = React.useState(false);
+  const listVisible = useActiveAfterSlideStarts(open || dragging);
+  const listActive = open && listVisible;
   const liveSessions = useAllLiveSessions();
   const projects = useProjectsStore((state) => state.projects);
   const manualProjectOrder = useProjectsStore((state) => state.manualProjectOrder);
@@ -314,7 +320,7 @@ export const MobileSessionsSheet: React.FC<MobileSessionsSheetProps> = ({ open, 
           type="button"
           variant="chip"
           size="sm"
-          className="active:text-foreground"
+          className={cn(HEADER_ICON_BUTTON_CLASS, 'active:text-foreground')}
           aria-label={t('sessions.sidebar.header.displayMode.label')}
           title={t('sessions.sidebar.header.displayMode.label')}
           style={{ touchAction: 'manipulation' }}
@@ -385,6 +391,7 @@ export const MobileSessionsSheet: React.FC<MobileSessionsSheetProps> = ({ open, 
       type="button"
       variant="default"
       size="sm"
+      className="@max-[18rem]/sessions-header:max-w-[var(--oc-mobile-header-height)]"
       aria-label={t('mobile.sessions.newChat')}
       onClick={() => {
         openNewSessionDraft();
@@ -393,7 +400,7 @@ export const MobileSessionsSheet: React.FC<MobileSessionsSheetProps> = ({ open, 
       style={{ touchAction: 'manipulation' }}
     >
       <Icon name="add" className="size-4" />
-      <span className="@max-[288px]/sessions-header:hidden">{t('mobile.sessions.newChat')}</span>
+      <span className="@max-[18rem]/sessions-header:hidden">{t('mobile.sessions.newChat')}</span>
     </Button>
   ) : null;
 
@@ -402,7 +409,7 @@ export const MobileSessionsSheet: React.FC<MobileSessionsSheetProps> = ({ open, 
       type="button"
       variant="chip"
       size="sm"
-      className="active:text-foreground"
+      className={cn(HEADER_ICON_BUTTON_CLASS, 'active:text-foreground')}
       aria-label={t('sessions.sidebar.header.actions.addProject')}
       title={t('sessions.sidebar.header.actions.addProject')}
       onClick={() => setDirectoryDialogOpen(true)}
@@ -428,7 +435,7 @@ export const MobileSessionsSheet: React.FC<MobileSessionsSheetProps> = ({ open, 
           type="button"
           variant="chip"
           size="sm"
-          className="active:text-foreground"
+          className={cn(HEADER_ICON_BUTTON_CLASS, 'active:text-foreground')}
           aria-label={t('sessions.sidebar.header.actions.more')}
           title={t('sessions.sidebar.header.actions.more')}
           style={{ touchAction: 'manipulation' }}
@@ -468,6 +475,7 @@ export const MobileSessionsSheet: React.FC<MobileSessionsSheetProps> = ({ open, 
     </>
   );
 
+  const projectListConfirmed = useProjectListConfirmed();
   const empty = !hasProjects && !hasChats && !attentionFocused;
 
   const surfaceContent = (
@@ -493,16 +501,15 @@ export const MobileSessionsSheet: React.FC<MobileSessionsSheetProps> = ({ open, 
         ) : null}
         {empty ? (
           <div className="min-h-0 flex-1">
-            <MobileSessionsEmpty
-              title={t('mobile.sessions.empty.noProjectsTitle')}
-              description={t('mobile.sessions.empty.noProjectsDescription')}
+            {projectListConfirmed ? <MobileSessionsEmpty
+              text={t('sessions.sidebar.empty.noProjects.description')}
               action={
                 <Button type="button" size="lg" onClick={() => setDirectoryDialogOpen(true)}>
                   <Icon name="folder-add" className="size-4" />
                   {t('sessions.sidebar.header.actions.addProject')}
                 </Button>
               }
-            />
+            /> : null}
           </div>
         ) : null}
         {editingOrder ? (
@@ -521,7 +528,7 @@ export const MobileSessionsSheet: React.FC<MobileSessionsSheetProps> = ({ open, 
         ) : null}
         <div className={cn('flex min-h-0 flex-1 flex-col', (editingOrder || empty) && 'hidden')}>
           <MobileSidebarActionsProvider value={sidebarActions}>
-            <SessionSidebar mobileVariant isVisible={listActive} phone={phoneList} />
+            <SessionSidebar mobileVariant isVisible={listVisible} phone={phoneList} />
           </MobileSidebarActionsProvider>
         </div>
 
@@ -608,13 +615,13 @@ export const MobileSessionsSheet: React.FC<MobileSessionsSheetProps> = ({ open, 
   if (variant === 'sidebar') {
     return (
       <div className="flex h-full min-h-0 flex-col">
-        <div className={cn(MOBILE_HEADER_CLASS, '@container/sessions-header border-b border-edge')}>
+        <div className={cn(MOBILE_HEADER_CLASS, SESSIONS_HEADER_CLASS, 'border-b border-edge')}>
           {!editingOrder && !empty ? (
             <Button
               type="button"
               variant="chip"
               size="sm"
-              className="not-aria-pressed:active:text-foreground"
+              className={cn(HEADER_ICON_BUTTON_CLASS, 'not-aria-pressed:active:text-foreground')}
               aria-label={t('sessions.sidebar.header.actions.searchSessions')}
               title={t('sessions.sidebar.header.actions.searchSessions')}
               aria-pressed={searchOpen}
@@ -633,6 +640,8 @@ export const MobileSessionsSheet: React.FC<MobileSessionsSheetProps> = ({ open, 
 
   return (
     <MobileSessionsDrawerContainer
+      dragRef={dragRef}
+      onDragChange={setDragging}
       open={open}
       onClose={close}
       onSwipeClose={() => {
@@ -645,7 +654,7 @@ export const MobileSessionsSheet: React.FC<MobileSessionsSheetProps> = ({ open, 
       }}
       ariaLabel={t('mobile.sessions.sheet.title')}
     >
-      <div className={MOBILE_HEADER_CLASS}>
+      <div className={cn(MOBILE_HEADER_CLASS, SESSIONS_HEADER_CLASS)}>
         <button
           type="button"
           className={MOBILE_HEADER_BUTTON_CLASS}
@@ -664,8 +673,6 @@ export const MobileSessionsSheet: React.FC<MobileSessionsSheetProps> = ({ open, 
 
 const DRAWER_ROOT_ID = 'mobile-surface-root';
 const DRAWER_ENTER_DELAY_MS = 16;
-const DRAWER_ENTER_DURATION_MS = 320;
-const DRAWER_EASING = 'cubic-bezier(0.22, 1, 0.36, 1)';
 
 const useActiveAfterSlideStarts = (open: boolean): boolean => {
   const [active, setActive] = React.useState(open);
@@ -692,27 +699,26 @@ const MobileSessionsDrawerContainer: React.FC<{
   open: boolean;
   onClose: () => void;
   onSwipeClose?: () => void;
+  onDragChange: (dragging: boolean) => void;
+  dragRef?: DrawerDragRef;
   ariaLabel: string;
   children: React.ReactNode;
-}> = ({ open, onClose, onSwipeClose, ariaLabel, children }) => {
+}> = ({ open, onClose, onSwipeClose, ariaLabel, children, dragRef, onDragChange }) => {
   const { direction } = useI18n();
   const rootRef = React.useRef<HTMLElement | null>(null);
   const drawerRef = React.useRef<HTMLElement>(null);
-  const [entered, setEntered] = React.useState(false);
-  const [visible, setVisible] = React.useState(open);
+  const drag = useDrawerDrag(drawerRef, dragRef, onDragChange);
   const onCloseRef = React.useRef(onClose);
   React.useEffect(() => {
     onCloseRef.current = onClose;
   }, [onClose]);
-  const onSwipeCloseRef = React.useRef(onSwipeClose);
-  React.useEffect(() => {
-    onSwipeCloseRef.current = onSwipeClose;
-  }, [onSwipeClose]);
-
-  const closeFromEdge = () => (onSwipeCloseRef.current ?? onCloseRef.current)();
+  const closeFromEdge = onSwipeClose ?? onClose;
+  const dragClose = (offset: number | null) => {
+    if (offset === null || !useMobileSidebarRowsStore.getState().revealedKey) drag(offset);
+  };
   useEdgeSwipe(drawerRef, {
     enabled: open,
-    ...(direction === 'rtl' ? { onLeftEdgeSwipe: closeFromEdge } : { onRightEdgeSwipe: closeFromEdge }),
+    ...(direction === 'rtl' ? { onLeftEdgeSwipe: closeFromEdge, onLeftDrag: dragClose } : { onRightEdgeSwipe: closeFromEdge, onRightDrag: dragClose }),
   });
 
   if (typeof document !== 'undefined' && !rootRef.current) {
@@ -724,17 +730,6 @@ const MobileSessionsDrawerContainer: React.FC<{
     }
     rootRef.current = root;
   }
-
-  React.useEffect(() => {
-    if (open) {
-      setVisible(true);
-      const id = window.setTimeout(() => setEntered(true), DRAWER_ENTER_DELAY_MS);
-      return () => window.clearTimeout(id);
-    }
-    setEntered(false);
-    const id = window.setTimeout(() => setVisible(false), DRAWER_ENTER_DURATION_MS + 40);
-    return () => window.clearTimeout(id);
-  }, [open]);
 
   React.useEffect(() => {
     if (!open) return;
@@ -755,17 +750,14 @@ const MobileSessionsDrawerContainer: React.FC<{
   return createPortal(
     <section
       ref={drawerRef}
+      data-phone-drawer={direction === 'rtl' ? 'right' : 'left'}
       role="dialog"
       aria-modal="true"
       aria-label={ariaLabel}
       aria-hidden={!open}
       className="oc-keyboard-inset-surface oc-side-safe-area oc-window-top fixed inset-0 z-50 flex flex-col bg-background text-foreground"
       style={{
-        paddingTop: 'var(--oc-safe-area-top, 0px)',
-        transform: entered ? 'none' : direction === 'rtl' ? 'translateX(100%)' : 'translateX(-100%)',
-        transition: `transform ${DRAWER_ENTER_DURATION_MS}ms ${DRAWER_EASING}`,
-        visibility: visible ? 'visible' : 'hidden',
-        pointerEvents: open ? 'auto' : 'none',
+        paddingTop: 'var(--oc-mobile-header-top, 0px)',
       }}
     >
       <div className="flex h-full min-h-0 flex-col">
@@ -777,13 +769,11 @@ const MobileSessionsDrawerContainer: React.FC<{
 };
 
 const MobileSessionsEmpty: React.FC<{
-  title: string;
-  description?: string;
-  action?: React.ReactNode;
-}> = ({ title, description, action }) => (
+  text: string;
+  action: React.ReactNode;
+}> = ({ text, action }) => (
   <div className="flex h-full flex-col items-center justify-center gap-3 px-6 text-center">
-    <p className="typography-ui-label text-foreground">{title}</p>
-    {description ? <p className="typography-meta text-muted-foreground">{description}</p> : null}
-    {action ? <div className="pt-2">{action}</div> : null}
+    <p className="typography-meta text-muted-foreground">{text}</p>
+    {action}
   </div>
 );

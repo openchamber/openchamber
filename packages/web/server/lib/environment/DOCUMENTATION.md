@@ -13,6 +13,11 @@ worktree setup commands and `/api/fs/exec`. There are two layers:
   project actions, setup commands, exec and the shell commands agents run in
   that project and its worktrees.
 
+The managed OpenCode server, project environment commands, agent shell
+overrides and terminal sessions exclude `OPENCHAMBER_UI_PASSWORD` and
+`OPENCHAMBER_UI_PASSWORD_FILE` after merging their variables. OpenChamber
+also declines to reuse an OpenCode process that still has either variable.
+
 ## Modules
 
 - `variables.ts`: pure helpers. The name rule (`isVariableName`) refuses

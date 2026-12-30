@@ -122,7 +122,7 @@ describe('question options', () => {
         expect(answer()).toBe('none');
         expect(row('API')?.getAttribute('aria-pressed')).toBe('false');
         expect(container.querySelector('button button')).toBeNull();
-        const mark = row('Links')?.querySelector<HTMLElement>('.oc-choice-radio');
+        const mark = row('Links')?.querySelector<HTMLElement>('.oc-control-choice');
         await act(() => mark?.click());
         expect(answer()).toBe('"links"');
         await act(() => mark?.click());

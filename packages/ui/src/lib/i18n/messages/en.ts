@@ -76,6 +76,7 @@ import { sidebarSectionsI18n } from './sidebar-sections.i18n';
 import { worktreeArchiveI18n } from './worktree-archive.i18n';
 import { operatorChildrenI18n } from './operator-children.i18n';
 import { leadI18n } from './lead.i18n';
+import { leadBoardI18n } from './leadBoard.i18n';
 import { squadI18n } from './squad.i18n';
 import { syncedItemsI18n } from './synced-items.i18n';
 import { omniSearchI18n } from './omni-search.i18n';
@@ -122,6 +123,13 @@ import { tooltipsPanelI18n } from './tooltips-panel.i18n';
 import { tooltipsChatI18n } from './tooltips-chat.i18n';
 
 export const dict = {
+  'chat.activity.title': 'Session activity',
+  'chat.activity.permission': 'Permission',
+  'chat.activity.question': 'Question',
+  'chat.activity.queue': '{count} queued',
+  'chat.activity.jobs': '{count} running',
+  'chat.activity.done': 'Looks done',
+  'chat.activity.review': 'Ready for review',
   'agents.builtin.build': 'Build',
   'agents.builtin.plan': 'Plan',
   'agents.builtin.general': 'General',
@@ -324,6 +332,7 @@ export const dict = {
   ...worktreeArchiveI18n.en,
   ...operatorChildrenI18n.en,
   ...leadI18n.en,
+  ...leadBoardI18n.en,
   ...squadI18n.en,
   ...syncedItemsI18n.en,
   ...omniSearchI18n.en,
@@ -501,8 +510,6 @@ export const dict = {
   'mobile.menu.instances': 'Machines',
   'mobile.menu.update': 'Update',
   'mobile.menu.settings': 'Settings',
-  'mobile.sessions.empty.noProjectsTitle': 'No projects yet',
-  'mobile.sessions.empty.noProjectsDescription': 'Add a project to start chatting with your code.',
   'mobile.sessions.newChat': 'New chat',
   'mobile.sessions.editOrder': 'Reorder projects',
   'mobile.sessions.doneEditing': 'Done',
@@ -749,8 +756,7 @@ export const dict = {
   'sessions.sidebar.footer.actions.updateApp': 'Update app',
   'sessions.sidebar.empty.noSessions.title': 'No sessions yet',
   'sessions.sidebar.empty.noSessions.description': 'Create your first session to start coding.',
-  'sessions.sidebar.empty.noProjects.title': 'No projects yet',
-  'sessions.sidebar.empty.noProjects.description': 'Add a project to start coding.',
+  'sessions.sidebar.empty.noProjects.description': 'Choose a folder with your code.',
   'sessions.sidebar.empty.noMatches.title': 'No matching sessions',
   'sessions.sidebar.empty.noMatches.description': 'Try a different title or branch.',
   'sessions.sidebar.activity.chatsTitle': 'Chats',

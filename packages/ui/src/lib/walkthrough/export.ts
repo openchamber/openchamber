@@ -1,12 +1,19 @@
 import { type I18nKey, type I18nParams, type Locale, LOCALES, getLocaleDirection } from '@/lib/i18n';
-import { buildWalkthroughView, mergeRunPatch, walkthroughFileIdentity } from './model';
-import type { WalkthroughHunk, WalkthroughObservationKind, WalkthroughResult } from './types';
+import { buildWalkthroughView, groupHunksByFile, mergeRunPatch, walkthroughFileIdentity } from './model';
+import type { WalkthroughEdge, WalkthroughHunk, WalkthroughObservationKind, WalkthroughResult } from './types';
+import { diagramSource } from './diagram';
+import { resolveCitation, storyBlocks, type StoryBlock } from './story';
+import { OPEN_CHAMBER_LOGO_ART } from '@/components/ui/openChamberLogoArt';
+import type { loadPatchHighlighter } from './exportHighlight';
 
 export type WalkthroughExportFormat = 'markdown' | 'html';
 
 type Translate = (key: I18nKey, params?: I18nParams) => string;
 
 interface ExportRun {
+  anchor: string;
+  added: number;
+  deleted: number;
   path: string;
   note: string | null;
   patch: string;
@@ -23,8 +30,12 @@ interface ExportStop {
 }
 
 interface ExportDocument {
+  labels: { story: string; code: string; walkthrough: string };
+  targets: Map<string, string>;
   title: string;
   focus: string;
+  story: StoryBlock[];
+  diagram?: WalkthroughEdge[];
   staleNotice: string[];
   chapters: Array<{ title: string; blurb: string; stops: ExportStop[] }>;
   uncovered: { title: string; runs: ExportRun[] } | null;
@@ -39,40 +50,46 @@ const OBSERVATION_LABEL_KEY = {
   unproven: 'walkthrough.observation.unproven',
 } as const satisfies Record<WalkthroughObservationKind, I18nKey>;
 
-const patchHeader = (patch: string): string => {
-  const end = patch.indexOf('\n@@');
-  return end === -1 ? patch : patch.slice(0, end);
-};
-
-const groupHunksByPatch = (hunks: WalkthroughHunk[]): Array<{ path: string; hunks: WalkthroughHunk[] }> => {
-  const runs: Array<{ path: string; hunks: WalkthroughHunk[] }> = [];
-  for (const hunk of hunks) {
-    const last = runs.at(-1)?.hunks.at(-1);
-    if (last && walkthroughFileIdentity(last) === walkthroughFileIdentity(hunk) && last.scope === hunk.scope && patchHeader(last.patch) === patchHeader(hunk.patch)) {
-      runs.at(-1)?.hunks.push(hunk);
-      continue;
-    }
-    runs.push({ path: hunk.path, hunks: [hunk] });
-  }
-  return runs;
-};
-
-const toRuns = (hunks: WalkthroughHunk[], notes?: ReadonlyMap<string, string>): ExportRun[] => {
+const toRuns = (targets: Map<string, string>, section: string, hunks: WalkthroughHunk[], notes?: ReadonlyMap<string, string>): ExportRun[] => {
   const noted = new Set<string>();
-  return groupHunksByPatch(hunks).map((run) => {
+  return groupHunksByFile(hunks).map((run, index) => {
     const identity = walkthroughFileIdentity(run.hunks[0]);
     const note = noted.has(identity) ? null : notes?.get(identity) ?? null;
     noted.add(identity);
-    return { path: run.path, note, patch: mergeRunPatch(run.hunks) };
+    const anchor = `patch-${section}-${index}`;
+    let added = 0;
+    let deleted = 0;
+    for (const hunk of run.hunks) {
+      if (!targets.has(hunk.id)) targets.set(hunk.id, anchor);
+      added += hunk.added;
+      deleted += hunk.deleted;
+    }
+    return { anchor, added, deleted, path: run.path, note, patch: mergeRunPatch(run.hunks) };
   });
 };
 
 const buildDocument = (result: WalkthroughResult, t: Translate, fullyOutdated: boolean): ExportDocument | null => {
   const view = buildWalkthroughView(result);
   if (!view) return null;
+  const targets = new Map<string, string>();
   return {
+    labels: { story: t('walkthrough.story'), code: t('walkthrough.code'), walkthrough: t('walkthrough.action.open') },
+    targets,
     title: view.walkthrough.title,
     focus: view.walkthrough.focus,
+    story: storyBlocks(view.walkthrough).map(block => {
+      if (block.kind === 'diagram') return block;
+      let stale = false;
+      const parts = block.parts.map(part => {
+        if (!part.aliases) return part;
+        const cited = resolveCitation(part.aliases, view.walkthrough.references, view.hunksById);
+        if (!cited) stale = true;
+        return { ...part, aliases: cited?.map(hunk => hunk.id) };
+      });
+      if (stale) parts.push({ text: ` (${t('walkthrough.stop.staleShort')})` });
+      return { ...block, parts, text: parts.map(part => part.text).join('') };
+    }),
+    diagram: view.walkthrough.diagram,
     staleNotice: fullyOutdated
       ? [t('walkthrough.outdated.title'), t('walkthrough.outdated.description', { count: view.staleStopCount })]
       : view.isStale ? [t('walkthrough.stale.banner', { count: view.staleStopCount })] : [],
@@ -99,12 +116,12 @@ const buildDocument = (result: WalkthroughResult, t: Translate, fullyOutdated: b
             note: observation.note,
           })),
           warnings,
-          runs: toRuns(stopView.hunks),
+          runs: toRuns(targets, String(stopView.position), stopView.hunks),
         };
       }),
     })),
     uncovered: view.uncoveredHunks.length > 0
-      ? { title: t('walkthrough.uncovered.title', { count: view.uncoveredHunks.length }), runs: toRuns(view.uncoveredHunks, view.routineNotes) }
+      ? { title: t('walkthrough.uncovered.title', { count: view.uncoveredHunks.length }), runs: toRuns(targets, 'other', view.uncoveredHunks, view.routineNotes) }
       : null,
     language: LOCALES.find((locale) => locale === result.language) ?? null,
   };
@@ -160,24 +177,34 @@ const markdownRuns = (runs: ExportRun[]): string[] => runs.flatMap((run) => {
 
 const toMarkdown = (doc: ExportDocument): string => {
   const blocks: string[] = [markdownHeading(1, doc.title)];
+  if (doc.story.length) {
+    if (doc.staleNotice.length) blocks.push(doc.staleNotice.map(line => `> ${markdownInline(line)}`).join('\n>\n'));
+    blocks.push(markdownHeading(2, doc.labels.story));
+  }
+  for (const block of doc.story) {
+    if (block.kind === 'diagram') {
+      if (doc.diagram?.length) blocks.push('```mermaid\n' + diagramSource(doc.diagram) + '\n```');
+    } else blocks.push(block.kind === 'heading' ? markdownHeading(3, block.text) : markdownParagraph(block.text));
+  }
+  if (doc.story.length) blocks.push('---', markdownHeading(2, doc.labels.code));
   if (doc.focus) blocks.push(markdownParagraph(doc.focus));
-  if (doc.staleNotice.length > 0) blocks.push(doc.staleNotice.map((line) => `> ${markdownInline(line)}`).join('\n>\n'));
+  if (!doc.story.length && doc.staleNotice.length) blocks.push(doc.staleNotice.map(line => `> ${markdownInline(line)}`).join('\n>\n'));
+  const level = doc.story.length ? 3 : 2;
   for (const chapter of doc.chapters) {
-    blocks.push(markdownHeading(2, chapter.title));
+    blocks.push(markdownHeading(level, chapter.title));
     if (chapter.blurb) blocks.push(markdownParagraph(chapter.blurb));
     for (const stop of chapter.stops) {
-      blocks.push(markdownHeading(3, `${stop.position}. ${stop.title}`));
-      if (stop.tag) blocks.push(`**${markdownInline(stop.tag)}**`);
-      if (stop.prose) blocks.push(markdownParagraph(stop.prose));
+      blocks.push(markdownHeading(level + 1, `${stop.position}. ${stop.title}`));
+      if (stop.tag || stop.prose) blocks.push([stop.tag && `**${markdownInline(stop.tag)}**`, markdownParagraph(stop.prose)].filter(Boolean).join(' · '));
       if (stop.observations.length > 0) {
-        blocks.push(stop.observations.map((observation) => `- **${markdownInline(observation.label)}:** ${markdownInline(observation.note)}`).join('\n'));
+        blocks.push(stop.observations.map((observation) => `> - **${markdownInline(observation.label)}:** ${markdownInline(observation.note)}`).join('\n'));
       }
       blocks.push(...stop.warnings.map((warning) => `> ${markdownInline(warning)}`));
       blocks.push(...markdownRuns(stop.runs));
     }
   }
   if (doc.uncovered) {
-    blocks.push(markdownHeading(2, doc.uncovered.title));
+    blocks.push('---', markdownHeading(level, doc.uncovered.title));
     blocks.push(...markdownRuns(doc.uncovered.runs));
   }
   return `${blocks.join('\n\n')}\n`;
@@ -190,59 +217,129 @@ const escapeHtml = (text: string): string => text
   .replace(/"/g, '&quot;')
   .replace(/'/g, '&#39;');
 
-const diffLineClasses = (lines: string[]): string[] => {
-  let inHunk = false;
-  return lines.map((line) => {
-    if (line.startsWith('@@')) {
-      inHunk = true;
-      return 'hunk';
+export interface ExportLine {
+  kind: 'add' | 'del' | 'ctx';
+  text: string;
+  old: number | '';
+  current: number | '';
+  gap: boolean;
+}
+
+const diffLines = (patch: string): ExportLine[] => {
+  const rows: ExportLine[] = [];
+  let old: number | undefined;
+  let current = 0;
+  let oldEnd = 0;
+  let currentEnd = 0;
+  let gap = false;
+  for (const line of patch.split('\n')) {
+    const header = /^@@\s+-(\d+)(?:,(\d+))?\s+\+(\d+)(?:,(\d+))?\s+@@/.exec(line);
+    if (header) {
+      old = Number(header[1]);
+      oldEnd = old + Number(header[2] ?? 1);
+      current = Number(header[3]);
+      currentEnd = current + Number(header[4] ?? 1);
+      gap = rows.length > 0;
+      continue;
     }
-    if (!inHunk) return 'meta';
-    if (line.startsWith('+')) return 'add';
-    if (line.startsWith('-')) return 'del';
-    return 'ctx';
-  });
+    if (old === undefined) continue;
+    if (line === '' ? old >= oldEnd || current >= currentEnd : !/^[ +-]/.test(line)) continue;
+    const kind = line[0] === '+' ? 'add' : line[0] === '-' ? 'del' : 'ctx';
+    rows.push({ kind, text: line.slice(1), old: kind === 'add' ? '' : old++, current: kind === 'del' ? '' : current++, gap });
+    gap = false;
+  }
+  return rows;
 };
 
-const htmlRuns = (runs: ExportRun[]): string => runs.map((run) => {
-  const patchLines = run.patch.replace(/\n$/, '').split('\n');
-  const classes = diffLineClasses(patchLines);
-  const lines = patchLines
-    .map((line, index) => `<span class="${classes[index]}">${escapeHtml(line)}</span>`)
+type PatchHighlighter = Awaited<ReturnType<typeof loadPatchHighlighter>>;
+
+const htmlRuns = (runs: ExportRun[], highlight: PatchHighlighter): string => runs.map((run) => {
+  const rows = diffLines(run.patch);
+  let painted: Map<number, string> | undefined;
+  try {
+    painted = highlight?.(run.path, rows);
+  } catch {
+    painted = undefined;
+  }
+  const width = rows.reduce((max, row) => Math.max(max, String(row.old).length, String(row.current).length), 2);
+  const lines = rows
+    .map(({ kind, old, current, text, gap }, index) => {
+      const numbers = `${String(old).padStart(width)}  ${String(current).padStart(width)}`;
+      const content = text ? painted?.get(index) ?? escapeHtml(text) : '<br>';
+      return `<span class="${kind}${gap ? ' gap' : ''}" data-lines="${numbers}">${content}</span>`;
+    })
     .join('');
   return [
-    `<h4 class="path" dir="ltr">${escapeHtml(run.path)}</h4>`,
     run.note ? `<p class="muted" dir="auto">${escapeHtml(run.note)}</p>` : '',
-    `<pre dir="ltr"><code>${lines}</code></pre>`,
+    `<details open id="${run.anchor}"><summary><span class="path" dir="ltr">${escapeHtml(run.path)}</span>`,
+    `<span class="counts" dir="ltr"><span>+${run.added}</span> <span>−${run.deleted}</span></span></summary>`,
+    `<pre dir="ltr"><code>${lines}</code></pre></details>`,
   ].join('');
 }).join('');
 
-const HTML_STYLE = `
-:root{color-scheme:light dark;--fg:#1f2328;--muted:#59636e;--bg:#fff;--tile:#f6f8fa;--edge:#d1d9e0;--add:#dafbe1;--del:#ffebe9;--hunk:#ddf4ff;--warn:#9a6700;--warn-bg:#fff8c5}
-@media (prefers-color-scheme:dark){:root{--fg:#e6edf3;--muted:#9198a1;--bg:#0d1117;--tile:#151b23;--edge:#3d444d;--add:#12261e;--del:#25171c;--hunk:#121d2f;--warn:#d29922;--warn-bg:#272115}}
-body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.55 system-ui,-apple-system,"Segoe UI",sans-serif}
-main{max-width:960px;margin:0 auto;padding:32px 20px 64px}
-h1{font-size:1.6em;margin:0 0 8px}h2{font-size:1.25em;margin:40px 0 4px;padding-bottom:6px;border-bottom:1px solid var(--edge)}
-h3{font-size:1.05em;margin:28px 0 6px}h4{margin:16px 0 4px;font-size:.85em}
-.muted{color:var(--muted)}.num{color:var(--muted);margin-inline-end:6px}
-.tag{display:inline-block;font-size:.75em;font-weight:500;padding:1px 6px;border-radius:4px;background:var(--tile);color:var(--muted);margin-inline-start:8px;vertical-align:.1em}
-.obs{list-style:none;margin:8px 0;padding:8px 12px;border-radius:8px;background:var(--tile)}.obs .tag{margin-inline:0 6px}
-.warn{color:var(--warn);background:var(--warn-bg);padding:6px 10px;border-radius:6px}
-.path{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-weight:500;text-align:left}
-pre{margin:0 0 12px;overflow-x:auto;border:1px solid var(--edge);border-radius:6px;background:var(--tile);font:12.5px/1.45 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;text-align:left}
-pre code{display:block;min-width:max-content}pre span{display:block;min-height:1.45em;padding:0 12px;white-space:pre}.add{background:var(--add)}.del{background:var(--del)}.hunk{background:var(--hunk);color:var(--muted)}.meta{color:var(--muted)}
-`;
+const htmlDiagram = async (edges: WalkthroughEdge[]) => {
+  const source = diagramSource(edges);
+  const relationships = `<ul>${edges.map(({ from, to, when }) =>
+    `<li dir="ltr"><bdi>${escapeHtml(from)}</bdi> ${when ? `(${escapeHtml(when)}) ` : ''}→ <bdi>${escapeHtml(to)}</bdi></li>`).join('')}</ul>`;
+  try {
+    const { loadMermaidRenderer, loadedMermaidRenderer, renderCleanDiagram } = await import('@/components/chat/markdown/mermaidRenderers');
+    await loadMermaidRenderer('svg', source);
+    const renderer = loadedMermaidRenderer('svg', source);
+    if (renderer && 'render' in renderer) {
+      const { root } = renderCleanDiagram(renderer, source, 680);
+      if (root) return `<figure dir="ltr">${root.outerHTML}</figure>`;
+    }
+  } catch {
+    return relationships;
+  }
+  return relationships;
+};
 
-const toHtml = (doc: ExportDocument): string => {
-  const body: string[] = [`<h1 dir="auto">${escapeHtml(doc.title)}</h1>`];
-  if (doc.focus) body.push(`<p class="muted" dir="auto">${escapeHtml(doc.focus)}</p>`);
+const htmlNavigation = (doc: ExportDocument) => {
+  const links = doc.chapters.map((chapter, index) =>
+    `<a class="chapter" href="#chapter-${index}"><bdi>${escapeHtml(chapter.title)}</bdi></a>` +
+    chapter.stops.map(stop => `<a href="#step-${stop.position}"><span class="num">${stop.position}</span><bdi>${escapeHtml(stop.title)}</bdi></a>`).join('')
+  ).join('');
+  const mark = OPEN_CHAMBER_LOGO_ART;
+  return `<nav><a class="brand" href="#top"><svg aria-hidden="true" width="24" height="24" viewBox="-52 -52 104 104" fill="none" stroke="currentColor" stroke-width="4"><path d="${[...mark.shell, ...mark.tiers].join(' ')}"/></svg>OpenChamber</a>
+    ${doc.story.length ? `<a class="section" href="#story">${escapeHtml(doc.labels.story)}</a>` : ''}
+    <a class="section" href="#code">${escapeHtml(doc.labels.code)}</a>
+    ${links}${doc.uncovered ? `<a class="chapter" href="#other">${escapeHtml(doc.uncovered.title)}</a>` : ''}</nav>`;
+};
+
+const toHtml = async (doc: ExportDocument) => {
+  const [{ HTML_STYLE }, highlight] = await Promise.all([
+    import('./exportStyle'),
+    import('./exportHighlight').then(module => module.loadPatchHighlighter()).catch(() => undefined),
+  ]);
+  const body: string[] = [`<header><div class="label">${escapeHtml(doc.labels.walkthrough)}</div><h1 dir="auto">${escapeHtml(doc.title)}</h1></header>`];
   if (doc.staleNotice.length > 0) body.push(`<p class="warn" dir="auto">${doc.staleNotice.map(escapeHtml).join('<br>')}</p>`);
-  for (const chapter of doc.chapters) {
-    body.push('<section>', `<h2 dir="auto">${escapeHtml(chapter.title)}</h2>`);
+  if (doc.story.length) body.push('<section id="story">');
+  for (const block of doc.story) {
+    if (block.kind === 'diagram') {
+      if (doc.diagram?.length) body.push(await htmlDiagram(doc.diagram));
+    } else {
+      const tag = block.kind === 'heading' ? 'h2' : 'p';
+      const content = block.parts.map(part => {
+        const text = escapeHtml(part.text);
+        const style = part.style === 'emphasis' ? 'em' : part.style;
+        const label = style ? `<${style}>${text}</${style}>` : text;
+        const targets = new Set(part.aliases?.map(id => doc.targets.get(id)).filter(Boolean));
+        return [...targets].map((target, index) => `<a href="#${target}">${index ? `<sup>[${index + 1}]</sup>` : label}</a>`).join('') || label;
+      }).join('');
+      body.push(`<${tag} dir="auto">${content}</${tag}>`);
+    }
+  }
+  if (doc.story.length) body.push('</section>');
+  body.push(`<header id="code"><div class="label">${escapeHtml(doc.labels.code)}</div>`);
+  if (doc.focus) body.push(`<p dir="auto">${escapeHtml(doc.focus)}</p>`);
+  body.push('</header>');
+  for (const [index, chapter] of doc.chapters.entries()) {
+    body.push(`<section id="chapter-${index}">`, `<h2 dir="auto">${escapeHtml(chapter.title)}</h2>`);
     if (chapter.blurb) body.push(`<p class="muted" dir="auto">${escapeHtml(chapter.blurb)}</p>`);
     for (const stop of chapter.stops) {
       body.push(
-        '<article>',
+        `<article id="step-${stop.position}">`,
         `<h3 dir="auto"><span class="num">${stop.position}</span>${escapeHtml(stop.title)}${stop.tag ? `<span class="tag">${escapeHtml(stop.tag)}</span>` : ''}</h3>`,
       );
       if (stop.prose) body.push(`<p dir="auto">${escapeHtml(stop.prose)}</p>`);
@@ -250,12 +347,12 @@ const toHtml = (doc: ExportDocument): string => {
         body.push(`<ul class="obs">${stop.observations.map((observation) => `<li dir="auto"><span class="tag">${escapeHtml(observation.label)}</span>${escapeHtml(observation.note)}</li>`).join('')}</ul>`);
       }
       body.push(...stop.warnings.map((warning) => `<p class="warn" dir="auto">${escapeHtml(warning)}</p>`));
-      body.push(htmlRuns(stop.runs), '</article>');
+      body.push(htmlRuns(stop.runs, highlight), '</article>');
     }
     body.push('</section>');
   }
   if (doc.uncovered) {
-    body.push('<section>', `<h2 dir="auto">${escapeHtml(doc.uncovered.title)}</h2>`, htmlRuns(doc.uncovered.runs), '</section>');
+    body.push('<section id="other">', `<h2 dir="auto">${escapeHtml(doc.uncovered.title)}</h2>`, htmlRuns(doc.uncovered.runs, highlight), '</section>');
   }
   const languageAttributes = doc.language ? ` lang="${doc.language}" dir="${getLocaleDirection(doc.language)}"` : '';
   return [
@@ -264,7 +361,7 @@ const toHtml = (doc: ExportDocument): string => {
     '<meta name="viewport" content="width=device-width, initial-scale=1">',
     `<title>${escapeHtml(singleLine(doc.title))}</title>`,
     `<style>${HTML_STYLE}</style>`,
-    `</head><body><main>${body.join('')}</main></body></html>\n`,
+    `</head><body id="top">${htmlNavigation(doc)}<main>${body.join('')}</main></body></html>\n`,
   ].join('');
 };
 
@@ -276,16 +373,16 @@ const fileBaseName = (title: string): string => {
   return slug ? `walkthrough-${slug}` : 'walkthrough';
 };
 
-export const walkthroughExportFile = (
+export const walkthroughExportFile = async (
   result: WalkthroughResult,
   format: WalkthroughExportFormat,
   t: Translate,
   fullyOutdated = false,
-): File | null => {
+): Promise<File | null> => {
   const doc = buildDocument(result, t, fullyOutdated);
   if (!doc) return null;
   const name = fileBaseName(doc.title);
   return format === 'markdown'
     ? new File([toMarkdown(doc)], `${name}.md`, { type: 'text/markdown' })
-    : new File([toHtml(doc)], `${name}.html`, { type: 'text/html' });
+    : new File([await toHtml(doc)], `${name}.html`, { type: 'text/html' });
 };

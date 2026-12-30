@@ -31,9 +31,12 @@ describe('createSession', () => {
     expect(note.text).toContain('The user does not interact with this session');
     expect(note.text).toContain('openui-lang');
     expect(note.text).toContain('End every turn by calling openchamber_report');
-    expect(note.text).toContain('ask your parent agent');
-    expect(note.text).toContain('call openchamber_report with state "needs-decision" and the question, then end your turn');
-    expect(note.text).toMatch(/^- needs-decision: .+ With result delivery active, the report can wake the parent agent when your turn ends/m);
+    // A child told only how to ask sends every open point upward; the note has
+    // to hand it the assignment first and leave the question for a real fork.
+    expect(note.text).toContain('The assignment is yours to finish');
+    expect(note.text).toContain('call openchamber_report with state "needs-decision" and the question, and end your turn');
+    expect(note.text).toMatch(/^- needs-decision: .+ Your parent is woken to answer it\./m);
+    expect(note.text).toMatch(/^- done: the whole assignment is finished and nothing you started still runs/m);
     expect(note.text).not.toMatch(/nobody answers|only way to ask/i);
   });
 

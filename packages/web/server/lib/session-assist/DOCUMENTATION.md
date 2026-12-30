@@ -110,8 +110,11 @@ Quoted material and the user's own comment are separate blocks. The user's
 authored text is also supplied separately for language selection. Quoted source,
 logs, assistant replies, and injected memory instructions do not choose the
 language. A language-neutral final acknowledgment can use recent authored text.
-The existing Cyrillic/CJK mismatch guard uses that authored sample per field;
-it is not a complete language detector, and it is skipped if no sample exists.
+The Cyrillic/CJK mismatch guard drops a recap or reply whose script appears in
+neither that authored sample nor the last answer. The answer counts because another
+agent can start a session in English and have it answer the user in Ukrainian: by the
+sample alone every reply was dropped and the question stayed marked without any.
+It is not a complete language detector, and it is skipped if no sample exists.
 
 ### Input bounds
 

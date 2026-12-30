@@ -4,7 +4,6 @@ import { useEmojiPicker } from '@/components/emoji/useEmojiPicker';
 import { Checkbox } from '@/components/ui/checkbox';
 import { DisclosureSummary } from '@/components/ui/disclosure-summary';
 import { Input } from '@/components/ui/input';
-import { RadioMark } from '@/components/ui/radio';
 import { Icon } from '@/components/icon/Icon';
 import { cn } from '@/lib/utils';
 import { useI18n } from '@/lib/i18n';
@@ -198,11 +197,15 @@ return (
                                 )}
                             >
                                 <div className="flex items-center gap-2">
-                                    {multiple ? (
-                                        <span inert className="contents">
-                                            <Checkbox checked={selected} onChange={toggle} disabled={isResponding} />
-                                        </span>
-                                    ) : <RadioMark checked={selected} />}
+                                    <span aria-hidden className={cn(
+                                        'oc-control-choice oc-control-ink flex size-3.5 shrink-0 items-center justify-center',
+                                        multiple ? 'rounded-[calc(4px*var(--oc-corners,1))]' : 'rounded-full',
+                                        selected ? 'bg-[var(--oc-control-solid)] text-[var(--oc-control-ink)]' : 'border border-foreground/40',
+                                    )}>
+                                        {selected && (multiple
+                                            ? <Icon name="check" className="size-3" />
+                                            : <span className="size-1.5 rounded-full bg-[var(--oc-control-ink)]" />)}
+                                    </span>
                                     <span
                                         className={cn(
                                             'typography-meta min-w-0 [overflow-wrap:anywhere]',

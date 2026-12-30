@@ -62,13 +62,13 @@ import { isCapacitorApp } from '@/lib/platform';
 import { collectActiveZoneLocationSessions, deriveTimelineActivityItems } from '../recent/activitySections';
 import { resolveSidebarSessionLocations, type SidebarSessionLocation } from '../recent/sessionLocation';
 import { buildWorktreeByPathIndex } from '../worktreeIndex';
-import { ACTIVITY_TITLE_KEY } from '../sessionSidebarActivityLabels';
 import { sidebarComputerKey } from '../sessionSidebarBlocks';
 import { buildSessionSidebarRowModel, PROJECTS_CAPTION_COLLAPSE_KEY, sidebarSectionActivityKey, type SearchResultSection, type SessionSidebarTimelineEntry, type SessionSidebarWorkEntry } from '../sessionSidebarRowModel';
 import { useSidebarBlockDragStore } from './blockDrag';
 import { retainSidebarRows } from '../retainSidebarRows';
 import { resolveVisibleSidebarSections } from '../sections/sectionMembership';
-import { buildSidebarBlocks, resolveComputersMembership, resolveSidebarComputer } from '../sections/sidebarComputers';
+import { useSidebarBlocks } from '../sections/useSidebarBlocks';
+import { resolveComputersMembership, resolveSidebarComputer } from '../sections/sidebarComputers';
 import { useSidebarPages } from '../pages/useSidebarPages';
 import { buildSidebarWorkFacts } from '../sections/workFacts';
 import { useSidebarClocks, useSidebarLiveFacts, useSidebarSectionPlans } from '../sections/useSidebarLiveFacts';
@@ -90,7 +90,6 @@ import { useSidebarWorkSettings } from '../sections/useSidebarWorkSettings';
 import { useClosePinnedWork } from '../works/useClosePinnedWork';
 import { isSessionPinned } from '@/lib/sessionPins';
 import { buildMultiRunIndex } from '@/lib/multirun/runs';
-import { useI18n } from '@/lib/i18n';
 import type { ContentSearchStatus } from '@/hooks/useConversationSearch';
 import { useSidebarConversationSearch } from '../useSidebarConversationSearch';
 import { searchScopeQuery, type SearchScope } from '@/lib/search/omniQuery';
@@ -180,7 +179,6 @@ type SessionProjectCollectionProps = {
 };
 
 const VisibleSessionProjects: React.FC<SessionProjectCollectionProps> = ({ topology, view, actions }) => {
-  const { t } = useI18n();
   const { alwaysShowActions, projectViewActions, rowActions, ...scrollerActions } = actions;
   const foldersMap = useSessionFoldersStore((state) => state.foldersMap);
   const collapsedFolderIds = useSessionFoldersStore((state) => state.collapsedFolderIds);
@@ -710,17 +708,11 @@ const VisibleSessionProjects: React.FC<SessionProjectCollectionProps> = ({ topol
   const { collection, ownership, chatGroup, archivedChatGroup, machineChatGroups, projectSections, computers, runIndex, shownMachineChats, workIndex, worktreeArchive, folderByMember, membership, draftPlacement, orderedSectionsForRender, sessionOrderIndex } = rowSource;
   const { collapsedGroups, workSessions, pinnedItems, pinnedWorktreeEntries, workEntries, customEntries, timeEntries, movedSessionIds, movedGroupKeys } = rowSource;
   const pageStates = React.useMemo(() => sidebarPages.map((page) => ({ id: page.id, open: page.open })), [sidebarPages]);
-  const sidebarBlocks = React.useMemo(() => buildSidebarBlocks({
+  const sidebarBlocks = useSidebarBlocks({
     sections: visibleSections, computers, membership, chatGroups: shownMachineChats, entriesById: customEntries, pages: pageStates, focusPending,
-    names: {
-      hub: machineSidebars[0]?.hubName || t('chat.chatInput.machines.thisComputer'),
-      machine: t('sessions.sidebar.grouping.machineUnnamed'),
-      chats: t(ACTIVITY_TITLE_KEY.chats),
-      pinned: t(ACTIVITY_TITLE_KEY.pinned),
-      work: t(ACTIVITY_TITLE_KEY.work),
-      projects: t(ACTIVITY_TITLE_KEY.timeline),
-    },
-  }), [computers, customEntries, focusPending, machineSidebars, membership, pageStates, shownMachineChats, t, visibleSections]);
+    hubName: machineSidebars[0]?.hubName, projectCount: topology.projects.length,
+    canAddProjects: !view.hideDirectoryControls && !view.showOnlyMainWorkspace && !view.mobileVariant,
+  });
   useRevealMachineCheckoutInTree(projectSections, membership.projectGroups, projectView, projectViewActions);
   const urlMatcher = useRepositoryUrlMatcher();
   const shownPrs = React.useMemo(() => {

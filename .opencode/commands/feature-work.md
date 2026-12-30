@@ -12,4 +12,4 @@ The maintainer wants to start feature work without touching the GitHub UI. Run t
 4. **Build and prove the agreed scope.** Use the acceptance comment and focused tests. Bring unresolved product choices to the maintainer.
 5. **Close the loop.** You can commit your own finished, proven work locally. Use `fixes #<N>` for completed issues and `Part of #<N>` for partial work. GitHub auto-closes on the default branch. Push and issue writes need authorization.
 
-If nothing carries the `accepted` label yet, say so and suggest triaging enhancements with the `triage-issues` skill.
+If nothing carries the `accepted` label yet, say so and suggest triaging enhancements with the `github-triage` skill.

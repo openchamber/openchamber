@@ -263,8 +263,9 @@ check. The check takes the copy icon's place and a live region announces it;
 only a failure opens a toast. In the model picker the wrapper of
 `CopyModelIdButton` hides together with its button, because an empty slot would
 keep a gap in the row. In `FormFieldControl` and the workflow question the whole
-row is the button. A form's radio mark is a decorative span. Embedded controls
-are `inert` so the row has one focus stop and handles the click once.
+row is the button. Forms use decorative marks for both single and multiple
+choices. The workflow question keeps embedded controls `inert` so each row
+has one focus stop and handles the click once.
 
 `PermissionActions` and `WebSearchConsent` get the answer that is on its way,
 not only a busy flag, so the button that gave it shows the progress.

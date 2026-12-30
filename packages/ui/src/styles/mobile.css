@@ -1,5 +1,28 @@
 /* Mobile Adaptations - All Devices */
 
+[data-phone-drawer] {
+  transition: transform 320ms cubic-bezier(0.22, 1, 0.36, 1), visibility 320ms;
+}
+
+[data-phone-drawer][aria-hidden="true"] {
+  visibility: hidden;
+  pointer-events: none;
+  transform: translateX(var(--drawer-closed));
+}
+
+[data-phone-drawer="left"] { --drawer-closed: -100%; }
+[data-phone-drawer="right"] { --drawer-closed: 100%; }
+
+[data-phone-drawer][data-dragging] {
+  transition: none;
+  visibility: visible;
+  transform: translateX(calc(var(--drawer-origin, 0px) + var(--drawer-offset)));
+}
+
+[data-phone-drawer][aria-hidden="true"][data-dragging] {
+  --drawer-origin: var(--drawer-closed);
+}
+
 /* General mobile improvements for all mobile devices */
 @media (max-width: 1024px) {
   /* Override CSS custom properties for mobile */
@@ -508,6 +531,36 @@
   padding-right: max(0.5rem, var(--oc-corner-right, 0px));
 }
 
+:root.device-mobile:not(.desktop-runtime) {
+  --oc-mobile-header-height: 44px;
+  --oc-mobile-header-button: clamp(36px, var(--spacing-9), calc(var(--oc-mobile-header-height) - 1px));
+  --oc-mobile-header-top: var(--oc-safe-area-top);
+  --oc-header-height: calc(var(--oc-mobile-header-top) + var(--oc-mobile-header-height));
+}
+
+/* Buttons and pickers grow with text size, the bar does not: they end inside
+   it, clear of a bottom border. */
+:root.device-mobile:not(.desktop-runtime) .oc-header-row button {
+  min-height: 0;
+  max-height: calc(var(--oc-mobile-header-height) - 1px);
+}
+
+:root.device-mobile.oc-capacitor-app:not(.oc-platform-android) {
+  --oc-mobile-header-top: max(min(var(--oc-safe-area-top), 36px), var(--oc-safe-area-top) - 8px);
+}
+
+@media (display-mode: standalone) {
+  @supports (-webkit-touch-callout: none) {
+    :root.device-mobile:not(.desktop-runtime):not(.oc-capacitor-app) {
+      --oc-mobile-header-top: calc(var(--oc-safe-area-top) + min(var(--oc-safe-area-top), 6px));
+    }
+  }
+}
+
+:root.device-mobile:not(.desktop-runtime) .header-safe-area {
+  padding-top: var(--oc-mobile-header-top);
+}
+
 .oc-window-top {
   --oc-corner-left: var(--oc-window-controls-left, 0px);
   --oc-corner-right: var(--oc-window-controls-right, 0px);
@@ -699,6 +752,8 @@
    steps beside the keyboard. The opacity term keeps a scrim's enter fade. */
 :root.oc-capacitor-app .oc-keyboard-inset-surface {
   bottom: var(--oc-kb-surface, 0px);
+}
+:root.oc-capacitor-app .oc-keyboard-inset-surface:not([data-phone-drawer]) {
   transition: opacity 0.2s ease-out;
 }
 /* MobileOverlayPanel's anchor snaps when the keyboard starts instead: its

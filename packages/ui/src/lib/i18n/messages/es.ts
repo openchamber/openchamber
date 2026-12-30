@@ -77,6 +77,7 @@ import { sidebarSectionsI18n } from './sidebar-sections.i18n';
 import { worktreeArchiveI18n } from './worktree-archive.i18n';
 import { operatorChildrenI18n } from './operator-children.i18n';
 import { leadI18n } from './lead.i18n';
+import { leadBoardI18n } from './leadBoard.i18n';
 import { squadI18n } from './squad.i18n';
 import { syncedItemsI18n } from './synced-items.i18n';
 import { omniSearchI18n } from './omni-search.i18n';
@@ -123,6 +124,13 @@ import { tooltipsPanelI18n } from './tooltips-panel.i18n';
 import { tooltipsChatI18n } from './tooltips-chat.i18n';
 
 export const dict: Record<I18nKey, string> = {
+  'chat.activity.title': 'Actividad de la sesión',
+  'chat.activity.permission': 'Permiso',
+  'chat.activity.question': 'Pregunta',
+  'chat.activity.queue': '{count} en cola',
+  'chat.activity.jobs': '{count} en ejecución',
+  'chat.activity.done': 'Parece terminado',
+  'chat.activity.review': 'Listo para revisar',
   'agents.builtin.build': 'Desarrollo',
   'agents.builtin.plan': 'Planificación',
   'agents.builtin.general': 'Generalista',
@@ -335,6 +343,7 @@ export const dict: Record<I18nKey, string> = {
   ...worktreeArchiveI18n.es,
   ...operatorChildrenI18n.es,
   ...leadI18n.es,
+  ...leadBoardI18n.es,
   ...squadI18n.es,
   ...syncedItemsI18n.es,
   ...omniSearchI18n.es,
@@ -512,8 +521,6 @@ export const dict: Record<I18nKey, string> = {
   "mobile.menu.instances": "Máquinas",
   "mobile.menu.update": "Actualizar",
   "mobile.menu.settings": "Ajustes",
-  "mobile.sessions.empty.noProjectsTitle": "Sin proyectos",
-  "mobile.sessions.empty.noProjectsDescription": "Agrega un proyecto para empezar a chatear con tu código.",
   "mobile.sessions.newChat": "Nuevo chat",
   "mobile.sessions.editOrder": "Reordenar proyectos",
   "mobile.sessions.doneEditing": "Listo",
@@ -759,8 +766,7 @@ export const dict: Record<I18nKey, string> = {
   "sessions.sidebar.footer.actions.updateApp": "Actualizar app",
   "sessions.sidebar.empty.noSessions.title": "No hay sesiones aún",
   "sessions.sidebar.empty.noSessions.description": "Crea tu primera sesión para comenzar a programar.",
-  "sessions.sidebar.empty.noProjects.title": "Aún no hay proyectos",
-  "sessions.sidebar.empty.noProjects.description": "Añade un proyecto para empezar a programar.",
+  "sessions.sidebar.empty.noProjects.description": "Elige una carpeta con tu código.",
   "sessions.sidebar.empty.noMatches.title": "No hay sesiones coincidentes",
   "sessions.sidebar.empty.noMatches.description": "Inténtalo con un título o una rama diferente.",
   "sessions.sidebar.activity.chatsTitle": "Chats",

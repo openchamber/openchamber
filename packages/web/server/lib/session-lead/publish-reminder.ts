@@ -63,7 +63,7 @@ export const createPublishReminder = ({ client, readSessionMetadata, readArchive
   const session = await client(directory).session.get({ sessionID }, { signal });
   if (session.revert || archivedWithOverlay(sessionID, session.time.archived ?? null, await readArchiveOverlay()) != null) return;
   await client(directory).session.synthetic({
-    sessionID, id: reminderId(end), delivery: 'steer', resume: true,
+    sessionID, id: reminderId(end), delivery: 'queue', resume: true,
     metadata: { source: PUBLISH_REMINDER_SOURCE },
     text: publishReminderText(titles, cancelled),
   }, { signal }).catch((error) => {

@@ -1,25 +1,19 @@
-import scene from './squads';
+import scene, { back, openSquad, squadView } from './squads';
 
-const back = { click: '[data-squad-back]' };
+const past = { click: '[data-lead-board="finished"] h3 button' };
 
 export default {
   ...scene, viewport: [350, 740],
   steps: [
-    { click: '[data-lead-pool="pool_pages_release_01"]' }, { text: 'Audit finished Pages work' },
-    { click: '[data-squad-view="graph"]' }, { expect: '[data-squad-node="pages-pin-flow"]' }, back, back,
-    { click: '[data-lead-pool="pool_t3_optimizations_01"]' }, { text: 'Measure chat switch time' }, { click: '[data-squad-view="time"]' },
-    { click: '[data-squad-time="measure-chat-switch"]' }, { text: 'Attempt 2' }, { click: '[data-squad-back]' },
-    { expect: '[data-squad-time="measure-chat-switch"] [data-squad-attempt="2"]' }, back, back,
-    { click: '[data-lead-all-squads]' }, { click: '[data-lead-pool="pool_t3_audit_01"]' }, { text: 'Synthesize audit findings' },
-    { click: '[data-squad-view="graph"]' }, { expect: '[data-squad-node="synthesis"]' }, back, back,
-    { click: '[data-lead-pool="pool_legacy_pages_01"]' }, { text: 'Task 3' },
-    { click: '[data-squad-view="time"]' }, { text: 'Timing unavailable' }, { expect: '[data-lead-results]:not(:has([data-squad-time]))' }, back, back,
-    { click: '[data-lead-pool="pool_timing"]' }, { text: 'Task 6' },
-    { click: '[data-squad-view="time"]' }, { expect: '[data-squad-time="final"] [data-squad-mark="span"]' },
-    { click: '[data-squad-time="app"]' }, { text: 'Review complete.' }, { click: '[data-squad-back]' },
-    { expect: '[data-squad-time="sent-recovery"]' },
-    { click: '[data-squad-back]' }, { click: '[data-squad-view="graph"]' },
-    { click: '[data-squad-node="app"]' }, { text: 'Review complete.' }, { click: '[data-squad-back]' },
-    { expect: '[data-squad-node="final"]' },
+    openSquad('pool_pages_release_01'), { expect: '[data-pool-task]' }, squadView(3), { expect: '[data-squad-node="pages-pin-flow"]' }, back,
+    openSquad('pool_t3_optimizations_01'), { expect: '[data-pool-task]' }, squadView(4),
+    { click: '[data-squad-time="measure-chat-switch"]' }, { text: 'Attempt 2' }, back,
+    { expect: '[data-squad-time="measure-chat-switch"] [data-squad-attempt="2"]' }, back,
+    past, openSquad('pool_t3_audit_01'), { text: 'Synthesize audit findings' }, squadView(3), { expect: '[data-squad-node="audit-cache"]' }, back,
+    openSquad('pool_legacy_pages_01'), { text: 'Drop legacy banner' }, squadView(4), { text: 'Timing unavailable' },
+    { expect: '[data-lead-results]:not(:has([data-squad-time]))' }, back,
+    openSquad('pool_timing'), { text: 'Late pin' }, squadView(4), { expect: '[data-squad-time="final"] [data-squad-mark="span"]' },
+    { click: '[data-squad-time="app"]' }, { text: 'Review complete.' }, back, { expect: '[data-squad-time="sent-recovery"]' },
+    squadView(3), { click: '[data-squad-node="app"]' }, { text: 'Review complete.' }, back, { expect: '[data-squad-node="final"]' },
   ],
 };

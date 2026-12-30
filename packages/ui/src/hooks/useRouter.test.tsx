@@ -13,6 +13,7 @@ import { useBtwStore } from '@/stores/useBtwStore';
 import { useProjectsStore } from '@/stores/useProjectsStore';
 import { useUIStore } from '@/stores/useUIStore';
 import { useSessionUIStore } from '@/sync/session-ui-store';
+import { endAppStart, isStartChat } from '@/sync/start-chat';
 import {
   cancelGuestPageLeave,
   clearGuestPageDirty,
@@ -146,6 +147,14 @@ test('initial fork message links retain their message target', async () => {
   await act(async () => root.render(<Harness />));
   expect(useSessionUIStore.getState().currentSessionId).toBe('fork');
   expect(window.location.search).toBe('?session=fork&message=msg');
+});
+
+test('the chat the page address names is the one text typed at the start belongs to', async () => {
+  endAppStart();
+  await act(async () => root.render(<Harness />));
+  expect(isStartChat(getRuntimeKey(), 'previous')).toBe(true);
+  await act(async () => openSession('parent'));
+  expect(isStartChat(getRuntimeKey(), 'parent')).toBe(false);
 });
 
 test('a PWA notification normalizes the fork URL and preserves one-step Back', async () => {

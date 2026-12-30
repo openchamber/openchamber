@@ -28,6 +28,7 @@ import { getInlineCommentDraftKey, useInlineCommentDraftStore, type InlineCommen
 import { ComposerContextRows } from '../ui/ComposerContextRows';
 import { AttachmentUploadStrip } from './AttachmentUploadStrip';
 import { useShownSession } from '../../column/useShownSession';
+import { ActivityItem } from '../ui/SessionActivity';
 
 type ComposerSession = { sessionId: string | null; directory: string | null | undefined; draftOpen: boolean };
 
@@ -62,8 +63,16 @@ export function ComposerSessionRows({ folderMissing, busy, agentStatus, agentSet
     const isBusy = early ? status !== undefined && status.type !== 'idle' : busy;
     return (
         <div data-composer-persistent-rows="">
-            {showFolderMissing ? <SessionFolderMissingRow sessionId={sessionId} directory={directory} busy={isBusy} /> : null}
-            {trustPaused && directory && !showFolderMissing && !btwOpen ? <SessionTrustPausedRow directory={directory} /> : null}
+            {showFolderMissing ? (
+                <ActivityItem kind="folder" icon="alert" label={t('chat.folderMissing.text', { name: directory })} color="var(--status-error)" attention={directory}>
+                    <SessionFolderMissingRow sessionId={sessionId} directory={directory} busy={isBusy} />
+                </ActivityItem>
+            ) : null}
+            {trustPaused && directory && !showFolderMissing && !btwOpen ? (
+                <ActivityItem kind="trust" icon="alert" label={t('chat.trustPaused.action')} color="var(--status-warning)" attention={directory}>
+                    <SessionTrustPausedRow directory={directory} />
+                </ActivityItem>
+            ) : null}
             {worktreeSetupPending ? <ComposerStatusStrip icon="loader-4" spin text={t('chat.worktreeSetup.running')} /> : null}
             {early ? null : composerRows}
             {btwOpen ? null : <SessionGoalRow sessionId={sessionId} directory={directory} />}
@@ -79,7 +88,7 @@ export function ComposerSessionRows({ folderMissing, busy, agentStatus, agentSet
                     </div>
                 </>
             ) : null}
-            {shownAgentStatus ? <ComposerStatusStrip text={shownAgentStatus} /> : null}
+            {shownAgentStatus ? <ComposerStatusStrip kind="agent" text={shownAgentStatus} /> : null}
         </div>
     );
 }
@@ -114,7 +123,7 @@ export function ComposerSessionHints({ isMobile, draftKey, videoRow, repliesHidd
             {draftOpen ? null : <SessionDoneHintRow sessionId={sessionId} directory={directory} />}
             <div inert={early}>
                 {draftOpen || isMobile ? null : <SessionReviewHintRow sessionId={sessionId} directory={directory} onAIReview={onAIReview} />}
-                <SessionReplyOptions key={sessionId ?? ''} sessionId={sessionId} directory={directory} hidden={early ? covered : repliesHidden} onSend={onSendReply} />
+                <SessionReplyOptions key={sessionId ?? ''} isMobile={isMobile} sessionId={sessionId} directory={directory} hidden={early ? covered : repliesHidden} onSend={onSendReply} />
             </div>
             {early ? null : videoRow}
             {uploads}

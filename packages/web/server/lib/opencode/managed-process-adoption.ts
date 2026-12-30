@@ -6,6 +6,7 @@ import { waitForManagedPortRelease } from './network-runtime.js';
 import type { ManagedProcessCandidate, ManagedProcessRecovery, ManagedProcessRegistry } from './managed-process-registry.js';
 import type { ManagedOpenCodeLaunchSpec, OpenCodeLifecycleDependencies } from './lifecycle.js';
 import { MANAGED_PROXY_KEYS, sameProxyValue } from './managed-proxy-env.js';
+import { isUiPasswordVariable } from '../ui-auth/password-env.js';
 import type { ProcessEnvironment } from '../environment/variables.js';
 
 interface AdoptionTarget {
@@ -53,6 +54,7 @@ const verifyManagedOpenCode = async (candidate: ManagedProcessCandidate, target:
   const worker = await readWorker(pid, port, target.cwd, hostname, target.launch.binary);
   if (!worker) return null;
   const { env, origin } = worker;
+  if (Object.keys(env).some(isUiPasswordVariable)) return null;
   const password = env.OPENCODE_PASSWORD;
   if (!password || password !== env.OPENCODE_SERVER_PASSWORD || (target.password && password !== target.password)) return null;
 

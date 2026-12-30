@@ -76,6 +76,7 @@ import { sidebarSectionsI18n } from './sidebar-sections.i18n';
 import { worktreeArchiveI18n } from './worktree-archive.i18n';
 import { operatorChildrenI18n } from './operator-children.i18n';
 import { leadI18n } from './lead.i18n';
+import { leadBoardI18n } from './leadBoard.i18n';
 import { squadI18n } from './squad.i18n';
 import { syncedItemsI18n } from './synced-items.i18n';
 import { omniSearchI18n } from './omni-search.i18n';
@@ -122,6 +123,13 @@ import { tooltipsPanelI18n } from './tooltips-panel.i18n';
 import { tooltipsChatI18n } from './tooltips-chat.i18n';
 
 export const dict = {
+  'chat.activity.title': 'Attività della sessione',
+  'chat.activity.permission': 'Autorizzazione',
+  'chat.activity.question': 'Domanda',
+  'chat.activity.queue': '{count} in coda',
+  'chat.activity.jobs': '{count} in esecuzione',
+  'chat.activity.done': 'Sembra finito',
+  'chat.activity.review': 'Pronto per la revisione',
   'agents.builtin.build': "Sviluppo",
   'agents.builtin.plan': "Pianificazione",
   'agents.builtin.general': "Generale",
@@ -326,6 +334,7 @@ export const dict = {
   ...worktreeArchiveI18n.it,
   ...operatorChildrenI18n.it,
   ...leadI18n.it,
+  ...leadBoardI18n.it,
   ...squadI18n.it,
   ...syncedItemsI18n.it,
   ...omniSearchI18n.it,
@@ -463,8 +472,6 @@ export const dict = {
   'mobile.menu.instances': "Istanze",
   'mobile.menu.update': "Aggiorna",
   'mobile.menu.settings': "Impostazioni",
-  'mobile.sessions.empty.noProjectsTitle': "Nessun progetto",
-  'mobile.sessions.empty.noProjectsDescription': "Aggiungi un progetto per iniziare a parlare con il tuo codice.",
   'mobile.sessions.newChat': "Nuova chat",
   'mobile.sessions.editOrder': "Riordina i progetti",
   'mobile.sessions.doneEditing': "Fatto",
@@ -705,8 +712,7 @@ export const dict = {
   'sessions.sidebar.footer.actions.updateApp': "Aggiorna l'app",
   'sessions.sidebar.empty.noSessions.title': "Nessuna sessione",
   'sessions.sidebar.empty.noSessions.description': "Crea la tua prima sessione per iniziare a programmare.",
-  'sessions.sidebar.empty.noProjects.title': "Nessun progetto",
-  'sessions.sidebar.empty.noProjects.description': "Aggiungi un progetto per iniziare a programmare.",
+  'sessions.sidebar.empty.noProjects.description': "Scegli una cartella con il tuo codice.",
   'sessions.sidebar.empty.noMatches.title': "Nessuna sessione corrispondente",
   'sessions.sidebar.empty.noMatches.description': "Prova un altro titolo o branch.",
   'sessions.sidebar.activity.chatsTitle': "Chat",

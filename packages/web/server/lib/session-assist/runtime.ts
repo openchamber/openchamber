@@ -316,8 +316,9 @@ export const createSessionAssistRuntime = ({
     let recap = targets.recap && isString(structured?.recap) ? structured.recap.trim().slice(0, RECAP_CHAR_LIMIT) : '';
     const hasCyrillic = (text: string) => /[\u0400-\u04FF]/.test(text);
     const hasCjk = (text: string) => /[\u3040-\u30FF\u4E00-\u9FFF\uAC00-\uD7AF]/.test(text);
-    const scriptMismatch = (text: string) => prompt.language && ((hasCyrillic(text) && !hasCyrillic(prompt.language))
-      || (hasCjk(text) && !hasCjk(prompt.language)));
+    const conversation = `${prompt.language}\n${last.text}`;
+    const scriptMismatch = (text: string) => prompt.language && ((hasCyrillic(text) && !hasCyrillic(conversation))
+      || (hasCjk(text) && !hasCjk(conversation)));
     if (recap && scriptMismatch(recap)) recap = '';
     let answer = targets.suggestion ? readReplies(structured, last.text) : NO_REPLIES;
     answer = { ...answer, replies: answer.replies.filter((reply) => !scriptMismatch(reply)) };

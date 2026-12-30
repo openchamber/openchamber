@@ -14,6 +14,7 @@ import { parseAgentHref, parseAttachmentHref, parseSkillHref } from '@/lib/messa
 import { openAppLinkWithConfirmation } from '../appLinkConfirmation';
 import type { useOpenChatLink } from '../useOpenChatLink';
 import { localPathFromFileUrl } from '../fileReferenceParser';
+import { isForeignNetworkPath } from '@/lib/path-utils';
 import type { MarkdownPresentation } from './MarkdownPresentationContext';
 import { activateMarkdownFile, resolveMarkdownFile, type useRevealMarkdownPath } from './markdownFileReferences';
 import { guestPanelHiddenHere, isBuiltInLink, runGuestLink } from './guestLinkClick';
@@ -164,6 +165,11 @@ export function activateMarkdownHref(
   }
 }
 
+function localFolderFromHref(href: string, directory: string): string | null {
+  const path = localPathFromFileUrl(href);
+  return path && !isForeignNetworkPath(path, directory) ? path : null;
+}
+
 export function classifyMarkdownHref(href: string, presentation: Pick<MarkdownPresentation, 'directory' | 'fileNavigation'>, revealPath: ReturnType<typeof useRevealMarkdownPath>) {
   const skill = parseSkillHref(href);
   const agent = parseAgentHref(href);
@@ -172,7 +178,7 @@ export function classifyMarkdownHref(href: string, presentation: Pick<MarkdownPr
   const extensionInstall = isVSCodeRuntime() ? null : parseExtensionInstallLink(href);
   const app = isAppLinkUrl(href);
   const file = presentation.fileNavigation && resolveMarkdownFile(href, presentation.directory, 'click', 'href');
-  const folder = presentation.fileNavigation && !file && revealPath && !traitsOf(presentation.directory).foreignDisk ? localPathFromFileUrl(href) : null;
+  const folder = presentation.fileNavigation && !file && revealPath && !traitsOf(presentation.directory).foreignDisk ? localFolderFromHref(href, presentation.directory) : null;
   const probeHref = Boolean(file || folder || app || session || skill || agent || attachment);
   const external = isExternalHttpUrl(href);
   const desktopMailto = isMailtoUrl(href) && isDesktopShell();

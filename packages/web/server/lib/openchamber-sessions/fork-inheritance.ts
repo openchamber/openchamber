@@ -144,6 +144,8 @@ export const sourceOwnedLinksPatch = (metadata: SessionInfo['metadata']) => {
   if (namespace.kind === OPERATOR_CHILD_KIND) {
     patch.kind = null;
     patch.parentID = null;
+    if ('authority' in namespace) patch.authority = null;
+    if ('remoteOwner' in namespace) patch.remoteOwner = null;
   }
   const goal = namespace.goal;
   if (goal && isActiveGoal(goal)) {

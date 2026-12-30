@@ -6,6 +6,7 @@ import { selectWorkflowsShown } from '@/lib/workflows/availability';
 import { fetchProjectWorkflowRuns, fetchWorkflowRuns } from './api';
 import type { WorkflowRun } from './model';
 import { isRunInScope, type WorkflowProjectScope } from './project-scope';
+import { createReadOrder } from './read-order';
 
 
 type SessionRuns = {
@@ -17,6 +18,7 @@ interface WorkflowRunsState {
   bySession: Record<string, SessionRuns>;
   byDirectory: Record<string, SessionRuns['status']>;
   load: (sessionId: string) => Promise<void>;
+  isReading: (sessionId: string) => boolean;
   loadDirectory: (directories: readonly string[]) => Promise<void>;
   apply: (run: WorkflowRun) => void;
   remove: (sessionId: string, runId: string) => void;
@@ -41,11 +43,9 @@ export const createWorkflowRunsStore = (
   fetchDirectoryRuns: (directories: readonly string[]) => Promise<WorkflowRun[]> = async () => [],
 ) => {
   let eventSequence = 0;
-  let generation = 0;
-  const directoryRead = new Map<string, number>();
+  const directoryReads = createReadOrder();
+  const sessionReads = createReadOrder();
   const touchedAt = new Map<string, number>();
-  let requestSequence = 0;
-  const loadSequence = new Map<string, number>();
   const removed = new Set<string>();
 
   return create<WorkflowRunsState>((set, get) => ({
@@ -55,14 +55,11 @@ export const createWorkflowRunsStore = (
     loadDirectory: async (directories) => {
       const key = directories.join('\n');
       const startedAt = eventSequence;
-      const readGeneration = generation;
-      requestSequence += 1;
-      const request = requestSequence;
-      directoryRead.set(key, request);
+      const read = directoryReads.begin(key);
       set((state) => ({ byDirectory: { ...state.byDirectory, [key]: 'loading' } }));
       try {
         const fetched = await fetchDirectoryRuns(directories);
-        if (readGeneration !== generation || directoryRead.get(key) !== request) return;
+        if (!read.isNewest()) return;
         for (const run of fetched) {
           if (removed.has(run.id)) continue;
           const held = get().bySession[runGroupOf(run)]?.runs.find((candidate) => candidate.id === run.id);
@@ -74,20 +71,21 @@ export const createWorkflowRunsStore = (
         }
         set((state) => ({ byDirectory: { ...state.byDirectory, [key]: 'ready' } }));
       } catch {
+        if (!read.isNewest()) return;
         set((state) => ({ byDirectory: { ...state.byDirectory, [key]: 'error' } }));
       }
     },
 
+    isReading: sessionReads.isReading,
+
     load: async (sessionId) => {
       const startedAt = eventSequence;
-      requestSequence += 1;
-      const request = requestSequence;
-      loadSequence.set(sessionId, request);
+      const read = sessionReads.begin(sessionId);
       const before = get().bySession[sessionId];
       set((state) => ({ bySession: { ...state.bySession, [sessionId]: { status: 'loading', runs: before?.runs ?? EMPTY_RUNS } } }));
       try {
         const fetched = await fetchRuns(sessionId);
-        if (loadSequence.get(sessionId) !== request) return;
+        if (!read.settle()) return;
         const held = get().bySession[sessionId]?.runs ?? EMPTY_RUNS;
         let runs = fetched.filter((run) => !removed.has(run.id));
         for (const run of held) {
@@ -95,7 +93,7 @@ export const createWorkflowRunsStore = (
         }
         set((state) => ({ bySession: { ...state.bySession, [sessionId]: { status: 'ready', runs } } }));
       } catch {
-        if (loadSequence.get(sessionId) !== request) return;
+        if (!read.fail()) return;
         set((state) => ({ bySession: { ...state.bySession, [sessionId]: { status: 'error', runs: state.bySession[sessionId]?.runs ?? EMPTY_RUNS } } }));
       }
     },
@@ -142,10 +140,9 @@ export const createWorkflowRunsStore = (
     },
 
     reset: () => {
-      generation += 1;
-      directoryRead.clear();
+      directoryReads.reset();
+      sessionReads.reset();
       touchedAt.clear();
-      loadSequence.clear();
       removed.clear();
       set({ bySession: {}, byDirectory: {} });
     },

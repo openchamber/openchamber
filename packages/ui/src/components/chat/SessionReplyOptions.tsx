@@ -1,4 +1,5 @@
 import React from 'react';
+import { useSessionActivity } from './composer/ui/activityDisclosure';
 import { Icon } from '@/components/icon/Icon';
 import { useChatActionUnavailable } from '@/components/connection/connectionRecovery';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
@@ -12,6 +13,7 @@ import { beginReplySend, endReplySend, useReplySends } from './replySends';
 import { useChatQuoteHighlightApi, type ChatQuoteMark } from './hooks/chatQuoteHighlightStore';
 
 interface SessionReplyOptionsProps {
+  isMobile: boolean;
   sessionId: string | null;
   directory?: string;
   hidden: boolean;
@@ -23,8 +25,9 @@ const NO_MARKS: ChatQuoteMark[] = [];
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 
-export const SessionReplyOptions: React.FC<SessionReplyOptionsProps> = React.memo(({ sessionId, directory, hidden, onSend }) => {
+export const SessionReplyOptions: React.FC<SessionReplyOptionsProps> = React.memo(({ sessionId, directory, hidden, onSend, isMobile }) => {
   const { assist, replies, question } = useSessionAssistState(sessionId ?? '', directory);
+  const desktop = useSessionActivity() && !isMobile;
   const { t } = useI18n();
   const offline = useChatActionUnavailable();
   const [dismissing, setDismissing] = React.useState(false);
@@ -73,9 +76,30 @@ export const SessionReplyOptions: React.FC<SessionReplyOptionsProps> = React.mem
 
   if (!assist || replies.length === 0 || hidden) return null;
 
-  return (
-    <div className="flex items-start gap-1 border-b border-edge py-1.5 ps-2 pe-1.5" data-reply-options="">
-      <div role="group" aria-label={t('chat.suggestion.groupAria')} className="flex min-w-0 flex-1 flex-wrap gap-1.5">
+  if (desktop) return (
+    <div role="group" aria-label={t('chat.suggestion.groupAria')} className="oc-reply-rows relative flex flex-wrap gap-x-1" data-reply-options="">
+      {replies.map(reply => (
+        <Tooltip key={reply} onOpenChange={(open, event) => {
+          const label = event.trigger?.querySelector('span');
+          if (open && label && label.scrollWidth <= label.clientWidth) event.cancel();
+        }}>
+          <TooltipTrigger asChild>
+            <button type="button" disabled={offline || sending}
+              onClick={() => { void handleSend(reply); }}
+              onMouseDown={event => event.preventDefault()}
+              className="oc-control-focus flex min-w-0 max-w-full items-center rounded-md typography-meta text-start disabled:opacity-50">
+              <Icon name="chat-ai-3" aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
+              <span dir="auto" className="truncate">{reply}</span>
+            </button>
+          </TooltipTrigger>
+          <TooltipContent side="top" className="max-w-xs break-words">{reply}</TooltipContent>
+        </Tooltip>
+      ))}
+    </div>
+  );
+
+  const options = (
+    <>
         {replies.map((reply) => (
           <Button
             key={reply}
@@ -91,7 +115,11 @@ export const SessionReplyOptions: React.FC<SessionReplyOptionsProps> = React.mem
             <span dir="auto" className="min-w-0 break-words">{reply}</span>
           </Button>
         ))}
-      </div>
+    </>
+  );
+  return (
+    <div className="flex items-start gap-1 border-b border-edge py-1.5 ps-2 pe-1.5" data-reply-options="">
+      <div role="group" aria-label={t('chat.suggestion.groupAria')} className="flex min-w-0 flex-1 flex-wrap gap-1.5">{options}</div>
       <Tooltip>
         <TooltipTrigger asChild>
           <Button

@@ -81,6 +81,13 @@ it('routes a worker control call to its hub and refuses the same worker after it
       squad: { state: 'progress', summary: 'Read the evidence', evidence: ['Passed'] } };
     for (let i = 0; i < 2; i++) await expect(worker.executeAction('report.send', report, session)).resolves.toEqual({ accepted: true });
     expect(store.get(pool.poolId).tasks[0].attempt.updates).toMatchObject([{ evidence: ['Passed'] }]);
+    await worker.executeAction('report.send', { ...report, poolReportId: 'call-wait', squad: {
+      state: 'waiting', summary: 'Running tests', waitingOn: ['sh_test'],
+    } }, session);
+    await worker.recordLocalOutput(pool.poolId, session, 'sh_test', 1234);
+    await vi.waitFor(() => expect(store.get(pool.poolId).tasks[0].attempt.lastOutputAt).toBe(1234));
+    hub.recordOutput(pool.poolId, session, 'sh_test', 9999, { nodeId: node.id, key: task.key, fence: 'old' });
+    expect(store.get(pool.poolId).tasks[0].attempt.lastOutputAt).toBe(1234);
     expect((await publish()).facts[0]).toMatchObject({ text: 'observed', source: task.key, sessionId: session });
     expect(store.latest(pool.poolId).newest).toBe(1);
     const final = { ...report, poolReportId: 'call-2', squad: { state: 'done', summary: 'Read the evidence',

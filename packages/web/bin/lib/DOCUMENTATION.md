@@ -231,7 +231,7 @@ These modules hold reusable, non-presentational logic for commands.
 - Add new CLI commands as `commands-*.js` modules and wire them from `cli.js`.
 - Add reusable logic to the narrow helper module that owns the domain. Create a new helper module before mixing unrelated domains into an existing one.
 - Keep command modules responsible for user-visible behavior and mode-specific output. Keep helper modules mostly output-free unless the helper exists specifically for CLI rendering.
-- Preserve the mode output contract when moving code (`clack-cli-patterns`, *Mode Contract*).
+- Preserve the mode output contract when moving code ([CLI output](../../../../.agents/skills/openchamber-change-discipline/references/clack-cli-patterns.md), *Mode Contract*).
 - Prefer dependency injection from `cli.js` for cross-command behavior, especially when one command needs another command's implementation.
 - Do not import `cli.js` from modules in this directory. The dependency direction is `cli.js` -> command modules -> helper modules.
 

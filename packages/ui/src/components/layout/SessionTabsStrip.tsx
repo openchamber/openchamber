@@ -199,7 +199,7 @@ const SessionTabItem: React.FC<{
                       <SessionProjectIcon
                         directory={resolveGlobalSessionDirectory(tab.session)}
                         projectID={tab.session.projectID || null}
-                        className={cn(!suppressControls && 'group-hover/session-tab:opacity-0 group-has-[:focus-visible]/session-tab:opacity-0')}
+                        className={cn(!isActive && 'opacity-60', !suppressControls && 'group-hover/session-tab:opacity-0 group-has-[:focus-visible]/session-tab:opacity-0')}
                       />
                       {!suppressControls ? (
                         <Tooltip>

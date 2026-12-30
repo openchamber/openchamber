@@ -77,6 +77,7 @@ import { sidebarSectionsI18n } from './sidebar-sections.i18n';
 import { worktreeArchiveI18n } from './worktree-archive.i18n';
 import { operatorChildrenI18n } from './operator-children.i18n';
 import { leadI18n } from './lead.i18n';
+import { leadBoardI18n } from './leadBoard.i18n';
 import { squadI18n } from './squad.i18n';
 import { syncedItemsI18n } from './synced-items.i18n';
 import { omniSearchI18n } from './omni-search.i18n';
@@ -123,6 +124,13 @@ import { tooltipsPanelI18n } from './tooltips-panel.i18n';
 import { tooltipsChatI18n } from './tooltips-chat.i18n';
 
 export const dict: Record<I18nKey, string> = {
+  'chat.activity.title': '세션 활동',
+  'chat.activity.permission': '권한',
+  'chat.activity.question': '질문',
+  'chat.activity.queue': '대기 중 {count}개',
+  'chat.activity.jobs': '실행 중 {count}개',
+  'chat.activity.done': '완료된 것 같아요',
+  'chat.activity.review': '검토 준비 완료',
   'agents.builtin.build': '개발',
   'agents.builtin.plan': '계획',
   'agents.builtin.general': '범용',
@@ -325,6 +333,7 @@ export const dict: Record<I18nKey, string> = {
   ...worktreeArchiveI18n.ko,
   ...operatorChildrenI18n.ko,
   ...leadI18n.ko,
+  ...leadBoardI18n.ko,
   ...squadI18n.ko,
   ...syncedItemsI18n.ko,
   ...omniSearchI18n.ko,
@@ -502,8 +511,6 @@ export const dict: Record<I18nKey, string> = {
   'mobile.menu.instances': '머신',
   'mobile.menu.update': '업데이트',
   'mobile.menu.settings': '설정',
-  'mobile.sessions.empty.noProjectsTitle': '프로젝트 없음',
-  'mobile.sessions.empty.noProjectsDescription': '코드와 채팅을 시작하려면 프로젝트를 추가하세요.',
   'mobile.sessions.newChat': '새 채팅',
   'mobile.sessions.editOrder': '프로젝트 순서 변경',
   'mobile.sessions.doneEditing': '완료',
@@ -750,8 +757,7 @@ export const dict: Record<I18nKey, string> = {
   'sessions.sidebar.footer.actions.updateApp': '앱 업데이트',
   'sessions.sidebar.empty.noSessions.title': '아직 세션 없음',
   'sessions.sidebar.empty.noSessions.description': '첫 세션을 만들고 코딩을 시작하세요.',
-  'sessions.sidebar.empty.noProjects.title': '아직 프로젝트가 없습니다',
-  'sessions.sidebar.empty.noProjects.description': '프로젝트를 추가해 코딩을 시작하세요.',
+  'sessions.sidebar.empty.noProjects.description': '코드가 있는 폴더를 선택하세요.',
   'sessions.sidebar.empty.noMatches.title': '일치하는 세션 없음',
   'sessions.sidebar.empty.noMatches.description': '다른 제목이나 브랜치로 검색해 보세요.',
   'sessions.sidebar.activity.chatsTitle': '채팅',

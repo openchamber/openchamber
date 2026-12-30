@@ -1,7 +1,7 @@
 # Settings sections
 
 One directory per Settings page. `shared/` holds the page chrome and controls
-every page is built from; see `.agents/skills/settings-ui-patterns/SKILL.md` for
+every page is built from; see [Settings controls and layout](../../../../../.agents/skills/openchamber-ui-guidance/references/settings-ui-patterns.md) for
 which primitive to reach for. `SettingsInfoHint` opens on a click, a tap or
 keyboard focus, and its text is also its button's description, a hidden copy the
 button names with `aria-describedby`: the tooltip opens in a portal, which a
@@ -975,7 +975,7 @@ The sign-in methods used to stack, the device code's Connect above the token
 field, so a first visit read as two competing forms. The maintainer chose a
 chip switch: the card opens on one Connect choice and the other method is one
 click away. A chip group rather than radios because the labels are short and
-`settings-ui-patterns` puts short exclusive choices in chips.
+[Settings controls and layout](../../../../../.agents/skills/openchamber-ui-guidance/references/settings-ui-patterns.md) puts short exclusive choices in chips.
 
 ## Magic Prompts
 

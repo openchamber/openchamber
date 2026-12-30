@@ -7,9 +7,9 @@ import { copyTextToClipboard } from '@/lib/clipboard';
 import { useUIStore } from '@/stores/useUIStore';
 import { useMarkdownPresentation } from './MarkdownPresentationContext';
 import { createMermaidViewerController, MERMAID_BLOCK_SELECTOR } from './mermaidViewer';
-import { loadedMermaidRenderers, loadMermaidRenderers, type MermaidRenderers } from './mermaidRenderers';
+import { loadedMermaidRenderer, loadMermaidRenderer, renderCleanDiagram, type MermaidRenderer } from './mermaidRenderers';
 
-type MermaidResult = { svg?: string; ascii?: string };
+type MermaidResult = { svg?: string; ascii?: string; width?: number; height?: number };
 const renderCache = new Map<string, MermaidResult>();
 const screenColors = {
   bg: 'var(--surface-elevated)',
@@ -18,12 +18,12 @@ const screenColors = {
   accent: 'var(--primary-base)',
   muted: 'var(--surface-muted-foreground)',
   surface: 'var(--surface-muted)',
+  'surface-alt': 'var(--surface-elevated)',
   border: 'var(--interactive-border)',
 };
 
-function renderDiagram(renderers: MermaidRenderers, source: string, mode: 'svg' | 'ascii'): MermaidResult {
-  const { renderMermaidASCII, renderMermaidSVG } = renderers;
-  const key = `${mode}:${source}`;
+function renderDiagram(renderer: MermaidRenderer, source: string, layoutWidth: number): MermaidResult {
+  const key = `${'render' in renderer ? 'svg' : 'ascii'}:${layoutWidth}:${source}`;
   const cached = renderCache.get(key);
   if (cached) {
     renderCache.delete(key);
@@ -33,9 +33,19 @@ function renderDiagram(renderers: MermaidRenderers, source: string, mode: 'svg' 
 
   let result: MermaidResult;
   try {
-    result = mode === 'ascii'
-      ? { ascii: renderMermaidASCII(source) }
-      : { svg: renderMermaidSVG(source, { ...screenColors, transparent: true, font: 'system-ui, sans-serif' }) };
+    if ('renderMermaidASCII' in renderer) {
+      result = { ascii: renderer.renderMermaidASCII(source) };
+    } else {
+      const { root, width, height } = renderCleanDiagram(renderer, source, layoutWidth);
+      if (!root) return {};
+      for (const [key, color] of Object.entries(screenColors)) {
+        root.style.setProperty(`--pele-${key}`, layoutWidth && key === 'muted' ? screenColors.fg : color);
+      }
+      for (const marker of root.querySelectorAll('.pele-marker[fill="var(--_l)"]')) {
+        marker.setAttribute('fill', 'var(--pele-accent)');
+      }
+      result = { svg: root.outerHTML, width, height };
+    }
   } catch {
     result = {};
   }
@@ -66,20 +76,38 @@ export function MarkdownMermaid({ code, isIncomplete }: CustomRendererProps) {
   const [copied, setCopied] = React.useState(false);
   const copyTimer = React.useRef<ReturnType<typeof setTimeout> | null>(null);
   const source = code.trimEnd();
-  const [renderers, setRenderers] = React.useState(loadedMermaidRenderers);
-  const [loadFailed, setLoadFailed] = React.useState(false);
+  const [loaded, setLoaded] = React.useState<{ mode: string; source: string; renderer: MermaidRenderer }>();
+  const renderer = isIncomplete ? undefined : loaded?.mode === mode && loaded.source === source
+    ? loaded.renderer
+    : loadedMermaidRenderer(mode, source);
+  const [failed, setFailed] = React.useState<string>();
+  const [width, setWidth] = React.useState(640);
+  const layoutWidth = controls.compactLayout && mode === 'svg' ? width : 0;
+  const measure = React.useCallback((element: HTMLDivElement | null) => {
+    if (!controls.compactLayout || !element || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(([entry]) => {
+      if (entry?.contentRect.width) setWidth(Math.max(160, Math.floor(entry.contentRect.width / 64) * 64));
+    });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [controls.compactLayout]);
   React.useEffect(() => {
-    if (renderers || isIncomplete) return;
+    if (renderer || isIncomplete || purpose) return;
     let cancelled = false;
-    loadMermaidRenderers().then((loaded) => { if (!cancelled) setRenderers(() => loaded); }, () => { if (!cancelled) setLoadFailed(true); });
+    loadMermaidRenderer(mode, source).then(() => {
+      if (cancelled) return;
+      const ready = loadedMermaidRenderer(mode, source);
+      if (ready) setLoaded({ mode, source, renderer: ready });
+      else setFailed(mode + source);
+    }, () => { if (!cancelled) setFailed(mode + source); });
     return () => { cancelled = true; };
-  }, [renderers, isIncomplete]);
+  }, [renderer, isIncomplete, mode, source, purpose]);
   const result = React.useMemo(
-    () => isIncomplete || !renderers ? null : renderDiagram(renderers, source, mode),
-    [renderers, source, isIncomplete, mode],
+    () => renderer ? renderDiagram(renderer, source, layoutWidth) : null,
+    [renderer, source, layoutWidth],
   );
   const svg = result?.svg;
-  const drawing = mode === 'svg' && !isIncomplete && !renderers && !loadFailed;
+  const drawing = mode === 'svg' && !isIncomplete && !renderer && failed !== mode + source;
   const text = result?.ascii || source;
 
   React.useEffect(() => {
@@ -195,9 +223,11 @@ export function MarkdownMermaid({ code, isIncomplete }: CustomRendererProps) {
         data-mermaid-render={svg ? 'svg' : 'ascii'}
         onClick={preview}
       >
-        <div data-streamdown="mermaid-scroll">
+        <div ref={measure} data-streamdown="mermaid-scroll">
           {svg ? (
-            <div data-streamdown="mermaid-viewport">
+            <div data-streamdown="mermaid-viewport" style={layoutWidth && result?.height && result.width ? {
+              aspectRatio: `${result.width} / ${result.height}`, height: 'auto', minHeight: 0, maxHeight: result.height * 1.25,
+            } : undefined}>
               <MermaidSvg svg={purpose ? exportSvg() : svg} viewer={!purpose} />
             </div>
           ) : drawing ? (

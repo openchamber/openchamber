@@ -77,6 +77,7 @@ import { sidebarSectionsI18n } from './sidebar-sections.i18n';
 import { worktreeArchiveI18n } from './worktree-archive.i18n';
 import { operatorChildrenI18n } from './operator-children.i18n';
 import { leadI18n } from './lead.i18n';
+import { leadBoardI18n } from './leadBoard.i18n';
 import { squadI18n } from './squad.i18n';
 import { syncedItemsI18n } from './synced-items.i18n';
 import { omniSearchI18n } from './omni-search.i18n';
@@ -123,6 +124,13 @@ import { tooltipsPanelI18n } from './tooltips-panel.i18n';
 import { tooltipsChatI18n } from './tooltips-chat.i18n';
 
 export const dict: Record<I18nKey, string> = {
+  'chat.activity.title': 'Події сесії',
+  'chat.activity.permission': 'Дозвіл',
+  'chat.activity.question': 'Запитання',
+  'chat.activity.queue': 'У черзі: {count}',
+  'chat.activity.jobs': 'У роботі: {count}',
+  'chat.activity.done': 'Схоже, готово',
+  'chat.activity.review': 'Можна перевіряти',
   'agents.builtin.build': 'Розробка',
   'agents.builtin.plan': 'Планування',
   'agents.builtin.general': 'Універсальний',
@@ -335,6 +343,7 @@ export const dict: Record<I18nKey, string> = {
   ...worktreeArchiveI18n.uk,
   ...operatorChildrenI18n.uk,
   ...leadI18n.uk,
+  ...leadBoardI18n.uk,
   ...squadI18n.uk,
   ...syncedItemsI18n.uk,
   ...omniSearchI18n.uk,
@@ -512,8 +521,6 @@ export const dict: Record<I18nKey, string> = {
   "mobile.menu.instances": "Машини",
   "mobile.menu.update": "Оновити",
   "mobile.menu.settings": "Налаштування",
-  "mobile.sessions.empty.noProjectsTitle": "Ще немає проєктів",
-  "mobile.sessions.empty.noProjectsDescription": "Додай проєкт, щоб почати спілкування з кодом.",
   "mobile.sessions.newChat": "Новий чат",
   "mobile.sessions.editOrder": "Змінити порядок проєктів",
   "mobile.sessions.doneEditing": "Готово",
@@ -759,8 +766,7 @@ export const dict: Record<I18nKey, string> = {
   "sessions.sidebar.footer.actions.updateApp": "Оновити застосунок",
   "sessions.sidebar.empty.noSessions.title": "Сесій ще немає",
   "sessions.sidebar.empty.noSessions.description": "Створіть першу сесію, щоб почати кодувати.",
-  "sessions.sidebar.empty.noProjects.title": "Проєктів ще немає",
-  "sessions.sidebar.empty.noProjects.description": "Додайте проєкт, щоб почати працювати.",
+  "sessions.sidebar.empty.noProjects.description": "Виберіть папку зі своїм кодом.",
   "sessions.sidebar.empty.noMatches.title": "Немає відповідних сесій",
   "sessions.sidebar.empty.noMatches.description": "Спробуйте інший заголовок або гілку.",
   "sessions.sidebar.activity.chatsTitle": "Чати",
