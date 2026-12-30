@@ -54,7 +54,7 @@
     "@pierre/highlights": "0.7.0",
     "@replit/codemirror-vim": "6.4.0",
     "@simplewebauthn/browser": "13.3.0",
-    "@streamdown/cjk": "1.0.7",
+    "@streamdown/cjk": "1.0.8",
     "@streamdown/math": "1.1.0",
     "@tanstack/react-virtual": "3.15.4",
     "beautiful-mermaid": "1.1.3",
