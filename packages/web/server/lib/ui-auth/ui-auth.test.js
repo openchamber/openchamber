@@ -3,6 +3,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { consumeRelayProof, relayProofHeaders } from '../relay/provenance.js';
+import { hashUiPassword, verifyUiPasswordHash } from './ui-password-hash.js';
+import { resolveStartupUiPassword } from './ui-password-file.js';
 
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'openchamber-ui-auth-test-'));
 process.env.OPENCHAMBER_DATA_DIR = dataDir;
@@ -524,6 +526,54 @@ describe('ui auth client credential seam', () => {
     expect(readSessionTtlMs(' 0.5 ', 1000, 5)).toBe(500);
     for (const invalid of [undefined, '', 'abc', '0', '-3']) {
       expect(readSessionTtlMs(invalid, 1000, 5)).toBe(5);
+    }
+  });
+});
+
+describe('hashed UI password configuration', () => {
+  const login = async (auth, password) => {
+    const req = { method: 'POST', headers: {}, body: { password } };
+    const res = createResponse();
+    await auth.handleSessionCreate(req, res);
+    return res;
+  };
+
+  it('verifies sign-in candidates against a configured salted hash', async () => {
+    const createUiAuth = await loadCreateUiAuth();
+    const configuredHash = hashUiPassword('correct horse battery staple', { N: 1024 });
+    const auth = createUiAuth({ password: configuredHash });
+    try {
+      const accepted = await login(auth, 'correct horse battery staple');
+      expect(accepted.statusCode).toBe(200);
+      expect(String(accepted.getHeader('set-cookie'))).toMatch(/^oc_ui_session=/);
+
+      expect((await login(auth, 'wrong password')).statusCode).toBe(401);
+      expect((await login(auth, configuredHash)).statusCode).toBe(401);
+    } finally {
+      auth.dispose();
+    }
+  });
+
+  it('rejects a malformed configured hash at creation instead of treating it as plaintext', async () => {
+    const createUiAuth = await loadCreateUiAuth();
+    expect(() => createUiAuth({ password: '$scrypt$ln=10,r=8,p=1$not-valid-base64!' }))
+      .toThrow(/Invalid UI password hash/);
+  });
+
+  it('signs in with a hash loaded from the mounted password file', async () => {
+    const createUiAuth = await loadCreateUiAuth();
+    const dir = fs.mkdtempSync(path.join(dataDir, 'password-file-'));
+    const passwordFile = path.join(dir, 'password');
+    const configuredHash = hashUiPassword('mounted-password', { N: 1024 });
+    expect(verifyUiPasswordHash('mounted-password', configuredHash)).toBe(true);
+    fs.writeFileSync(passwordFile, `${configuredHash}\r\n`);
+    const password = await resolveStartupUiPassword({ uiPasswordFile: passwordFile }, undefined);
+    const auth = createUiAuth({ password });
+    try {
+      expect((await login(auth, 'mounted-password')).statusCode).toBe(200);
+      expect((await login(auth, 'wrong')).statusCode).toBe(401);
+    } finally {
+      auth.dispose();
     }
   });
 });

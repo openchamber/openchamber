@@ -54,11 +54,13 @@ import { DesktopMachineConnectionDialog, type DesktopConnectionMethod } from './
 import {
   desktopSshLogsClear,
   desktopSshLogs,
+  remoteInstanceNeedsPlaintextSignInPassword,
   SSH_CONNECT_CANCELLED_ERROR,
   type DesktopSshInstance,
   type DesktopSshPortForward,
   type DesktopSshPortForwardType,
 } from '@/lib/desktopSsh';
+import { RemoteInstanceAuthSection } from './RemoteInstanceAuthSection';
 import {
   desktopHostsGet,
   desktopHostsPatch,
@@ -949,11 +951,17 @@ export const RemoteInstancesPage: React.FC = () => {
     if (
       normalized.remoteOpenchamber.mode === 'managed' &&
       normalized.remoteOpenchamber.bindHost === '0.0.0.0' &&
-      !normalized.auth.openchamberPassword?.value?.trim()
+      !normalized.auth.openchamberPassword?.value?.trim() &&
+      !normalized.auth.openchamberServerPassword?.value?.trim()
     ) {
       toast.error(t('settings.remoteInstances.page.validation.remoteLanNeedsPassword'));
       setAdvancedOpen(true);
       window.setTimeout(() => uiPasswordRef.current?.focus(), 0);
+      return;
+    }
+
+    if (remoteInstanceNeedsPlaintextSignInPassword(normalized)) {
+      toast.error(t('settings.remoteInstances.page.validation.remoteHashNeedsPlaintextPassword'));
       return;
     }
 
@@ -987,6 +995,19 @@ export const RemoteInstancesPage: React.FC = () => {
       normalized.auth.openchamberPassword.store = store ? 'settings' : 'never';
       if (!store) {
         normalized.auth.openchamberPassword.value = undefined;
+      }
+    }
+
+    if (
+      normalized.auth.openchamberServerPassword?.enabled &&
+      normalized.auth.openchamberServerPassword.value?.trim() &&
+      normalized.auth.openchamberServerPassword.store !== 'settings'
+    ) {
+      const store = await confirmSsh('settings.remoteInstances.page.confirm.storeServerUiPassword');
+      if (store === null) return;
+      normalized.auth.openchamberServerPassword.store = store ? 'settings' : 'never';
+      if (!store) {
+        normalized.auth.openchamberServerPassword.value = undefined;
       }
     }
 
@@ -1294,11 +1315,17 @@ export const RemoteInstancesPage: React.FC = () => {
       !canDisconnect &&
       draft.remoteOpenchamber.mode === 'managed' &&
       draft.remoteOpenchamber.bindHost === '0.0.0.0' &&
-      !draft.auth.openchamberPassword?.value?.trim()
+      !draft.auth.openchamberPassword?.value?.trim() &&
+      !draft.auth.openchamberServerPassword?.value?.trim()
     ) {
       toast.error(t('settings.remoteInstances.page.validation.remoteLanNeedsPassword'));
       setAdvancedOpen(true);
       window.setTimeout(() => uiPasswordRef.current?.focus(), 0);
+      return;
+    }
+
+    if (!canDisconnect && remoteInstanceNeedsPlaintextSignInPassword(draft)) {
+      toast.error(t('settings.remoteInstances.page.validation.remoteHashNeedsPlaintextPassword'));
       return;
     }
 
@@ -1534,7 +1561,9 @@ export const RemoteInstancesPage: React.FC = () => {
 
   const isManagedMode = draft.remoteOpenchamber.mode === 'managed';
   const remoteLanExposed = isManagedMode && draft.remoteOpenchamber.bindHost === '0.0.0.0';
-  const uiPasswordMissing = remoteLanExposed && !draft.auth.openchamberPassword?.value?.trim();
+  const uiPasswordMissing = remoteLanExposed
+    && !draft.auth.openchamberPassword?.value?.trim()
+    && !draft.auth.openchamberServerPassword?.value?.trim();
   const instanceTitle = draft.nickname?.trim() || draft.sshParsed?.destination || draft.id;
 
   return (
@@ -1990,79 +2019,14 @@ export const RemoteInstancesPage: React.FC = () => {
           </div>
       </SettingsSection>
 
-      <SettingsSection
-        title={t('settings.remoteInstances.page.section.authentication')}
-        info={t('settings.remoteInstances.page.section.authenticationDescription')}
-        contentClassName="space-y-3"
-      >
-          <div className="flex flex-col gap-1.5 py-1.5 md:flex-row md:items-center md:gap-8">
-            <div className="w-56 shrink-0">
-              <HintLabel
-                label={t('settings.remoteInstances.page.field.sshPasswordOptional')}
-                hint={t('settings.remoteInstances.page.field.sshPasswordHint')}
-              />
-            </div>
-            <Input
-              className="md:max-w-sm"
-              inputSize="compact"
-              type="password"
-              value={draft.auth.sshPassword?.value || ''}
-              onChange={(event) =>
-                updateDraft((current) => ({
-                  ...current,
-                  auth: {
-                    ...current.auth,
-                    sshPassword: {
-                      enabled: event.target.value.trim().length > 0,
-                      value: event.target.value,
-                      store: current.auth.sshPassword?.store || 'never',
-                    },
-                  },
-                }))
-              }
-              placeholder={t('settings.remoteInstances.page.field.sshPasswordPlaceholder')}
-            />
-          </div>
-
-          <div className="flex flex-col gap-1.5 py-1.5 md:flex-row md:items-center md:gap-8">
-            <div className="w-56 shrink-0">
-              <HintLabel
-                label={remoteLanExposed
-                  ? t('settings.remoteInstances.page.field.uiPasswordRequired')
-                  : t('settings.remoteInstances.page.field.uiPasswordOptional')}
-                hint={isManagedMode
-                  ? t('settings.remoteInstances.page.field.uiPasswordHintManaged')
-                  : t('settings.remoteInstances.page.field.uiPasswordHintExternal')}
-              />
-            </div>
-            <Input
-              className={cn('h-7 md:max-w-sm', uiPasswordMissing && 'border-[var(--status-error)]')}
-              type="password"
-              ref={uiPasswordRef}
-              aria-invalid={uiPasswordMissing}
-              value={draft.auth.openchamberPassword?.value || ''}
-              onChange={(event) =>
-                updateDraft((current) => ({
-                  ...current,
-                  auth: {
-                    ...current.auth,
-                    openchamberPassword: {
-                      enabled: event.target.value.trim().length > 0,
-                      value: event.target.value,
-                      store: current.auth.openchamberPassword?.store || 'never',
-                    },
-                  },
-                }))
-              }
-              placeholder={t('settings.remoteInstances.page.field.uiPasswordPlaceholder')}
-            />
-          </div>
-          {uiPasswordMissing ? (
-            <p className="typography-micro text-[var(--status-error)] md:ps-[16rem]">
-              {t('settings.remoteInstances.page.field.uiPasswordMissingForLan')}
-            </p>
-          ) : null}
-      </SettingsSection>
+      <RemoteInstanceAuthSection
+        auth={draft.auth}
+        isManagedMode={isManagedMode}
+        remoteLanExposed={remoteLanExposed}
+        uiPasswordMissing={uiPasswordMissing}
+        uiPasswordRef={uiPasswordRef}
+        onChange={(auth) => updateDraft((current) => ({ ...current, auth }))}
+      />
 
       <SettingsSection
         title={t('settings.remoteInstances.page.section.portForwards')}

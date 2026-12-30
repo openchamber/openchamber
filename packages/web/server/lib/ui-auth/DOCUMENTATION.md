@@ -17,6 +17,7 @@ Pairing v2 is implemented by `packages/web/server/lib/client-auth/pairing.js`. I
 - `packages/web/server/lib/ui-auth/url-auth-paths.ts`: which paths and methods a URL token may open.
 - `packages/web/server/lib/ui-auth/url-auth-tokens.ts`: the issued URL tokens, who each was issued to (client, hub server id, account claim), and dropping a revoked client's tokens.
 - `packages/web/server/lib/ui-auth/ui-passkeys.ts`: passkey store and WebAuthn registration/authentication verification helpers. Source imports retain `.js` specifiers.
+- `packages/web/server/lib/ui-auth/ui-password-hash.ts`: salted scrypt (and PHC PBKDF2) UI password hash parsing, generation, and verification.
 - `packages/web/server/lib/ui-auth/session-cookie.ts`: resolves the session cookie name from a request's `Host` port; shared by session issuance and validation in `ui-auth.js` and notification/session identity extraction in `packages/web/server/lib/security/request-security.js`. Source imports retain the `.js` specifier.
 - `packages/web/server/lib/client-auth/remote-clients.js`: trusted-device client token storage, bearer authentication, last-used tracking, and revocation. Revoking also stops the device's push notifications (`../notifications/DOCUMENTATION.md`, *Revoked and expired clients*).
 - `packages/web/server/lib/client-auth/pairing.js`: short-lived Pairing v2 sessions and one-time secret redemption into trusted-device client tokens.
@@ -57,6 +58,31 @@ when passwordless LAN is allowed. The file value stays in the server, so the
 ordinary auth controller can use it without exposing it in process arguments,
 inherited environment or the CLI instance record. The embedded desktop server
 still uses its own startup credential, and VS Code has a separate host.
+
+## Hashed UI password
+
+Any configured UI password (`--ui-password`, `OPENCHAMBER_UI_PASSWORD`,
+`OPENCHAMBER_UI_PASSWORD_FILE`, or desktop settings) can be a self-describing
+salted hash instead of plaintext. The canonical form is the PHC scrypt string
+produced by `openchamber hash-password`:
+
+```text
+$scrypt$ln=14,r=8,p=1$<salt>$<hash>
+```
+
+`ln` is log2(N) for scrypt; `N=...`, positional `N$r$p`, standard, URL-safe or
+PHC adapted base64, padding, and hex fields are also accepted, as are PHC
+`pbkdf2-sha256` and `pbkdf2-sha512` hashes. Sign-in candidates are normalized the same way as
+plaintext passwords (Unicode NFC, outer whitespace trimmed) and verified in
+constant time against the configured hash. The configured hash string itself
+does not sign in. Malformed hashes fail startup instead of falling back to
+plaintext, and scrypt parameters are bounded to avoid unreasonable memory use.
+
+The passkey binding remains an HMAC of the configured string, so switching
+between plaintext and a hash, or generating a new hash for the same password,
+clears existing passkeys. CLI commands that need to sign in to a running
+server skip stored hash values as credentials; pass the plaintext password
+with `--ui-password` when a command needs its own session.
 
 ## Account sign-in
 
@@ -215,6 +241,15 @@ share `sendSessionStatus`. It writes the 200 or 401 JSON with `res.end` and
 could answer a conditional request with a bodyless 304, which some browsers
 and WebViews treat as a failed session check. Pending account access still
 returns 503 with `Retry-After: 2`.
+
+## Public exports (ui-password-hash.js)
+- `normalizeUiPassword(value)`: String Unicode NFC normalization with outer whitespace trimmed, else an empty string.
+- `isUiPasswordHash(value)`: whether a string has a supported self-describing hash prefix.
+- `parseUiPasswordHash(value)`: parses scrypt or PBKDF2 hash strings; throws on a malformed recognized hash.
+- `hashUiPassword(password, options?)`: creates a salted `$scrypt$` PHC string with a fresh random salt by default.
+- `verifyParsedUiPasswordHash(candidate, parsed)`: normalizes the candidate and compares it in constant time against a parsed hash.
+- `verifyUiPasswordHash(candidate, hash)`: parses a serialized hash and verifies the candidate against it.
+- `createConfiguredUiPasswordVerifier(configuredPassword)`: returns the candidate verifier for a plaintext or hashed UI password configuration.
 
 ## Public exports (ui-auth.js)
 - `readSessionTtlMs(raw, unitMs, fallbackMs)`: parses a positive session lifetime from an environment value, else the fallback. Defaults come from `OPENCHAMBER_UI_SESSION_TTL_HOURS` (12) and `OPENCHAMBER_UI_TRUSTED_SESSION_TTL_DAYS` (7, used when the user ticks "trust this device").

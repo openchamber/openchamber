@@ -2,6 +2,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { parseArgs } from './cli-args.js';
 import { EXIT_CODE } from './cli-errors.js';
 import { createTunnelCommand } from './commands-tunnel.js';
+import { hashUiPassword } from '../../server/lib/ui-auth/ui-password-hash.js';
 
 afterEach(() => vi.unstubAllEnvs());
 
@@ -19,6 +20,20 @@ it.each([undefined, 'example-password'])('refuses to auto-start with a password 
   await expect(tunnelStart(serveCommand)).rejects.toMatchObject({
     exitCode: EXIT_CODE.AUTH_CONFIG_ERROR,
     message: expect.stringMatching(/OPENCHAMBER_UI_PASSWORD_FILE.*sign in.*start the tunnel from the UI/),
+  });
+  expect(serveCommand).not.toHaveBeenCalled();
+});
+
+it('refuses to auto-start with a hashed UI password and no plaintext credential', async () => {
+  vi.stubEnv('OPENCHAMBER_UI_PASSWORD_FILE', undefined);
+  vi.stubEnv('OPENCHAMBER_UI_PASSWORD', hashUiPassword('secret', { N: 1024 }));
+  const serveCommand = vi.fn();
+  const command = createTunnelCommand({ serveCommand });
+  const { options } = parseArgs(['tunnel', 'start', '--mode', 'quick', '--json', '--port', '45698']);
+
+  await expect(command(options, 'start')).rejects.toMatchObject({
+    exitCode: EXIT_CODE.AUTH_CONFIG_ERROR,
+    message: expect.stringMatching(/hashed UI password.*plaintext.*--ui-password/),
   });
   expect(serveCommand).not.toHaveBeenCalled();
 });

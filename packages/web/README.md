@@ -40,6 +40,7 @@ openchamber                          # Start on port 3000
 openchamber --port 8080              # Custom port
 openchamber --lan --port 3000        # Listen on LAN (0.0.0.0)
 openchamber --ui-password secret     # Password-protect UI
+openchamber hash-password            # Print a salted scrypt hash for the password settings
 openchamber startup enable           # Start at login as a native service
 OPENCHAMBER_UI_PASSWORD=secret openchamber startup enable # Save service password env
 openchamber startup status           # Show startup service status
@@ -171,6 +172,10 @@ environment:
   OPENCHAMBER_TUNNEL_MODE: quick # quick | managed-remote | managed-local
   OPENCHAMBER_TUNNEL_PROVIDER: cloudflare
 ```
+
+`OPENCHAMBER_UI_PASSWORD` also accepts a salted scrypt hash from
+`openchamber hash-password`, so the plaintext password does not have to be
+stored in compose files, service environments or the password file.
 
 To keep the UI password in a file, create `./data/secrets/openchamber_ui_password`
 with the password on the Docker host. Git and the Docker build both exclude

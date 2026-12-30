@@ -9,6 +9,7 @@ import {
 } from '../../server/lib/security/bind-host.js';
 import { injectedEnvKeys } from '../../server/lib/injected-env.js';
 import type { JsonValue } from '../../server/lib/shared/json-values.js';
+import { isUiPasswordHash } from '../../server/lib/ui-auth/ui-password-hash.js';
 
 const UNSAFE_BROWSER_PORTS = new Set([
   0, 1, 7, 9, 11, 13, 15, 17, 19, 20, 21, 22, 23, 25, 37, 42, 43, 53, 69,
@@ -141,10 +142,16 @@ function generateUiPassword(length = 16) {
   return password;
 }
 
-function resolveTunnelAutoStartPassword(hasUiPassword: boolean) {
+function resolveTunnelAutoStartPassword(hasUiPassword: boolean, uiPassword?: string) {
   if (process.env.OPENCHAMBER_UI_PASSWORD_FILE !== undefined) {
     throw new TunnelCliError(
       'Tunnel start cannot auto-start a server with OPENCHAMBER_UI_PASSWORD_FILE. Run `openchamber serve`, sign in, and start the tunnel from the UI.',
+      EXIT_CODE.AUTH_CONFIG_ERROR,
+    );
+  }
+  if (hasUiPassword && isUiPasswordHash(uiPassword)) {
+    throw new TunnelCliError(
+      'Tunnel start cannot auto-start a server with a hashed UI password. Run `openchamber serve`, then start the tunnel with the plaintext password in `--ui-password`.',
       EXIT_CODE.AUTH_CONFIG_ERROR,
     );
   }

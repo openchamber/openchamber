@@ -34,7 +34,7 @@ Het adres waarop andere apparaten in uw netwerk OpenChamber bereiken, bijvoorbee
 
 ### `OPENCHAMBER_UI_PASSWORD`
 
-Wachtwoord voor de browserinterface. Gebruik dit bij luisteren buiten localhost, tunnels of een reverse proxy.
+Wachtwoord voor de browserinterface. Gebruik dit bij luisteren buiten localhost, tunnels of een reverse proxy. Een gezouten scrypt-hash van `openchamber hash-password` werkt hier ook, net als met `--ui-password` en `OPENCHAMBER_UI_PASSWORD_FILE`.
 
 ### `OPENCHAMBER_UI_SESSION_TTL_HOURS`
 

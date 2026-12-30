@@ -8,6 +8,7 @@ import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
 import { execFileSync } from 'node:child_process';
 import { readDesktopWindowsSync } from '@openchamber/web/server/lib/nodes/windows.js';
+import { hashUiPassword, verifyUiPasswordHash } from '@openchamber/web/server/lib/ui-auth/ui-password-hash.js';
 
 import { ElectronSshManager } from './ssh-manager.mjs';
 
@@ -1538,6 +1539,27 @@ process.report.getReport = () => ({ header: { glibcVersionRuntime: '2.39' } });`
 
     expect(scripts).toEqual(["'/home/pi/.bun/bin/openchamber' stop --port 41777"]);
   });
+  test('sanitizes a stored remote server UI password override', () => {
+    const manager = new ElectronSshManager({
+      settingsFilePath: path.join(os.tmpdir(), 'unused-settings.json'),
+      appVersion: '1.2.3',
+      emit: () => undefined,
+    });
+    const sanitized = manager.sanitizeInstance({
+      id: 'ssh-1',
+      sshCommand: 'ssh user@example.test',
+      auth: {
+        openchamberPassword: { enabled: true, value: ' sign-in ', store: 'settings' },
+        openchamberServerPassword: { enabled: true, value: 'server-secret', store: 'never' },
+      },
+    });
+
+    expect(sanitized.auth).toEqual({
+      openchamberPassword: { enabled: true, value: ' sign-in ', store: 'settings' },
+      openchamberServerPassword: { enabled: true, value: 'server-secret', store: 'never' },
+    });
+  });
+
   test('publishes the remote server to its network only with a UI password', async () => {
     const manager = new ElectronSshManager({
       settingsFilePath: path.join(os.tmpdir(), 'unused-settings.json'),
@@ -1595,7 +1617,7 @@ process.report.getReport = () => ({ header: { glibcVersionRuntime: '2.39' } });`
           const offered = script.match(/"password":"([^"]*)"/)
             || (script.includes('--data-urlencode password@-') && host.environmentPassword && [null, host.environmentPassword]);
           let authStatus = 0;
-          if (offered) authStatus = !server.password ? 400 : offered[1] === server.password ? 200 : 401;
+          if (offered) authStatus = !server.password ? 400 : (offered[1] === server.password || verifyUiPasswordHash(offered[1], server.password)) ? 200 : 401;
           if (offered && server.rateLimited) authStatus = 429;
           return `INFO_STATUS=200\nAUTH_STATUS=${authStatus}\nHEALTH_STATUS=200\n${JSON.stringify({ openchamberVersion: server.version, runtime: 'web' })}`;
         }
@@ -1675,6 +1697,55 @@ process.report.getReport = () => ({ header: { glibcVersionRuntime: '2.39' } });`
     const withPassword = (value, remoteOpenchamber) => ({
       ...managed(remoteOpenchamber),
       auth: { openchamberPassword: { enabled: true, value, store: 'settings' } },
+    });
+
+    test('starts and reuses a managed server with a hashed server password and plaintext sign-in', async () => {
+      const { host, manager } = createRemoteHost();
+      const hash = hashUiPassword('remote-secret', { N: 1024 });
+      const instance = {
+        ...managed(),
+        auth: {
+          openchamberPassword: { enabled: true, value: 'remote-secret', store: 'settings' },
+          openchamberServerPassword: { enabled: true, value: hash, store: 'settings' },
+        },
+      };
+
+      const first = await manager.ensureRemoteServer(instance, parsed, '/unused.sock');
+      expect(first.startedByUs).toBe(true);
+      expect(host.servers.find((entry) => entry.port === first.remotePort)?.password).toBe(hash);
+
+      const second = await manager.ensureRemoteServer(instance, parsed, '/unused.sock');
+      expect(second).toMatchObject({ remotePort: first.remotePort, startedByUs: false });
+      expect(host.started).toEqual([first.remotePort]);
+    });
+
+    test('refuses to start a managed server with a hash-only remote password', async () => {
+      const { host, manager } = createRemoteHost();
+      const hash = hashUiPassword('remote-secret', { N: 1024 });
+      const instance = {
+        ...managed(),
+        auth: {
+          openchamberServerPassword: { enabled: true, value: hash, store: 'settings' },
+        },
+      };
+
+      await expect(manager.ensureRemoteServer(instance, parsed, '/unused.sock')).rejects.toThrow(/plaintext UI password/i);
+      expect(host.started).toEqual([]);
+    });
+
+    test('rejects a malformed server password hash before starting the remote server', async () => {
+      const { host, manager } = createRemoteHost();
+      const instance = {
+        ...managed(),
+        auth: {
+          openchamberPassword: { enabled: true, value: 'remote-secret', store: 'settings' },
+          openchamberServerPassword: { enabled: true, value: '$scrypt$ln=14,r=8,p=1$truncated', store: 'settings' },
+        },
+      };
+
+      await expect(manager.ensureRemoteServer(instance, parsed, '/unused.sock')).rejects.toThrow(/Invalid UI password hash/);
+      expect(host.started).toEqual([]);
+      expect(host.stopped).toEqual([]);
     });
 
     test('neither reuses nor stops a server that rejects the instance password', async () => {

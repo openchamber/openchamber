@@ -34,7 +34,7 @@ Ağınızdaki diğer cihazların OpenChamber'a ulaştığı adres, örneğin `ht
 
 ### `OPENCHAMBER_UI_PASSWORD`
 
-Tarayıcı arayüzü için parola. Bunu localhost dışına bind ederken, tünel kullanırken ya da reverse proxy arkasında çalıştırırken kullanın.
+Tarayıcı arayüzü için parola. Bunu localhost dışına bind ederken, tünel kullanırken ya da reverse proxy arkasında çalıştırırken kullanın. `openchamber hash-password` ile oluşturulan tuzlu bir scrypt hash'i de `--ui-password` ve `OPENCHAMBER_UI_PASSWORD_FILE` gibi burada çalışır.
 
 ### `OPENCHAMBER_UI_SESSION_TTL_HOURS`
 

@@ -302,6 +302,17 @@ main does not start and whose token it cannot issue. Because the token is known
 before the server starts, the window paints its cached state at once; the lock
 screen is for remote hosts, the web and mobile.
 
+### Why a managed SSH remote can store a hashed server password
+
+`auth.openchamberPassword` signs the desktop in through `/auth/session`, so it
+stays plaintext. `auth.openchamberServerPassword` is what a managed remote start
+passes as `OPENCHAMBER_UI_PASSWORD`; when it is empty, the UI password is used
+for both. `packages/web/server/lib/ssh/remote-password.ts` resolves the two:
+hashes are accepted for the server value, probes and client token issuance use
+the plaintext sign-in password, and a hash without a plaintext sign-in password
+is refused before a remote server starts. A plaintext server override also
+serves as the sign-in password when no separate UI password is set.
+
 ### Why one unlock opens every window and not one token per window
 
 Each server keeps one client record per desktop install: the dedupe key replaces the previous record, so a device list shows the computer once and revoking it signs out all of its windows. Unlocking one window therefore revokes the token the other windows still send, and before this they locked each other in turn. Main now passes the new token to the install's other windows on that server, so one unlock opens them all. A token per window would end the loop too, but every window would ask for the password separately and the device list would fill with one record per window. Falling back to the session cookie when a token is revoked was rejected: it would let a revoked device keep working.

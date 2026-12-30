@@ -34,7 +34,7 @@ OpenChamber читає ці змінні під час запуску. Для st
 
 ### `OPENCHAMBER_UI_PASSWORD`
 
-Пароль для browser UI. Використовуйте його для доступу не лише з localhost, тунелів або reverse proxy.
+Пароль для browser UI. Використовуйте його для доступу не лише з localhost, тунелів або reverse proxy. Сольований хеш scrypt із `openchamber hash-password` тут також працює, як і з `--ui-password` та `OPENCHAMBER_UI_PASSWORD_FILE`.
 
 ### `OPENCHAMBER_UI_SESSION_TTL_HOURS`
 

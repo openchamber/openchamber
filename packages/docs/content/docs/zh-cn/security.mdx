@@ -19,6 +19,18 @@ openchamber --ui-password be-creative-here
 
 如果实例可以被其他任何人访问，请务必设置密码 — 尤其是通过 [隧道](/zh-cn/tunnels/) 或公共互联网时。
 
+### 哈希密码
+
+除了明文密码，任何 UI 密码设置也可以保存加盐的 scrypt 哈希。使用 CLI 生成一个：
+
+```bash
+openchamber hash-password
+```
+
+该命令会询问密码，并输出一个自描述字符串，例如 `$scrypt$ln=14,r=8,p=1$<salt>$<hash>`。把它填入 `OPENCHAMBER_UI_PASSWORD`，通过 `--ui-password` 传入，或保存到 `OPENCHAMBER_UI_PASSWORD_FILE`。OpenChamber 会用该哈希验证登录尝试，因此配置中无需保存明文密码。
+
+passkey 与配置的值绑定。在明文密码和哈希之间切换，或为同一密码生成新哈希，都会清除已保存的 passkey。需要登录正在运行的实例的 CLI 命令仍然需要明文密码；请通过 `--ui-password` 将这些命令需要的密码传入。
+
 ## Passkey
 
 设置密码后，你可以添加 passkey（Face ID、Touch ID、安全密钥）以便更快登录。在 **Settings → OpenChamber → Passkeys** 中添加它们。

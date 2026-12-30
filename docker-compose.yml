@@ -33,6 +33,7 @@ services:
       # Docker binds OpenChamber to 0.0.0.0 for port mapping, so UI auth is required.
       # Set this before starting, for example:
       #   OPENCHAMBER_UI_PASSWORD="$(openssl rand -base64 24)" docker compose up -d
+      # A salted scrypt hash from `openchamber hash-password` also works here.
       OPENCHAMBER_UI_PASSWORD: ${OPENCHAMBER_UI_PASSWORD:?Set OPENCHAMBER_UI_PASSWORD before exposing OpenChamber through Docker}
       # OPENCHAMBER_PORT: 3100  # If set, also change the container side of the ports mapping above.
       # For the mount above, remove the required variable line and uncomment

@@ -1828,7 +1828,7 @@ setting; VS Code's separate extension bridge does not.
 - Route ownership moved to module-level `routes.js`; `index.js` wires dependencies only.
 - All file writes include automatic backup before modification.
 - Config merging follows priority: custom > project > user.
-- UI auth uses scrypt for password hashing with constant-time comparison.
+- UI auth uses scrypt for password hashing with constant-time comparison, and accepts a configured PHC scrypt or PBKDF2 hash in place of a plaintext UI password.
 - Tunnel auth treats `host.docker.internal` as local-only when the socket remote IP is private/loopback.
 
 The behavior `GET /api/behavior/agents-md` response includes `path`, the effective

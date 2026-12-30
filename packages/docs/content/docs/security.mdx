@@ -17,7 +17,19 @@ openchamber --ui-password be-creative-here
 
 You can also set it with the `OPENCHAMBER_UI_PASSWORD` environment variable instead of putting it on the command line. After signing in, OpenChamber remembers the device for a while so you're not asked every time.
 
-Always set a password if the instance is reachable by anyone else — especially over a [tunnel](/tunnels/) or the public internet.
+Always set a password if the instance is reachable by anyone else, especially over a [tunnel](/tunnels/) or the public internet.
+
+### Hashed passwords
+
+Instead of a plaintext password, any UI password setting can hold a salted scrypt hash. Generate one with the CLI:
+
+```bash
+openchamber hash-password
+```
+
+The command asks for the password and prints a self-describing string such as `$scrypt$ln=14,r=8,p=1$<salt>$<hash>`. Put that string in `OPENCHAMBER_UI_PASSWORD`, pass it with `--ui-password`, or store it in `OPENCHAMBER_UI_PASSWORD_FILE`. OpenChamber verifies sign-in attempts against the hash, so the plaintext password never has to be stored in the config.
+
+Passkeys are tied to the configured value. Switching between a plaintext password and a hash, or generating a new hash for the same password, clears saved passkeys. CLI commands that sign in to a running instance also need the plaintext password; give it to those commands with `--ui-password`.
 
 ## Passkeys
 

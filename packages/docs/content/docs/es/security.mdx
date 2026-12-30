@@ -19,6 +19,18 @@ También puedes definirla con la variable de entorno `OPENCHAMBER_UI_PASSWORD` e
 
 Define siempre una contraseña si la instancia es accesible para alguien más, especialmente a través de un [túnel](/es/tunnels/) o de internet público.
 
+### Contraseñas con hash
+
+En lugar de una contraseña en texto plano, cualquier ajuste de contraseña de UI puede contener un hash scrypt con sal. Genera uno con la CLI:
+
+```bash
+openchamber hash-password
+```
+
+El comando pide la contraseña e imprime una cadena autodescriptiva como `$scrypt$ln=14,r=8,p=1$<salt>$<hash>`. Colócala en `OPENCHAMBER_UI_PASSWORD`, pásala con `--ui-password` o guárdala en `OPENCHAMBER_UI_PASSWORD_FILE`. OpenChamber verifica los intentos de inicio de sesión contra el hash, por lo que la contraseña en texto plano nunca tiene que guardarse en la configuración.
+
+Las passkeys están vinculadas al valor configurado. Cambiar entre una contraseña en texto plano y un hash, o generar un hash nuevo para la misma contraseña, borra las passkeys guardadas. Los comandos de la CLI que inician sesión en una instancia en ejecución también necesitan la contraseña en texto plano; pásasela a esos comandos con `--ui-password`.
+
 ## Passkeys
 
 Una vez definida una contraseña, puedes añadir passkeys (Face ID, Touch ID, una llave de seguridad) para un inicio de sesión más rápido. Añádelas en **Settings → OpenChamber → Passkeys**.

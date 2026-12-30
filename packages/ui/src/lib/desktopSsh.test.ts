@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 
-import { desktopSshConnect, isDesktopSshRuntimeActive, openDesktopProjectInAppOverSsh, SSH_CONNECT_CANCELLED_ERROR } from './desktopSsh';
+import { desktopSshConnect, isDesktopSshRuntimeActive, isUiPasswordHashValue, openDesktopProjectInAppOverSsh, remoteInstanceNeedsPlaintextSignInPassword, SSH_CONNECT_CANCELLED_ERROR, type DesktopSshInstance } from './desktopSsh';
 import { openAndRememberApp } from './openInApps';
 
 type OpenArgs = { projectPath?: string; appId?: string; runtimeKey?: string };
@@ -109,6 +109,39 @@ describe('opening a project in an editor over SSH', () => {
     expect(await openDesktopProjectInAppOverSsh('/srv/app', 'vscode')).toEqual({ opened: false, reason: 'unresolved', settings: [] });
     desktopWindow({ sshForwardApiUrl: SSH_A, reply: async () => null });
     expect(await openDesktopProjectInAppOverSsh('/srv/app', 'vscode')).toEqual({ opened: false, reason: 'unresolved', settings: [] });
+  });
+});
+
+describe('hashed remote UI passwords', () => {
+  const hash = '$scrypt$ln=10,r=8,p=1$c2FsdHNhbHRzYWx0c2FsdA$dGVzdGhhc2h0ZXN0aGFzaA';
+
+  test('recognizes supported self-describing hashes', () => {
+    expect(isUiPasswordHashValue(hash)).toBe(true);
+    expect(isUiPasswordHashValue('  $pbkdf2-sha256$i=1000$c2FsdA$dGVzdA  ')).toBe(true);
+    expect(isUiPasswordHashValue('plain-password')).toBe(false);
+    expect(isUiPasswordHashValue(undefined)).toBe(false);
+  });
+
+  test('explains when desktop sign-in needs a plaintext password', () => {
+    const instance = (
+      auth: DesktopSshInstance['auth'],
+      mode: DesktopSshInstance['remoteOpenchamber']['mode'] = 'managed',
+    ): Pick<DesktopSshInstance, 'remoteOpenchamber' | 'auth'> => ({
+      remoteOpenchamber: { mode, keepRunning: true, bindHost: '127.0.0.1', installMethod: 'auto', uploadBundleOverSsh: false },
+      auth,
+    });
+
+    expect(remoteInstanceNeedsPlaintextSignInPassword(instance({
+      openchamberPassword: { enabled: true, value: 'plain', store: 'settings' },
+      openchamberServerPassword: { enabled: true, value: hash, store: 'settings' },
+    }))).toBe(false);
+    expect(remoteInstanceNeedsPlaintextSignInPassword(instance({
+      openchamberServerPassword: { enabled: true, value: hash, store: 'settings' },
+    }))).toBe(true);
+    expect(remoteInstanceNeedsPlaintextSignInPassword(instance({
+      openchamberPassword: { enabled: true, value: hash, store: 'settings' },
+    }))).toBe(true);
+    expect(remoteInstanceNeedsPlaintextSignInPassword(instance({}, 'external'))).toBe(false);
   });
 });
 

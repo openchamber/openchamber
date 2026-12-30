@@ -34,7 +34,7 @@ OpenChamber 웹 서버가 바인딩할 주소입니다. 다른 컴퓨터에서 �
 
 ### `OPENCHAMBER_UI_PASSWORD`
 
-브라우저 UI 비밀번호입니다. localhost 밖으로 바인딩하거나 터널, 리버스 프록시를 사용할 때 설정하세요.
+브라우저 UI 비밀번호입니다. localhost 밖으로 바인딩하거나 터널, 리버스 프록시를 사용할 때 설정하세요. `openchamber hash-password`로 만든 솔트가 포함된 scrypt 해시도 `--ui-password`와 `OPENCHAMBER_UI_PASSWORD_FILE`처럼 여기서 사용할 수 있습니다.
 
 ### `OPENCHAMBER_UI_SESSION_TTL_HOURS`
 

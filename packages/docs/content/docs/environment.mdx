@@ -34,7 +34,7 @@ The address other devices on your network use to reach OpenChamber, such as `htt
 
 ### `OPENCHAMBER_UI_PASSWORD`
 
-Password for the browser UI. Use this when binding outside localhost, using tunnels, or running behind a reverse proxy.
+Password for the browser UI. Use this when binding outside localhost, using tunnels, or running behind a reverse proxy. A salted scrypt hash from `openchamber hash-password` works here too, as it does with `--ui-password` and `OPENCHAMBER_UI_PASSWORD_FILE`.
 
 ### `OPENCHAMBER_UI_SESSION_TTL_HOURS`
 

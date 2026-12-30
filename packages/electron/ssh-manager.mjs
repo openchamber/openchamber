@@ -19,6 +19,7 @@ import {
   shellQuote,
   startRemoteOpenChamber,
 } from '@openchamber/web/server/lib/ssh/remote-openchamber.js';
+import { configuredOpenChamberClientPassword, configuredOpenChamberServerPassword } from '@openchamber/web/server/lib/ssh/remote-password.js';
 
 const LOCAL_HOST_ID = 'local';
 const DEFAULT_CONNECTION_TIMEOUT_SEC = 60;
@@ -824,10 +825,10 @@ export class ElectronSshManager {
         bindHost: sanitizeBindHost(instance?.localForward?.bindHost),
         ...(Number.isFinite(instance?.localForward?.preferredLocalPort) ? { preferredLocalPort: Number(instance.localForward.preferredLocalPort) } : {}),
       },
-      auth: {
-        ...(this.sanitizeStoredSecret(instance?.auth?.sshPassword) ? { sshPassword: this.sanitizeStoredSecret(instance.auth.sshPassword) } : {}),
-        ...(this.sanitizeStoredSecret(instance?.auth?.openchamberPassword) ? { openchamberPassword: this.sanitizeStoredSecret(instance.auth.openchamberPassword) } : {}),
-      },
+      auth: Object.fromEntries([
+        ['sshPassword', this.sanitizeStoredSecret(instance?.auth?.sshPassword)], ['openchamberPassword', this.sanitizeStoredSecret(instance?.auth?.openchamberPassword)],
+        ['openchamberServerPassword', this.sanitizeStoredSecret(instance?.auth?.openchamberServerPassword)],
+      ].filter(([, secret]) => Boolean(secret))),
       portForwards,
     };
   }
@@ -960,8 +961,7 @@ export class ElectronSshManager {
   }
 
   configuredOpenChamberPassword(instance) {
-    const secret = instance?.auth?.openchamberPassword;
-    return secret?.enabled && typeof secret.value === 'string' && secret.value.trim() ? secret.value.trim() : null;
+    return configuredOpenChamberClientPassword(instance);
   }
 
   async resolveRemoteTool(parsed, controlPath, commandName, extraCandidates = [], signal) {
@@ -1042,7 +1042,7 @@ export class ElectronSshManager {
       binPath,
       port: desiredPort,
       bindHost: instance.remoteOpenchamber?.bindHost === '0.0.0.0' ? '0.0.0.0' : '127.0.0.1',
-      password: this.configuredOpenChamberPassword(instance),
+      password: configuredOpenChamberServerPassword(instance),
     }, {
       resolveTool: (name, extra) => this.resolveRemoteTool(parsed, controlPath, name, extra, signal),
       hasBundledOpenCode: (path) => this.remoteHasBundledOpenCode(parsed, controlPath, path, signal),

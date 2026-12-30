@@ -55,7 +55,8 @@ in
       default = null;
       example = "/run/secrets/openchamber-ui-password";
       description = ''
-        File containing the UI password, exposed as OPENCHAMBER_UI_PASSWORD.
+        File containing the UI password or a salted scrypt hash from
+        `openchamber hash-password`, exposed as OPENCHAMBER_UI_PASSWORD.
         Read through systemd's LoadCredential, so a root-owned 0400 secret
         (the usual sops/agenix setup) works with the dynamic user.
         Required when binding beyond localhost.

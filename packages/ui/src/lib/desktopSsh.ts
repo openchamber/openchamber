@@ -52,8 +52,25 @@ export type DesktopSshInstance = {
   auth: {
     sshPassword?: DesktopSshStoredSecret;
     openchamberPassword?: DesktopSshStoredSecret;
+    openchamberServerPassword?: DesktopSshStoredSecret;
   };
   portForwards: DesktopSshPortForward[];
+};
+
+const REMOTE_UI_PASSWORD_HASH_PATTERN = /^\$?(?:scrypt|pbkdf2-sha(?:256|512))[$:]/i;
+
+export const isUiPasswordHashValue = (value: string | null | undefined): boolean => (
+  typeof value === 'string' && REMOTE_UI_PASSWORD_HASH_PATTERN.test(value.trim())
+);
+
+export const remoteInstanceNeedsPlaintextSignInPassword = (
+  instance: Pick<DesktopSshInstance, 'remoteOpenchamber' | 'auth'>,
+): boolean => {
+  const clientPassword = instance.auth.openchamberPassword?.value?.trim() ?? '';
+  if (isUiPasswordHashValue(clientPassword)) return true;
+  if (instance.remoteOpenchamber.mode !== 'managed') return false;
+  const serverPassword = instance.auth.openchamberServerPassword?.value?.trim() ?? '';
+  return isUiPasswordHashValue(serverPassword) && !clientPassword;
 };
 
 type DesktopSshInstancesConfig = {
@@ -132,6 +149,10 @@ const parseStoredSecret = (value: unknown): DesktopSshStoredSecret | undefined =
     ...(rawValue ? { value: rawValue } : {}),
   };
 };
+
+const definedSecrets = (
+  entries: Array<[keyof DesktopSshInstance['auth'], DesktopSshStoredSecret | undefined]>,
+): DesktopSshInstance['auth'] => Object.fromEntries(entries.filter(([, secret]) => Boolean(secret)));
 
 const parseForwardType = (value: unknown): DesktopSshPortForwardType => {
   return value === 'remote' || value === 'dynamic' ? value : 'local';
@@ -218,6 +239,7 @@ const parseInstance = (value: unknown): DesktopSshInstance | null => {
     readNumber(localRaw, 'preferredLocalPort') ?? readNumber(localRaw, 'preferred_local_port');
   const sshPassword = parseStoredSecret(authRaw.sshPassword || authRaw.ssh_password);
   const openchamberPassword = parseStoredSecret(authRaw.openchamberPassword || authRaw.openchamber_password);
+  const openchamberServerPassword = parseStoredSecret(authRaw.openchamberServerPassword || authRaw.openchamber_server_password);
 
   return {
     id,
@@ -243,10 +265,11 @@ const parseInstance = (value: unknown): DesktopSshInstance | null => {
       ...(preferredLocalPort ? { preferredLocalPort } : {}),
       bindHost,
     },
-    auth: {
-      ...(sshPassword ? { sshPassword } : {}),
-      ...(openchamberPassword ? { openchamberPassword } : {}),
-    },
+    auth: definedSecrets([
+      ['sshPassword', sshPassword],
+      ['openchamberPassword', openchamberPassword],
+      ['openchamberServerPassword', openchamberServerPassword],
+    ]),
     portForwards,
   };
 };

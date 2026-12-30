@@ -19,6 +19,18 @@ openchamber --ui-password be-creative-here
 
 インスタンスが自分以外から到達可能な場合は、必ずパスワードを設定してください。特に [トンネル](/ja/tunnels/) や public internet 経由の場合は重要です。
 
+### ハッシュ化されたパスワード
+
+UI パスワードの設定には、平文のパスワードの代わりにソルト付きの scrypt ハッシュを入れられます。CLI で生成します。
+
+```bash
+openchamber hash-password
+```
+
+このコマンドはパスワードを尋ね、`$scrypt$ln=14,r=8,p=1$<salt>$<hash>` のような自己記述型の文字列を出力します。この文字列を `OPENCHAMBER_UI_PASSWORD` に設定するか、`--ui-password` で渡すか、`OPENCHAMBER_UI_PASSWORD_FILE` に保存してください。OpenChamber はサインインの試行をハッシュと照合するため、平文のパスワードを設定ファイルに保存する必要はありません。
+
+パスキーは設定された値に紐づきます。平文のパスワードとハッシュを切り替える場合や、同じパスワードで新しいハッシュを生成する場合は、保存済みのパスキーが消去されます。実行中のインスタンスにサインインする CLI コマンドにも平文のパスワードが必要です。それらのコマンドには `--ui-password` で渡してください。
+
 ## パスキー
 
 パスワードを設定すると、より速くサインインするためにパスキー（Face ID、Touch ID、セキュリティキー）を追加できます。**Settings → OpenChamber → Passkeys** で追加します。

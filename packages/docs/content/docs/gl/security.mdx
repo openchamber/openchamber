@@ -19,6 +19,18 @@ Tamén podes definilo coa variable de contorno `OPENCHAMBER_UI_PASSWORD` en vez 
 
 Pon sempre un contrasinal se calquera outra persoa pode chegar á instancia, sobre todo a través dun [túnel](/gl/tunnels/) ou da internet pública.
 
+### Contrasinais con hash
+
+No canto dun contrasinal en texto plano, calquera axuste do contrasinal da interface pode conter un hash scrypt con sal. Xera un coa CLI:
+
+```bash
+openchamber hash-password
+```
+
+A orde pide o contrasinal e imprime unha cadea autodescritiva como `$scrypt$ln=14,r=8,p=1$<salt>$<hash>`. Pon esa cadea en `OPENCHAMBER_UI_PASSWORD`, pásaa con `--ui-password` ou gárdaa en `OPENCHAMBER_UI_PASSWORD_FILE`. OpenChamber verifica os intentos de inicio de sesión contra o hash, así que o contrasinal en texto plano nunca ten que gardarse na configuración.
+
+As chaves de acceso están ligadas ao valor configurado. Cambiar entre un contrasinal en texto plano e un hash, ou xerar un hash novo para o mesmo contrasinal, borra as chaves gardadas. As ordes da CLI que inician sesión nunha instancia en execución tamén precisan o contrasinal en texto plano; pásallo a esas ordes con `--ui-password`.
+
 ## Chaves de acceso
 
 Unha vez definido o contrasinal, podes engadir chaves de acceso (Face ID, Touch ID, unha chave de seguridade) para entrar máis rápido. Engádeas en **Axustes → OpenChamber → Chaves de acceso**.
