@@ -1,17 +1,53 @@
 const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
 
-export const numericValue = (text: string): number | null => {
-  const match = text.trim().match(/^([+-]?(?:\d[\d,]*\.?\d*|\.\d+)(?:e[+-]?\d+)?)(%?)$/i);
-  return match ? Number(match[1].replace(/,/g, '')) : null;
+const PLAIN = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i;
+const COMMA_GROUPS = /^[+-]?[1-9]\d{0,2}(?:,\d{2,3})*,\d{3}(?:\.\d*)?(?:e[+-]?\d+)?$/i;
+const POINT_GROUPS = /^[+-]?[1-9]\d{0,2}(?:\.\d{3})+$/;
+const DECIMAL_COMMA = /^[+-]?(?:\d+|[1-9]\d{0,2}(?:\.\d{3})+)?,\d+(?:e[+-]?\d+)?$/i;
+
+const withoutPercent = (text: string): string => text.trim().replace(/%$/, '');
+const fromCommaGroups = (text: string): number => Number(text.replace(/,/g, ''));
+const fromDecimalComma = (text: string): number => Number(text.replace(/\./g, '').replace(',', '.'));
+
+export const numericValue = (text: string, decimalComma = false): number | null => {
+  const number = withoutPercent(text);
+  if (decimalComma && (DECIMAL_COMMA.test(number) || POINT_GROUPS.test(number))) return fromDecimalComma(number);
+  if (PLAIN.test(number)) return Number(number);
+  if (COMMA_GROUPS.test(number)) return fromCommaGroups(number);
+  return DECIMAL_COMMA.test(number) ? fromDecimalComma(number) : null;
+};
+
+const isDecimalCommaOnly = (number: string): boolean => DECIMAL_COMMA.test(number) && !COMMA_GROUPS.test(number);
+const isDecimalPointOnly = (number: string): boolean => (
+  number.includes('.') && (COMMA_GROUPS.test(number) || (PLAIN.test(number) && !POINT_GROUPS.test(number)))
+);
+
+export const decimalCommaColumns = (rows: string[][], pinnedRows = 0): ((column: number) => boolean) => {
+  const known = new Map<number, boolean>();
+  return (column) => {
+    const cached = known.get(column);
+    if (cached !== undefined) return cached;
+    let hasDecimalComma = false;
+    let hasDecimalPoint = false;
+    for (let index = pinnedRows; index < rows.length && !hasDecimalPoint; index += 1) {
+      const number = withoutPercent(rows[index][column] ?? '');
+      hasDecimalComma ||= isDecimalCommaOnly(number);
+      hasDecimalPoint = isDecimalPointOnly(number);
+    }
+    const decimalComma = hasDecimalComma && !hasDecimalPoint;
+    known.set(column, decimalComma);
+    return decimalComma;
+  };
 };
 
 export type SortDirection = 'ascending' | 'descending';
 
 export const sortedRowOrder = (rows: string[][], column: number, direction: SortDirection, pinnedRows: number): number[] => {
   const sign = direction === 'ascending' ? 1 : -1;
+  const decimalComma = decimalCommaColumns(rows, pinnedRows)(column);
   const keyed = rows.map((row, index) => {
     const text = row[column] ?? '';
-    return { index, text, number: numericValue(text), empty: text.trim() === '' };
+    return { index, text, number: numericValue(text, decimalComma), empty: text.trim() === '' };
   });
   const pinned = keyed.slice(0, pinnedRows);
   const rest = keyed.slice(pinnedRows).sort((left, right) => {
@@ -73,16 +109,24 @@ export const cellParts = (text: string, href?: string): CellPart[] => {
 
 const shortNumber = (value: number): string => String(Number(value.toPrecision(12)));
 
-export const selectionSummary = (values: string[]): { count: number; sum: string; average: string } | null => {
-  const filled = values.filter((value) => value.trim() !== '');
-  const numbers = filled.flatMap((value) => {
-    const number = numericValue(value);
-    return number === null ? [] : [number];
-  });
-  if (filled.length === 0) return null;
+export const selectionSummary = (
+  rows: string[][],
+  usesDecimalComma: (column: number) => boolean = decimalCommaColumns(rows),
+): { count: number; sum: string; average: string } | null => {
+  let count = 0;
+  const numbers: number[] = [];
+  for (const row of rows) {
+    row.forEach((value, column) => {
+      if (value.trim() === '') return;
+      count += 1;
+      const number = numericValue(value, usesDecimalComma(column));
+      if (number !== null) numbers.push(number);
+    });
+  }
+  if (count === 0) return null;
   const sum = numbers.reduce((total, number) => total + number, 0);
   return {
-    count: filled.length,
+    count,
     sum: numbers.length > 0 ? shortNumber(sum) : '',
     average: numbers.length > 0 ? shortNumber(sum / numbers.length) : '',
   };

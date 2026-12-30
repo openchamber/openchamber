@@ -821,6 +821,16 @@ ones, and a capped SQLite result sorts in the database (`onSort`) because the
 grid does not hold the rows that would come first. Filters and search see only
 the rows the grid holds.
 
+### Why a column decides what its commas mean
+
+"1,234" is a thousand or a bit over one, depending on who wrote the file, and
+nothing in the cell says which. Sorting, the selection's sum and average, and
+its chart read every cell of a column the same way: a cell that can only hold a
+decimal comma ("1,5", "0,95") makes the column decimal, unless another one can
+only hold a decimal point ("10.5"). Otherwise the comma groups thousands, also
+the Indian way (12,34,567). The whole column decides, so selecting two of its
+cells never changes what they are worth.
+
 ### Why CSV change traces retain parsed rows
 
 The parser produces immutable row arrays, which the trace keeps directly. Creating a map entry and coordinate string for every cell blocked the main thread for seconds on a wide sparse CSV. First loads and own edits adopt the rows without scanning them; outside changes compare values and field presence, so a missing field and a present empty field remain distinct. Workbook traces keep cell maps because their edits arrive as individual cell patches.

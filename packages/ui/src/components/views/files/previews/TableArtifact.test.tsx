@@ -37,14 +37,14 @@ afterEach(() => {
 
 // The table as the Files view holds it: the draft is the text, an edit replaces
 // it, and a change on disk arrives as new text for the same open table.
-const openTable = async (initial: string) => {
+const openTable = async (initial: string, delimiter: ',' | ';' = ',') => {
   let text = initial;
   let setText: (next: string) => void = () => {};
   const Host = () => {
     const [content, setContent] = React.useState(initial);
     setText = setContent;
     text = content;
-    return <TableArtifact path="/project/prices.csv" content={content} delimiter="," sizeBytes={null} onContentChange={setContent} />;
+    return <TableArtifact path="/project/prices.csv" content={content} delimiter={delimiter} sizeBytes={null} onContentChange={setContent} />;
   };
   container = document.createElement('div');
   document.body.append(container);
@@ -70,6 +70,11 @@ const openTable = async (initial: string) => {
   };
   return {
     text: () => text,
+    select: async (from: [number, number], to: [number, number]) => {
+      await press(...from);
+      await press(...to, true);
+      return container!.textContent ?? '';
+    },
     writeOnDisk: async (next: string) => act(async () => setText(next)),
     scrollToEnd: async () => {
       const scroller = grid().querySelector('.overlay-scrollbar-target')!;
@@ -114,6 +119,14 @@ const openTable = async (initial: string) => {
     redo: async () => key(grid(), { key: 'z', ctrlKey: true, shiftKey: true }),
   };
 };
+
+describe('TableArtifact selection', () => {
+  test('a cell outside the selection settles what the commas of its column mean', async () => {
+    const table = await openTable('item;stock;price\ntea;1,234;1,234\ncoffee;2,000;2,000\nwater;5;0,95\n', ';');
+    expect(await table.select([0, 2], [1, 2])).toContain('Sum 3.234');
+    expect(await table.select([0, 1], [1, 1])).toContain('Sum 3234');
+  });
+});
 
 describe('TableArtifact undo', () => {
   test('undo takes back only my edit and keeps a later change on disk', async () => {
