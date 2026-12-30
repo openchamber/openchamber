@@ -232,8 +232,7 @@ Every pull request must explain:
   on desktop, `packages/vscode` in VS Code, `packages/mobile` and the mobile UI
   on a phone or the iOS Simulator. A change to the relay (`lib/relay` in the
   UI and the server) is run through the relay from both a desktop client and
-  a phone, because each has its own transport code; the `relay-transport`
-  skill says how to start a test host and pair with it. Shared UI that renders the
+  a phone, because each has its own transport code; the [relay transport](.agents/skills/openchamber-change-discipline/references/relay-transport.md) says how to start a test host and pair with it. Shared UI that renders the
   same everywhere is proven once, on web. State that has to survive a server
   switch, a reload or eviction from cache (drafts, persisted UI state) is run
   through those, in every runtime that keeps it. Touch gestures can be run in

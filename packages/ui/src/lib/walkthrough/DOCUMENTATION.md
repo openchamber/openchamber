@@ -13,16 +13,29 @@ This module owns the walkthrough wire contract, HTTP reads and mutations, and pu
 - A failed authoritative read preserves the existing walkthrough. Non-JSON 2xx or 404 responses identify an unsupported route, while non-JSON 5xx responses retain their own failure. A revision ignored by an older server cannot satisfy a revision-specific read.
 - Leaving the panel does not cancel paid generation. Explicit cancellation owns that action, and progress polling reads server memory instead of rerunning the full Git pipeline.
 - Consecutive hunks of one file share a diff block and one file header so the reader sees continuous code. Phase labels describe only work with meaningful wait time; observations remain facts accepted with the change, separate from findings.
-- Export writes model text as literal text in both formats. Markdown flattens
+- Both exports escape model text. Markdown separates Story and Code when
+  both are present, keeps the Mermaid diagram as a fenced block, flattens
   text blocks to one line, escapes markup, emphasis and code markers, writes URLs
   and emails as code spans so no viewer autolinks them, and uses diff fences
   longer than any backtick run in the patch. A file header covers only
   consecutive hunks of one scope and patch header, so a staged and a working
-  edit of one file stay separate diffs. HTML treats lines as file metadata only
-  before a patch's first hunk; inside a hunk the first character is the diff
-  marker, so an added `++count;` is an addition. The standalone HTML escapes
+  edit of one file stay separate diffs. Markdown keeps the original patch.
+  HTML omits Git headers and newline markers and strips one diff prefix per
+  source line, so an added `++count;` keeps both plus signs. Each hunk resets
+  the old and new line counters. A completely empty line inside a hunk is a
+  context line, because `diff.suppressBlankEmpty` drops its space; empty lines
+  past the hunk's length are ignored. Blank rows hold a `<br>`, since browsers
+  leave empty blocks out of a copied selection. CSS displays both numbers outside the
+  selectable source text. The standalone HTML escapes
   text, has no scripts or external resources and sets a `default-src 'none'`
-  policy.
+  policy. Its contents and Story citations link to generated local IDs.
+  Patches use native details elements. The diagram uses the same sanitized
+  SVG as chat, falling back to a list of edges if rendering fails.
+  HTML embeds the default OpenChamber light and dark palettes and precomputes
+  syntax colours for each side of each hunk separately, so a deleted delimiter
+  cannot recolour the new code. Its row tints use the same mixes as
+  `pierreDiffTint.ts`. Unknown languages,
+  oversized lines and lexer failures keep escaped plain text and row colours.
 
 ## Decisions
 

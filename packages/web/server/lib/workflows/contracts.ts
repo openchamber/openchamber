@@ -51,12 +51,14 @@ export interface TurnAddress {
 }
 
 export interface PromptAdmission {
+  team?: { authority: string; rules?: string | undefined };
   id: string;
   afterIdleId?: string | null | undefined;
   beforePrompt: (afterIdleId: string | null) => Promise<void>;
 }
 
 export interface WorkflowAgentSessions {
+  runsCommand?: (sessionId: string) => Promise<boolean>;
   start: (input: TurnAddress & {
     directory: string;
     parentSessionId: string | null;

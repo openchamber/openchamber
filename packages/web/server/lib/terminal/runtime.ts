@@ -12,7 +12,8 @@ import { sanitizeTerminalHistoryChunk } from './history.js';
 import { terminalPlainText } from './plain-text.js';
 import { consumeTerminalThemeQueries, terminalThemeModeReport } from './theme-response.js';
 import { buildTerminalShellLaunch, createTerminalShellResolver, normalizeTerminalShell, terminalShellLaunches } from './shells.js';
-import { stripAppImageArgv0Leak, stripAppImageLauncherEnv, resolvePosixPtyLaunch } from '../inherited-env.js';
+import { resolvePosixPtyLaunch } from '../inherited-env.js';
+import { terminalChildEnv } from './child-env.js';
 import { shutdownTerminalProcesses } from './shutdown.js';
 import { isString as isText } from '../shared/object-guards.js';
 import type { Server } from 'node:http';
@@ -411,11 +412,7 @@ export function createTerminalRuntime({
     let lastError = null;
     for await (const { executable, loginShell: login } of terminalShellLaunches(resolvedShell, loginShell)) {
       try {
-        const env: NodeJS.ProcessEnv = { ...inheritedEnv, TERM: 'xterm-256color', COLORTERM: 'truecolor', COLORFGBG: themeMode === 'light' ? '0;15' : '15;0' };
-        delete env.NODE_CHANNEL_FD;
-        delete env.BASH_XTRACEFD; delete env.BASH_ENV; delete env.ENV; delete env.ELECTRON_RUN_AS_NODE;
-        stripAppImageArgv0Leak(env);
-        stripAppImageLauncherEnv(env);
+        const env = terminalChildEnv(inheritedEnv, themeMode === 'light');
         const shellLaunch = buildTerminalShellLaunch(executable, { mode, command, loginShell: login });
         const launch = resolvePosixPtyLaunch(shellLaunch.executable, shellLaunch.args);
         const options: PtyOptions = { name: 'xterm-256color', cwd, cols, rows, env };

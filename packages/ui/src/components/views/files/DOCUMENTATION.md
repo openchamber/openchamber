@@ -447,7 +447,8 @@ in the header, and the overlay covers them like any modal, as the Settings
 window does; the exit button stays reachable and the controls work again once
 the overlay closes. It carries the
 header's `header-safe-area` class too, so on an iPad its buttons sit below the
-status bar as the header's do. The dialog portals out of the mobile shell, so
+status bar as the header's do. In the mobile app it ends where the shell's top bar
+ends, at any text size. The dialog portals out of the mobile shell, so
 it carries `oc-side-safe-area` itself: the background stays full bleed and the
 bar and arrows keep clear of a side cutout. Its `DialogContent` is `fullWindow`,
 so in an installed app window 768 px wide or narrower it still fills the window
@@ -979,7 +980,7 @@ on open. Results are never written over from a failed calculation.
 ### Why these renderers
 
 Sending the file to Office Online or Google's viewer would take its contents to
-a third party, which `enterprise-boundary` rules out. `@docmentis/udoc-viewer`
+a third party, which [enterprise policy](../../../../../../.agents/skills/security-boundaries/references/enterprise.md) rules out. `@docmentis/udoc-viewer`
 draws closest to the original, but its WASM engine is proprietary and needs
 online authorization. SheetJS on npm is stuck on an old release with known
 vulnerabilities, and the workbook reader already existed for chat attachments.

@@ -324,6 +324,8 @@ test('in VS Code a file link the webview cannot check opens in the editor, and a
       createDirectory: () => unavailable('createDirectory'),
       search: () => unavailable('search'),
     },
+    // Tabs opened by the earlier tests save settings on a timer that can fire here.
+    settings: { load: () => unavailable('settings.load'), save: async (changes) => changes },
     editor: {
       openFile: async (path) => { settle(`editor: ${path}`); },
       openDiff: async () => unavailable('openDiff'),

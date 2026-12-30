@@ -4,6 +4,7 @@ import { codeToTokens } from '@pierre/highlights';
 
 import { getCodeTokenTheme } from '@/lib/shiki/appThemeRegistry';
 import { themes } from '@/lib/theme/themes';
+import { getLanguageFromExtension } from '@/lib/toolHelpers';
 import { MAX_HIGHLIGHTED_LINE_LENGTH, loadHighlights } from '@/components/chat/markdown/highlightsEngine';
 
 const dom = new Window();
@@ -51,6 +52,26 @@ const paintedColors = (view: InstanceType<typeof EditorView>): string[][] =>
 const expectedColors = (code: string): string[][] =>
   codeToTokens(code, { lang: 'typescript', theme }).tokens.map((line) =>
     line.flatMap((token) => Array.from({ length: token.content.length }, () => token.color ?? '')));
+
+test('Blood edits carry multiline string state across editor lines', async () => {
+  const language = getLanguageFromExtension('clipboard.blood');
+  if (language !== 'blood') throw new Error('Expected Blood');
+  const view = new EditorView({
+    doc: 'let s = "first\nsecond"; let x = 1',
+    extensions: [codeHighlightExtension({ language, theme })],
+    parent: document.body,
+  });
+  views.push(view);
+  await loadHighlights();
+  jest.advanceTimersByTime(20);
+  const [first, second] = paintedColors(view);
+  expect(first[9]).toBeTruthy();
+  expect(second[0]).toBe(first[9]);
+  expect(second[9]).toBe(first[0]);
+  expect(second[0]).not.toBe(second[9]);
+  view.dispatch({ changes: { from: 8, to: 9 } });
+  expect(paintedColors(view)[1][9]).toBe(first[9]);
+});
 
 test('incremental colors match a full pass after typing and multi-range edits', async () => {
   const view = new EditorView({

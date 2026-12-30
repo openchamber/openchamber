@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import type { AssistantMessage, Part, ToolPart, ToolStateCompleted } from '@/lib/opencode/model';
 import { attachSyntheticContext } from '../attachSyntheticContext';
+import { toolEditorPatch } from '../toolChanges';
 import { leadConversation, withLeadStream } from '@/lib/leadConversation';
 import { replacesScriptRow, scriptCards } from '@/lib/opencode/script-cards';
 import { scriptCalls } from '@/lib/opencode/script-calls';
@@ -120,6 +121,7 @@ function tool(id: string, name: string, options: {
     status?: 'completed' | 'error' | 'running';
     input?: ToolStateCompleted['input'];
     metadata?: ToolStateCompleted['metadata'];
+    output?: string;
     error?: string;
 } = {}): ToolPart {
     const common = { input: options.input ?? {}, metadata: options.metadata ?? {}, time: { start: 1, end: 2 } };
@@ -127,7 +129,7 @@ function tool(id: string, name: string, options: {
         ? { ...common, status: 'error', error: options.error ?? 'failed' }
         : options.status === 'running'
             ? { ...common, status: 'running' }
-            : { ...common, status: 'completed', output: '' };
+            : { ...common, status: 'completed', output: options.output ?? '' };
     return {
         id, callID: id, type: 'tool', tool: name, messageID: 'message', sessionID: 'session',
         state,
@@ -271,6 +273,46 @@ describe('live turn boundaries', () => {
 });
 
 describe('live activity report', () => {
+    test('only complete edit output fills missing diff metadata and never doubles reported counts', () => {
+        const patch = '--- a/src/a.ts\n+++ b/src/a.ts\n@@ -5,2 +5,3 @@\n context\n-old\n+new\n+added\n';
+        const summarize = (output: string, metadata?: ToolStateCompleted['metadata']) => summarizeLiveActivity([
+            assistant('a', [tool('call', 'runtime.edit:2', { input: { path: 'src/a.ts', edits: [] }, output, metadata })]),
+        ]);
+        expect(summarize(patch)).toMatchObject({ additions: 2, deletions: 1, hasCompleteDiff: true, files: 1 });
+        expect(summarize(`diff --git a/src/a.ts b/src/a.ts\nindex 987abcd..123abcd 100644\n${patch}@@ -18 +19 @@\n-before\n+after\n`.replaceAll('\n', '\r\n')))
+            .toMatchObject({ additions: 3, deletions: 2, hasCompleteDiff: true, files: 1 });
+        expect(summarize(patch, { files: [{ file: 'src/a.ts', additions: 4, deletions: 0 }] }))
+            .toMatchObject({ additions: 4, deletions: 0, hasCompleteDiff: true });
+        expect(summarize(patch, { diff: ' ', files: [{ file: 'src/a.ts' }] }))
+            .toMatchObject({ additions: 2, deletions: 1, hasCompleteDiff: true });
+        expect(summarize(patch, { truncated: true })).toMatchObject({ additions: 0, deletions: 0, hasCompleteDiff: false });
+        expect(summarize('--- a/src/a.ts\n+++ b/src/a.ts\n@@ -2 +1,0 @@\n-old\n@@ -4,0 +4 @@\n+new\n'))
+            .toMatchObject({ additions: 1, deletions: 1, hasCompleteDiff: true });
+        const created = 'diff --git a/n b/n\nnew file mode 100644\nindex 0000000..123abcd\n--- /dev/null\n+++ b/n\n@@ -0,0 +1,2 @@\n+a\n+b\n';
+        expect(summarize(created)).toMatchObject({ additions: 2, deletions: 0, hasCompleteDiff: true });
+        const stripped = '--- a/x\n+++ b/x\n@@ -1,3 +1,3 @@\n-a\n+b\n\n c\n';
+        for (const text of [`${patch}\n`, `${patch}\n\n`, stripped, stripped.replaceAll('\n', '\r\n')]) {
+            expect(summarize(text)).toMatchObject({ deletions: 1, hasCompleteDiff: true });
+        }
+        const part = tool('call', 'edit', { input: { path: 'x' }, output: `${stripped}\n` });
+        expect(toolEditorPatch(part, 'preview')).toBe('--- a/x\n+++ b/x\n@@ -1,3 +1,3 @@\n-a\n+b\n \n c\n\n');
+        const lastBlank = tool('call', 'edit', { input: { path: 'x' }, output: '--- a/x\n+++ b/x\n@@ -1,2 +1 @@\n-a\n\n' });
+        expect(toolEditorPatch(lastBlank, 'preview')).toBe('--- a/x\n+++ b/x\n@@ -1,2 +1 @@\n-a\n \n');
+        for (const text of [
+            stripped.replace(' c\n', ''), `${patch}\n@@ -18 +19 @@\n-before\n+after\n`, created.replace('new file mode 100644', 'unknown header'),
+            patch.slice(0, -8), `example:\n${patch}`, `${patch}more`, `${patch}+extra`, `${patch}${patch}`,
+            patch.replace('-5,2', '-0,2'), patch.replace(' context', '\\ No newline at end of file\n context'),
+            `${patch}@@ -6 +7 @@\n-old\n+new`, patch.replace('+added', '\\ No newline at end of file\n+added'),
+            patch.replace('+5,3', '+999,3'), `${patch}@@ -18 +18 @@\n-old\n+new`,
+            '--- a/x\n+++ b/x\n@@ -1,2 +1,2 @@\n-a\n+b\n--- a/y\n+++ b/y\n@@ -5 +5 @@\n-c\n+d',
+            '--- a/x\n+++ b/x\n@@ -1 +1 @@\n-old\n+new\r--- a/y\r+++ b/y\r@@ -1 +1 @@\r-other\r+newer',
+            patch.replace(' context', ' ' + 'x'.repeat(300_000)),
+            patch.replace('-5,2 +5,3', '-5,2001 +5,2002').replace(' context\n', ' context\n'.repeat(2000)),
+        ]) {
+            expect(summarize(text)).toMatchObject({ additions: 0, deletions: 0, hasCompleteDiff: false });
+        }
+    });
+
     test('sums actual call diffs while deduplicating paths and duplicate call records', () => {
         const first = tool('edit1', 'edit', { input: { path: '/project/src/a.ts' }, metadata: { diff } });
         const result = summarizeLiveActivity([assistant('a', [

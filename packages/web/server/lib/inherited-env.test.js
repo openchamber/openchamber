@@ -110,7 +110,7 @@ describe('resolvePosixPtyLaunch', () => {
     if (process.platform === 'win32') return;
     expect(resolvePosixPtyLaunch('/bin/zsh', ['-l'])).toEqual({
       executable: expect.stringMatching(/\/env$/),
-      args: ['-u', 'ARGV0', '-u', 'NODE_CHANNEL_FD', '/bin/zsh', '-l'],
+      args: ['-u', 'ARGV0', '-u', 'NODE_CHANNEL_FD', '-u', 'OPENCHAMBER_UI_PASSWORD', '-u', 'OPENCHAMBER_UI_PASSWORD_FILE', '/bin/zsh', '-l'],
     });
   });
 

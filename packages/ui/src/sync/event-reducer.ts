@@ -263,6 +263,7 @@ function applyToolTransition(part: ToolPart, transition: ToolTransition): ToolPa
       return {
         ...part,
         executed: transition.executed,
+        native: transition.native ?? part.native,
         state: { status: "running", input: transition.input, time: { start: transition.start } },
       }
     case "progress":
@@ -275,6 +276,7 @@ function applyToolTransition(part: ToolPart, transition: ToolTransition): ToolPa
       return withoutUnshownResult({
         ...part,
         executed: transition.executed,
+        native: transition.native ?? part.native,
         state: compact({
           status: "completed",
           input: state.input,
@@ -291,6 +293,7 @@ function applyToolTransition(part: ToolPart, transition: ToolTransition): ToolPa
       return withoutUnshownResult({
         ...part,
         executed: transition.executed,
+        native: transition.native ?? part.native,
         state: compact({
           status: "error",
           input: state.input,

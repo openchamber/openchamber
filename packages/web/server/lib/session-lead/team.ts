@@ -93,6 +93,7 @@ export function createLeadTeam({ journal, strategy, overview, indexed, ready, is
     }
     return null;
   };
+  let onWork: ((owner: string, started: boolean, ownResult?: boolean) => void) | undefined;
   const update = (key: string, owner: string | null) => {
     const previous = participants.get(key);
     if (owner === previous) return;
@@ -106,6 +107,7 @@ export function createLeadTeam({ journal, strategy, overview, indexed, ready, is
         strategy.checkpoint(previous);
       }
       roster?.transition(previous, key, false);
+      if (key !== previous) onWork?.(previous, false, key === `job:${previous}`);
     }
     if (!owner) return;
     participants.set(key, owner);
@@ -114,8 +116,9 @@ export function createLeadTeam({ journal, strategy, overview, indexed, ready, is
     team.add(key);
     if (team.size === 1) strategy.start(owner);
     roster?.transition(owner, key, true);
+    if (key.startsWith('job:')) onWork?.(owner, true);
   };
-  const background = probe && trackBackground({ probe, ownerOf, update, changedOverview, untrack, hasLeads });
+  const background = probe && trackBackground({ probe, ownerOf, update, changedOverview, untrack, hasLeads, recheck: owner => onWork?.(owner, false) });
   const reconcile = (key: string) => {
     const session = busy.get(key);
     const owner = session && !held.has(key) && !internal.has(key) && !isQuiet(key) ? ownerOf(session.parent ?? session.id, key) : null;
@@ -370,5 +373,11 @@ export function createLeadTeam({ journal, strategy, overview, indexed, ready, is
     waitingForHuman: [...held.keys()].filter((key) => ownerOf(key) === owner).length,
     executing: [...members.get(owner) ?? []].filter((key) => !key.startsWith('job:') && !key.startsWith('pool:')).length,
   });
-  return { observe, onInbox, poolChanged, indexChanged, disconnect, recover, dropNode, remotePending, page, ownerOf, forget, background, activity, continuing, isBusy: (key: string) => busy.has(key), isHeld: (key: string) => held.has(key) };
+  const watchWork = (notify: NonNullable<typeof onWork>) => { onWork = notify; };
+  const working = (owner: string) => {
+    const snapshot = background?.snapshot(owner);
+    if (recovery || snapshot?.localJobSnapshot === 'unknown' || snapshot?.remoteJobs === 'unknown') return null;
+    return { busy: [...members.get(owner) ?? []].some(key => key !== owner), jobs: Boolean(snapshot?.observedBackgroundOwners) };
+  };
+  return { watchWork, working, observe, onInbox, poolChanged, indexChanged, disconnect, recover, dropNode, remotePending, page, ownerOf, forget, background, activity, continuing, isBusy: (key: string) => busy.has(key), isHeld: (key: string) => held.has(key) };
 }

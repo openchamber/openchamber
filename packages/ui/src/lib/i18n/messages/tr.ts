@@ -74,6 +74,7 @@ import { sidebarSectionsI18n } from './sidebar-sections.i18n';
 import { worktreeArchiveI18n } from './worktree-archive.i18n';
 import { operatorChildrenI18n } from './operator-children.i18n';
 import { leadI18n } from './lead.i18n';
+import { leadBoardI18n } from './leadBoard.i18n';
 import { squadI18n } from './squad.i18n';
 import { syncedItemsI18n } from './synced-items.i18n';
 import { omniSearchI18n } from './omni-search.i18n';
@@ -120,6 +121,13 @@ import { tooltipsPanelI18n } from './tooltips-panel.i18n';
 import { tooltipsChatI18n } from './tooltips-chat.i18n';
 
 export const dict = {
+  'chat.activity.title': 'Oturum etkinliği',
+  'chat.activity.permission': 'İzin',
+  'chat.activity.question': 'Soru',
+  'chat.activity.queue': 'Kuyrukta: {count}',
+  'chat.activity.jobs': 'Çalışan: {count}',
+  'chat.activity.done': 'Tamamlanmış görünüyor',
+  'chat.activity.review': 'İncelemeye hazır',
   'agents.builtin.build': 'Geliştirme',
   'agents.builtin.plan': 'Planlama',
   'agents.builtin.general': 'Genel',
@@ -259,6 +267,7 @@ export const dict = {
   ...worktreeArchiveI18n.tr,
   ...operatorChildrenI18n.tr,
   ...leadI18n.tr,
+  ...leadBoardI18n.tr,
   ...squadI18n.tr,
   ...syncedItemsI18n.tr,
   ...omniSearchI18n.tr,
@@ -421,8 +430,6 @@ export const dict = {
   'mobile.menu.instances': 'Makineler',
   'mobile.menu.update': 'Güncelle',
   'mobile.menu.settings': 'Ayarlar',
-  'mobile.sessions.empty.noProjectsTitle': 'Henüz proje yok',
-  'mobile.sessions.empty.noProjectsDescription': 'Kodunuzla sohbet etmeye başlamak için bir proje ekleyin.',
   'mobile.sessions.newChat': 'Yeni sohbet',
   'mobile.sessions.editOrder': 'Projeleri yeniden sırala',
   'mobile.sessions.doneEditing': 'Tamam',
@@ -669,8 +676,7 @@ export const dict = {
   'sessions.sidebar.footer.actions.updateApp': 'Uygulamayı güncelle',
   'sessions.sidebar.empty.noSessions.title': 'Henüz session yok',
   'sessions.sidebar.empty.noSessions.description': 'Kodlamaya başlamak için ilk session\'ınızı oluşturun.',
-  'sessions.sidebar.empty.noProjects.title': 'Henüz proje yok',
-  'sessions.sidebar.empty.noProjects.description': 'Kodlamaya başlamak için bir proje ekleyin.',
+  'sessions.sidebar.empty.noProjects.description': 'Kodunuzun bulunduğu klasörü seçin.',
   'sessions.sidebar.empty.noMatches.title': 'Eşleşen session yok',
   'sessions.sidebar.empty.noMatches.description': 'Farklı bir başlık veya branch deneyin.',
   'sessions.sidebar.activity.chatsTitle': 'Sohbetler',

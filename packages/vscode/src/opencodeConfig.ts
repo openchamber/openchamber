@@ -1,3 +1,4 @@
+import { BUILT_IN_SKILL_LOCATION, type DiscoveredSkill } from './discovered-skills';
 import { OPENCODE_CONFIG_DIR } from './opencodeConfigPaths';
 import { defaultSkillDeletionDirectory, selectedSkillDirectory } from '../../web/server/lib/opencode/skill-deletion.js';
 import { readSkillInstallationId } from '../../web/server/lib/skills-catalog/installed-skill-files.js';
@@ -2757,43 +2758,6 @@ export type SkillConfigSources = {
   projectMd?: { exists: boolean; path: string | null };
   claudeMd?: { exists: boolean; path: string | null };
   userMd?: { exists: boolean; path: string | null };
-};
-
-export type DiscoveredSkill = {
-  id?: string;
-  name: string;
-  path: string;
-  scope: SkillScope;
-  source: SkillSource;
-  description?: string;
-  content?: string;
-};
-
-export const BUILT_IN_SKILL_LOCATION = '<built-in>';
-
-export const mergeDiscoveredSkills = (
-  primarySkills: DiscoveredSkill[] = [],
-  fallbackSkills: DiscoveredSkill[] = []
-): DiscoveredSkill[] => {
-  const merged: DiscoveredSkill[] = [];
-  const seenNames = new Set<string>();
-
-  const appendSkill = (skill: DiscoveredSkill | null | undefined) => {
-    if (!skill) {
-      return;
-    }
-    const name = typeof skill?.name === 'string' ? skill.name.trim() : '';
-    if (!name || seenNames.has(name)) {
-      return;
-    }
-    seenNames.add(name);
-    merged.push(skill);
-  };
-
-  for (const skill of primarySkills || []) appendSkill(skill);
-  for (const skill of fallbackSkills || []) appendSkill(skill);
-
-  return merged;
 };
 
 const addSkillFromMdFile = (

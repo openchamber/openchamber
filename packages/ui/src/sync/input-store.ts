@@ -4,6 +4,7 @@ import type { AttachIssueRequest } from '@openchamber/sdk'
 import type { AttachedFile } from "@/stores/types/sessionTypes"
 import type { SyntheticContextPart } from "./synthetic-context-part"
 import { isSameComposerAddress, type ComposerAddress } from "./composer-address"
+import { keepFromBefore } from "./start-chat"
 import {
   attachmentByteSize,
   fileReferenceNoteText,
@@ -430,7 +431,7 @@ export const useInputStore = create<InputState>()((set, get) => ({
         try {
           const current = get()
           const names = new Set(current.getAttachedFiles(target).map((file) => file.filename.toLowerCase()))
-          current.restoreAttachedFiles(stored.filter((file) => !names.has(file.filename.toLowerCase())), target)
+          current.restoreAttachedFiles(keepFromBefore(stored.filter((file) => !names.has(file.filename.toLowerCase()))), target)
         }
         finally { hydratingWindowAttachments = false }
       }).catch(() => undefined)

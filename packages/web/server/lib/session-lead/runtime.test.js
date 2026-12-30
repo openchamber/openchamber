@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createLeadActions } from './actions.js';
-import { createLeadBriefEntry } from './brief-entry.js';
+import { leadBriefEntry } from './brief-entry.js';
 import { createLeadBriefStore } from './brief-store.js';
 import { createLeadHandover } from './handover.js';
 import { LEAD_BOT_KEYS, LEAD_COLOR_KEYS, LEAD_HEX_COLOR, LEAD_NO_COLOR, parseDigestInput, readLead } from './metadata.js';
@@ -45,16 +45,15 @@ describe('lead digest input', () => {
     const parsed = parseDigestInput({
       questions: JSON.stringify([{ ...question('relay'), options: ['Yes, until 2.5', 'Drop it now'], sessionId: 'ses_a' }]),
       tracks: [{ id: 'git', title: 'Git panel', line: '6 of 9 modules moved', sessionId: 'ses_b' }, { id: 'old', close: true }],
-      news: '- relay landed\n\n- mobile green',
+      suggestions: '- speed up CI\n\n- test phones',
     });
     expect(parsed).toEqual({ changes: {
       questions: [{ ...question('relay'), options: [{ label: 'Yes, until 2.5' }, { label: 'Drop it now' }], sessionId: 'ses_a' }],
       tracks: [{ id: 'git', title: 'Git panel', line: '6 of 9 modules moved', sessionId: 'ses_b' }, { id: 'old', close: true }],
-      news: ['relay landed', 'mobile green'],
-      suggestions: null,
+      suggestions: ['speed up CI', 'test phones'],
     } });
     expect(parseDigestInput({ suggestions: [] })).toMatchObject({ changes: { suggestions: [] } });
-    expect(parseDigestInput({ news: '[not json' })).toEqual({ error: 'news must be a list of strings' });
+    expect(parseDigestInput({ suggestions: '[not json' })).toEqual({ error: 'suggestions must be a list of strings' });
   });
 
   it('refuses a question a reader who was not there could not answer, and says what to fix', () => {
@@ -64,17 +63,16 @@ describe('lead digest input', () => {
     expect(refusal({ options: [{ label: 'Yes' }] })).toContain('at least 2 options');
     expect(refusal({ options: ['a', 'b', 'c', 'd', 'e', 'f'], recommended: undefined })).toContain('at most 5 options');
     expect(refusal({ recommended: 'Maybe' })).toContain('one of its option labels');
-    expect(refusal({ title: 'x'.repeat(121) })).toContain('the limit is 120');
-    expect(refusal({ about: 'x'.repeat(801) })).toContain('the limit is 800');
-    expect(refusal({ question: 'x'.repeat(301) })).toContain('the limit is 300');
-    expect(refusal({ options: [{ label: 'x'.repeat(61) }, { label: 'b' }], recommended: undefined })).toContain('the limit is 60');
-    expect(refusal({ options: [{ label: 'a', effect: 'x'.repeat(201) }, { label: 'b' }], recommended: undefined })).toContain('the limit is 200');
+    expect(refusal({ title: 'x'.repeat(181) })).toContain('the limit is 120');
+    expect(refusal({ about: 'x'.repeat(1201) })).toContain('the limit is 800');
+    expect(refusal({ question: 'x'.repeat(451) })).toContain('the limit is 300');
+    expect(refusal({ options: [{ label: 'x'.repeat(91) }, { label: 'b' }], recommended: undefined })).toContain('the limit is 60');
+    expect(refusal({ options: [{ label: 'a', effect: 'x'.repeat(401) }, { label: 'b' }], recommended: undefined })).toContain('the limit is 200');
     expect(parseDigestInput({ questions: [question('Relay protocol')] }).error).toContain('is not an id');
     expect(parseDigestInput({ questions: [question('relay'), { id: 'relay', close: true }] }).error).toContain('named twice');
-    expect(parseDigestInput({ tracks: [{ id: 'git', title: 'x'.repeat(61), line: 'a' }] }).error).toContain('the limit is 60');
-    expect(parseDigestInput({ tracks: [{ id: 'git', title: 'Git panel', line: 'x'.repeat(201) }] }).error).toContain('the limit is 200');
+    expect(parseDigestInput({ tracks: [{ id: 'git', title: 'x'.repeat(91), line: 'a' }] }).error).toContain('the limit is 60');
+    expect(parseDigestInput({ tracks: [{ id: 'git', title: 'Git panel', line: 'x'.repeat(301) }] }).error).toContain('the limit is 200');
     expect(parseDigestInput({ tracks: [{ id: 'git', text: 'Git panel: green' }] }).error).toContain('has no title');
-    expect(parseDigestInput({ news: ['x'.repeat(401)] }).error).toContain('the limit is 400');
     expect(parseDigestInput({ suggestions: ['a', 'b', 'c', 'd'] }).error).toContain('at most 3');
   });
 
@@ -98,7 +96,10 @@ describe('lead digest input', () => {
 
 describe('lead actions', () => {
   const setup = async (metadata = LEAD, stored = metadata, hasAvailableIcon = async () => false) => {
-    const briefs = createLeadBriefStore({ dataDir: await dataDir() });
+    const dir = await dataDir();
+    await fs.mkdir(path.join(dir, 'leads'));
+    const store = createLeadBriefStore({ dataDir: dir });
+    const briefs = { ...store, write: (id, text) => fs.writeFile(store.pathOf(id), text) };
     const writes = [];
     const state = { stored };
     const updateMetadata = vi.fn(async (_id, decide) => {
@@ -125,123 +126,63 @@ describe('lead actions', () => {
   it('refuses a session that is not a lead and writes nothing', async () => {
     const { actions, updateMetadata } = await setup({});
     await expect(actions.execute('lead.digest', { news: ['x'] }, 'ses_plain')).rejects.toMatchObject({ status: 409 });
-    await expect(actions.execute('lead.brief', { brief: '# Goal' }, 'ses_plain')).rejects.toMatchObject({ status: 409 });
+    await expect(actions.execute('lead.brief', {}, 'ses_plain')).rejects.toMatchObject({ status: 409 });
     expect(updateMetadata).not.toHaveBeenCalled();
   });
 
-  it('reads only the current lead document for the user, including strands without the storage marker', async () => {
-    const { actions } = await setup();
+  it('keeps old work notes in the file while showing only direction in the panel and context', async () => {
+    const { actions, briefs } = await setup();
     const read = () => actions.execute('lead.readBrief', { sessionId: 'ses_lead' }, null);
     await expect(actions.execute('lead.readBrief', { sessionId: 'ses_lead' }, 'ses_plain')).rejects.toMatchObject({ status: 403 });
     const plain = await setup({});
     await expect(plain.actions.execute('lead.readBrief', { sessionId: 'ses_plain' }, null)).rejects.toMatchObject({ status: 409 });
     expect(await read()).toEqual({ sessionId: 'ses_lead', brief: null });
-    await actions.execute('lead.brief', { brief: '# Goal', strands: [{ id: 'review', text: 'Check **mobile**' }] }, 'ses_lead');
+    const legacy = '# Goal\n\n<!-- lead strands: set and closed with lead.brief strands -->\n\n## Strands\n\n### review\n\nCheck **mobile**\n\n## My note\nKeep this';
+    await briefs.write('ses_lead', legacy);
     const { brief } = await read();
     expect(brief).toContain('# Goal');
-    expect(brief).toContain('### review\n\nCheck **mobile**');
-    expect(brief).not.toContain('<!--');
-    await actions.execute('lead.brief', { brief: '# Updated', strands: [{ id: 'review', close: true }] }, 'ses_lead');
+    expect(brief).toContain('Keep this');
+    expect(brief).not.toMatch(/Strands|review|mobile|<!--/);
+    expect(await leadBriefEntry(briefs, 'ses_lead')).not.toContain('mobile');
+    const { file } = await actions.execute('lead.brief', {}, 'ses_lead');
+    expect(await fs.readFile(file, 'utf8')).toBe(legacy);
+    await fs.writeFile(file, '# Updated');
     expect((await read()).brief.trim()).toBe('# Updated');
   });
 
-  it('keeps the brief in its file, within the limit', async () => {
+  it('returns a path before the first edit and counts Unicode and whitespace without refusing large files', async () => {
     const { actions, briefs } = await setup();
     const missing = await actions.execute('lead.brief', {}, 'ses_lead');
-    expect(missing).toMatchObject({ brief: '', empty: true });
-    expect(missing).not.toHaveProperty('file');
-    const saved = await actions.execute('lead.brief', { brief: '  # Goal\n\nShip it  ' }, 'ses_lead');
-    expect(saved).toMatchObject({ saved: true, length: 15 });
-    expect(await fs.readFile(saved.file, 'utf8')).toBe('# Goal\n\nShip it\n');
-    expect(await actions.execute('lead.brief', {}, 'ses_lead')).toMatchObject({ file: saved.file });
-    await expect(actions.execute('lead.brief', { brief: 'x'.repeat(12_001) }, 'ses_lead')).rejects.toMatchObject({ status: 400 });
-    expect(await briefs.read('ses_lead')).toBe('# Goal\n\nShip it\n');
-  });
-
-  it('changes parts of the brief in order, and saves nothing when one edit does not fit', async () => {
-    const { actions, briefs } = await setup();
-    await expect(actions.execute('lead.brief', { edits: [{ find: 'Ship', replace: 'Land' }] }, 'ses_lead')).rejects.toMatchObject({ status: 409 });
-    await actions.execute('lead.brief', { brief: '# Goal\n\nShip it\n\n## Rules\n\n- tests first' }, 'ses_lead');
-    await actions.execute('lead.brief', { edits: '[{"find":"Ship it","replace":"Ship it by Friday"},{"find":"- tests first","replace":"- tests first\\n- no new deps"}]' }, 'ses_lead');
-    expect(await briefs.read('ses_lead')).toBe('# Goal\n\nShip it by Friday\n\n## Rules\n\n- tests first\n- no new deps\n');
-    for (const edits of [[{ find: 'Friday', replace: 'Monday' }, { find: 'missing', replace: 'x' }], [{ find: 'i', replace: 'I' }]]) {
-      await expect(actions.execute('lead.brief', { edits }, 'ses_lead')).rejects.toMatchObject({ status: 409 });
-    }
-    await expect(actions.execute('lead.brief', { brief: '# New', edits: [] }, 'ses_lead')).rejects.toMatchObject({ status: 400 });
-    expect(await briefs.read('ses_lead')).toContain('by Friday');
-  });
-
-  it('sets, replaces and closes a strand by its id and leaves the rest of the brief as it is', async () => {
-    const { actions, briefs } = await setup();
-    const legacy = '# Goal\n\nShip it\n\n## Strands\n\n### old heading\n\n- notes\n';
-    await briefs.write('ses_lead', legacy);
-    expect(await actions.execute('lead.brief', {}, 'ses_lead')).toMatchObject({ brief: legacy, strands: [] });
-    const added = await actions.execute('lead.brief', { strands: [{ id: 'relay', text: 'Land the relay\n(ses_a)' }, { id: 'ci', text: 'Green main' }] }, 'ses_lead');
-    expect(added.strands).toEqual({ added: ['relay', 'ci'], replaced: [], closed: [] });
-    expect(await fs.readFile(added.file, 'utf8')).toContain('### relay\n\nLand the relay\n(ses_a)');
-    const changed = await actions.execute('lead.brief', { edits: [{ find: 'Ship it', replace: 'Ship it whole' }], strands: '[{"id":"ci","text":"Green, waits on the VM"},{"id":"relay","close":true}]' }, 'ses_lead');
-    expect(changed.strands).toEqual({ added: [], replaced: ['ci'], closed: ['relay'] });
-    expect(await actions.execute('lead.brief', {}, 'ses_lead')).toMatchObject({
-      brief: expect.stringContaining(legacy.trim().replace('Ship it', 'Ship it whole')),
-      strands: [{ id: 'ci', text: 'Green, waits on the VM' }],
-    });
-    await actions.execute('lead.brief', { edits: [{ find: '- notes\n', replace: '- no notes\n' }] }, 'ses_lead');
-    await actions.execute('lead.brief', { brief: '# New goal' }, 'ses_lead');
-    expect((await actions.execute('lead.brief', {}, 'ses_lead')).strands).toEqual([{ id: 'ci', text: 'Green, waits on the VM' }]);
-    await actions.execute('lead.brief', { strands: [{ id: 'ci', close: true }] }, 'ses_lead');
-    expect(await briefs.read('ses_lead')).toBe('# New goal\n');
-  });
-
-  it('refuses a strand that is a history, a heading, unknown or named twice, and saves nothing of the call', async () => {
-    const { actions, briefs } = await setup();
-    await actions.execute('lead.brief', { brief: '# Goal', strands: [{ id: 'ci', text: 'Green main' }] }, 'ses_lead');
-    const before = await briefs.read('ses_lead');
-    for (const strands of [
-      [{ id: 'ci', text: 'x'.repeat(601) }], [{ id: 'ci', text: 'a\n### other\nb' }], [{ id: 'CI run', text: 'a' }], [{ id: 'ci', text: ' ' }],
-      [{ id: 'new', text: 'a' }, { id: 'typo', close: true }], [{ id: 'ci', text: 'a' }, { id: 'ci', close: true }],
-    ]) {
-      await expect(actions.execute('lead.brief', { strands }, 'ses_lead')).rejects.toMatchObject({ status: 409 });
-    }
-    await expect(actions.execute('lead.brief', { brief: before }, 'ses_lead')).rejects.toThrow('Leave the Strands section out');
-    expect(await briefs.read('ses_lead')).toBe(before);
-  });
-
-  it('keeps what the user wrote by hand into the strands of the file', async () => {
-    const { actions, briefs } = await setup();
-    await actions.execute('lead.brief', { brief: '# Goal', strands: [{ id: 'ci', text: 'Green main' }] }, 'ses_lead');
-    const stored = await briefs.read('ses_lead');
-    await briefs.write('ses_lead', stored.replace('## Strands\n', '## Strands\n\nFirst CI\n') + '\n### My note\nby hand\n');
-    await actions.execute('lead.brief', { strands: [{ id: 'relay', text: 'Land it' }] }, 'ses_lead');
-    const read = await actions.execute('lead.brief', {}, 'ses_lead');
-    expect(read.strands).toEqual([{ id: 'ci', text: 'Green main' }, { id: 'relay', text: 'Land it' }]);
-    expect(read.brief).toMatch(/^# Goal\s+First CI\s+### My note\nby hand\s*$/);
-    await actions.execute('lead.brief', { strands: [{ id: 'ci', close: true }] }, 'ses_lead');
-    expect(await briefs.read('ses_lead')).toContain('### My note\nby hand');
-  });
-
-  it('says how full the brief is on every write, and asks to condense well before the limit', async () => {
-    const { actions } = await setup();
-    const small = await actions.execute('lead.brief', { brief: '# Goal', strands: [{ id: 'a', text: 'x' }, { id: 'b', text: 'xxx' }] }, 'ses_lead');
-    expect(small).toMatchObject({ full: '1%', largestStrands: [{ id: 'b', length: 3 }, { id: 'a', length: 1 }] });
-    expect(small).not.toHaveProperty('note');
-    expect((await actions.execute('lead.brief', { brief: 'x'.repeat(9_000) }, 'ses_lead')).note).toContain('Condense it now');
+    expect(missing).toMatchObject({ file: briefs.pathOf('ses_lead'), length: 0, empty: true });
+    await fs.writeFile(missing.file, 'x'.repeat(12_000));
+    expect(await actions.execute('lead.brief', {}, 'ses_lead')).not.toHaveProperty('warning');
+    const body = ` ${'x'.repeat(14_000)}🌍\n`;
+    await fs.writeFile(missing.file, body);
+    const current = await actions.execute('lead.brief', {}, 'ses_lead');
+    expect(current).toMatchObject({ length: 14_003, excess: 2003, limit: 12_000, empty: false });
+    expect(current.warning).toMatch(/14003.*2003.*12000/);
+    expect(current).not.toHaveProperty('brief');
+    const instructions = await leadBriefEntry(briefs, 'ses_lead');
+    expect(instructions).toContain(current.warning);
+    expect(instructions).toContain(body);
   });
 
   it('refuses a field it does not have, names it, and saves nothing', async () => {
     const { actions, briefs, writes } = await setup();
-    await expect(actions.execute('lead.brief', { text: '# Goal' }, 'ses_lead')).rejects.toThrow('lead.brief has no text; it takes brief, edits, strands.');
-    await expect(actions.execute('lead.brief', { brief: '# Goal', body: 'more' }, 'ses_lead')).rejects.toMatchObject({ status: 400 });
+    for (const input of [{ brief: '# Goal' }, { edits: [{ find: 'a', replace: 'b' }] }, { strands: [{ id: 'ci', close: true }] }]) {
+      await expect(actions.execute('lead.brief', input, 'ses_lead')).rejects.toThrow('Edit the Markdown file directly');
+    }
     expect(await briefs.read('ses_lead')).toBeNull();
-    await actions.execute('lead.brief', { action: 'lead.brief', brief: '# Goal', sessionId: 'ses_lead', directory: '/repo', title: '', all: false, args: {}, carry: [] }, 'ses_lead');
-    await expect(actions.execute('lead.digest', { news: ['x'], summary: 'y' }, 'ses_lead')).rejects.toThrow('lead.digest has no summary; it takes questions, tracks, news, suggestions. Nothing');
-    await expect(actions.execute('lead.digest', { needsYou: ['Keep it?'], now: ['git: green'] }, 'ses_lead')).rejects.toThrow(/has no needsYou, now; .*goes in questions.*goes in tracks.*Nothing was saved\.$/);
+    await actions.execute('lead.brief', { action: 'lead.brief', sessionId: 'ses_lead', directory: '/repo', title: '', all: false, args: {}, carry: [] }, 'ses_lead');
+    await expect(actions.execute('lead.digest', { news: ['x'], summary: 'y' }, 'ses_lead')).rejects.toThrow('lead.digest has no summary; it takes questions, suggestions. Nothing');
+    await expect(actions.execute('lead.digest', { needsYou: ['Keep it?'], now: ['git: green'] }, 'ses_lead')).rejects.toThrow(/has no needsYou, now; .*goes in questions.*automatically.*Nothing was saved\.$/);
     expect(writes).toEqual([]);
   });
 
-  it('refuses strands in a digest call and points to tracks', async () => {
+  it('points old work updates to the board', async () => {
     const { actions, writes } = await setup();
     await expect(actions.execute('lead.digest', { strands: [{ id: 'ci', title: 'CI', line: 'Green' }] }, 'ses_lead'))
-      .rejects.toThrow(/lead\.digest has no strands; .*Digest rows go in tracks\. strands belongs to lead\.brief\./);
+      .rejects.toThrow(/lead\.digest has no strands; .*lead\.board/);
     expect(writes).toEqual([]);
   });
 
@@ -255,7 +196,7 @@ describe('lead actions', () => {
 
   it('refuses a digest until the lead wrote its brief', async () => {
     const { actions, writes } = await setup();
-    await expect(actions.execute('lead.digest', { news: ['git: green'] }, 'ses_lead')).rejects.toMatchObject({ status: 409, message: expect.stringContaining('lead.brief first') });
+    await expect(actions.execute('lead.digest', { suggestions: ['Test phones'] }, 'ses_lead')).rejects.toMatchObject({ status: 409, message: expect.stringContaining('lead.brief first') });
     expect(writes).toEqual([]);
   });
 
@@ -270,31 +211,29 @@ describe('lead actions', () => {
       tracks: [{ id: 'git', title: 'Git panel', line: '6 of 9 modules moved', sessionId: 'ses_b' }, { id: 'ci', title: 'CI', line: 'Green on main' }],
       suggestions: ['Speed up CI'],
     }, 'ses_lead');
-    expect(first).toEqual({ sessionId: 'ses_lead', saved: true, questions: ['relay', 'models'], tracks: ['git', 'ci'], news: 0 });
+    expect(first).toEqual({ sessionId: 'ses_lead', saved: true, questions: ['relay', 'models'] });
     const second = await actions.execute('lead.digest', {
       questions: [{ id: 'models', close: true }, question('relay', { title: 'Keep the old relay protocol for old phones?' })],
       tracks: '[{"id":"ci","close":true},{"id":"git","title":"Git panel","line":"All 9 modules moved"}]',
     }, 'ses_lead');
-    expect(second).toMatchObject({ questions: ['relay'], tracks: ['git'] });
+    expect(second).toMatchObject({ questions: ['relay'] });
     expect(digestOf(state)).toEqual({
       questions: [{ ...question('relay', { title: 'Keep the old relay protocol for old phones?' }), at: 42 }],
       tracks: [{ id: 'git', title: 'Git panel', line: 'All 9 modules moved' }],
-      news: [],
       suggestions: ['Speed up CI'],
       updatedAt: 42,
     });
     const writes = updateMetadata.mock.calls.length;
-    expect(await actions.execute('lead.digest', {}, 'ses_lead')).toEqual({ sessionId: 'ses_lead', empty: false, digest: digestOf(state) });
+    expect(await actions.execute('lead.digest', {}, 'ses_lead')).toEqual({ sessionId: 'ses_lead', empty: false, digest: { ...digestOf(state), tracks: undefined } });
     expect(updateMetadata.mock.calls.length).toBe(writes);
   });
 
-  it('keeps squad links under the stored key earlier versions read and shows them to the lead as squadIds', async () => {
+  it('keeps squad links under the stored key earlier versions read ', async () => {
     const { actions, briefs, state } = await setup();
     await briefs.write('ses_lead', '# Goal\n');
     const track = { id: 'ship', title: 'Release', line: 'Building' };
     await actions.execute('lead.digest', { tracks: [{ ...track, squadIds: ['squad_1'] }] }, 'ses_lead');
     expect(digestOf(state).tracks).toEqual([{ ...track, poolIds: ['pool_1'] }]);
-    expect((await actions.execute('lead.digest', {}, 'ses_lead')).digest.tracks).toEqual([{ ...track, squadIds: ['squad_1'] }]);
   });
 
   it('keeps the time a question was first asked when it is replaced', async () => {
@@ -318,7 +257,6 @@ describe('lead actions', () => {
     await actions.execute('lead.digest', { questions: [question('relay'), question('models')], news: ['relay  landed', 'Mobile is green'] }, 'ses_lead');
     expect(digestOf(state)).toMatchObject({
       questions: [{ id: 'relay', at: 10 }, { id: 'models', at: 20 }],
-      news: [{ text: 'Relay landed', at: 10 }, { text: 'Mobile is green', at: 20 }],
       updatedAt: 20,
     });
     clock = 30;
@@ -326,28 +264,26 @@ describe('lead actions', () => {
     expect(digestOf(state).questions).toMatchObject([{ id: 'relay', recommended: 'Drop it now', at: 30 }, { id: 'models', at: 20 }]);
   });
 
-  it('appends news without repeating a stored line and keeps the newest 30', async () => {
+  it('tolerates an old lead sending news without writing it or dropping adjacent suggestions', async () => {
     const { actions, briefs, state } = await setup();
     await briefs.write('ses_lead', '# Goal\n');
-    await actions.execute('lead.digest', { news: Array.from({ length: 29 }, (_, index) => `Change ${index + 1} landed`) }, 'ses_lead');
-    const result = await actions.execute('lead.digest', { news: ['change 3  LANDED', 'Change 30 landed', 'Change 31 landed', 'Change 31 landed'] }, 'ses_lead');
-    expect(result.news).toBe(30);
-    const texts = digestOf(state).news.map(({ text }) => text);
-    expect(texts[0]).toBe('Change 2 landed');
-    expect(texts.slice(-2)).toEqual(['Change 30 landed', 'Change 31 landed']);
+    const result = await actions.execute('lead.digest', { news: ['x'.repeat(2000)] }, 'ses_lead');
+    expect(result.note).toContain('ignored');
+    expect(digestOf(state)).toBeUndefined();
+    await actions.execute('lead.digest', { news: ['Done'], suggestions: ['Test phones'] }, 'ses_lead');
+    expect(digestOf(state).suggestions).toEqual(['Test phones']);
+    expect(digestOf(state)).not.toHaveProperty('news');
   });
 
-  it('refuses a close of an unknown id and a queue over its limit, and saves nothing of the call', async () => {
+  it('refuses a queue over its limit, and saves nothing of the call', async () => {
     const { actions, briefs, state, writes } = await setup();
     await briefs.write('ses_lead', '# Goal\n');
     const many = (count, from = 0) => Array.from({ length: count }, (_, index) => `item-${from + index}`);
-    await actions.execute('lead.digest', { questions: many(12).map((id) => question(id)), tracks: many(12).map((id) => ({ id, title: 'Git panel', line: 'Moved' })) }, 'ses_lead');
+    await actions.execute('lead.digest', { questions: many(12).map((id) => question(id)), tracks: many(20).map((id) => ({ id, title: 'Git panel', line: 'Moved' })) }, 'ses_lead');
     const before = digestOf(state);
     for (const [input, message] of [
-      [{ news: ['Landed'], questions: [{ id: 'typo', close: true }] }, 'There is no question typo. Open questions: item-0'],
-      [{ news: ['Landed'], tracks: [{ id: 'typo', close: true }] }, 'There is no track typo'],
       [{ news: ['Landed'], questions: [question('one-more')] }, 'at most 12'],
-      [{ news: ['Landed'], tracks: [{ id: 'one-more', title: 'CI', line: 'Green' }] }, 'at most 12'],
+      [{ news: ['Landed'], tracks: [{ id: 'one-more', title: 'CI', line: 'Green' }] }, 'at most 20'],
       [{ news: ['Landed'], questions: [question('item-0', { about: 'short' })] }, 'Nothing was saved'],
     ]) {
       await expect(actions.execute('lead.digest', input, 'ses_lead')).rejects.toThrow(message);
@@ -356,6 +292,15 @@ describe('lead actions', () => {
     expect(digestOf(state)).toEqual(before);
     await actions.execute('lead.digest', { questions: [{ id: 'item-0', close: true }, question('one-more')] }, 'ses_lead');
     expect(digestOf(state).questions).toHaveLength(12);
+  });
+
+  it('takes a close of something already gone, and a track change that names only what changed', async () => {
+    const { actions, briefs, state } = await setup();
+    await briefs.write('ses_lead', '# Goal\n');
+    await actions.execute('lead.digest', { tracks: [{ id: 'git', title: 'Git panel', line: 'Moved', sessionId: 'ses_a' }] }, 'ses_lead');
+    await actions.execute('lead.digest', { questions: [{ id: 'gone', close: true }], tracks: [{ id: 'gone', close: true }, { id: 'git', line: 'Tested' }] }, 'ses_lead');
+    expect(digestOf(state).tracks).toEqual([{ id: 'git', title: 'Git panel', line: 'Tested', sessionId: 'ses_a' }]);
+    await expect(actions.execute('lead.digest', { tracks: [{ id: 'new', line: 'Started' }] }, 'ses_lead')).rejects.toThrow('has no title');
   });
 
   it('drops the revision of a question the user answered, and an answer to an older revision hides nothing', async () => {
@@ -468,7 +413,8 @@ describe('lead actions', () => {
     const { actions, briefs, state } = await setup(legacy);
     await briefs.write('ses_lead', '# Goal\n');
     const result = await actions.execute('lead.digest', { tracks: [{ id: 's-1', close: true }, { id: 'git', title: 'Git panel', line: 'Green' }] }, 'ses_lead');
-    expect(result).toMatchObject({ questions: [expect.stringMatching(/^q-/)], tracks: ['git'], news: 1 });
+    expect(result).toMatchObject({ questions: [expect.stringMatching(/^q-/)] });
+    expect((await actions.execute('lead.digest', {}, 'ses_lead')).digest).not.toHaveProperty('news');
     expect(state.stored.openchamber.lead.digest).not.toHaveProperty('needsYou');
     expect(state.stored.openchamber.lead.digest).not.toHaveProperty('now');
     expect(digestOf(state)).toMatchObject({ questions: [{ title: 'Keep it? Yes', at: 7 }], tracks: [{ id: 'git' }], news: [{ text: 'relay landed', at: 7 }] });
@@ -483,21 +429,11 @@ describe('lead actions', () => {
     expect(result.droppedFromSuggestions).toEqual(['Speed up CI']);
   });
 
-  it('applies edits that arrive together one after the other', async () => {
-    const { actions, briefs } = await setup();
-    await actions.execute('lead.brief', { brief: '# Goal\n\nA\n\nB' }, 'ses_lead');
-    await Promise.all([
-      actions.execute('lead.brief', { edits: [{ find: 'A', replace: 'A1' }] }, 'ses_lead'),
-      actions.execute('lead.brief', { edits: [{ find: 'B', replace: 'B1' }] }, 'ses_lead'),
-    ]);
-    expect(await briefs.read('ses_lead')).toBe('# Goal\n\nA1\n\nB1\n');
-  });
-
   it('writes no digest once the user turned the lead back, or marked it again since', async () => {
     for (const stored of [{}, { openchamber: { lead: { at: 2 } } }]) {
       const { actions, briefs, writes } = await setup(LEAD, stored);
       await briefs.write('ses_lead', '# Goal\n');
-      await expect(actions.execute('lead.digest', { news: ['x'] }, 'ses_lead')).rejects.toMatchObject({ status: 409 });
+      await expect(actions.execute('lead.digest', { suggestions: ['x'] }, 'ses_lead')).rejects.toMatchObject({ status: 409 });
       expect(writes).toEqual([]);
     }
   });
@@ -768,7 +704,7 @@ describe('sleep compaction', () => {
   });
 
   it('leaves the summary to the model when the lead has no brief to wake up with, or it cannot be read', async () => {
-    for (const brief of [null, Object.assign(new Error('EACCES'), { code: 'EACCES' })]) {
+    for (const brief of [null, ' \n ', Object.assign(new Error('EACCES'), { code: 'EACCES' })]) {
       const { runtime, requests, idle, fire } = setup({ brief });
       await idle();
       await fire();
@@ -1192,23 +1128,19 @@ describe('workflow runs without approval', () => {
 });
 
 describe('brief entry', () => {
-  it('keeps the brief the conversation began with until a compaction brings it up to date', async () => {
+  it('ignores an old compaction snapshot and removes all files on session deletion', async () => {
     const briefs = createLeadBriefStore({ dataDir: await dataDir() });
-    const puts = [];
-    const entry = createLeadBriefEntry({ briefs, putEntry: async (...args) => { puts.push(args); return true; } });
-    expect(await entry.forEntry('ses_lead')).toBeNull();
-    await briefs.write('ses_lead', '# Goal\n');
-    expect(await entry.forEntry('ses_lead')).toBeNull();
-    await entry.refresh('ses_lead', '/repo', true);
-    expect(await entry.forEntry('ses_lead')).toBe('# Goal\n');
-    await briefs.write('ses_lead', '# Goal, edited\n');
-    expect(await entry.forEntry('ses_lead')).toBe('# Goal\n');
-    await entry.refresh('ses_lead', '/repo', true);
-    expect(puts).toEqual([['ses_lead', '/repo', '# Goal\n'], ['ses_lead', '/repo', '# Goal, edited\n']]);
-    expect(await entry.forEntry('ses_lead')).toBe('# Goal, edited\n');
-    await briefs.write('ses_lead', '# Third\n');
-    await entry.refresh('ses_lead', '/repo', false);
-    expect(await entry.forEntry('ses_lead')).toBe('# Third\n');
+    const dir = path.dirname(briefs.pathOf('ses_lead'));
+    await fs.mkdir(dir);
+    await fs.writeFile(path.join(dir, 'ses_lead.entry.md'), 'Outdated');
+    await fs.writeFile(briefs.pathOf('ses_lead'), 'Current');
+    await fs.writeFile(briefs.teamPathOf('ses_lead'), 'Rules');
+    const entry = await leadBriefEntry(briefs, 'ses_lead');
+    expect(entry).toContain('Current');
+    expect(entry).not.toContain('Outdated');
+    expect(await briefs.readTeamRules('ses_lead')).toBe('Rules');
+    await briefs.remove('ses_lead');
+    expect(await fs.readdir(dir)).toEqual([]);
   });
 });
 
@@ -1254,7 +1186,7 @@ describe('handing a session to a lead', () => {
     const wake = calls.find(([kind, id]) => kind === 'synthetic' && id === 'ses_lead');
     expect(wake[2]).toBe(true);
     expect(wake[3]).toContain('"Old work" (ses_old)');
-    expect(wake[3]).toContain('Its answer comes to you');
+    expect(wake[3]).toContain('What it finishes goes to lead.board');
   });
 
   it('starts following an idle session too, so every later answer of it reaches the lead', async () => {

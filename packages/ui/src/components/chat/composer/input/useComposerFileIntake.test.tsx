@@ -542,7 +542,7 @@ describe('useComposerFileIntake', () => {
         expect(infoToasts).toEqual([]);
     });
 
-    test('attaching to a restored draft, whose text is all selected, keeps its text and chips', async () => {
+    test('attaching to a draft whose text is all selected keeps its text and chips', async () => {
         const restore = () => { draft = '[one.txt] first note'; selection = { start: 0, end: draft.length }; };
         restore();
         await act(async () => { await intake?.attachFilesWithCitation([text('two.txt')]); });

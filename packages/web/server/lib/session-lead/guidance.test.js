@@ -2,6 +2,12 @@ import { describe, expect, it } from 'vitest';
 import { leadGuidance } from './guidance.js';
 
 describe('lead guidance on background turns', () => {
+  it('treats strategic review as advice in the board rule', () => {
+    const rule = leadGuidance().split('\n\n').find(paragraph => paragraph.startsWith('When you look, look at the whole.'));
+    expect(rule).toContain('A strategic review, which only the user turns on');
+    expect(rule).toMatch(/It approves nothing and needs no reply\.$/);
+  });
+
   // The lead rules are sent once and never repeated, and a wake message only
   // carries its envelope, so the rule has to name the turn itself (issue #9209).
   it('names the message that starts a background turn', () => {
@@ -13,10 +19,21 @@ describe('lead guidance on background turns', () => {
     expect(guidance).toContain('another session');
   });
 
-  it('ties child reports and watch batches to lead.publish', () => {
+  it('ties wake notices from other sessions to lead.publish', () => {
     const rule = leadGuidance().split('\n\n').find((paragraph) => paragraph.startsWith('You are on a background turn when'));
-    expect(rule).toContain("so is an OpenChamber wake notice carrying another session's result (a child's report, a watch batch, an escalated child status report). Your reply to a background turn stays in Activity.");
-    expect(rule).toContain('unless you call lead.publish');
+    expect(rule).toContain("so is an OpenChamber wake notice carrying another session's result. Your reply to a background turn stays in Activity.");
+    expect(rule).toContain('only what you send there with lead.publish {text}');
+  });
+
+  // A lead that is told to keep work status in its brief fills it to the limit
+  // and then cannot write a rule; one told that every result wakes it stops
+  // setting its own alarms.
+  it('keeps work status out of the brief and names how a finish wakes the lead', () => {
+    const guidance = leadGuidance();
+    expect(guidance).not.toMatch(/strand|lead\.brief/);
+    expect(guidance).toContain('wakeOnDone');
+    expect(guidance).toContain('source:"alarm"');
+    expect(guidance).toContain('outcome,authority');
   });
 
   // With the setting off the user asked not to be asked about models.

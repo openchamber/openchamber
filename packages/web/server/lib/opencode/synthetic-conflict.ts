@@ -13,7 +13,7 @@ export type SyntheticConflictEvent =
 export type SyntheticDeliveryOutcome = 'delivered' | 'reconciled' | 'recovered' | 'aborted';
 
 export interface SyntheticDeliveryOptions {
-  send: (messageId: string) => Promise<void>;
+  send: (messageId: string) => Promise<void | false>;
   isCurrent?: (() => boolean) | undefined;
   rotateId?: ((conflictingId: string) => Promise<string | null>) | undefined;
   onConflict?: ((event: SyntheticConflictEvent) => void) | undefined;
@@ -66,7 +66,7 @@ export async function sendSyntheticWithConflictRecovery(
   { send, isCurrent, rotateId, onConflict, now = Date.now }: SyntheticDeliveryOptions,
 ): Promise<SyntheticDeliveryOutcome> {
   try {
-    await send(messageId);
+    if (await send(messageId) === false) return 'aborted';
     return 'delivered';
   } catch (firstError) {
     if (!isSyntheticConflictError(firstError)) throw firstError;
@@ -75,7 +75,7 @@ export async function sendSyntheticWithConflictRecovery(
   }
 
   try {
-    await send(messageId);
+    if (await send(messageId) === false) return 'aborted';
     onConflict?.({ stage: 'reconciled', messageId, at: now() });
     return 'reconciled';
   } catch (secondError) {
@@ -89,7 +89,7 @@ export async function sendSyntheticWithConflictRecovery(
     if (!replacementId || (isCurrent && !isCurrent())) return 'aborted';
     onConflict?.({ stage: 'rotate', previousMessageId: messageId, messageId: replacementId, at: now() });
     try {
-      await send(replacementId);
+      if (await send(replacementId) === false) return 'aborted';
       return 'recovered';
     } catch (thirdError) {
       if (isSyntheticConflictError(thirdError)) {
