@@ -57,8 +57,6 @@ import { useUIStore } from '@/stores/useUIStore';
 import { GuestIcon } from '@/components/layout/GuestRailIcon';
 import { useGuestPages } from '@/hooks/useGuestSurfaces';
 import { useHasNativeSessionBanners } from '@/hooks/useHasNativeSessionBanners';
-import { guestPackageIconSrc, resolveGuestIconName } from '@/lib/guests/icon';
-import { getRuntimeUrlResolver } from '@/lib/runtime-url';
 import { TooltipLabelWithShortcut } from '@/components/ui/action-toolbar';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { formatShortcutForDisplay, getEffectiveShortcutCombo } from '@/lib/shortcuts';
@@ -453,11 +451,11 @@ export const MobileSessionsSheet: React.FC<MobileSessionsSheetProps> = ({ open, 
           <DropdownMenuItem key={guest.id} onClick={() => useUIStore.getState().setOpenGuestPage(guest.id)} className={MOBILE_MENU_ITEM_CLASS}>
             <span className="flex min-w-0 items-center gap-2">
               <GuestIcon
-                icon={resolveGuestIconName(guest.icon)}
-                iconSrc={guestPackageIconSrc(guest.id, guest.icon, getRuntimeUrlResolver().authenticatedAsset)}
+                icon={guest.icon}
+                iconSrc={guest.iconSrc ?? undefined}
                 className="size-4 shrink-0"
               />
-              <span className="truncate">{guest.pageTitle ?? guest.name}</span>
+              <span className="truncate">{guest.label}</span>
             </span>
           </DropdownMenuItem>
         ))}

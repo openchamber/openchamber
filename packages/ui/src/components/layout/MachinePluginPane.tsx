@@ -26,8 +26,10 @@ type MachinePluginPaneProps = {
   nodeId: string;
   guestId: string;
   panelOpen: boolean;
+  surface?: 'panel' | 'page';
   invocation?: MachineInvocation;
   block?: { call: GuestBlockCall; entry: string; answer?: (text: string) => Promise<void> };
+  onDismiss?: () => void;
   onResize?: (height: number) => void;
   onPopoverClosed?: (reason: 'closed' | 'escape') => void;
   pinnedDirectory?: string;
@@ -37,13 +39,13 @@ type MachinePluginPaneProps = {
 const NO_SETTINGS: HostReadyContext['settings'] = {};
 const NO_FEATURES: HostReadyContext['features'] = {};
 
-export const MachinePluginPane: React.FC<MachinePluginPaneProps> = ({ nodeId, guestId, panelOpen, invocation, block, onResize, onPopoverClosed, pinnedDirectory, pinnedSessionId }) => {
+export const MachinePluginPane: React.FC<MachinePluginPaneProps> = ({ nodeId, guestId, panelOpen, surface = 'panel', invocation, block, onDismiss, onResize, onPopoverClosed, pinnedDirectory, pinnedSessionId }) => {
   const { t, locale } = useI18n();
   const { currentTheme } = useThemeSystem();
   const mark = useNodeMark(nodeId);
   const offline = isNodeUnreachable(mark);
   const isolated = usePreviewFramesIsolated();
-  const { guest, key, html, failed, tookKeyboard, retry, drop, closeForKeyboard } = useMachinePage(nodeId, guestId, offline, isolated, invocation?.entry ?? block?.entry);
+  const { guest, key, html, failed, tookKeyboard, retry, drop, closeForKeyboard } = useMachinePage(nodeId, guestId, offline, isolated, invocation?.entry ?? block?.entry, surface);
   const theme = useHostTheme();
   const device = useHostDevice();
   const windowFolder = useEffectiveDirectory() ?? null;
@@ -56,7 +58,7 @@ export const MachinePluginPane: React.FC<MachinePluginPaneProps> = ({ nodeId, gu
     guestId: pluginIdFromMode(machinePluginMode(nodeId, guestId)),
     guest,
     directory: folder ?? undefined,
-    surface: block ? 'block' : 'panel',
+    surface: block ? 'block' : surface,
     headless: Boolean(invocation),
     itemProp: undefined,
     panelOpen,
@@ -76,18 +78,19 @@ export const MachinePluginPane: React.FC<MachinePluginPaneProps> = ({ nodeId, gu
     session: session && nodeIdOfLocation(session.directory) === nodeId
       ? toGuestSessionSnapshot({ id: session.id, title: session.title, busy, model: guestSessionModelId(session.model), agent: session.agent })
       : null,
-    surface: invocation?.request.type === 'action' ? 'background' : block ? 'block' : 'panel',
+    surface: invocation?.request.type === 'action' ? 'background' : block ? 'block' : surface,
     block: block?.call,
     connection: EMPTY_GUEST_CONNECTION,
     settings: NO_SETTINGS,
     item,
     features: NO_FEATURES,
-  } : null), [block, busy, device, folder, here, invocation, item, locale, nodeId, session, theme]);
+  } : null), [block, busy, device, folder, here, invocation, item, locale, nodeId, session, surface, theme]);
 
   const { iframeRef, pushState, dialog } = useMachineGuestFrame({
     nodeId, guestId, invocation, page: html, isolated, ready, postItem,
     answerBlock: block?.answer, resize: onResize, onKeyboardTaken: closeForKeyboard,
     popoverBlock: block?.call.placement === 'popover' ? block.call.name : null, closePopoverBlock: onPopoverClosed,
+    onDismiss,
   });
   const loadedRef = React.useRef<Window | null>(null);
   const onLoad = () => {

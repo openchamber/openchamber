@@ -104,7 +104,6 @@ import { useMobileWorkspaceTab } from './useMobileWorkspaceTab';
 import { GuestHosts } from '@/components/layout/GuestHosts';
 import { useOpenGuestPage } from '@/hooks/useGuestSurfaces';
 import { runAfterGuestPageLeave } from '@/lib/guests/page-dirty';
-import { pluginModeFromId } from '@/lib/surfaces/modes';
 import { MobileAppScope, type MobileAppActions } from './MobileAppScope';
 import { autoConnectLastInstance, getAutoConnectTargetLabel, logMobileConnectEvent, reprobeActiveConnection, resumeMobileConnection, suppressAutoConnectUntilManualConnect, type AutoConnectOutcome } from './mobileConnections';
 import { isCapacitorMobileApp, useAndroidParentSessionBack, useMobileBackHandlers, useMobileWebBackButton, useNativeMobileChrome, useNativeMobileLifecycle } from './mobileNativeChrome';
@@ -131,7 +130,7 @@ import {
 import { SharedPageView } from '@/components/chat/sharePages/inbox/SharedPageView';
 import { sharedPageTarget, type SharedPageRoute } from '@/components/chat/sharePages/pageRoute';
 import { focusChatInput } from '@/components/chat/composer/editor/dom';
-import { LazyPluginPane } from '@/components/layout/LazyPluginPane';
+import { GuestPagePane } from '@/components/layout/GuestPagePane';
 
 type MobileAppProps = {
   apis: RuntimeAPIs;
@@ -642,13 +641,13 @@ const MobileShell: React.FC<{
             variant={surfaceVariant}
             dialogAlign="app"
             onClose={closeGuestPage}
-            ariaLabel={guestPage.pageTitle ?? guestPage.name}
-            title={guestPage.pageTitle ?? guestPage.name}
+            ariaLabel={guestPage.label}
+            title={guestPage.label}
             disableEscapeDismiss
           >
             <ErrorBoundary>
               <React.Suspense fallback={null}>
-                <LazyPluginPane key={guestPage.id} mode={pluginModeFromId(guestPage.id)} surface="page" item={null} onDismiss={() => { if (useUIStore.getState().openGuestPageId === guestPage.id) closeGuestPage(); }} />
+                <GuestPagePane page={guestPage} onDismiss={() => { if (useUIStore.getState().openGuestPageId === guestPage.id) closeGuestPage(); }} />
               </React.Suspense>
             </ErrorBoundary>
           </MobileFullscreenSurface>

@@ -175,9 +175,9 @@ export const machineGuestOfMode = (mode: string): MachineGuest | null => {
   return target ? currentGuests(useMachineGuestsStore.getState().byNode.get(target.nodeId)).find((guest) => guest.id === target.guestId) ?? null : null;
 };
 
-const withMachine = (name: string, machine: string | undefined): string => (machine ? `${name} · ${machine}` : name);
+export const withMachineName = (name: string, machine: string | undefined): string => (machine ? `${name} · ${machine}` : name);
 
-export const machineGuestLabel = (nodeId: string, guestId: string): string => withMachine(
+export const machineGuestLabel = (nodeId: string, guestId: string): string => withMachineName(
   machineGuestOfMode(machinePluginMode(nodeId, guestId))?.name ?? guestId,
   useNodesStore.getState().nodes.get(nodeId)?.name || formatMessage(useI18nStore.getState().dictionary, 'sessions.sidebar.grouping.machineUnnamed'),
 );
@@ -186,7 +186,7 @@ export const guestPanelLabel = (mode: PluginContextPanelMode): string | null => 
   const nodeId = machinePluginOf(mode)?.nodeId;
   if (!nodeId) return useGuestsStore.getState().guests.find((guest) => guest.id === pluginIdFromMode(mode))?.name ?? null;
   const guest = machineGuestOfMode(mode);
-  return guest ? withMachine(guest.name, useNodesStore.getState().nodes.get(nodeId)?.name) : null;
+  return guest ? withMachineName(guest.name, useNodesStore.getState().nodes.get(nodeId)?.name) : null;
 };
 
 export const useMachineGuestsInScope = (scope?: readonly string[], panelsOnly = true): { nodeId: string | null; guests: readonly MachineGuest[] } => {
@@ -206,7 +206,7 @@ const toMachineSurfaces = (nodeId: string | null, guests: readonly MachineGuest[
       mode,
       icon: resolveGuestIconName(guest.icon),
       iconSrc: machineIconSrc(guest, guest.icon),
-      label: withMachine(guest.name, machine),
+      label: withMachineName(guest.name, machine),
       labelKey: 'contextRail.surface.plugin',
       descriptionKey: 'contextRail.surface.plugin.description',
       availability: 'always',

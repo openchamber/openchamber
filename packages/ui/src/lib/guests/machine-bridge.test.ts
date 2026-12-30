@@ -18,7 +18,7 @@ const session = (id: string, directory: string, parentID?: string) => ({
   id, title: id, directory, parentID, projectID: 'p', time: { created: 1, updated: 1 },
 });
 
-type BlockOfChat = Pick<Parameters<typeof answerMachineGuest>[1], 'answerBlock' | 'resize' | 'popoverBlock' | 'closePopoverBlock'>;
+type BlockOfChat = Pick<Parameters<typeof answerMachineGuest>[1], 'answerBlock' | 'resize' | 'popoverBlock' | 'closePopoverBlock' | 'close'>;
 type Asked = { type: string; payload: Record<string, string | number | { kind: string }> };
 
 const shown = (kind: 'success' | 'error') => spyOn(toast, kind).mockImplementation(() => 'shown');
@@ -177,6 +177,14 @@ describe('what a page of another machine may ask', () => {
     expect([answers, closed]).toEqual([[], ['escape']]);
     block = {};
     expect(await ask({ type: 'popover-close', payload: { id: 'PrCard' } })).toMatchObject({ ok: false, code: 'UNSUPPORTED' });
+  });
+
+  test('a full-screen page closes itself only when the host gives it a close handler', async () => {
+    expect(await refusal({ type: 'close', payload: {} })).toBe('UNSUPPORTED');
+    let closed = 0;
+    block = { close: () => { closed += 1; } };
+    expect(await ask({ type: 'close', payload: {} })).toMatchObject({ ok: true });
+    expect(closed).toBe(1);
   });
 
   test('a service request names the language this window shows', async () => {

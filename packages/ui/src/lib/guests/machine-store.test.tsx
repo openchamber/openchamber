@@ -15,7 +15,13 @@ class EventSourceFixture {
 }
 
 const NODE = 'a1b2c3d4e5f6';
-const row = (id: string, enabled: boolean, rules: Partial<ReturnType<typeof rulesOf>> & { folders?: string[] } = {}) => ({
+const row = (id: string, enabled: boolean, rules: Partial<ReturnType<typeof rulesOf>> & {
+  folders?: string[];
+  entry?: string;
+  pageEntry?: string;
+  pageTitle?: string;
+  pageMobile?: true;
+} = {}) => ({
   id, name: id, icon: 'apps', entry: 'panel/index.html', enabled, capabilities: { requested: ['links'], granted: ['links'] }, ...rules,
 });
 const rulesOf = (key: string) => ({
@@ -64,6 +70,7 @@ const { useGuestScopeOf } = await import('@/hooks/useGuestScopeSync');
 const { useGlobalSessionsStore } = await import('@/stores/useGlobalSessionsStore');
 const { setGuestScopePaths } = await import('./folders');
 const { useGuestLinkRules } = await import('./links');
+const { useGuestPages, useOpenGuestPage } = await import('@/hooks/useGuestSurfaces');
 const { useGuestToolPresentation } = await import('./tool-presentation');
 const { GuestMachine } = await import('./GuestMachine');
 const { guestInWindow, machineGuestOfMode, useMachineGuestsSync, useMachineGuestSurfaces } = await import('./machine-store');
@@ -145,6 +152,65 @@ test('a machine shows its extensions on its own sessions, and one it may have pa
   await act(async () => root.render(<Probe directory="/Users/me/app" />));
   expect(shown).toEqual([]);
   await act(async () => root.unmount());
+});
+
+test('a machine lists its page extensions in the Pages scope, labelled with its name, and the hub lists its own again on a hub session', async () => {
+  const machineDirectory = `/nodes/${NODE}/home/shop/app`;
+  const localCatalog = parseGuestCatalogJson(JSON.stringify({ guests: [
+    { ...row('git-graph', true, { pageEntry: 'page/index.html', pageTitle: 'Git Graph' }), capabilities: { requested: [], granted: [] } },
+  ] }));
+  useGuestsStore.setState({ guests: localCatalog?.guests ?? [], status: 'ready', runtimeKey: getRuntimeKey() });
+  served = [
+    row('git-graph', true, { pageEntry: 'page/index.html', pageTitle: 'Git Graph' }),
+    row('quota', true, { entry: undefined, pageEntry: 'page/index.html', pageTitle: 'Quota settings', pageMobile: true }),
+  ];
+  let pages: Array<{ id: string; label: string; machine: { nodeId: string; guestId: string } | null }> = [];
+  let openPage: ReturnType<typeof useOpenGuestPage> = null;
+  const machinePageId = `node:${NODE}:git-graph`;
+  function Probe({ directory }: { directory: string }) {
+    const paths = useGuestScopeOf(directory, null);
+    React.useLayoutEffect(() => setGuestScopePaths(paths), [paths]);
+    useMachineGuestsSync();
+    pages = useGuestPages();
+    openPage = useOpenGuestPage(machinePageId);
+    return null;
+  }
+  await act(async () => applyNodeMarks(parseNodeMarks([{
+    id: NODE, name: 'Shop', state: 'complete', conflicts: 0, reach: 'online',
+    projects: [{ directory: machineDirectory, path: '/home/shop/app', name: 'app', worktrees: [] }],
+  }])));
+  const root = createRoot(document.body.appendChild(document.createElement('div')));
+  try {
+    await act(async () => root.render(<Probe directory={machineDirectory} />));
+    for (let round = 0; round < 50 && !pages.some((page) => page.id === machinePageId); round += 1) await act(async () => {});
+    expect(pages.map(({ id, label, machine }) => ({ id, label, machine }))).toEqual([
+      { id: machinePageId, label: 'Git Graph · Shop', machine: { nodeId: NODE, guestId: 'git-graph' } },
+      { id: `node:${NODE}:quota`, label: 'Quota settings · Shop', machine: { nodeId: NODE, guestId: 'quota' } },
+    ]);
+    expect(openPage).toMatchObject({
+      id: machinePageId, label: 'Git Graph · Shop', machine: { nodeId: NODE, guestId: 'git-graph' },
+    });
+    expect(pages.some((page) => page.id === 'git-graph')).toBe(false);
+
+    const previousSurface = window.__OPENCHAMBER_SURFACE__;
+    window.__OPENCHAMBER_SURFACE__ = 'mobile';
+    try {
+      await act(async () => root.render(<Probe key="mobile" directory={machineDirectory} />));
+      expect(pages.map(({ id, label }) => ({ id, label }))).toEqual([
+        { id: `node:${NODE}:quota`, label: 'Quota settings · Shop' },
+      ]);
+    } finally {
+      window.__OPENCHAMBER_SURFACE__ = previousSurface;
+    }
+
+    await act(async () => root.render(<Probe key="desktop" directory="/Users/me/app" />));
+    expect(pages.map(({ id, label, machine }) => ({ id, label, machine }))).toEqual([
+      { id: 'git-graph', label: 'Git Graph', machine: null },
+    ]);
+    expect(openPage).toBeNull();
+  } finally {
+    await act(async () => root.unmount());
+  }
 });
 
 test('a chat reads links, tool cards and logos from the extensions of its own computer', async () => {

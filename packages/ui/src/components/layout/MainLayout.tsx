@@ -18,7 +18,7 @@ import { useContextWindowStore } from '@/lib/contextWindow/store';
 import { ContextPanelRail } from './ContextPanelRail';
 import { DetachedPanelRail } from './DetachedPanelRail';
 import { GuestHosts } from './GuestHosts';
-import { PluginPane } from './PluginPane';
+import { GuestPagePane } from './GuestPagePane';
 import { useOpenGuestPage } from '@/hooks/useGuestSurfaces';
 import { resetGuestPageDirtyForRuntimeSwitch } from '@/lib/guests/page-dirty';
 import { subscribeRuntimeEndpointChanged } from '@/lib/runtime-switch';
@@ -236,12 +236,15 @@ export const MainLayout: React.FC = () => {
                                             <ErrorBoundary><OnDemand needed={Boolean(worktreesPageProjectId)} load={loadWorktreesView} onFailure={closeMainSurfaces} /></ErrorBoundary>
                                             {isSpacesPageOpen ? <ErrorBoundary><OnDemand needed load={loadSpacesView} onFailure={closeMainSurfaces} /></ErrorBoundary> : null}
                                             {guestPage && <div className="absolute inset-0 z-10 bg-background">
-                                                <ErrorBoundary><PluginPane mode={`plugin:${guestPage.id}`} surface="page" item={null}
-                                                    onDismiss={() => {
-                                                        if (useUIStore.getState().openGuestPageId === guestPage.id) {
-                                                            useUIStore.getState().setOpenGuestPage(null);
-                                                        }
-                                                    }} /></ErrorBoundary>
+                                                <ErrorBoundary>
+                                                    <React.Suspense fallback={null}>
+                                                        <GuestPagePane page={guestPage} onDismiss={() => {
+                                                            if (useUIStore.getState().openGuestPageId === guestPage.id) {
+                                                                useUIStore.getState().setOpenGuestPage(null);
+                                                            }
+                                                        }} />
+                                                    </React.Suspense>
+                                                </ErrorBoundary>
                                             </div>}
                                         </main>
                                         <div ref={setWorkStatusHost} className={isSurfacePageOpen ? 'hidden' : 'oc-status-host contents'} />

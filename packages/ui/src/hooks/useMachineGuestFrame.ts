@@ -47,9 +47,10 @@ type MachineGuestFrame = {
   closePopoverBlock?: (reason: 'closed' | 'escape') => void;
   resize?: (height: number) => void;
   onKeyboardTaken: () => void;
+  onDismiss?: () => void;
 };
 
-export const useMachineGuestFrame = ({ nodeId, guestId, invocation, page, isolated, ready, postItem, answerBlock, popoverBlock, closePopoverBlock, resize, onKeyboardTaken }: MachineGuestFrame) => {
+export const useMachineGuestFrame = ({ nodeId, guestId, invocation, page, isolated, ready, postItem, answerBlock, popoverBlock, closePopoverBlock, resize, onKeyboardTaken, onDismiss }: MachineGuestFrame) => {
   const columnId = useChatColumnIdentity();
   const { choose, dialog } = useConfirmDialog();
   const { t } = useI18n();
@@ -69,6 +70,9 @@ export const useMachineGuestFrame = ({ nodeId, guestId, invocation, page, isolat
   showChatRef.current = showChat;
   const onKeyboardTakenRef = React.useRef(onKeyboardTaken);
   onKeyboardTakenRef.current = onKeyboardTaken;
+  const onDismissRef = React.useRef(onDismiss);
+  onDismissRef.current = onDismiss;
+  const canDismiss = onDismiss !== undefined;
   const blockRef = React.useRef({ answerBlock, popoverBlock, closePopoverBlock, resize });
   blockRef.current = { answerBlock, popoverBlock, closePopoverBlock, resize };
 
@@ -171,6 +175,7 @@ export const useMachineGuestFrame = ({ nodeId, guestId, invocation, page, isolat
         },
         copy,
         ...blockRef.current,
+        close: canDismiss ? () => onDismissRef.current?.() : undefined,
         clicked,
         chatRequest: async (message) => {
           const dispatchBy = performance.now() + GUEST_REQUEST_TIMEOUT_MS;
@@ -249,7 +254,7 @@ export const useMachineGuestFrame = ({ nodeId, guestId, invocation, page, isolat
       stopEvents();
       window.removeEventListener('message', onMessage);
     };
-  }, [choose, columnId, guestId, invocation, isolated, nodeId, page, pushState]);
+  }, [canDismiss, choose, columnId, guestId, invocation, isolated, nodeId, page, pushState]);
 
   React.useEffect(pushState, [pushState, ready]);
 
