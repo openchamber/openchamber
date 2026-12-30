@@ -19,6 +19,11 @@ export const isFailedConclusion = (conclusion?: string | null): boolean => {
   return Boolean(normalized) && !['success', 'neutral', 'skipped'].includes(normalized);
 };
 
+export const isNeutralConclusion = (conclusion?: string | null): boolean => {
+  const normalized = conclusion ? conclusion.toLowerCase() : '';
+  return normalized === 'neutral';
+};
+
 const toggled = (previous: Set<string>, key: string): Set<string> => {
   const next = new Set(previous);
   if (next.has(key)) next.delete(key);
