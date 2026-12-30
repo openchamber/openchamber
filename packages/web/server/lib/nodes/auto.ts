@@ -10,7 +10,7 @@ type AutoCandidate = { running: number; health: ReturnType<typeof headroom> } & 
   | { kind: 'local' }
   | { kind: 'node'; node: NodeRecord; route: NodeRoute['kind']; folder: string; stale: boolean });
 
-interface PassedOver {
+export interface PassedOver {
   name: string;
   reason: string;
 }
