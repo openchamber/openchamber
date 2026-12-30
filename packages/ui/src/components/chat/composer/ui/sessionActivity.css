@@ -42,26 +42,49 @@
 .oc-activity-rail {
   display: flex;
   justify-content: flex-end;
-  margin-inline-start: auto;
   width: 100%;
+  min-height: 1.75rem;
 }
 
-/* The two riders live outside the editor. Reserve the leading lane only
-   when the working indicator or the return button actually occupies it. */
-[data-composer-slot]:has(.oc-activity-anchor) .oc-composer-riders .chat-input-column > div {
-  max-width: calc(100% - var(--oc-activity-pill-width, 65%) - .5rem);
+.oc-composer-riders .chat-input-column > div {
+  max-width: var(--oc-status-room, 100%);
 }
-[data-composer-slot]:has(.oc-activity-anchor) .oc-composer-riders [role=status] {
-  min-width: 0;
-}
-[data-composer-slot]:has(.oc-activity-anchor) .oc-composer-riders [role=status] > span:last-child {
+
+/* Two widths of the status chip, with its logo and edges: a short phrase beside
+   the background button, and the model with a usual phrase. */
+.oc-status-ruler {
+  --oc-status-chrome: 2.25rem;
+  --oc-status-background: 1.625rem;
+  display: flex;
+  gap: .5rem;
+  height: 0;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  visibility: hidden;
+  white-space: pre;
+  font-size: .8125rem;
 }
+.oc-status-ruler > span { flex: none; }
+.oc-status-ruler > :first-child { width: calc(10.5em + var(--oc-status-chrome) + var(--oc-status-background)); }
+.oc-status-ruler > :last-child { padding-inline-end: calc(12em + var(--oc-status-chrome)); }
+.oc-status-ruler > :last-child::before { content: attr(data-prefix); }
 
-[data-composer-slot]:has(.oc-composer-riders .pointer-events-auto:not(:empty)) .oc-activity-rail {
-  width: calc(65% - .5rem);
+:root.mobile-pointer:not(.desktop-runtime) .oc-status-ruler {
+  --oc-status-chrome: 2.875rem;
+  --oc-status-background: 1.5rem;
+}
+:root.mobile-pointer:not(.desktop-runtime) .oc-status-chip {
+  height: max(1.75rem, 38px);
+  gap: 0;
+  padding-inline: .625rem .75rem;
+  border: 1px solid color-mix(in srgb, var(--foreground) 8%, transparent);
+}
+:root.mobile-pointer:not(.desktop-runtime) .oc-status-chip > button:not([data-activity-toggle]) {
+  margin-inline-end: -.75rem;
+}
+:root.mobile-pointer:not(.desktop-runtime) [data-scroll-return] + button { margin-inline-end: 0; }
+:root.mobile-pointer:not(.desktop-runtime) :is([data-scroll-return], [data-scroll-return] + button, .oc-status-chip > button) {
+  min-width: 36px;
+  min-height: 36px;
 }
 
 .oc-activity-pill {
@@ -77,9 +100,12 @@
   transition: width var(--oc-motion-layout-duration) var(--oc-motion-layout-easing);
 }
 
+:root.mobile-pointer:not(.desktop-runtime) .oc-activity-rail { min-height: max(1.75rem, 38px); }
 :root.mobile-pointer:not(.desktop-runtime) .oc-activity-pill {
   height: max(1.75rem, 38px); /* 36px touch target plus the border */
 }
+/* The status arrives at its full width, so the pill makes room at once. */
+.oc-activity-pill[data-icons] { transition: none; }
 
 .oc-activity-pill > button,
 .oc-activity-quick {
@@ -130,12 +156,21 @@
   min-width: 1.75rem;
 }
 .oc-activity-pill > button:last-child { padding-inline: .125rem .375rem; }
+.oc-activity-pill .oc-activity-more:not([hidden]) {
+  display: inline;
+  font-size: var(--text-micro);
+}
+.oc-activity-pill > button:has(> .oc-activity-more:not([hidden])) {
+  gap: .125rem;
+  padding-inline-start: .375rem;
+}
 .oc-activity-pill > button:last-child svg,
 .oc-activity-heading > svg:last-child {
   transition: transform var(--oc-motion-layout-duration) cubic-bezier(0.217, 0.267, 0.068, 1.106);
 }
 .oc-activity-pill > button:last-child[aria-expanded=true] svg { transform: rotate(180deg); }
 .oc-activity-pill > [data-activity-part] + [data-activity-part]::before,
+.oc-activity-pill > button:has(> .oc-activity-more:not([hidden]))::before,
 .oc-activity-quick::before {
   content: '';
   position: absolute;

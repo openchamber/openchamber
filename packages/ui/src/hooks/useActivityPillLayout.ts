@@ -1,55 +1,96 @@
 import React from 'react';
+import { useActivityRow } from './useActivityRow';
 
 interface ActivityPillLayout {
     rail: React.RefObject<HTMLElement | null>;
-    disclosure: React.RefObject<HTMLButtonElement | null>;
     layoutKey: string;
-    onlyDone: boolean;
-    onFit: (fits: boolean) => void;
+    hasPill: boolean;
+    onFit: (doneFits: boolean) => void;
 }
 
-export function useActivityPillLayout({ rail, disclosure, layoutKey, onlyDone, onFit }: ActivityPillLayout) {
+const EDGES_PX = 6;
+
+const partsOf = (pill: HTMLElement) => {
+    const entries = Array.from(pill.querySelectorAll<HTMLElement>('[data-activity-part]'));
+    return {
+        entries,
+        quick: pill.querySelector<HTMLElement>('.oc-activity-quick'),
+        arrow: pill.querySelector<HTMLElement>('[data-activity-arrow]'),
+        more: pill.querySelector<HTMLElement>('.oc-activity-more'),
+        onlyDone: entries.length === 1 && entries[0].dataset.activityPart === 'done',
+    };
+};
+
+const widthOf = (element: Element) => element.getBoundingClientRect().width;
+const contentWidth = (pill: HTMLElement) => Array.from(pill.children).reduce((sum, child) => sum + widthOf(child), EDGES_PX);
+
+const measurePill = (pill: HTMLElement) => {
+    const copy = document.importNode(pill, true);
+    const { entries, quick, arrow, more } = partsOf(copy);
+    copy.removeAttribute('data-compact');
+    for (const entry of entries) {
+        entry.hidden = false;
+        entry.removeAttribute('data-short');
+    }
+    if (quick) quick.hidden = false;
+    if (arrow) arrow.hidden = false;
+    if (more) more.hidden = true;
+    pill.after(copy);
+    const words = contentWidth(copy);
+    for (const entry of entries) entry.setAttribute('data-short', '');
+    const icons = entries.map(widthOf);
+    const bare = arrow ? widthOf(arrow) : 0;
+    if (more) {
+        more.textContent = `+${entries.length - 1}`;
+        more.hidden = false;
+    }
+    const sizes = { words, icons, end: bare + EDGES_PX, more: (arrow ? widthOf(arrow) : 0) - bare };
+    copy.remove();
+    return sizes;
+};
+
+export function useActivityPillLayout({ rail, layoutKey, hasPill, onFit }: ActivityPillLayout) {
+    const row = useActivityRow();
     React.useLayoutEffect(() => {
-        const pill = rail.current?.querySelector<HTMLElement>('.oc-activity-pill');
-        const slot = pill?.closest<HTMLElement>('[data-composer-slot]');
-        if (!pill || !slot || !globalThis.ResizeObserver) return;
-        const observer = new ResizeObserver(([entry]) => {
-            const width = entry.borderBoxSize[0]?.inlineSize ?? pill.offsetWidth;
-            slot.style.setProperty('--oc-activity-pill-width', `${width}px`);
+        const node = rail.current;
+        const pill = hasPill ? node?.querySelector<HTMLElement>('.oc-activity-pill') : null;
+        if (!node || !pill) return;
+        return row.attachPill({
+            node,
+            measure: () => measurePill(pill),
+            draw: (plan, room) => {
+                const { entries, quick, arrow, more, onlyDone } = partsOf(pill);
+                const focused = pill.contains(document.activeElement) ? document.activeElement : null;
+                const folded = entries.length - plan.kept;
+                pill.toggleAttribute('data-icons', !plan.words);
+                pill.removeAttribute('data-compact');
+                entries.forEach((entry, index) => {
+                    entry.hidden = index >= plan.kept;
+                    entry.toggleAttribute('data-short', !plan.words);
+                });
+                if (quick) quick.hidden = !plan.words;
+                if (more) {
+                    more.hidden = folded <= 0;
+                    more.textContent = `+${folded}`;
+                }
+                if (arrow) arrow.hidden = plan.words && onlyDone;
+                const doneFits = plan.words && onlyDone && !!quick && contentWidth(pill) <= room;
+                if (arrow) arrow.hidden = doneFits;
+                onFit(doneFits);
+                if (plan.words) {
+                    for (let i = entries.length - 1; i > 0 && contentWidth(pill) > room; i--) entries[i].setAttribute('data-short', '');
+                    if (quick && contentWidth(pill) > room) quick.hidden = true;
+                    if (contentWidth(pill) > room) pill.setAttribute('data-compact', '');
+                }
+                if (focused?.closest('[hidden]')) arrow?.focus({ preventScroll: true });
+                const widthPx = Math.min(room, Math.ceil(plan.words ? contentWidth(pill) : plan.pillWidth));
+                pill.style.width = `${widthPx}px`;
+                return { widthPx };
+            },
         });
-        observer.observe(pill, { box: 'border-box' });
-        return () => {
-            observer.disconnect();
-            slot.style.removeProperty('--oc-activity-pill-width');
-        };
-    }, [rail]);
+    }, [row, rail, hasPill, onFit]);
 
     React.useLayoutEffect(() => {
-        const box = rail.current;
-        const pill = box?.querySelector<HTMLElement>('.oc-activity-pill');
-        if (!box || !pill) return;
-        const parts = Array.from(pill.querySelectorAll<HTMLElement>('[data-activity-part]'));
-        const quick = pill.querySelector<HTMLElement>('.oc-activity-quick');
-        const arrow = disclosure.current;
-        const fit = () => {
-            const available = box.clientWidth;
-            if (!available) return;
-            pill.removeAttribute('data-compact');
-            for (const part of parts) part.removeAttribute('data-short');
-            quick?.removeAttribute('hidden');
-            const width = () => Array.from(pill.children).reduce((sum, child) => sum + child.getBoundingClientRect().width, 6);
-            if (arrow) arrow.hidden = onlyDone;
-            const fits = onlyDone && !!quick && width() <= available;
-            if (arrow) arrow.hidden = fits;
-            onFit(fits);
-            for (let i = parts.length - 1; i > 0 && width() > available; i--) parts[i].setAttribute('data-short', '');
-            if (width() > available) quick?.setAttribute('hidden', '');
-            if (width() > available) pill.setAttribute('data-compact', '');
-            pill.style.width = `${Math.min(available, Math.ceil(width()))}px`;
-        };
-        fit();
-        const observer = globalThis.ResizeObserver && new ResizeObserver(fit);
-        observer?.observe(box);
-        return () => observer?.disconnect();
-    }, [rail, disclosure, layoutKey, onlyDone, onFit]);
+        if (hasPill) row.fit();
+    }, [row, hasPill, layoutKey]);
 }

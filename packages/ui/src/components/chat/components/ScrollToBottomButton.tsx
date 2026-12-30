@@ -12,6 +12,9 @@ import { useConfigStore } from '@/stores/useConfigStore';
 import { getProviderModelDisplayName } from '@/lib/modelDisplay';
 import { BackgroundWorkButton } from './BackgroundWorkButton';
 import { registerFloatingPanelClearanceReader } from '@/components/chat/composer/state/composerInsetReaders';
+import { selectNamesModel } from '@/components/chat/composer/state/activityRow';
+import { useActivityRowView, useDropModelWhenCut, useReportReturnShown } from '@/hooks/useActivityRow';
+import { useRetryText } from '@/hooks/useRetryText';
 
 const ScrollAction: React.FC<{ onClick: () => void; children?: React.ReactNode }> = ({ onClick, children }) => {
     const { t } = useI18n();
@@ -21,6 +24,7 @@ const ScrollAction: React.FC<{ onClick: () => void; children?: React.ReactNode }
                 <button
                     type="button"
                     onClick={onClick}
+                    data-scroll-return=""
                     aria-label={t('chat.scrollToBottom.aria')}
                     className="inline-flex h-[calc(1.75rem-2px)] min-w-0 max-w-full flex-1 items-center rounded-full [corner-shape:round] text-start"
                 >
@@ -46,14 +50,20 @@ const WorkingPillBody: React.FC<{ onClick: () => void }> = ({ onClick }) => {
         return getProviderModelDisplayName(provider, activeModel.modelId) || null;
     }, [activeModel, providers]);
 
-    const label = useAgentStatusLabel(working.isWorking ? working.status : null, modelName);
+    const namesModel = useActivityRowView(selectNamesModel);
+    const shownModel = namesModel ? modelName : null;
+    const statusLabel = useAgentStatusLabel(working.isWorking ? working.status : null, shownModel);
+    const retry = useRetryText(working.retryInfo);
+    const labelRef = React.useRef<HTMLSpanElement>(null);
+    useDropModelWhenCut(labelRef, shownModel && !retry ? statusLabel : null);
+    const label = retry?.clause ?? statusLabel;
     if (!label) return <ScrollAction onClick={onClick} />;
 
     return (
         <>
             <ScrollAction onClick={onClick}>
-                <span className={cn('-ms-px flex min-w-0 items-center', working.canBackground ? 'pe-1' : 'pe-2')}>
-                    <ShimmerText className="min-w-0 truncate text-[0.8125rem] leading-5 text-muted-foreground">
+                <span ref={labelRef} className={cn('-ms-px flex min-w-0 items-center', working.canBackground ? 'pe-1' : 'pe-2')}>
+                    <ShimmerText still={retry !== null} className={cn('min-w-0 truncate text-[0.8125rem] leading-5 text-muted-foreground', retry && 'tabular-nums')}>
                         {label}
                     </ShimmerText>
                 </span>
@@ -70,6 +80,7 @@ interface ScrollToBottomButtonProps {
 }
 
 const ScrollToBottomButton: React.FC<ScrollToBottomButtonProps> = ({ visible, working = false, onClick }) => {
+    useReportReturnShown(visible);
     return (
         <div
             ref={registerFloatingPanelClearanceReader}

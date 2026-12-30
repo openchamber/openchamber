@@ -3,6 +3,8 @@ import { useChatSessionSelection } from './chatColumnSession';
 import { WorkingPlaceholder } from "./message/parts/WorkingPlaceholder";
 import { BackgroundWorkButton } from "./components/BackgroundWorkButton";
 import type { AgentStatus } from "@/lib/agentStatus";
+import { useI18n } from "@/lib/i18n";
+import type { ActivityCard } from "./composer/state/activityRow";
 
 
 const STATUS_ROW_CONTAINER_STYLE = { containerType: "inline-size" as const, containerName: "status-row" };
@@ -18,6 +20,7 @@ interface StatusRowProps {
   modelName?: string | null;
   providerId?: string | null;
   onBackground?: () => void;
+  card?: ActivityCard | null;
 }
 
 export const StatusRow: React.FC<StatusRowProps> = ({
@@ -31,7 +34,9 @@ export const StatusRow: React.FC<StatusRowProps> = ({
   modelName,
   providerId,
   onBackground,
+  card,
 }) => {
+  const { t } = useI18n();
   const currentSessionId = useChatSessionSelection().sessionId;
 
   const shouldRenderPlaceholder = !abortActive;
@@ -45,7 +50,7 @@ export const StatusRow: React.FC<StatusRowProps> = ({
     <div
       style={STATUS_ROW_CONTAINER_STYLE}
     >
-      <div className="oc-surface-floating inline-flex w-max max-w-full items-center gap-2 h-7 whitespace-nowrap rounded-full [corner-shape:round] ps-1.5 pe-2">
+      <div className="oc-status-chip oc-surface-floating relative inline-flex w-max max-w-full items-center gap-2 h-7 whitespace-nowrap rounded-full [corner-shape:round] ps-1.5 pe-2">
         <div className="flex items-center min-w-0 overflow-x-clip">
           {shouldRenderPlaceholder ? (
             <WorkingPlaceholder
@@ -61,7 +66,18 @@ export const StatusRow: React.FC<StatusRowProps> = ({
             />
           ) : null}
         </div>
-        {onBackground ? <BackgroundWorkButton onClick={onBackground} className="-me-1.5 h-6 w-6" /> : null}
+        {card ? (
+          <button
+            type="button"
+            data-activity-toggle=""
+            className="oc-control-focus absolute inset-0 rounded-full [corner-shape:round]"
+            aria-label={t('chat.activity.title')}
+            aria-controls={card.id}
+            aria-expanded={card.open}
+            onClick={card.toggle}
+          />
+        ) : null}
+        {onBackground ? <BackgroundWorkButton onClick={onBackground} className="relative -me-1.5 h-6 w-6" /> : null}
       </div>
     </div>
   );

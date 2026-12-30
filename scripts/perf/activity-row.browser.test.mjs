@@ -1,0 +1,313 @@
+import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import { copyFileSync, mkdirSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import path from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+
+import { CdpClient, createPageTarget, launchChrome, reservePort, resolveChrome, wait } from './cdp.mjs';
+import { createFixtureDir, serveFixture } from './fixture-page.mjs';
+
+const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+const LOCALES = ['en', 'ar', 'de', 'es', 'fr', 'gl', 'he', 'it', 'ja', 'ko', 'nl', 'pl', 'pt-BR', 'tr', 'uk', 'zh-CN', 'zh-TW'];
+const FONT = path.join(
+  path.dirname(createRequire(path.join(repo, 'packages/ui/package.json')).resolve('pdfjs-dist/package.json')),
+  'standard_fonts/LiberationSans-Regular.ttf',
+);
+const PHRASE_ROOM_PX = 10.5 * 13;
+
+const STUBBED = [
+  /^@\/components\/(?:layout\/zoneInteractiveContext|connection\/.*|dictation\/.*|session\/.*|ui\/ProviderLogo)$/,
+  /^@\/hooks\/(?:useAssistantStatus|useBackgroundSessionWork|useKeybind)$/,
+  /^@\/lib\/(?:locations\/.*|dictation\/.*|sessionOperatorChild)$/,
+  /^@\/stores\/(?:useProjectsStore|useConfigStore|useAutoReviewStore|useUIStore)$/,
+  /^@\/lib\/source-control\/repositoryUrlMatcher$/,
+  /^@\/sync\/(?:session-.*|pr-watch-sync|extension-waits-sync)$/,
+  /^(?:\.\.?\/)+(?:column\/useShownSession|chatColumnSession)$/,
+  /^\.\/(?:BackgroundConversation|SessionDocks|ShownSessionProvider|ReadOnlyPromptBanner|ReadOnlySessionRows|useColumnPromptReadOnly)$/,
+  /^\.\.\/(?:composer\/input\/useComposerPreferences|messageSelection\/MessageSelectionBar|SessionFolderMissingRow)$/,
+];
+
+async function createActivityRowFixture() {
+  const fixture = createFixtureDir('activity-row');
+  mkdirSync(path.join(fixture, 'public'));
+  copyFileSync(FONT, path.join(fixture, 'public/sans.ttf'));
+  writeFileSync(path.join(fixture, 'index.html'), `<!doctype html><html class="mobile-pointer"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>@font-face{font-family:"OC Test Sans";src:url("/sans.ttf") format("truetype")}:root{--font-sans:"OC Test Sans"!important}</style></head><body><div id="root"></div><script type="module" src="/fixture.tsx"></script></body></html>`);
+  writeFileSync(path.join(fixture, 'stub.tsx'), `
+    import React from 'react';
+    import { create } from 'zustand';
+
+    export const useScene = create(() => ({}));
+    const nothing = () => null;
+    const no = () => false;
+    const store = (state) => (select) => select(state);
+    const session = { sessionId: 'ses_fixture', directory: '/repo' };
+    const shown = { session, early: false };
+    const actions = { pinned: false };
+    const run = { originalSessionID: 'ses_fixture', reviewSessionID: 'ses_review', directory: '/repo', status: 'running', step: 'implement' };
+
+    export const useAssistantStatus = () => {
+      const { phrase, model, working } = useScene();
+      return {
+        activeModel: model ? { providerId: 'p', modelId: model } : null,
+        working: { isWorking: working, status: working ? { key: phrase } : null, isGenericStatus: false, isWaitingForPermission: false, abortActive: false, retryInfo: null, canBackground: working },
+      };
+    };
+    export const useBackgroundSessionWork = () => nothing;
+    export const useKeybind = nothing;
+    export const ProviderLogo = ({ className }) => <span className={className} style={{ display: 'inline-block' }} />;
+    export const useChatSessionSelection = () => session;
+    export const useChatColumnActions = () => actions;
+    export const useShownSession = () => shown;
+    export const ShownSessionProvider = ({ children }) => children;
+    export const useConfigStore = store({ providers: [], currentAgentName: undefined });
+    export const useProjectsStore = store({ projects: [] });
+    export const useSessionUIStore = store({ availableWorktreesByProject: new Map() });
+    export const useUIStore = store({ shortcutOverrides: {}, openContextPanelTab: nothing });
+    export const useAutoReviewStore = (select) => select({ run: useScene((scene) => scene.review) ? run : null, removeRun: nothing });
+    export const selectAutoReviewRun = () => (state) => state.run;
+    export const useRepositoryUrlMatcher = nothing;
+    export const changeRequestTermOfUrl = () => 'pullRequest';
+
+    export const ZoneClosingContext = React.createContext(false);
+    export const ConversationContext = React.createContext({ detached: false, instance: null });
+    export const ComposerPromptReadOnlyContext = React.createContext(false);
+    export const ComposerRecordingSlotContext = React.createContext(null);
+    export { nothing as ConnectionNoticeHost, nothing as BackgroundConversation, nothing as VoiceDestination, nothing as SessionDocks, nothing as MessageSelectionBar, nothing as ReadOnlyPromptBanner, nothing as ReadOnlySessionRows, nothing as FolderGoneMoveButton, nothing as DictationStatusControls };
+    export { nothing as abortCurrentOperation, nothing as readShownSessionId, nothing as useSelectedNestedSessionFolder, nothing as nodeIdOfLocation, nothing as useNodeMark, nothing as usePromptSession, nothing as useSlotComposerRecording, nothing as composerRadius, nothing as stopPrWatch, nothing as stopExtensionWaits };
+    export { no as useChatActionUnavailable, no as isOperatorChildSession, no as useProjectFolderMissing, no as isSessionDirectoryAdmitted, no as useFolderGone, no as useSessionAwaitsDelete, no as useSlotHasComposerRecording };
+  `);
+  writeFileSync(path.join(fixture, 'chat-input.tsx'), `
+    import { SessionActivity } from '@/components/chat/composer/ui/SessionActivity';
+    import { AutoReviewStrip } from '@/components/chat/AutoReviewStrip';
+    import { ExtensionWaitStrip } from '@/components/chat/ExtensionWaitStrip';
+    import { PullRequestWatchStrip } from '@/components/chat/PullRequestWatchStrip';
+
+    export const ChatInput = () => (
+      <div style={{ position: 'relative', width: '100%', height: 48 }}>
+        <SessionActivity enabled>
+          <AutoReviewStrip />
+          <PullRequestWatchStrip sessionId="ses_fixture" />
+          <ExtensionWaitStrip sessionId="ses_fixture" />
+        </SessionActivity>
+      </div>
+    );
+  `);
+  const imports = LOCALES.map((locale, index) => `import { dict as d${index} } from '@/lib/i18n/messages/${locale}';`).join('\n');
+  writeFileSync(path.join(fixture, 'fixture.tsx'), `
+    import { createRoot } from 'react-dom/client';
+    import { flushSync } from 'react-dom';
+    import { ComposerSlot } from '@/components/chat/column/ComposerSlot';
+    import { useExtensionWaitsStore } from '@/sync/extension-waits';
+    import { usePrWatchStore } from '@/sync/pr-watch';
+    import { I18nContext } from '@/lib/i18n/react-context';
+    import { formatTemplate } from '@/lib/i18n/format';
+    import { useScene } from './stub';
+    import '@/index.css';
+    ${imports}
+
+    const dicts = { ${LOCALES.map((locale, index) => `'${locale}': d${index}`).join(', ')} };
+    const root = createRoot(document.getElementById('root'));
+    const nothing = () => {};
+    const many = (count, make) => new Map(count ? [['ses_fixture', Array.from({ length: count }, (_, index) => make(index))]] : []);
+    let revision = 0;
+    window.setScene = (scene) => flushSync(() => useScene.setState(scene));
+    window.renderRow = ({ locale, returnShown = false, watches = 1, waitTitle = 'a colleague who reads the draft of the release announcement', scene }) => {
+      const direction = locale === 'ar' || locale === 'he' ? 'rtl' : 'ltr';
+      document.documentElement.dir = direction;
+      document.documentElement.lang = locale;
+      const i18n = { locale, direction, locales: [locale], setLocale() {}, label: (value) => value, t: (key, params) => formatTemplate(dicts[locale][key], params) };
+      flushSync(() => {
+        useScene.setState({ phrase: 'chat.agentStatus.command', model: 'opus', working: true, review: true, ...scene });
+        useExtensionWaitsStore.setState({ bySession: many(1, () => ({ waitId: 'w', sessionID: 'ses_fixture', directory: '/repo', source: 'kit/reply', extension: 'Wait Kit', title: waitTitle, label: null, startedAt: 1, status: 'waiting' })) });
+        usePrWatchStore.setState({ bySession: many(watches, (index) => ({ sessionID: 'ses_fixture', directory: '/repo', url: 'https://example.com/pull/' + index, number: 5000 + index, title: '', status: 'pending', startedAt: 1 })) });
+        root.render(<I18nContext.Provider key={++revision} value={i18n}>
+          <main style={{ position: 'relative', height: 844 }}>
+            <ComposerSlot attachComposerSlot={nothing} floatingComposer isDesktopExpandedInput={false} draftLayoutVisible={false} useCompactDraftLayout={false}
+              draftPresentationExiting={false} showRiders showScrollToBottom={returnShown} sessionIsWorking onResumeToLatest={nothing} userOwnsScroll={returnShown}
+              onStatusOverlayNode={nothing} promptReadOnly={false} messageSelectionActive={false} currentSessionId="ses_fixture" directory="/repo" isMobile
+              spaceArchiveName={null} hideReturnToParent={false} sessionStatusType="busy" active onScreen scrollToBottomOnSend={nothing} />
+          </main>
+        </I18nContext.Provider>);
+      });
+    };
+
+    const boxOf = (target) => {
+      const { left, right, top, bottom, width, height } = target.getBoundingClientRect();
+      return { left, right, top, bottom, width, height };
+    };
+    const textBox = (element) => {
+      const range = document.createRange();
+      range.selectNodeContents(element);
+      return boxOf(range);
+    };
+    const whole = (element) => element.scrollWidth <= element.clientWidth && element.scrollHeight <= element.clientHeight;
+    window.measureRow = (returnShown) => {
+      const chip = returnShown ? document.querySelector('[data-scroll-return]').parentElement : document.querySelector('.oc-status-chip');
+      const phrase = chip.querySelector(returnShown ? '[data-scroll-return] > span:last-child > span' : '[role=status] > span:last-child');
+      const pill = document.querySelector('.oc-activity-pill');
+      const column = pill.closest('.chat-input-column');
+      const more = pill.querySelector('.oc-activity-more');
+      const parts = [...pill.querySelectorAll('[data-activity-part]')];
+      return {
+        chip: boxOf(chip), pill: boxOf(pill), column: column.clientWidth - 2 * parseFloat(getComputedStyle(column).paddingLeft),
+        phrase: phrase.textContent, phraseWidth: textBox(phrase).width, phraseWhole: whole(phrase),
+        pillWhole: pill.scrollWidth <= pill.clientWidth,
+        shown: parts.filter((part) => part.getBoundingClientRect().width > 0).map((part) => part.dataset.activityPart),
+        words: parts.some((part) => part.querySelector('span').getBoundingClientRect().width > 0),
+        folded: more.hidden ? null : more.textContent,
+        sections: [...document.querySelectorAll('.oc-activity-card > [data-section]')].map((section) => section.dataset.section),
+      };
+    };
+    window.focusableInStatus = () => [...document.querySelectorAll('.oc-status-chip button')].map((button) => {
+      button.focus();
+      return document.activeElement === button;
+    });
+  `);
+  const stub = path.join(fixture, 'stub.tsx');
+  return { fixture, ...await serveFixture({ root: fixture, aliases: [
+    { find: /^\.\.\/ChatInput$/, replacement: path.join(fixture, 'chat-input.tsx') },
+    ...STUBBED.map((find) => ({ find, replacement: stub })),
+  ] }) };
+}
+
+const centre = ({ top, bottom }) => (top + bottom) / 2;
+
+function assertChips(row, where) {
+  assert.ok(Math.abs(row.chip.height - row.pill.height) < 0.5, `both chips have one height, ${where}`);
+  assert.ok(Math.abs(centre(row.chip) - centre(row.pill)) < 0.5, `both chips share a centre line, ${where}`);
+  assert.ok(row.chip.right <= row.pill.left || row.pill.right <= row.chip.left, `the chips do not overlap, ${where}`);
+  assert.ok(row.pillWhole && row.shown.length > 0, `the pill shows whole icons, ${where}`);
+  assert.equal(row.words, false, `the pill shows icons while the agent works, ${where}`);
+}
+
+async function assertActivityRow(client, url) {
+  const evaluate = async (expression) => {
+    const result = await client.send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true });
+    assert.equal(result.exceptionDetails, undefined, result.exceptionDetails?.exception?.description);
+    return result.result.value;
+  };
+  const until = async (expression) => {
+    const deadline = Date.now() + 60_000;
+    while (Date.now() < deadline) {
+      if (await evaluate(expression)) return;
+      await wait(50);
+    }
+    assert.fail(`Timed out waiting for ${expression}`);
+  };
+  const settle = () => evaluate('document.fonts.ready.then(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true)))))');
+  const draw = async (scene) => {
+    await evaluate(`window.renderRow(${JSON.stringify(scene)})`);
+    await settle();
+    return evaluate(`window.measureRow(${scene.returnShown === true})`);
+  };
+  const show = async (scene, text) => {
+    await evaluate(`window.setScene(${JSON.stringify(scene)})`);
+    await until(`document.querySelector('.oc-status-chip [role=status]')?.textContent === ${JSON.stringify(text)}`);
+    await settle();
+    return evaluate('window.measureRow(false)');
+  };
+  const load = async (width) => {
+    await client.send('Emulation.setDeviceMetricsOverride', { width, height: 844, deviceScaleFactor: 2, mobile: true });
+    await client.send('Page.navigate', { url });
+    await until('typeof window.renderRow === "function"');
+    assert.ok(await evaluate('document.fonts.load(\'16px "OC Test Sans"\').then((faces) => faces.length)') > 0, 'the test font loads');
+  };
+
+  await client.send('Page.enable');
+  await client.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
+  await client.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
+
+  for (const width of [360, 375]) {
+    await load(width);
+    for (const locale of LOCALES) {
+      for (const returnShown of [true, false]) {
+        const row = await draw({ locale, returnShown });
+        const where = `${locale} ${returnShown ? 'return button' : 'status'} at ${width}px: ${JSON.stringify(row)}`;
+        assert.equal(row.column, width - 24, `the row has the phone's width, ${where}`);
+        assertChips(row, where);
+        assert.deepEqual([row.shown, row.folded], [['review', 'watch'], '+1'], `the last entry folds into a count without the model, ${where}`);
+        if (row.phraseWidth <= PHRASE_ROOM_PX) assert.ok(row.phraseWhole, `the phrase shows whole, ${where}`);
+        if (locale === 'en') assert.ok(row.phrase === 'Running a command' && row.phraseWhole, `the phrase shows whole, ${where}`);
+        assert.deepEqual(row.sections, ['model', 'review', 'watch', 'wait'], `the card names the model the status leaves out, ${where}`);
+      }
+    }
+  }
+
+  const announced = async () => {
+    const { nodes } = await client.send('Accessibility.getFullAXTree');
+    return nodes.filter((node) => !node.ignored && node.role?.value === 'status').map((node) => node.name?.value);
+  };
+  await draw({ locale: 'en' });
+  assert.deepEqual(await evaluate('window.focusableInStatus()'), [true, true], 'the visible status offers the card and the background button');
+  await draw({ locale: 'en', returnShown: true });
+  assert.deepEqual(await evaluate('window.focusableInStatus()'), [false, false], 'the status hidden behind the return button takes no focus');
+  assert.ok((await announced()).includes('Running a command'), 'the hidden status is still announced');
+
+  await load(390);
+  const three = await draw({ locale: 'en' });
+  assertChips(three, JSON.stringify(three));
+  assert.deepEqual([three.shown, three.folded, three.phraseWhole], [['review', 'watch', 'wait'], null, true], `three entries fit beside the phrase: ${JSON.stringify(three)}`);
+
+  await load(440);
+  const named = await draw({ locale: 'en', watches: 0 });
+  assert.equal(named.phrase, 'Opus is running a command', JSON.stringify(named));
+  assert.ok(named.phraseWhole);
+  assert.deepEqual(named.sections, ['review', 'wait'], 'the card does not repeat the model');
+  const change = async (phrase, text) => {
+    const row = await show({ phrase }, text);
+    assert.deepEqual([row.pill, row.shown], [named.pill, named.shown], `the pill stays as the phrase changes to "${text}"`);
+    return row;
+  };
+  assert.deepEqual((await change('chat.agentStatus.thinking', 'Opus is thinking')).sections, ['review', 'wait']);
+  assert.deepEqual((await change('chat.agentStatus.secretRun', 'Running a command with secrets')).sections, ['model', 'review', 'wait'], 'a cut phrase moves the model to the card');
+  assert.deepEqual((await change('chat.agentStatus.thinking', 'Thinking')).sections, ['model', 'review', 'wait'], 'the model stays off while the agent keeps working');
+
+  await client.send('Emulation.setDeviceMetricsOverride', { width: 812, height: 440, deviceScaleFactor: 2, mobile: true });
+  await settle();
+  const turned = await evaluate('window.measureRow(false)');
+  assert.deepEqual([turned.phrase, turned.sections], ['Opus is thinking', ['review', 'wait']], `the model comes back once the row is wider than where it was cut: ${JSON.stringify(turned)}`);
+
+  await load(472);
+  const oneWait = { locale: 'en', watches: 0, waitTitle: 'the build' };
+  const unnamed = await draw({ ...oneWait, scene: { model: null, review: false } });
+  assert.ok(unnamed.words && unnamed.phrase === 'Running a command', `the words fit while no model was ever known: ${JSON.stringify(unnamed)}`);
+  await evaluate(`window.renderRow(${JSON.stringify({ ...oneWait, scene: { model: 'claude-sonnet-4', working: false, review: false } })})`);
+  await settle();
+  const started = await evaluate(`(window.setScene({ working: true }), new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve(window.measureRow(false))))))`);
+  assert.deepEqual([started.words, started.phrase, started.phraseWhole, started.sections], [false, 'Claude Sonnet 4 is running a command', true, ['wait']], `a turn starts with icons beside the model: ${JSON.stringify(started)}`);
+  const compacting = await show({ model: null }, 'Running a command');
+  assert.deepEqual([compacting.pill, compacting.words, compacting.sections], [started.pill, false, ['wait']], 'the pill stays while a compaction reports no model');
+}
+
+let chrome;
+try {
+  chrome = resolveChrome(process.env.OPENCHAMBER_TEST_CHROME);
+} catch (error) {
+  if (process.env.OPENCHAMBER_TEST_CHROME) throw error;
+}
+test('the status and the activity pill share a phone\'s row whole in every locale, and keep the model where it fits', {
+  skip: !chrome && 'Set OPENCHAMBER_TEST_CHROME to run the browser regression', timeout: 240_000,
+}, async () => {
+  const fixture = await createActivityRowFixture();
+  let browser;
+  let client;
+  try {
+    const port = await reservePort();
+    browser = launchChrome({ chrome, port, profileDir: path.join(fixture.fixture, 'profile'), headless: true, extraArgs: ['--no-sandbox', '--disable-dev-shm-usage'] });
+    const target = await createPageTarget(port);
+    client = new CdpClient(target.webSocketDebuggerUrl);
+    await client.connect();
+    await assertActivityRow(client, fixture.url);
+  } finally {
+    client?.close();
+    if (browser && browser.exitCode === null) {
+      const exited = once(browser, 'exit');
+      browser.kill('SIGTERM');
+      await Promise.race([exited, wait(3_000)]);
+      if (browser.exitCode === null) browser.kill('SIGKILL');
+    }
+    await fixture.close();
+  }
+});

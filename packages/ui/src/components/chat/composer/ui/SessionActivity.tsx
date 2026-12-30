@@ -4,9 +4,14 @@ import type { IconName } from '@/components/icon/icons';
 import { useI18n } from '@/lib/i18n';
 import { getRuntimeKey } from '@/lib/runtime-switch';
 import { useActivityPillLayout } from '@/hooks/useActivityPillLayout';
+import { useActivityRowView, useReportActivityCard } from '@/hooks/useActivityRow';
+import { ComposerPromptReadOnlyContext } from '@/lib/dictation/composerRecording';
 import { useActivityCardDismiss, useActivitySectionInView } from '@/hooks/useActivityCard';
+import { ProviderLogo } from '@/components/ui/ProviderLogo';
 import { useShownSession } from '../../column/useShownSession';
 import { useMobileAutocompleteMaxHeight } from '../../useMobileAutocompleteMaxHeight';
+import { useStableHandler } from '../input/useStableHandler';
+import { selectModelInCard } from '../state/activityRow';
 import { ActivityDisclosure, Registry } from './activityDisclosure';
 import './sessionActivity.css';
 
@@ -19,7 +24,6 @@ type Entry = {
     title?: string;
     color?: string;
     count?: number;
-    grouped?: boolean;
     groupAction?: React.ReactNode;
     attention?: string;
     requestKeys?: string[];
@@ -47,11 +51,13 @@ export function SessionActivity({ enabled, children }: React.PropsWithChildren<{
         return () => setItems(previous => previous.filter(item => item !== scoped));
     }, [scope]);
     const items = React.useMemo(() => registered.filter(item => item.scope === scope), [registered, scope]);
+    const model = useActivityRowView(selectModelInCard);
+    const behindReadOnlyBanner = React.useContext(ComposerPromptReadOnlyContext);
     return (
         <Registry.Provider value={enabled ? register : null}>
             {children}
-            {enabled && registered.length > 0 && (
-                <ActivityPanel items={items} segments={items.length ? items : registered} early={early} />
+            {enabled && !behindReadOnlyBanner && (registered.length > 0 || model) && (
+                <ActivityPanel scope={scope} items={items} segments={items.length ? items : registered} model={model} early={early} />
             )}
         </Registry.Provider>
     );
@@ -62,23 +68,29 @@ function isRequest(item: Entry) {
 }
 
 function isGrouped(item: Entry) {
-    return item.grouped ?? (item.count ?? 1) > 1;
+    return (item.count ?? 1) > 1;
 }
 
 function Mark({ item }: { item: Entry }) {
     return <Icon name={item.icon} aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" style={{ color: item.color }} />;
 }
 
-function ActivityPanel({ items, segments, early }: { items: Entry[]; segments: Entry[]; early: boolean }) {
+function ActivityPanel({ scope, items, segments, model, early }: {
+    scope: string;
+    items: Entry[];
+    segments: Entry[];
+    model: ReturnType<typeof selectModelInCard>;
+    early: boolean;
+}) {
     const { t } = useI18n();
     const id = React.useId();
     const card = React.useRef<HTMLDivElement>(null);
     const anchor = React.useRef<HTMLDivElement>(null);
     const rail = React.useRef<HTMLDivElement>(null);
     const arrow = React.useRef<HTMLButtonElement>(null);
-    const switching = !items.length;
-    const first = segments[0];
-    const onlyDone = segments.length === 1 && first.kind === 'done';
+    const hasPill = segments.length > 0;
+    const switching = hasPill && !items.length;
+    const onlyDone = segments.length === 1 && segments[0].kind === 'done';
     const [doneFits, setDoneFits] = React.useState(false);
     const quickOnly = onlyDone && doneFits;
     const urgent = items.find(item => item.attention);
@@ -87,6 +99,15 @@ function ActivityPanel({ items, segments, early }: { items: Entry[]; segments: E
     const [expanded, setExpanded] = React.useState<Kind[]>(urgent ? [urgent.kind] : []);
     const [target, setTarget] = React.useState<Kind | null>(urgent?.kind ?? null);
     const [current, setCurrent] = React.useState<Kind | null>(urgent?.kind ?? null);
+    const [last, setLast] = React.useState({ scope, hasPill });
+    if (last.scope !== scope || last.hasPill !== hasPill) {
+        setLast({ scope, hasPill });
+        if (last.scope !== scope || !hasPill) {
+            setOpen(false);
+            setTarget(null);
+            setCurrent(null);
+        }
+    }
     const reveal = React.useCallback((kind: Kind) => {
         setOpen(true);
         setCurrent(kind);
@@ -102,12 +123,6 @@ function ActivityPanel({ items, segments, early }: { items: Entry[]; segments: E
         lastUrgent.current = { kind: urgentKind, attention, requestKeys };
         setExpanded(open => open.every(k => items.some(item => item.kind === k))
             ? open : open.filter(k => items.some(item => item.kind === k)));
-        if (switching) {
-            setOpen(false);
-            setTarget(null);
-            setCurrent(null);
-            return;
-        }
         if (previous.kind === urgentKind && previous.attention === attention
             && !requestKeys?.some(key => !previous.requestKeys?.includes(key))) return;
         if (urgentKind) reveal(urgentKind);
@@ -115,14 +130,14 @@ function ActivityPanel({ items, segments, early }: { items: Entry[]; segments: E
             setOpen(false);
             setTarget(null);
         }
-    }, [attention, urgentKind, requestKeys, reveal, expanded, target, switching, items]);
+    }, [attention, urgentKind, requestKeys, reveal, expanded, target, items]);
 
     const layoutKey = JSON.stringify(segments.map(item => [item.kind, item.label, item.count, Boolean(item.quick)]));
     const onFit = React.useCallback((fits: boolean) => {
         setDoneFits(fits);
         if (fits) setOpen(false);
     }, []);
-    useActivityPillLayout({ rail, disclosure: arrow, layoutKey, onlyDone, onFit });
+    useActivityPillLayout({ rail, layoutKey, hasPill, onFit });
     useActivitySectionInView(card, open ? target : null, items);
 
     const toggle = (kind: Kind) => {
@@ -137,6 +152,13 @@ function ActivityPanel({ items, segments, early }: { items: Entry[]; segments: E
     }, []);
     const hide = React.useCallback(() => setOpen(false), []);
     useActivityCardDismiss(anchor, { open, onEscape: close, onOutside: hide });
+    const toggleCard = useStableHandler(() => {
+        if (open) close();
+        else if (expanded.length || !hasPill) setOpen(true);
+        else reveal(segments[0].kind);
+    });
+    const hasCard = !switching && !quickOnly;
+    useReportActivityCard({ id, present: hasCard, open, toggle: toggleCard });
     const quick = segments.find(item => item.quick);
     const activeSegment = open && current && expanded.includes(current) ? current : null;
     const surface = 'oc-glass-floating border border-black/[0.06] dark:border-white/[0.08]';
@@ -144,7 +166,7 @@ function ActivityPanel({ items, segments, early }: { items: Entry[]; segments: E
         <div ref={anchor} data-inline-picker-host="" className="chat-input-column oc-activity-anchor absolute inset-x-0 bottom-full z-20 pointer-events-none">
             <div className="relative flex flex-col-reverse items-end">
                 <div ref={rail} className="oc-activity-rail" inert={switching}>
-                    <div className={`oc-activity-pill oc-surface-floating ${surface} pointer-events-auto`} role="group" aria-label={t('chat.activity.title')}>
+                    {hasPill && <div className={`oc-activity-pill oc-surface-floating ${surface} pointer-events-auto`} role="group" aria-label={t('chat.activity.title')}>
                         {segments.map(item => (
                             <button type="button" key={item.kind} data-activity-part={item.kind} className="oc-control-focus"
                                 disabled={quickOnly} title={item.label} aria-label={item.label}
@@ -153,18 +175,27 @@ function ActivityPanel({ items, segments, early }: { items: Entry[]; segments: E
                                 aria-controls={quickOnly ? undefined : `${id}-${item.kind}`} onClick={() => activeSegment === item.kind ? close() : reveal(item.kind)}>
                                 <Mark item={item} />
                                 <span key={item.label} className="truncate">{item.label}</span>
-                                {item.count !== undefined && <small>{item.count}</small>}
+                                {isGrouped(item) && <small>{item.count}</small>}
                             </button>
                         ))}
                         {quick && <div className="oc-activity-quick" inert={early}>{quick.quick}</div>}
-                        <button type="button" ref={arrow} aria-label={t('chat.activity.title')} aria-controls={id} aria-expanded={open}
-                            className="oc-control-focus" onClick={() => open ? close() : expanded.length ? setOpen(true) : reveal(first.kind)}>
+                        <button type="button" ref={arrow} data-activity-arrow="" aria-label={t('chat.activity.title')} aria-controls={id} aria-expanded={open}
+                            className="oc-control-focus" onClick={toggleCard}>
+                            <small dir="ltr" className="oc-activity-more" hidden />
                             <Icon name="arrow-up-s" className="size-3.5" />
                         </button>
-                    </div>
+                    </div>}
                 </div>
-                {!switching && !quickOnly && <div ref={card} id={id} inert={!open}
+                {hasCard && <div ref={card} id={id} inert={!open}
                     className={`oc-activity-card oc-glass-popover ${surface} pointer-events-auto`} onWheel={() => setTarget(null)} onTouchStart={() => setTarget(null)}>
+                    {model && <div data-section="model">
+                        <div className="oc-activity-fold" data-open="true">
+                            <div className="flex oc-composer-row items-center gap-2">
+                                {model.providerId && <ProviderLogo providerId={model.providerId} alt="" fallback={null} className="size-3.5 shrink-0" />}
+                                <span className="min-w-0 flex-1 truncate typography-meta text-foreground">{model.model}</span>
+                            </div>
+                        </div>
+                    </div>}
                     {items.map(item => {
                         const active = expanded.includes(item.kind);
                         const grouped = isGrouped(item);
@@ -181,7 +212,7 @@ function ActivityPanel({ items, segments, early }: { items: Entry[]; segments: E
                                             aria-controls={`${name}-body`} onClick={() => toggle(item.kind)}>
                                             <Mark item={item} />
                                             <span dir="auto" className="min-w-0 truncate oc-ui-start-align" title={item.title ?? item.label}>{item.title ?? item.label}</span>
-                                            {item.count !== undefined && <span className="col-start-4 typography-micro tabular-nums text-muted-foreground">{item.count}</span>}
+                                            {item.title !== undefined && item.count !== undefined && <span className="col-start-4 typography-micro tabular-nums text-muted-foreground">{item.count}</span>}
                                             <Icon name="arrow-right-s" className="col-start-5 size-3.5 rtl:rotate-180" />
                                         </button>
                                         {active && item.groupAction && <div className="oc-activity-group-action">{item.groupAction}</div>}

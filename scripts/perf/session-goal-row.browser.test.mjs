@@ -72,6 +72,7 @@ async function createGoalRowFixture() {
     export const useGlobalSessionsStore = (select) => select({ entityById: new Map() });
     const shown = { session: { sessionId: 'ses_fixture', directory: '/repo' }, early: false };
     export const useShownSession = () => shown;
+    export const ProviderLogo = () => null;
   `);
   const imports = LOCALES.map((locale, index) => `import { dict as d${index} } from '@/lib/i18n/messages/${locale}';`).join('\n');
   writeFileSync(path.join(fixture, 'fixture.tsx'), `
@@ -83,6 +84,8 @@ async function createGoalRowFixture() {
     import { ExtensionWaitStrip } from '@/components/chat/ExtensionWaitStrip';
     import { SessionGoalRow as GoalRow } from '@/components/chat/SessionGoalRow';
     import { SessionActivity } from '@/components/chat/composer/ui/SessionActivity';
+    import { createActivityRow } from '@/components/chat/composer/state/activityRow';
+    import { ActivityRowContext } from '@/hooks/useActivityRow';
     import { I18nContext } from '@/lib/i18n/react-context';
     import { formatTemplate } from '@/lib/i18n/format';
     import '@/index.css';
@@ -130,6 +133,7 @@ async function createGoalRowFixture() {
 
     const dicts = { ${LOCALES.map((locale, index) => `'${locale}': d${index}`).join(', ')} };
     const root = createRoot(document.getElementById('root'));
+    const activityRow = createActivityRow();
     let revision = 0;
     window.renderGoalRow = (locale, font, inCard) => {
       document.documentElement.style.setProperty('--font-sans', JSON.stringify(font));
@@ -137,7 +141,7 @@ async function createGoalRowFixture() {
       document.documentElement.dir = direction;
       document.documentElement.lang = locale;
       const i18n = { locale, direction, locales: [locale], setLocale() {}, label: (value) => value, t: (key, params) => formatTemplate(dicts[locale][key], params) };
-      flushSync(() => root.render(<I18nContext.Provider key={++revision} value={i18n}><div style={{ position: 'relative', marginTop: 400 }}><SessionActivity enabled={inCard}><SessionGoalRow sessionId="ses_fixture" directory="/repo" /></SessionActivity></div></I18nContext.Provider>));
+      flushSync(() => root.render(<I18nContext.Provider key={++revision} value={i18n}><div style={{ position: 'relative', marginTop: 400 }}><ActivityRowContext.Provider value={activityRow}><SessionActivity enabled={inCard}><SessionGoalRow sessionId="ses_fixture" directory="/repo" /></SessionActivity></ActivityRowContext.Provider></div></I18nContext.Provider>));
     };
     window.measureGoalRow = () => {
       const row = document.querySelector('.oc-composer-row');
@@ -185,6 +189,7 @@ async function createGoalRowFixture() {
     { find: /^@\/sync\/global-session-status$/, replacement: stub },
     { find: /^@\/stores\/useGlobalSessionsStore$/, replacement: stub },
     { find: /^(?:\.\.\/)+column\/useShownSession$/, replacement: stub },
+    { find: /^@\/components\/ui\/ProviderLogo$/, replacement: stub },
   ] }) };
 }
 

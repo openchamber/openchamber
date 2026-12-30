@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeEach, expect, spyOn, test } from 'bun:test';
+import { afterAll, afterEach, beforeEach, expect, jest, spyOn, test } from 'bun:test';
 import { act, useEffect } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { OpenCode } from '@opencode/client';
@@ -28,6 +28,12 @@ const { getInlineCommentDraftKey, useInlineCommentDraftStore } = await import('@
 const sessionActions = await import('@/sync/session-actions');
 const { useSelectionStore } = await import('@/sync/selection-store');
 const { useFolderMissing } = await import('@/components/session/sidebar/projects/useProjectFolderMissing');
+const { ActivityRowContext } = await import('@/hooks/useActivityRow');
+const { createActivityRow } = await import('../state/activityRow');
+const { ComposerPromptReadOnlyContext } = await import('@/lib/dictation/composerRecording');
+const { ExtensionWaitStrip } = await import('../../ExtensionWaitStrip');
+const { StatusRowContainer } = await import('../../StatusRowContainer');
+const { default: ScrollToBottomButton } = await import('../../components/ScrollToBottomButton');
 const { ComposerSessionContext, ComposerSessionHints, ComposerSessionRows } = await import('./ComposerSessionRows');
 
 const session = (id: string): Session => ({
@@ -59,9 +65,14 @@ const sentReplies: string[][] = [];
 let replyGate: Promise<void> | undefined;
 let host: HTMLDivElement;
 let root: Root;
-const column = (id: string, own: { folderMissing?: boolean; agentStatus?: string; settled?: boolean; activity?: boolean } = {}) => act(async () => root.render(
-  <SyncProvider sdk={sdk} directory="/repo"><I18nProvider><Probe gone={own.folderMissing === true} /><ChatColumnSessionContext.Provider value={{ sessionId: id, directory: '/repo' }}>
+let activityRow = createActivityRow();
+const column = (id: string, own: { folderMissing?: boolean; agentStatus?: string; settled?: boolean; activity?: boolean; riders?: 'status' | 'return'; keptComposer?: boolean } = {}) => act(async () => root.render(
+  <SyncProvider sdk={sdk} directory="/repo"><I18nProvider><Probe gone={own.folderMissing === true} /><ChatColumnSessionContext.Provider value={{ sessionId: id, directory: '/repo' }}><ActivityRowContext.Provider value={activityRow}>
     <Transcript id="a" />
+    {own.riders && <div data-composer-riders="true">
+      <ScrollToBottomButton visible={own.riders === 'return'} working onClick={() => {}} />
+      <StatusRowContainer />
+    </div>}
     <SessionActivity enabled={Boolean(own.activity)}>
     <ComposerSessionRows sessionId={id} directory="/repo" draftOpen={false} folderMissing={own.folderMissing === true} busy={false} agentStatus={own.agentStatus} agentSettled={own.settled !== false}
       composerRows={<p>composer of {id}</p>} composerAgentName={undefined} onEditQueued={() => {}} onSendQueued={() => {}} />
@@ -71,7 +82,10 @@ const column = (id: string, own: { folderMissing?: boolean; agentStatus?: string
     <ComposerSessionContext target={null} className="context" isMobile={false} onOpenAttachment={() => {}} surfaceActive />
     <SessionDocks directory="/repo" hidden={false} />
     </SessionActivity>
-  </ChatColumnSessionContext.Provider></I18nProvider></SyncProvider>,
+    {own.keptComposer && <ComposerPromptReadOnlyContext.Provider value={true}>
+      <SessionActivity enabled><ExtensionWaitStrip sessionId={id} /></SessionActivity>
+    </ComposerPromptReadOnlyContext.Provider>}
+  </ActivityRowContext.Provider></ChatColumnSessionContext.Provider></I18nProvider></SyncProvider>,
 ));
 useSessionUIStore.setState({ setCurrentSession: async (id) => { useSessionUIStore.setState({ currentSessionId: id }); } });
 const open = (currentSessionId: string | null) => act(async () => useSessionUIStore.setState({ currentSessionId }));
@@ -82,6 +96,7 @@ beforeEach(async () => {
   host = document.createElement('div');
   document.body.append(host);
   root = createRoot(host);
+  activityRow = createActivityRow();
   resetBackgroundShells();
   useProjectsStore.setState({ projects: [{ id: 'project', path: '/repo' }] });
   useSelectionStore.setState({ sessionPickedAgents: new Map() });
@@ -217,6 +232,159 @@ test('desktop activity opens the chosen section without folding its neighbours o
   expect(part('queue')).toBeNull();
   expect(part('permission')).toBeNull();
   expect(arrow().getAttribute('aria-expanded')).toBe('false');
+});
+
+const work = async (entries: 'wait' | 'none', riders: 'status' | 'return' = 'status') => {
+  await act(async () => {
+    resetBackgroundShells();
+    if (entries === 'none') useExtensionWaitsStore.setState({ bySession: new Map() });
+    usePrWatchStore.setState({ bySession: new Map() });
+    useMessageQueueStore.setState({ queuedMessages: {} });
+    getSyncChildStores().getChild('/repo')!.setState({
+      session: IDS.map((id) => ({ ...session(id), metadata: {} })),
+      session_status: { a: { type: 'busy' } },
+      message: { a: [{ id: 'msg_1', sessionID: 'a', role: 'assistant', agent: 'build', providerID: 'p', modelID: 'opus', time: { created: 1 } }] },
+      part: { msg_1: [{ id: 'call_1', sessionID: 'a', messageID: 'msg_1', callID: 'call_1', type: 'tool', tool: 'shell', state: { status: 'running', input: {}, time: { start: 1 } } }] },
+    });
+  });
+  await open('a');
+  await column('a', { activity: true, riders });
+  activityRow.attachRuler(host.querySelector<HTMLElement>('[data-composer-riders]')!);
+};
+const activity = {
+  card: () => host.querySelector<HTMLElement>('.oc-activity-card'),
+  model: () => host.querySelector('[data-section=model]')?.textContent,
+  parts: () => [...host.querySelectorAll<HTMLElement>('[data-activity-part]')].map((part) => part.dataset.activityPart),
+  toggle: () => host.querySelector<HTMLButtonElement>('[data-activity-toggle]')!,
+  status: () => host.querySelector('[role=status][aria-label]')?.getAttribute('aria-label'),
+};
+const isOpen = () => activity.card()?.hasAttribute('inert') === false;
+
+test('the card names the model once the status drops it, without an entry in the pill', async () => {
+  await work('wait');
+  expect(activity.status()).toBe('Opus is running a command');
+  expect(activity.model()).toBeUndefined();
+  expect(activity.parts()).toEqual(['wait']);
+  await act(async () => activityRow.dropModel());
+  expect(activity.status()).toBe('Running a command');
+  expect(activity.model()).toBe('Opus');
+  expect(activity.card()?.firstElementChild?.getAttribute('data-section')).toBe('model');
+  expect(activity.parts()).toEqual(['wait']);
+});
+
+test('a retry reads the same in the status and the return button, and its model is in the card', async () => {
+  await work('wait', 'return');
+  await act(async () => getSyncChildStores().getChild('/repo')!.setState({ session_status: { a: { type: 'retry', attempt: 3, next: 0, message: '' } } }));
+  expect(activity.status()).toBe('Retrying (attempt 3)');
+  expect(host.querySelector('[role=status][aria-label]')?.textContent).toBe('Retrying');
+  expect(host.querySelector('[data-scroll-return]')?.textContent).toBe('Retrying');
+  expect(activity.model()).toBe('Opus');
+});
+
+test('the status opens the card at the first entry and closes it again', async () => {
+  await work('wait');
+  expect(activity.toggle().getAttribute('aria-controls')).toBe(activity.card()!.id);
+  await act(async () => activity.toggle().click());
+  expect(isOpen()).toBe(true);
+  expect(activity.toggle().getAttribute('aria-expanded')).toBe('true');
+  expect(host.querySelector('[data-activity-part=wait]')?.getAttribute('aria-current')).toBe('true');
+  await act(async () => activity.toggle().click());
+  expect(isOpen()).toBe(false);
+  expect(activity.toggle().getAttribute('aria-expanded')).toBe('false');
+});
+
+test('with nothing pending the status opens a card that holds only the dropped model', async () => {
+  await work('none');
+  expect(activity.card()).toBeNull();
+  expect(activity.toggle()).toBeNull();
+  await act(async () => activityRow.dropModel());
+  expect(host.querySelector('.oc-activity-pill')).toBeNull();
+  await act(async () => activity.toggle().click());
+  expect(isOpen()).toBe(true);
+  expect(activity.card()?.textContent).toBe('Opus');
+  await act(async () => host.querySelector('p')!.click());
+  expect(isOpen()).toBe(false);
+});
+
+test('a permission opens the card that held only the model', async () => {
+  await work('none');
+  await act(async () => activityRow.dropModel());
+  expect(isOpen()).toBe(false);
+  await act(async () => getSyncChildStores().getChild('/repo')!.setState({
+    permission: { a: [{ id: 'per_a', sessionID: 'a', action: 'webfetch', resources: ['https://example.com/'] }] },
+  }));
+  expect(isOpen()).toBe(true);
+  expect(host.querySelector('[data-activity-part=permission]')?.getAttribute('aria-expanded')).toBe('true');
+});
+
+test('an open card closes when its last entry leaves, also with the model still in it', async () => {
+  await work('wait');
+  await act(async () => activityRow.dropModel());
+  await act(async () => activity.toggle().click());
+  expect(isOpen()).toBe(true);
+  await act(async () => useExtensionWaitsStore.setState({ bySession: new Map() }));
+  expect(host.querySelector('.oc-activity-pill')).toBeNull();
+  expect(isOpen()).toBe(false);
+});
+
+test('entries show a count from two up, pull request watches included', async () => {
+  await work('wait');
+  const [wait] = useExtensionWaitsStore.getState().bySession.get('a')!;
+  const watch = { sessionID: 'a', directory: '/repo', url: 'https://example.com/a/pull/1', number: 71, title: 'a', status: 'pending' as const, startedAt: 1 };
+  const show = (waits: number, watches: number) => act(async () => {
+    useExtensionWaitsStore.setState({ bySession: new Map([['a', Array.from({ length: waits }, (_, n) => ({ ...wait, waitId: `w${n}` }))]]) });
+    usePrWatchStore.setState({ bySession: new Map([['a', Array.from({ length: watches }, (_, n) => ({ ...watch, url: `https://example.com/a/pull/${n}` }))]]) });
+  });
+  const counts = () => ['wait', 'watch'].map((kind) => host.querySelector(`[data-activity-part=${kind}] small`)?.textContent);
+  await show(1, 1);
+  expect(counts()).toEqual([undefined, undefined]);
+  await show(2, 3);
+  expect(counts()).toEqual(['2', '3']);
+});
+
+test('a composer kept behind the read-only banner draws no pill or card and leaves those on screen working', async () => {
+  await work('wait');
+  const drawn = () => ['.oc-activity-pill', '.oc-activity-card'].map((part) => host.querySelectorAll(part).length);
+  await column('a', { activity: true, riders: 'status', keptComposer: true });
+  expect(drawn()).toEqual([1, 1]);
+  await column('a', { activity: true, riders: 'status' });
+  expect(drawn()).toEqual([1, 1]);
+  await act(async () => activity.toggle().click());
+  expect(isOpen()).toBe(true);
+});
+
+test('an open card that holds only the model closes with a switch to another working chat', async () => {
+  await work('none');
+  const store = getSyncChildStores().getChild('/repo')!;
+  const { a } = store.getState().message;
+  const retry = { type: 'retry' as const, attempt: 1, next: 0, message: '' };
+  await act(async () => store.setState({
+    session_status: { a: retry, b: retry },
+    message: { a, b: a!.map((message) => ({ ...message, id: 'msg_b', sessionID: 'b' })) },
+  }));
+  await act(async () => activity.toggle().click());
+  expect(isOpen()).toBe(true);
+  await open('b');
+  await column('b', { activity: true, riders: 'status' });
+  expect(activity.model()).toBe('Opus');
+  expect(isOpen()).toBe(false);
+});
+
+test('the status and the return button count a relative retry down to one deadline', async () => {
+  const retry = (attempt: number) => act(async () => getSyncChildStores().getChild('/repo')!.setState({ session_status: { a: { type: 'retry', attempt, next: 30_000, message: '' } } }));
+  const lines = () => ['[role=status][aria-label]', '[data-scroll-return]'].map((line) => host.querySelector(line)?.textContent);
+  await work('wait');
+  jest.useFakeTimers();
+  try {
+    await retry(1);
+    await act(async () => { jest.advanceTimersByTime(10_000); });
+    await column('a', { activity: true, riders: 'return' });
+    expect(lines()).toEqual(['Retrying in 20s', 'Retrying in 20s']);
+    await retry(2);
+    expect(lines()).toEqual(['Retrying in 30s', 'Retrying in 30s']);
+  } finally {
+    jest.useRealTimers();
+  }
 });
 
 test('permission and question coexist, direct choice sends once and a multi-select still waits for submit', async () => {
