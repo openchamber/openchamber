@@ -786,8 +786,8 @@ export const listConfiguredQuotaProviders = async () => {
     configured.add('neuralwatt');
   }
 
-  const nanAuth = normalizeAuthEntry(getAuthEntry(auth, ['nan', 'nan-builders', 'nanbuilders', 'nan_builders']));
-  if (nanAuth && ((nanAuth as Record<string, unknown>).key || (nanAuth as Record<string, unknown>).token)) {
+  const nanAuth = normalizeAuthEntry(getAuthEntry(auth, ['nan', 'nan-builders', 'nanbuilders', 'nan_builders'])) as Record<string, unknown> | null;
+  if (asNonEmptyString(nanAuth?.key) ?? asNonEmptyString(nanAuth?.token)) {
     configured.add('nan');
   }
 
@@ -2778,7 +2778,7 @@ const fetchNanQuota = async (): Promise<ProviderResult> => {
         const limitEntry = asObject(rawLimit);
         const model = asNonEmptyString(limitEntry?.model) ?? '';
         const limit = toNumber(limitEntry?.limit_credits);
-        const usedCredits = toNumber(limitEntry?.used_credits) ?? 0;
+        const usedCredits = Math.max(0, toNumber(limitEntry?.used_credits) ?? 0);
         if (!model || limit === null || limit <= 0) continue;
 
         const percent = limitEntry?.limit_reached

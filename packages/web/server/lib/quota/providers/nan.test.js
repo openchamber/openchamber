@@ -164,6 +164,23 @@ describe('NaN Builders quota provider', () => {
     expect(result.usage.windows.billing_cycle.credits).toEqual({ used: 0, limit: 14000 });
   });
 
+  it('clamps a negative model used figure before reporting its credits', async () => {
+    const payload = {
+      ...DOCUMENTED_USAGE_PAYLOAD,
+      credits: {
+        ...DOCUMENTED_USAGE_PAYLOAD.credits,
+        model_limits: [{ model: 'glm5.3', used_credits: -4, limit_credits: 100, limit_reached: false }],
+      },
+    };
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(mockResponse(payload)));
+
+    const result = await fetchQuota();
+
+    const window = result.usage.models['glm5.3'].windows.billing_cycle;
+    expect(window.credits).toEqual({ used: 0, limit: 100 });
+    expect(window.usedPercent).toBe(0);
+  });
+
   it('marks a frozen billing period as 100%', async () => {
     const payload = {
       ...DOCUMENTED_USAGE_PAYLOAD,

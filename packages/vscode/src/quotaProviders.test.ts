@@ -4268,6 +4268,7 @@ describe('NaN Builders quota provider (VS Code parity)', () => {
 
   test('reads the billing cycle, pack credits and per-model caps', async () => {
     withNanKey();
+    assert.ok((await listConfiguredQuotaProviders()).includes('nan'));
     const result = await run({
       credits: {
         allowance: 100, used: 26, remaining: 74, period_end: '2027-01-15T00:00:00Z',
@@ -4295,6 +4296,9 @@ describe('NaN Builders quota provider (VS Code parity)', () => {
     const negative = await run({ credits: { allowance: 100, used: -5 } });
     assert.equal(negative.ok, true);
     assert.deepEqual(negative.usage?.windows.billing_cycle?.credits, { used: 0, limit: 100 });
+
+    const modelNegative = await run({ credits: { allowance: 100, used: 1, model_limits: [{ model: 'glm-4.7', limit_credits: 50, used_credits: -4 }] } });
+    assert.deepEqual(modelNegative.usage?.models?.['glm-4.7']?.windows.billing_cycle?.credits, { used: 0, limit: 50 });
   });
 
   test('ignores a model_limits that is not a list instead of losing the read', async () => {
@@ -4314,6 +4318,7 @@ describe('NaN Builders quota provider (VS Code parity)', () => {
     assert.equal(result.ok, false);
     assert.equal(result.configured, false);
     assert.equal(result.error, 'Not configured');
+    assert.equal((await listConfiguredQuotaProviders()).includes('nan'), false);
   });
 });
 

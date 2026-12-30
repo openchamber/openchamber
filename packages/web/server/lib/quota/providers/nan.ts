@@ -160,7 +160,7 @@ export const fetchQuota = async () => {
         const limitEntry = asModelLimit(rawLimit);
         const model = asNonEmptyString(limitEntry?.model)?.trim() ?? '';
         const limit = toNumber(limitEntry?.limit_credits);
-        const usedCredits = toNumber(limitEntry?.used_credits) ?? 0;
+        const usedCredits = Math.max(0, toNumber(limitEntry?.used_credits) ?? 0);
         if (!model || limit === null || limit <= 0) continue;
 
         const percent = limitEntry?.limit_reached
