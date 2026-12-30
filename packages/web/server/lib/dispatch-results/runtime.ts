@@ -9,7 +9,7 @@ import { createProviderRecovery } from './provider-recovery.js';
 import { entrySchema, type DispatchEntry, type DispatchRegistration, type ParentMessage } from './dispatch-entry.js';
 import type { SessionClient } from '../openchamber-sessions/opencode-client-contract.js';
 import { createSessionActivityProbe } from '../opencode/session-activity.js';
-import { createDispatchResultStore } from './store.js';
+import { createDispatchResultStore, owesAnswer } from './store.js';
 import { createRegistrationRecovery, dispatchReceipt } from './registration-recovery.js';
 import { createTeamStanding, type LeadReportSources } from './team-standing.js';
 import { combinedOutcome, DELETED_OUTCOME, joinBodies, NOTHING_LEFT_NOTICE, NEXT_TURN_NOTICE, outcomeBody, stillRunningNotice, WAIT_LIMIT_MS } from './result-text.js';
@@ -267,8 +267,8 @@ export function createDispatchResultsRuntime({
   const ownWork = createOwnWork({
     jobs: activityProbe,
     sources: ownWorkSources,
-    dispatched: (sessionId, active) => [...new Set(Array.from(entries.values())
-      .filter((entry) => !entry.remoteOwner && entry.parentSessionId === sessionId && (!entry.follow || active.has(entry.sessionId) || entry.held || entry.watching || entry.waiting))
+    dispatched: (sessionId, active, answerOwed) => [...new Set(Array.from(entries.values())
+      .filter((entry) => !entry.remoteOwner && entry.parentSessionId === sessionId && (!entry.follow || active.has(entry.sessionId) || (answerOwed ? owesAnswer(entry) : entry.held || entry.watching || entry.waiting)))
       .map((entry) => entry.sessionId).concat(watchReports?.pendingChildren(sessionId) ?? []))],
     readShell: (shellId, directory) => readShell(shellId, directory),
   });
@@ -775,6 +775,7 @@ export function createDispatchResultsRuntime({
     stop,
     readWork,
     boundWait,
+    awaitsWake: (sessionId: string, active: ReadonlySet<string>) => load().then(() => ownWork.awaitsWake(sessionId, active)),
     pending: () => [...entries.values(), ...recovery.pending()].sort((left, right) => left.dispatchedAt - right.dispatchedAt),
     flush,
   };

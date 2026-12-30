@@ -1047,7 +1047,7 @@ const sessionGoalRuntime = createSessionGoalRuntime({
   getSmallModelService: async () => import('./lib/small-model/index.js'),
   classifierEndpoint: () => routingRuntime.classifierEndpoint(),
   jev: createJevClient({ timeoutMs: JEV_BACKGROUND_TIMEOUT_MS }),
-  readSessionMetadata: readStoredSessionMetadata,
+  readSessionMetadata: readStoredSessionMetadata, awaitsWake: (sessionID, active) => dispatchResultsRuntime.awaitsWake(sessionID, active),
   persistSessionGoal: createGoalPersistence(persistSessionMetadataPatch, updateSessionMetadataWith),
   emitGoalNotification: (notice) => {
     void notificationTriggerRuntime.notifyGoalSettled(notice).catch((error) => {

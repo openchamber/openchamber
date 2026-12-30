@@ -735,6 +735,10 @@ the next turn that ends with nothing running, or earlier:
 - when the work is gone and no turn followed within 30 seconds, they go out
   saying nothing is left to wake the session.
 
+The session goal loop holds on the same waits, runs and owed answers
+(`awaitsWake`). It leaves out a `watching` or `escalated` child, which the
+follower no longer waits for: a server left running would hold the parent.
+
 A held turn's text is persisted in the entry (`held`) in the same write that
 moves the cursor past it, so a restart, a long later turn, a deleted child, an
 archive or a takeover cannot lose it: each of them sends it first. The exact

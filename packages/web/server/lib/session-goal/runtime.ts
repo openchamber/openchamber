@@ -7,6 +7,7 @@ import { createGoalInterruptions, type GoalTick, type PersistSessionGoal } from 
 import { createGoalRecovery } from './recovery.js';
 import { createGoalAudit, type GoalAuditOptions, type GoalChecker } from './audit-runner.js';
 import { createSessionActivityProbe } from '../opencode/session-activity.js';
+import { createPendingWork, type AwaitsWake } from './pending-work.js';
 import { unwrapOpenCodeResponse } from '../opencode/response-envelope.js';
 import { isOperatorChildSession, sessionParentId } from '../session-lineage.js';
 import { isRecord, isString } from '../shared/object-guards.js';
@@ -62,6 +63,7 @@ interface GoalRuntimeOptions extends Pick<SessionActivityOptions, 'buildOpenCode
   kickoffQuietMs?: number;
   recheckMs?: number;
   getMaxAutoTurns?: () => number;
+  awaitsWake?: AwaitsWake;
   persistSessionGoal?: PersistSessionGoal | null;
   readSessionMetadata?: ((sessionId: string) => Promise<SessionMetadataInput>) | null;
 }
@@ -118,7 +120,6 @@ const isSessionGoalEnabled = () => readGoalSettings().enabled;
 
 const IDLE_QUIET_MS = 3_000;
 const ACTIVITY_RECHECK_MS = 15_000;
-const BACKGROUND_SHELL_WAIT_MS = 30 * 60 * 1000;
 const KICKOFF_QUIET_MS = 3_000;
 const RESUME_KICKOFF_MS = 250;
 const FETCH_TIMEOUT_MS = 10_000;
@@ -334,11 +335,12 @@ export const createSessionGoalRuntime = ({
   getAuditTimeoutMs = readAuditTimeoutMs,
   persistSessionGoal = null,
   readSessionMetadata = null,
+  awaitsWake = async () => false,
 }: GoalRuntimeOptions): SessionGoalRuntime => {
   const runAudit = createGoalAudit({ classifierEndpoint, getAuditTimeoutMs, getChecker, getSmallModelService, jev });
   const timers = new Map<string, TimerEntry>();
   const inflight = new Set<string>();
-  const readAttempts = new Map<string, GoalTick & { failures: number; activityFailures: number; replyWaits: number; audit?: AbortController }>();
+  const readAttempts = new Map<string, GoalTick & { failures: number; activityFailures: number; replyWaits: number; heldForWake?: boolean; audit?: AbortController }>();
   let stopped = false;
   const interruptions = createGoalInterruptions({
     persistSessionGoal, parseGoalMetadata, recheckMs, onSettled: (sessionId) => rearmPending(sessionId),
@@ -407,15 +409,7 @@ export const createSessionGoalRuntime = ({
     getOpenCodeAuthHeaders,
     timeoutMs: FETCH_TIMEOUT_MS, knownWalkLink,
   });
-
-  const fetchOwnRunningShells = async (session: JsonObject | JsonValue[], sessionId: string, directory: string) => {
-    const location = jsonFields(jsonFields(session)?.location);
-    const shellDirectory = isString(location?.directory) && location.directory
-      ? location.directory
-      : directory;
-    const shells = shellDirectory ? await activityProbe.fetchRunningShells(shellDirectory) : null;
-    return shells && shells.filter((shell) => shell.sessionID === sessionId);
-  };
+  const readPendingWork = createPendingWork(activityProbe, awaitsWake);
 
   const readGoal = async (sessionId: string) => parseGoalMetadata({ metadata: await readSessionMetadata?.(sessionId) });
 
@@ -582,6 +576,8 @@ export const createSessionGoalRuntime = ({
     }
     if (childrenWorking) {
       attempt.activityFailures = 0;
+      attempt.heldForWake ||= await awaitsWake(sessionId, new Set(Object.keys(statuses))).catch(() => false);
+      if (!isCurrent()) return;
       armTimer(sessionId, directory, recheckMs);
       return;
     }
@@ -667,29 +663,22 @@ export const createSessionGoalRuntime = ({
     const assistantText = messagePartsToText(lastAssistant);
 
     if (goal.statusReason !== 'resumed' && !lastAssistantInfo.error) {
-      const jobs = backgroundJobs && await activityProbe.fetchRunningBackgroundJobs(sessionId);
-      const shells = backgroundJobs
-        ? jobs && jobs.filter((job) => job.kind === 'shell')
-        : await fetchOwnRunningShells(session, sessionId, directory);
+      const pending = await readPendingWork({
+        session, sessionId, directory, active: new Set(Object.keys(statuses)),
+        hasJobList: Boolean(backgroundJobs), roundStartedAt: lastUserMessageCreatedAt(messages, goal.createdAt),
+        turnEndedAt: Number(lastAssistantInfo.time.completed), hold: attempt,
+      });
       if (!isCurrent()) return;
-      if (!shells) {
+      if (pending === null) {
         await retryActivity();
         return;
       }
       attempt.activityFailures = 0;
-      if (jobs?.some((job) => job.kind !== 'shell')) {
-        armTimer(sessionId, directory, recheckMs);
-        return;
-      }
-      const roundStartedAt = lastUserMessageCreatedAt(messages, goal.createdAt);
-      const waitingOn = shells.filter((shell) => shell.startedAt >= roundStartedAt);
-      const stillWaiting = waitingOn.some((shell) => Date.now() - shell.startedAt < BACKGROUND_SHELL_WAIT_MS);
-      if (stillWaiting) {
+      if (pending) {
         armTimer(sessionId, directory, recheckMs);
         return;
       }
     }
-
 
     const error = lastAssistantInfo.error;
     const errorName = getErrorName(error);

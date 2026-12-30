@@ -1,7 +1,12 @@
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createSessionGoalRuntime, normalizeMaxAutoTurns } from './runtime.js';
 import { readAuditTimeoutMs } from './audit-timeout.js';
+import { createDispatchResultsRuntime } from '../dispatch-results/runtime.js';
+import { createExtensionWaitsRuntime } from '../extension-waits/runtime.js';
 
 /**
  * The goal record — status, turns, token accounting — lives in
@@ -1285,6 +1290,235 @@ describe('session goal and the job list of OpenCode 2.2.6+', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe('session goal and work that will wake the session', () => {
+  const userRecord = { id: 'msg_u1', sessionID: SESSION_ID, type: 'user', text: 'Wait for it', time: { created: 5 } };
+  const directories = [];
+  const stoppable = [];
+
+  afterEach(async () => {
+    for (const runtime of stoppable.splice(0)) runtime.stop();
+    await Promise.all(directories.splice(0).map((directory) => fs.rm(directory, { recursive: true, force: true })));
+  });
+
+  const scriptWait = (sessionID = SESSION_ID) => ({
+    id: 'wait_script0001', sessionID, directory: '/repo', guestId: null, extensionName: null, type: 'script', title: 'Script',
+    label: 'every 5 minutes', args: { code: 'return null', minutes: 5, hours: 1 }, state: { automationID: 'aut_1' },
+    startedAt: 1_000, nextCheckAt: 10_000_000, failingSince: null, wake: null,
+  });
+  const pull = (sessionID = SESSION_ID) => ({ sessionID, waitId: 'pr_1', title: 'Pull request #1' });
+  const run = (parentSessionId = SESSION_ID, state = 'running') => ({ parentSessionId, id: `run_${parentSessionId}_${state}`, name: 'audit', state });
+  const startTimer = (test) => test.extensionWaits.startWait({ sessionID: SESSION_ID, directory: '/repo', source: 'timer', args: { minutes: 1 } });
+
+  // The goal asks the real result follower, which reads the real wait runtime and its own `ownWork` children.
+  const setup = async ({ waits = [], pulls = [], runs = [], followers = [], goal = activeGoal(), readArchiveState, server = {} } = {}) => {
+    vi.useFakeTimers({ now: 1_000 });
+    quiet();
+    const messages = [userRecord, assistantRecord()];
+    const jobs = [];
+    v2OpenCode({ messages, jobs: () => jobs, ...server });
+    const openCode = globalThis.fetch;
+    const posts = [];
+    vi.stubGlobal('fetch', vi.fn(async (input, init) => {
+      const kind = /\/(synthetic|prompt)$/.exec(new URL(String(input)).pathname)?.[1];
+      if (!kind) return openCode(input, init);
+      posts.push(kind);
+      return Response.json({ data: {} });
+    }));
+    const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), 'openchamber-goal-waits-'));
+    directories.push(dataDir);
+    await fs.writeFile(path.join(dataDir, 'extension-waits.json'), JSON.stringify({ version: 1, waits }));
+    await fs.writeFile(path.join(dataDir, 'dispatch-results.json'), JSON.stringify({
+      version: 1,
+      entries: followers.map((follower, index) => ({ id: `dispatch-${index}`, parentSessionId: SESSION_ID, dispatchedAt: 1, follow: true, ...follower })),
+    }));
+    const connection = { buildOpenCodeUrl: (fetchPath) => `http://opencode.test${fetchPath}`, getOpenCodeAuthHeaders: () => ({}) };
+    const extensionWaits = createExtensionWaitsRuntime({
+      ...connection, dataDir, persistPath: path.join(dataDir, 'extensions.json'), listGuests: async () => [], proxyServiceRequest: vi.fn(), readArchiveState,
+    });
+    const dispatch = createDispatchResultsRuntime({
+      ...connection, dataDir,
+      globalEventHub: { subscribeEvent: () => () => {}, subscribeStatus: () => () => {} },
+      ownWorkSources: () => ({
+        extensionWaits,
+        prWatch: { listWaits: async (sessionID) => pulls.filter((entry) => entry.sessionID === sessionID) },
+        workflows: { list: async ({ sessionId }) => runs.filter((entry) => entry.parentSessionId === sessionId) },
+        waitsOnAnswer: () => false,
+      }),
+    });
+    stoppable.push(extensionWaits, dispatch);
+    await Promise.all([extensionWaits.load(), dispatch.load()]);
+    const metadata = { openchamber: { goal } };
+    const seam = wired(metadata);
+    seam.persistSessionGoal.mockImplementation(async (_sessionId, _directory, next) => {
+      metadata.openchamber.goal = next;
+      return true;
+    });
+    const generate = vi.fn(async () => ({ text: smallModelSays({ remaining: true }) }));
+    const { runtime } = makeRuntime({
+      ...seam,
+      idleQuietMs: 1_000,
+      kickoffQuietMs: 1_000,
+      recheckMs: 1_000,
+      awaitsWake: (sessionId, active) => dispatch.awaitsWake(sessionId, active),
+      getSmallModelService: async () => ({ generateSmallModelText: generate }),
+    });
+    await runtime.notifyGoalChanged(SESSION_ID, '/repo', metadata);
+    const pass = async (ms) => {
+      for (let left = ms; left > 0; left -= 500) await vi.advanceTimersByTimeAsync(500);
+    };
+    return { runtime, messages, jobs, extensionWaits, dispatch, pulls, runs, posts, generate, metadata, pass };
+  };
+
+  it.each([
+    ['its own timer', {}, startTimer, (test) => test.extensionWaits.stopWaits(SESSION_ID)],
+    ['a script wait', { waits: [scriptWait()] }, null, (test) => test.extensionWaits.stopWaits(SESSION_ID)],
+    ['a pull request wait', { pulls: [pull()] }, null, (test) => test.pulls.splice(0)],
+    ['a running workflow', { runs: [run()] }, null, (test) => test.runs.splice(0)],
+    ['an ownWork child that has not answered', { followers: [{ sessionId: 'ses_child', awaitingTurn: true }] }, null,
+      (test) => test.dispatch.unregister('dispatch-0')],
+    ['an ownWork child whose answer is held while its command runs', { followers: [{ sessionId: 'ses_child', held: { since: 1, bodies: ['Running the tests'] } }] }, null,
+      (test) => test.dispatch.unregister('dispatch-0')],
+    ['an ownWork child that reported waiting', { followers: [{ sessionId: 'ses_child', waiting: { since: 1, at: 1, minutes: 5, waitingFor: 'the tests', summary: 'Running', checkIns: 0 } }] }, null,
+      (test) => test.dispatch.unregister('dispatch-0')],
+  ])('holds for %s and goes on once that has ended', async (_name, options, start, end) => {
+    const test = await setup(options);
+    await start?.(test);
+
+    await test.pass(5_000);
+    expect(test.generate).not.toHaveBeenCalled();
+    expect(test.posts).toEqual([]);
+
+    await end(test);
+    await test.pass(3_000);
+    expect(test.posts).toEqual(['prompt']);
+  });
+
+  it('holds while a fired timer has not woken the session yet, and goes on after the wake', async () => {
+    const archive = Promise.withResolvers();
+    const test = await setup({ readArchiveState: () => archive.promise });
+    await startTimer(test);
+
+    await test.pass(65_000);
+    expect(test.extensionWaits.snapshot().waits).toEqual([expect.objectContaining({ status: 'waking' })]);
+    expect(test.posts).toEqual([]);
+
+    archive.resolve('active');
+    await vi.waitFor(() => expect(test.extensionWaits.snapshot().waits).toEqual([]));
+    await test.pass(3_000);
+    expect(test.posts).toEqual(['synthetic', 'prompt']);
+  });
+
+  it('goes on once, six hours after a turn whose wait never ends, and holds again after the next turn', async () => {
+    const sixHours = 6 * 60 * 60 * 1000;
+    const test = await setup({ pulls: [pull()] });
+    const turnEndedAt = test.messages[1].time.completed;
+
+    vi.setSystemTime(turnEndedAt + sixHours - 10_000);
+    await test.pass(3_000);
+    expect(test.posts).toEqual([]);
+
+    vi.setSystemTime(turnEndedAt + sixHours);
+    await test.pass(1_000);
+    expect(test.posts).toEqual(['prompt']);
+
+    const answeredAt = Date.now();
+    test.messages.push(
+      { ...userRecord, id: 'msg_u2', time: { created: answeredAt } },
+      assistantRecord({ id: 'msg_a2', time: { created: answeredAt, completed: answeredAt } }),
+    );
+    test.runtime.processPayload(idle());
+    await test.pass(5_000);
+    expect(test.posts).toEqual(['prompt']);
+    expect(test.metadata.openchamber.goal).toMatchObject({ status: 'active', turnsUsed: 1 });
+
+    vi.setSystemTime(answeredAt + sixHours - 10_000);
+    await test.pass(3_000);
+    expect(test.posts).toEqual(['prompt']);
+
+    vi.setSystemTime(answeredAt + sixHours);
+    await test.pass(1_000);
+    expect(test.posts).toEqual(['prompt', 'prompt']);
+    await test.pass(3_000);
+    expect(test.posts).toEqual(['prompt', 'prompt']);
+  });
+
+  it('checks once more when a workflow has ended without its message, then judges', async () => {
+    const test = await setup({ runs: [run()] });
+    await test.pass(3_000);
+    test.runs.splice(0);
+
+    await test.pass(1_000);
+    expect(test.generate).not.toHaveBeenCalled();
+    expect(test.posts).toEqual([]);
+
+    await test.pass(1_000);
+    expect(test.posts).toEqual(['prompt']);
+  });
+
+  it('checks once more when the workflow ends right after a check that held for its busy agent', async () => {
+    const active = { ses_agent: { type: 'running' } };
+    const childPages = [[{ id: 'ses_agent', metadata: { openchamber: { kind: 'workflow-agent', parentID: SESSION_ID } } }]];
+    const test = await setup({ runs: [run()], server: { active: () => active, childPages } });
+    await test.pass(3_000);
+    expect(test.posts).toEqual([]);
+    test.runs.splice(0);
+    await test.pass(1_000);
+    delete active.ses_agent;
+
+    await test.pass(1_000);
+    expect(test.posts).toEqual([]);
+    await test.pass(1_000);
+    expect(test.posts).toEqual(['prompt']);
+  });
+
+  it('judges at once when a shell that took over from a wait ends', async () => {
+    const test = await setup({ runs: [run()] });
+    await test.pass(3_000);
+    test.jobs.push({ id: 'job_1', kind: 'shell', sessionID: SESSION_ID, status: 'running', time: { started: 1_000 }, command: 'bun test' });
+    test.runs.splice(0);
+    await test.pass(3_000);
+    expect(test.posts).toEqual([]);
+
+    test.jobs.splice(0);
+    await test.pass(1_000);
+    expect(test.posts).toEqual(['prompt']);
+  });
+
+  it('does not hold for what will not wake this session', async () => {
+    const test = await setup({
+      waits: [scriptWait('ses_other')],
+      pulls: [pull('ses_other')],
+      runs: [run('ses_other'), run(SESSION_ID, 'completed'), run(SESSION_ID, 'awaiting-approval')],
+      followers: [
+        { parentSessionId: 'ses_other', sessionId: 'ses_theirs', awaitingTurn: true },
+        { sessionId: 'ses_answered' },
+        // Its answer went out after 30 minutes with the list of what still runs, such as a dev server.
+        { sessionId: 'ses_watched', watching: true },
+        // Two check-ins did not end its wait: the parent was told and nothing watches it any more.
+        { sessionId: 'ses_overdue', waiting: { since: 1, at: 1, minutes: 5, waitingFor: 'the build', summary: 'Building', checkIns: 2, escalated: true } },
+      ],
+    });
+
+    await test.pass(3_000);
+    expect(test.posts).toEqual(['prompt']);
+  });
+
+  it('sends nothing while the waits cannot be read, and blocks after the retries', async () => {
+    const test = await setup({ pulls: null });
+
+    await test.pass(12_000);
+    expect(test.posts).toEqual([]);
+    expect(test.metadata.openchamber.goal).toMatchObject({ status: 'blocked', statusReason: 'Session activity could not be read after repeated attempts. Resume to try again.' });
+  });
+
+  it('goes on at once after an explicit Resume, whatever it waits for', async () => {
+    const test = await setup({ goal: activeGoal({ turnsUsed: 1, statusReason: 'resumed' }), pulls: [pull()] });
+
+    await test.pass(1_000);
+    expect(test.posts).toEqual(['prompt']);
   });
 });
 
