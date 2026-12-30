@@ -493,7 +493,7 @@ const MobileShell: React.FC<{
           >
             <div
               className={columns.sidebar}
-              style={{ width: 'var(--oc-ipad-sidebar-width)', overflowX: 'hidden', paddingTop: 'var(--oc-safe-area-top, 0px)', translate: leftSlide.inPlace ? undefined : offStart }}
+              style={{ width: 'var(--oc-ipad-sidebar-width)', overflowX: 'hidden', paddingTop: 'var(--oc-mobile-header-top, 0px)', translate: leftSlide.inPlace ? undefined : offStart }}
             >
               <ErrorBoundary>
                 <MobileSessionsSheet
@@ -563,7 +563,7 @@ const MobileShell: React.FC<{
         >
           <div
             className={columns.workspace}
-            style={{ width: 'var(--oc-ipad-sidebar-width)', overflowX: 'hidden', paddingTop: 'var(--oc-safe-area-top, 0px)', translate: workspaceSlide.inPlace ? undefined : offEnd }}
+            style={{ width: 'var(--oc-ipad-sidebar-width)', overflowX: 'hidden', paddingTop: 'var(--oc-mobile-header-top, 0px)', translate: workspaceSlide.inPlace ? undefined : offEnd }}
           >
             <ErrorBoundary>
               <MobileWorkspaceDrawer

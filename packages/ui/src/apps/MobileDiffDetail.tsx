@@ -3,7 +3,7 @@ import React from 'react';
 import { useWholeFileComment } from '@/components/comments';
 import { Icon } from '@/components/icon/Icon';
 import { Button } from '@/components/ui/button';
-import { MOBILE_HEADER_BUTTON_CLASS, MOBILE_HEADER_CLASS, MOBILE_HEADER_TITLE_CLASS } from '@/components/ui/mobileHeader';
+import { MOBILE_HEADER_BUTTON_CLASS, MOBILE_HEADER_CLASS, MOBILE_HEADER_TITLE_CLASS, MOBILE_HEADER_TWO_LINE_CLASS } from '@/components/ui/mobileHeader';
 import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
 import { OfficeDocumentDiff } from '@/components/views/files/OfficeDocumentDiff';
 import { isDocumentVersions } from '@/components/views/files/documentVersions';
@@ -94,7 +94,7 @@ export const MobileDiffDetail: React.FC<{
 
   return (
     <div className="flex h-full flex-col overflow-hidden bg-background text-foreground">
-      <header className={cn(MOBILE_HEADER_CLASS, 'border-b border-edge text-foreground')}>
+      <header className={cn(MOBILE_HEADER_CLASS, MOBILE_HEADER_TWO_LINE_CLASS, 'border-b border-edge text-foreground')}>
         <button
           type="button"
           className={MOBILE_HEADER_BUTTON_CLASS}

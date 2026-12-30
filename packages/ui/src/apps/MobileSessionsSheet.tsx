@@ -114,6 +114,8 @@ const GROUPING_OPTIONS = [
   ['time', 'sessions.sidebar.header.listGrouping.time'],
 ] as const;
 
+const SESSIONS_HEADER_CLASS = '@container/sessions-header';
+const HEADER_ICON_BUTTON_CLASS = 'max-w-[var(--oc-mobile-header-height)]';
 const MOBILE_MENU_ITEM_CLASS = 'min-h-10 items-center justify-between';
 
 function MobileMarkAllReadItem(): React.ReactNode {
@@ -318,7 +320,7 @@ export const MobileSessionsSheet: React.FC<MobileSessionsSheetProps> = ({ open, 
           type="button"
           variant="chip"
           size="sm"
-          className="active:text-foreground"
+          className={cn(HEADER_ICON_BUTTON_CLASS, 'active:text-foreground')}
           aria-label={t('sessions.sidebar.header.displayMode.label')}
           title={t('sessions.sidebar.header.displayMode.label')}
           style={{ touchAction: 'manipulation' }}
@@ -389,6 +391,7 @@ export const MobileSessionsSheet: React.FC<MobileSessionsSheetProps> = ({ open, 
       type="button"
       variant="default"
       size="sm"
+      className="@max-[18rem]/sessions-header:max-w-[var(--oc-mobile-header-height)]"
       aria-label={t('mobile.sessions.newChat')}
       onClick={() => {
         openNewSessionDraft();
@@ -397,7 +400,7 @@ export const MobileSessionsSheet: React.FC<MobileSessionsSheetProps> = ({ open, 
       style={{ touchAction: 'manipulation' }}
     >
       <Icon name="add" className="size-4" />
-      <span className="@max-[288px]/sessions-header:hidden">{t('mobile.sessions.newChat')}</span>
+      <span className="@max-[18rem]/sessions-header:hidden">{t('mobile.sessions.newChat')}</span>
     </Button>
   ) : null;
 
@@ -406,7 +409,7 @@ export const MobileSessionsSheet: React.FC<MobileSessionsSheetProps> = ({ open, 
       type="button"
       variant="chip"
       size="sm"
-      className="active:text-foreground"
+      className={cn(HEADER_ICON_BUTTON_CLASS, 'active:text-foreground')}
       aria-label={t('sessions.sidebar.header.actions.addProject')}
       title={t('sessions.sidebar.header.actions.addProject')}
       onClick={() => setDirectoryDialogOpen(true)}
@@ -432,7 +435,7 @@ export const MobileSessionsSheet: React.FC<MobileSessionsSheetProps> = ({ open, 
           type="button"
           variant="chip"
           size="sm"
-          className="active:text-foreground"
+          className={cn(HEADER_ICON_BUTTON_CLASS, 'active:text-foreground')}
           aria-label={t('sessions.sidebar.header.actions.more')}
           title={t('sessions.sidebar.header.actions.more')}
           style={{ touchAction: 'manipulation' }}
@@ -612,13 +615,13 @@ export const MobileSessionsSheet: React.FC<MobileSessionsSheetProps> = ({ open, 
   if (variant === 'sidebar') {
     return (
       <div className="flex h-full min-h-0 flex-col">
-        <div className={cn(MOBILE_HEADER_CLASS, '@container/sessions-header border-b border-edge')}>
+        <div className={cn(MOBILE_HEADER_CLASS, SESSIONS_HEADER_CLASS, 'border-b border-edge')}>
           {!editingOrder && !empty ? (
             <Button
               type="button"
               variant="chip"
               size="sm"
-              className="not-aria-pressed:active:text-foreground"
+              className={cn(HEADER_ICON_BUTTON_CLASS, 'not-aria-pressed:active:text-foreground')}
               aria-label={t('sessions.sidebar.header.actions.searchSessions')}
               title={t('sessions.sidebar.header.actions.searchSessions')}
               aria-pressed={searchOpen}
@@ -651,7 +654,7 @@ export const MobileSessionsSheet: React.FC<MobileSessionsSheetProps> = ({ open, 
       }}
       ariaLabel={t('mobile.sessions.sheet.title')}
     >
-      <div className={MOBILE_HEADER_CLASS}>
+      <div className={cn(MOBILE_HEADER_CLASS, SESSIONS_HEADER_CLASS)}>
         <button
           type="button"
           className={MOBILE_HEADER_BUTTON_CLASS}
@@ -754,7 +757,7 @@ const MobileSessionsDrawerContainer: React.FC<{
       aria-hidden={!open}
       className="oc-keyboard-inset-surface oc-side-safe-area oc-window-top fixed inset-0 z-50 flex flex-col bg-background text-foreground"
       style={{
-        paddingTop: 'var(--oc-safe-area-top, 0px)',
+        paddingTop: 'var(--oc-mobile-header-top, 0px)',
       }}
     >
       <div className="flex h-full min-h-0 flex-col">
