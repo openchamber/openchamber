@@ -1,5 +1,6 @@
 import { listIntegrateCheckouts } from '@/lib/worktrees/integrateCheckouts';
-import { HostRequestError, type GuestLoadState, type GuestSessionRecord, type GuestWorkspaceQuery, type GuestWorkspaceSnapshot, type GuestWorktree } from '@openchamber/sdk';
+import { HostRequestError, type GuestLoadState, type GuestSessionRecord, type GuestWorkspaceQuery, type GuestWorkspaceSnapshot, type GuestWorktree, type OpenSessionOptions } from '@openchamber/sdk';
+import { openGuestSessionBeside } from '@/components/layout/openGuestSessionBeside';
 import type { Session } from '@/lib/opencode/model';
 import { useProjectsStore } from '@/stores/useProjectsStore';
 import { ensureGlobalSessionsLoaded, useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
@@ -258,12 +259,13 @@ export const openGuestSession = async (sessionId: string, messageId?: string, af
   if (afterOpen) afterDelay(0, () => decision.run(afterOpen));
 };
 
-export const openGuestSessionFromFrame = async (sessionId: string, messageId?: string, showChatAfterReply?: () => void): Promise<void> => {
-  const routed = openSessionInOwner(sessionId, messageId);
+export const openGuestSessionFromFrame = async (sessionId: string, options: OpenSessionOptions = {}, showChatAfterReply?: () => void): Promise<void> => {
+  const routed = openSessionInOwner(sessionId, options);
   if (routed) {
     await routed;
     if (showChatAfterReply) afterDelay(0, showChatAfterReply);
     return;
   }
-  await openGuestSession(sessionId, messageId, showChatAfterReply);
+  if (options.placement === 'side') await openGuestSessionBeside(sessionId, options.messageId);
+  else await openGuestSession(sessionId, options.messageId, showChatAfterReply);
 };

@@ -1,4 +1,5 @@
 
+import type { OpenSessionPlacement } from '@openchamber/sdk';
 import { captureRuntimeInstance } from '@/lib/runtime-switch';
 
 const MESSAGE_FOCUS_TTL_MS = 60_000;
@@ -9,7 +10,7 @@ export const isLinkIdentifier = (value: string): boolean => LINK_IDENTIFIER_RE.t
 
 type FocusTarget =
     | { readonly source: 'link'; readonly messageId: string; readonly showHidden: boolean }
-    | { readonly source: 'guest'; readonly messageId: string | null; readonly isCurrentRuntime: () => boolean };
+    | { readonly source: 'guest'; readonly placement: OpenSessionPlacement; readonly messageId: string | null; readonly isCurrentRuntime: () => boolean };
 
 export type MessageFocusRequest = FocusTarget & {
     readonly sessionId: string;
@@ -46,18 +47,23 @@ export const requestMessageFocus = (sessionId: string, messageId: string, showHi
     requestFocus(sessionId, { source: 'link', messageId, showHidden });
 };
 
-export const requestGuestSessionFocus = (sessionId: string, messageId?: string): void => {
+export const requestGuestSessionFocus = (sessionId: string, messageId?: string, placement: OpenSessionPlacement = 'main'): void => {
     requestFocus(sessionId, {
         source: 'guest',
+        placement,
         messageId: messageId && isLinkIdentifier(messageId) ? messageId : null,
         isCurrentRuntime: captureRuntimeInstance(),
     });
 };
 
+const isForOtherChat = (request: MessageFocusRequest, pinned: boolean): boolean => (
+    request.source === 'guest' && (request.placement === 'side') !== pinned
+);
+
 export const peekMessageFocus = (sessionId: string | null, pinned = false): MessageFocusRequest | null => {
     const request = pending;
     if (!request || !sessionId || request.sessionId !== sessionId) return null;
-    if (request.source === 'guest' && pinned) return null;
+    if (isForOtherChat(request, pinned)) return null;
     if (Date.now() - request.requestedAt > MESSAGE_FOCUS_TTL_MS || (request.source === 'guest' && !request.isCurrentRuntime())) {
         pending = null;
         return null;
@@ -72,7 +78,7 @@ export const settleMessageFocus = (request: MessageFocusRequest): void => {
 };
 
 export const releaseMessageFocusOutside = (sessionId: string | null, pinned = false): void => {
-    if (!pending || pending.sessionId === sessionId || (pending.source === 'guest' && pinned)) return;
+    if (!pending || pending.sessionId === sessionId || isForOtherChat(pending, pinned)) return;
     pending = null;
     notifyStatus();
 };

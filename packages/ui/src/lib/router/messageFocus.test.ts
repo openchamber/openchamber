@@ -80,6 +80,16 @@ describe('message focus requests', () => {
         expect(peekMessageFocus('ses_a')).toBeNull();
     });
 
+    test('a side open is served by the side chat, and the main chat neither takes nor drops it', () => {
+        requestGuestSessionFocus('ses_a', 'msg_1', 'side');
+        expect(peekMessageFocus('ses_a')).toBeNull();
+        releaseMessageFocusOutside('ses_b');
+        const request = peekMessageFocus('ses_a', true);
+        expect(request?.messageId).toBe('msg_1');
+        releaseMessageFocusOutside('ses_b', true);
+        expect(peekMessageFocus('ses_a', true)).toBeNull();
+    });
+
     test('reports a request as in flight until it is shown or settled, without re-serving it', () => {
         let served = 0;
         let statusChanges = 0;

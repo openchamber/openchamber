@@ -101,6 +101,28 @@ describe('connectHost', () => {
     host.dispose();
   });
 
+  test('opens a session at the side only on a host that says it can', async () => {
+    const frame = createFrame();
+    const host = connectHost({ target: frame, acceptSource: () => true });
+    const opens = () => frame.posted.filter((message) => message.type === 'open-session');
+    // An older host drops the option and would open the main chat, so nothing may reach it.
+    await expect(host.openSession('ses_1', { placement: 'side' })).rejects.toMatchObject({ code: 'UNSUPPORTED' });
+    frame.dispatch(new MessageEvent('message', { data: ready }));
+    await expect(host.openSession('ses_1', { placement: 'side' })).rejects.toMatchObject({ code: 'UNSUPPORTED' });
+    // SAFETY: a JavaScript caller is not held to the exported type.
+    await expect(host.openSession('ses_1', { placement: 'beside' as 'side' })).rejects.toMatchObject({ code: 'HOST_REJECTED' });
+    expect(opens()).toEqual([]);
+
+    frame.dispatch(new MessageEvent('message', { data: { ...ready, payload: { ...ready.payload, features: { openSessionSide: true } } } }));
+    const pending = host.openSession('ses_1', { placement: 'side', messageId: 'msg_1' });
+    const request = opens().at(-1);
+    if (request?.type !== 'open-session') throw new Error('Expected session open');
+    expect(request.payload).toEqual({ sessionId: 'ses_1', messageId: 'msg_1', placement: 'side' });
+    frame.dispatch(new MessageEvent('message', { data: { channel: OPENCHAMBER_SDK_CHANNEL, v: 1, type: 'result', id: request.id, ok: true } }));
+    await pending;
+    host.dispose();
+  });
+
   test('a popover child reports only its own pointer and window focus transitions', async () => {
     const frame = createFrame();
     const host = connectHost({ target: frame, acceptSource: () => true });

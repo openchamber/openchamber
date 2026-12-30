@@ -2,11 +2,13 @@ import type { GuestItem, HostRequestErrorCode, OpenSurfaceOptions } from '@openc
 
 import { resolveProjectContextOwner } from '@/hooks/useProjectContextOwner';
 import { getChatsRoot } from '@/lib/chatDirectories';
-import type { GuestSurfaceOpenRequest } from '@/lib/contextWindow/protocol';
+import { openSessionInSidePanel } from '@/components/session/sessionSidePanel';
+import type { GuestSideChat, GuestSurfaceOpenRequest } from '@/lib/contextWindow/protocol';
 import { contextWindowMatchesRuntime } from '@/lib/contextWindow/runtime';
 import { useContextWindowStore } from '@/lib/contextWindow/store';
 import { nodeMarkOf, useNodesStore } from '@/lib/locations/nodes-store';
 import { machineProjectOfPlace } from '@/lib/locations/useMachineSessionEvidence';
+import { requestGuestSessionFocus } from '@/lib/router/messageFocus';
 import { getRuntimeKey } from '@/lib/runtime-switch';
 import { spaceProjectDirectoryOf } from '@/lib/spaces/spaces-store';
 import { isPluginContextPanelMode, machinePluginOf, pluginIdFromMode, pluginModeFromId, type ContextPanelMode } from '@/lib/surfaces/modes';
@@ -127,6 +129,16 @@ export const openGuestSurface = ({ mode, directory, supported, options, targetDi
   return opened;
 };
 
+export const openGuestSideChat = (
+  directory: string, { sessionId, sessionDirectory, title, messageId }: GuestSideChat,
+): GuestOpenSurfaceResult => {
+  requestGuestSessionFocus(sessionId, messageId, 'side');
+  openSessionInSidePanel(sessionId, sessionDirectory, title);
+  return isShown(normalizeContextPanelDirectoryKey(directory), 'chat')
+    ? { ok: true }
+    : { ok: false, code: 'UNSUPPORTED', message: 'The side chat cannot open here.' };
+};
+
 export const openGuestPanelItem = (
   guest: InstalledGuest, directory: string | null, item: GuestItem, expiresAt?: number,
 ): GuestOpenSurfaceResult | Promise<GuestOpenSurfaceResult> => {
@@ -170,6 +182,7 @@ export const openDetachedGuestSurface = async (
   if (!followsRequest(directory, runtimeKey)) {
     return { ok: false, code: 'UNSUPPORTED', message: 'The detached panel no longer shows the requested project.' };
   }
+  if ('sessionId' in destination) return openGuestSideChat(directory, destination);
   if ('tab' in destination) {
     return openGuestSurface({ mode: 'notes', directory, supported: true, options: { tab: destination.tab } });
   }

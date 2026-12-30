@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { HostRequestError } from '@openchamber/sdk';
+import { openGuestSessionBeside } from '@/components/layout/openGuestSessionBeside';
 import { openGuestSession } from '@/lib/guests/workspace';
 import { flushDeferredStorage, getSafeSessionStorage, getSafeStorage } from '@/stores/utils/safeStorage';
 import { useUIStore } from '@/stores/useUIStore';
@@ -389,7 +390,8 @@ const openSessionForPanel = async (message: Extract<ContextWindowMessage, { kind
   let error: { code: string; message: string } | null = null;
   try {
     if (!detached) throw new HostRequestError('HOST_UNAVAILABLE', 'The context panel is not in its own window.');
-    await openGuestSession(message.sessionId, message.messageId);
+    if (message.placement === 'side') await openGuestSessionBeside(message.sessionId, message.messageId);
+    else await openGuestSession(message.sessionId, message.messageId);
   } catch (cause) {
     error = cause instanceof HostRequestError
       ? { code: cause.code, message: cause.message }

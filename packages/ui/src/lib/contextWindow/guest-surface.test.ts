@@ -5,9 +5,13 @@ import { useProjectsStore } from '@/stores/useProjectsStore';
 import { useUIStore } from '@/stores/useUIStore';
 import { getSafeSessionStorage } from '@/stores/utils/safeStorage';
 import { openGuestSurfaceInContextWindow, startContextWindowOwner } from './owner';
-import { startContextWindowPanel } from './panel';
+import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
+import { useSessionUIStore } from '@/sync/session-ui-store';
+import { openSessionInOwner, startContextWindowPanel } from './panel';
 import { contextWindowMessageSchema, openContextWindowChannel, type ContextWindowMessage } from './protocol';
 import { askPanelForCommentEdits } from './panelCommentEdits';
+import { setContextActionForwarder } from './routing';
+import { peekMessageFocus, releaseMessageFocusOutside } from '@/lib/router/messageFocus';
 import { getRuntimeKey } from '@/lib/runtime-switch';
 import { fileCommentKey, fileCommentStore } from '@/lib/unfinishedComments';
 import { getInlineCommentDraftKey, useInlineCommentDraftStore } from '@/stores/useInlineCommentDraftStore';
@@ -59,6 +63,55 @@ test('the owner receives a failure reply when the detached tab cannot open', asy
     await dom.happyDOM.close();
   }
 }, 2000);
+
+test('a session asked for at the side opens in the detached window and answers once it is there', async () => {
+  const dom = new Window({ url: 'http://context.test/' });
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'window');
+  Object.defineProperty(globalThis, 'window', { configurable: true, value: dom });
+  const storage = getSafeSessionStorage();
+  const ownerId = 'side-owner';
+  storage.setItem('openchamber.window-id', ownerId);
+  storage.setItem('openchamber.context-window.detached', '1');
+  const context = useContextWindowStore.getState();
+  useContextWindowStore.setState({ followedDirectory: '/repo' });
+  const stopOwner = startContextWindowOwner();
+  const panelRole = spyOn(role, 'contextWindowOwnerId');
+  panelRole.mockReturnValue(ownerId);
+  const stopPanel = startContextWindowPanel();
+  // Both ends share this process; the panel window itself never forwards, so its own store runs the open.
+  setContextActionForwarder(null);
+  const selection = useSessionUIStore.getState();
+  const destination = { sessionId: 'ses_1', sessionDirectory: '/other', title: 'One', messageId: 'msg_1' };
+  try {
+    expect(await openGuestSurfaceInContextWindow('/elsewhere', destination)).toMatchObject({ ok: false, code: 'UNSUPPORTED' });
+    expect(await openGuestSurfaceInContextWindow('/repo', destination)).toEqual({ ok: true });
+    expect(useUIStore.getState().contextPanelByDirectory['/repo']?.tabs)
+      .toMatchObject([{ mode: 'chat', dedupeKey: 'session:ses_1', targetDirectory: '/other', label: 'One' }]);
+    expect(peekMessageFocus('ses_1', true)?.messageId).toBe('msg_1');
+
+    // A frame in the panel window asks the main window, which sends the session back beside its own chat.
+    const known = { id: 'ses_2', title: 'Two', directory: '/repo', projectID: 'p', time: { created: 1, updated: 1 } };
+    useGlobalSessionsStore.setState({ entityById: new Map([[known.id, JSON.parse(JSON.stringify(known))]]) });
+    useSessionUIStore.setState({ currentSessionId: 'ses_main', currentSessionDirectory: '/repo' });
+    await openSessionInOwner('ses_2', { placement: 'side' });
+    expect(useUIStore.getState().contextPanelByDirectory['/repo']?.tabs.map((tab) => tab.dedupeKey)).toEqual(['session:ses_1', 'session:ses_2']);
+    expect(useSessionUIStore.getState().currentSessionId).toBe('ses_main');
+  } finally {
+    useGlobalSessionsStore.setState({ entityById: new Map() });
+    useSessionUIStore.setState({ currentSessionId: selection.currentSessionId, currentSessionDirectory: selection.currentSessionDirectory });
+    releaseMessageFocusOutside(null, true);
+    stopPanel();
+    panelRole.mockRestore();
+    stopOwner();
+    useContextWindowStore.setState(context);
+    useUIStore.setState({ contextPanelByDirectory: {} });
+    storage.removeItem('openchamber.window-id');
+    storage.removeItem('openchamber.context-window.detached');
+    if (original) Object.defineProperty(globalThis, 'window', original);
+    else Reflect.deleteProperty(globalThis, 'window');
+    await dom.happyDOM.close();
+  }
+}, 4000);
 
 test('the owner gets the comment edits open in the panel window saved before it sends', async () => {
   const dom = new Window({ url: 'http://context.test/' });

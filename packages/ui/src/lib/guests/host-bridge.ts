@@ -50,6 +50,7 @@ import {
   type HostRequestErrorCode,
   type HostResultPayload,
   type LateGenerateResult,
+  type OpenSessionOptions,
   type OpenSurfaceOptions,
   type ResolveResultPayload,
   type SessionSnapshot,
@@ -97,7 +98,7 @@ type HostBridgeEffects = {
   storage: (request: GuestStorageRequest) => Promise<GuestStorageResult>;
   setStatusControls: (controls: GuestStatusControl[]) => void;
   setStatusSummary?: (summary: string | null, scope: number) => void;
-  openSession: (sessionId: string, messageId?: string) => void | Promise<void>;
+  openSession: (sessionId: string, options: OpenSessionOptions) => void | Promise<void>;
   toast: (request: ToastRequest) => void;
   notify: (request: GuestNotifyRequest) => Promise<GuestNotifyProxyResult>;
   openUrl: (url: string) => Promise<boolean>;
@@ -320,6 +321,7 @@ export const isLinkableUrl = (url: string): boolean => {
     && (parsed.protocol === 'http:' || parsed.protocol === 'https:' || isAppUrlScheme(parsed.protocol.slice(0, -1)));
 };
 const LINK_URL_ERROR = 'URL must be http, https or an app link.';
+export const UNKNOWN_PLACEMENT = 'Placement must be main or side.';
 
 export const answerGuestMessage = async (
   message: GuestMessage,
@@ -353,7 +355,12 @@ export const answerGuestMessage = async (
       if (!effects.setStatusSummary) return errorResult(message.id, 'This host does not support status summaries.', 'UNSUPPORTED');
       effects.setStatusSummary(message.payload.summary, message.payload.scope);
       return okResult(message.id);
-    case 'open-session': await effects.openSession(message.payload.sessionId, message.payload.messageId); return okResult(message.id);
+    case 'open-session': {
+      const { sessionId, messageId, placement } = message.payload;
+      if (placement === null) return errorResult(message.id, UNKNOWN_PLACEMENT);
+      await effects.openSession(sessionId, { messageId, placement });
+      return okResult(message.id);
+    }
     case 'hello':
     case 'action-result':
     case 'file-snapshot-result':

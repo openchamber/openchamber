@@ -23,6 +23,7 @@ let loads: number;
 let missing: number;
 let offeredHidden: boolean[];
 let sessionId: string;
+let pinnedColumn: boolean;
 let checkLinkedMessage: (() => Promise<'exists' | 'missing'>) | undefined;
 let loadLinkedHistory: NonNullable<Parameters<typeof useChatTimelineScroll>[0]['loadHistoryUntilMessage']>;
 let contentLength: number;
@@ -35,7 +36,7 @@ const descriptors = new Map<string, PropertyDescriptor | undefined>();
 
 function Harness() {
     scroll = useChatTimelineScroll({
-        currentSessionId: sessionId, currentSessionKey: `runtime\n/repo\n${sessionId}`, composerOverlayHeight: 0,
+        currentSessionId: sessionId, currentSessionKey: `runtime\n/repo\n${sessionId}`, composerOverlayHeight: 0, pinned: pinnedColumn,
         messageListRef: { current: { alignViewportAnchor: (anchor) => alignAnchor(anchor), unreadReplyStart: () => (unread ? { anchor: { messageId: 'reply' }, index: 0 } : null) } }, sessionIsWorking: working,
         checkLinkedMessage,
         loadHistoryUntilMessage: (messageId, options) => {
@@ -79,7 +80,7 @@ const frame = async () => {
 
 beforeEach(() => {
     dom = new Window({ url: 'https://app.test' });
-    frames = new Map(); subscribers = new Set(); writes = 0; listOffsets = []; loads = 0; missing = 0; offeredHidden = []; sessionId = 'session'; checkLinkedMessage = undefined; contentLength = 2000; lastRowBottom = null; working = true; unread = false; alignAnchor = () => 'missing';
+    frames = new Map(); subscribers = new Set(); writes = 0; listOffsets = []; loads = 0; missing = 0; offeredHidden = []; sessionId = 'session'; pinnedColumn = false; checkLinkedMessage = undefined; contentLength = 2000; lastRowBottom = null; working = true; unread = false; alignAnchor = () => 'missing';
     loadLinkedHistory = async () => false;
     let nextFrame = 0;
     const request = (callback: FrameRequestCallback) => { frames.set(++nextFrame, callback); return nextFrame; };
@@ -357,6 +358,21 @@ test('a message the server has and the transcript never draws is offered to the 
     await render('visible'); await frame();
     await act(async () => requestMessageFocus('session', 'gone', true));
     expect(offeredHidden).toEqual([true, false, false]);
+});
+
+test('a side chat finds the message an extension opened it at in older history', async () => {
+    pinnedColumn = true;
+    let loaded = false;
+    checkLinkedMessage = async () => 'exists';
+    loadLinkedHistory = async (_messageId, options) => { loaded = options?.shouldContinue?.() !== false; return loaded; };
+    alignAnchor = () => (loaded ? 'aligned' : 'missing');
+    await render('visible'); await frame();
+    await act(async () => requestGuestSessionFocus('session', 'old-message'));
+    expect(loads).toBe(0);
+    await act(async () => requestGuestSessionFocus('session', 'old-message', 'side'));
+    expect(loads).toBe(1);
+    expect(loaded).toBe(true);
+    expect(missing).toBe(0);
 });
 
 test('a missing extension anchor opens the end while an ordinary message link reports the miss', async () => {

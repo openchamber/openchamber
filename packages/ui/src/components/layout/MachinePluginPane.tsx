@@ -11,6 +11,7 @@ import { usePreviewFramesIsolated } from '@/hooks/usePreviewFramesIsolated';
 import { guestSessionModelId, toGuestSessionSnapshot } from '@/lib/guests/host-bridge';
 import { useHostDevice } from '@/lib/guests/useHostDevice';
 import type { MachineInvocation } from '@/lib/guests/machine-invocation';
+import { canOpenGuestSessionBeside } from '@/lib/guests/ready-features';
 import { useHostTheme } from '@/lib/guests/useHostTheme';
 import { useI18n } from '@/lib/i18n';
 import { machinePathOf, nodeIdOfLocation } from '@/lib/locations/location';
@@ -35,7 +36,6 @@ type MachinePluginPaneProps = {
 };
 
 const NO_SETTINGS: HostReadyContext['settings'] = {};
-const NO_FEATURES: HostReadyContext['features'] = {};
 
 export const MachinePluginPane: React.FC<MachinePluginPaneProps> = ({ nodeId, guestId, panelOpen, invocation, block, onResize, onPopoverClosed, pinnedDirectory, pinnedSessionId }) => {
   const { t, locale } = useI18n();
@@ -81,7 +81,7 @@ export const MachinePluginPane: React.FC<MachinePluginPaneProps> = ({ nodeId, gu
     connection: EMPTY_GUEST_CONNECTION,
     settings: NO_SETTINGS,
     item,
-    features: NO_FEATURES,
+    features: canOpenGuestSessionBeside() ? { openSessionSide: true } : {},
   } : null), [block, busy, device, folder, here, invocation, item, locale, nodeId, session, theme]);
 
   const { iframeRef, pushState, dialog } = useMachineGuestFrame({

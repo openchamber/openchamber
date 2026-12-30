@@ -67,6 +67,20 @@ test('session opens keep a message anchor and ignore unusable optional values', 
   }
 });
 
+test('session opens keep a known placement and mark an unknown one, so the host can refuse it', () => {
+  const placementOf = (payload: { placement?: string }) => {
+    const parsed = parseGuestMessage({
+      channel: OPENCHAMBER_SDK_CHANNEL, v: OPENCHAMBER_SDK_API_VERSION, type: 'open-session', id: '1', payload: { sessionId: 'ses_1', ...payload },
+    });
+    if (parsed?.type !== 'open-session') throw new Error('Expected session open');
+    return parsed.payload.placement;
+  };
+  expect(placementOf({})).toBeUndefined();
+  expect(placementOf({ placement: 'side' })).toBe('side');
+  expect(placementOf({ placement: 'main' })).toBe('main');
+  expect(placementOf({ placement: 'beside' })).toBeNull();
+});
+
 test('round-trips a project icon request and both result kinds', () => {
   const request = { channel: OPENCHAMBER_SDK_CHANNEL, v: 1, type: 'project-icon', id: 'icon-1', payload: { projectId: 'proj-1' } };
   expect(guestMessageSchema.parse(request)).toEqual(request);
@@ -192,11 +206,11 @@ describe('parseHostMessage', () => {
       channel: OPENCHAMBER_SDK_CHANNEL,
       v: OPENCHAMBER_SDK_API_VERSION,
       type: 'ready',
-      payload: { ...readyPayload, features: { statusControls: true, openSessionAnchor: true, futureCapability: true } },
+      payload: { ...readyPayload, features: { statusControls: true, openSessionAnchor: true, openSessionSide: true, futureCapability: true } },
     });
     expect(message?.type).toBe('ready');
     if (message?.type !== 'ready') throw new Error('Expected ready snapshot');
-    expect(message.payload.features).toEqual({ statusControls: true, openSessionAnchor: true });
+    expect(message.payload.features).toEqual({ statusControls: true, openSessionAnchor: true, openSessionSide: true });
   });
 
   test('keeps the device a ready describes and strips keys it does not know', () => {
