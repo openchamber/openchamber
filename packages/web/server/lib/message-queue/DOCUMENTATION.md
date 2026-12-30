@@ -40,14 +40,17 @@ through the declaration on `../session-goal/create.js`.
 ### Why queued skills travel as names and resolve at send
 
 An item carries the skill names the user mentioned with `$name`. At send the
-runtime lists OpenCode's skills for the directory and attaches the matches (by
-name, then id) to the prompt as `skills`, the way a direct send from the
-composer does. OpenCode then puts the skill's text into the message itself; an
-instruction alone fails for a skill whose frontmatter sets
-`disable-model-invocation`, because OpenCode keeps it out of the model's skill
-list and the model answers that no such skill exists. Names it does not list, a
-failed list, and every skill of a slash command (the command route takes no
-attachments) go into the same instruction text the shared UI's
+runtime lists OpenCode's skills for the directory and attaches the matches to
+the prompt as `skills`, the way a direct send from the composer does: an exact
+name first, then an exact id, then a name or id that matches one skill only
+without regard to case, the way `slash-command.ts` resolves a queued command.
+A mention left over — one that names no skill or that two skills answer when
+case is ignored — is logged as unresolved. OpenCode then puts the skill's text
+into the message itself; an instruction alone fails for a skill whose frontmatter
+sets `disable-model-invocation`, because OpenCode keeps it out of the model's
+skill list and the model answers that no such skill exists. Names it does not
+list, a failed list, and every skill of a slash command (the command route takes
+no attachments) go into the same instruction text the shared UI's
 `buildSkillMentionInstruction` writes.
 
 Resolving at send rather than at queue time keeps the item valid when skills
@@ -119,6 +122,9 @@ reads enforce these invariants without casts or non-null assertions.
   the slash word keeps the text a plain prompt.
 - `runtime.test.js` — delivery, idleness gates, retries, held delivery, persistence,
   concurrency with in-flight sends, slash commands, and project knowledge.
+- `skills.test.js` — the queued `$skill` mention resolver: exact precedence,
+  case-insensitive name and id matches, case-only ambiguity, the registered
+  name kept for the `Skill not found` instruction, and the unresolved warning.
 
 Wiring: created in `server/index.js` after the global event hub and the
 session-knowledge runtime; routes registered in

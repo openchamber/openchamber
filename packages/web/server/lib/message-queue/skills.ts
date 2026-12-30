@@ -65,6 +65,19 @@ const isSkillNotFound = z.unknown().transform((error) => (
   isRecord(error) && error.status === 400 && isString(error.message) && error.message.includes('Skill not found')
 )).parse;
 
+type KnownSkill = { id: string | null; name: string | null };
+
+const matchKnownSkill = (known: readonly KnownSkill[], name: string): KnownSkill | null => {
+  const exact = known.find((skill) => skill.name === name) ?? known.find((skill) => skill.id === name);
+  if (exact) return exact;
+  const lowered = name.toLowerCase();
+  const candidates = known.filter((skill) => (
+    skill.name?.toLowerCase() === lowered || skill.id?.toLowerCase() === lowered
+  ));
+  const ids = new Set(candidates.map((skill) => skill.id).filter(isString));
+  return ids.size === 1 ? candidates.find((skill) => isString(skill.id)) ?? null : null;
+};
+
 const skillMentionInstruction = (names: readonly string[]) =>
   `The user explicitly mentioned these skills in their message: ${names.map((name) => `$${name}`).join(', ')}. Use the corresponding skill tool when it is relevant to accomplishing the user's request.`;
 
@@ -85,9 +98,15 @@ export function createQueuedSkills<Result>({ openCodeFetch, persist, now }: {
     }
     const resolved: ResolvedSkills = { attached: [], unresolved: [] };
     for (const name of names) {
-      const id = (known.find((skill) => skill.name === name) ?? known.find((skill) => skill.id === name))?.id;
-      if (!id) resolved.unresolved.push(name);
-      else if (!resolved.attached.some((skill) => skill.id === id)) resolved.attached.push({ id, name });
+      const matched = matchKnownSkill(known, name);
+      const id = matched?.id;
+      if (!id) {
+        console.warn('[message-queue] skill mention did not resolve to a known skill:', name);
+        resolved.unresolved.push(name);
+        continue;
+      }
+      if (resolved.attached.some((skill) => skill.id === id)) continue;
+      resolved.attached.push({ id, name: matched.name ?? name });
     }
     return resolved;
   };
