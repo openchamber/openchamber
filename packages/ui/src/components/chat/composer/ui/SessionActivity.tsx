@@ -183,7 +183,8 @@ function ActivityPanel({ items, segments, early }: { items: Entry[]; segments: E
                         const grouped = isGrouped(item);
                         const name = `${id}-${item.kind}`;
                         return (
-                            <div key={item.kind} data-section={item.kind} id={name}>
+                            <div key={item.kind} data-section={item.kind} id={name}
+                                onClickCapture={item.kind === 'watch' ? () => setTarget(null) : undefined}>
                                 {isRequest(item) ? (
                                     <ActivityDisclosure.Provider value={{ open, expanded: active, toggle: () => toggle(item.kind), reveal: () => reveal(item.kind) }}>
                                         {item.children}

@@ -156,7 +156,7 @@ export function useComposerRows({
     );
 
     const mobileModelAgentRow = isMobile ? (
-        <div className="flex items-center justify-between gap-x-2 px-3.5 pb-2 pt-0.5">
+        <div className="flex items-center justify-between gap-x-2 px-3.5 pb-2 pt-0.5 text-[length:var(--text-meta)]">
             {isBtwActive ? (
                 <ModelControls
                     sessionId={btwComposerSessionId}

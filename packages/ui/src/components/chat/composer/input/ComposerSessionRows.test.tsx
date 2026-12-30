@@ -4,6 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { OpenCode } from '@opencode/client';
 import { installDom } from '@/components/chat/engine/native/testing/dom';
 import type { Session } from '@/lib/opencode/model';
+import type { PrWatch } from '@/sync/pr-watch';
 
 const dom = installDom(() => new Promise<Response>(() => {}));
 const { I18nProvider } = await import('@/lib/i18n');
@@ -17,6 +18,8 @@ const { useInputStore } = await import('@/sync/input-store');
 const { createChatDraftIdentity, getChatDraftIdentityKey } = await import('@/lib/chatDraftPersistence');
 const { useExtensionWaitsStore } = await import('@/sync/extension-waits');
 const { usePrWatchStore } = await import('@/sync/pr-watch');
+const { useSourceControlProviderRegistry } = await import('@/lib/source-control/providers/registry');
+const { githubLikeDescriptor, gitlabLikeDescriptor } = await import('@/lib/source-control/providers/descriptor.fixture');
 const { retainTranscript, selectSession, useReadyTranscript } = await import('@/sync/session-select');
 const { useSessionUIStore } = await import('@/sync/session-ui-store');
 const { useUIStore } = await import('@/stores/useUIStore');
@@ -182,6 +185,112 @@ test('a wait needs a collapsible heading only while it has neighbours of the sam
   await act(async () => useExtensionWaitsStore.setState({ bySession: new Map([['a', [...waits]]]) }));
   expect(heading()).toBeNull();
   expect(section().querySelector('button')?.closest('[inert]')).toBeNull();
+});
+
+const watch = (own: Partial<PrWatch>): PrWatch => ({ sessionID: 'a', directory: '/repo', url: `https://github.com/o/r/pull/${own.number}`, number: 1, title: '', status: 'pending', startedAt: 1, ...own });
+const watching = async (watches: PrWatch[], activity = true) => {
+  await open('a');
+  await act(async () => usePrWatchStore.setState({ bySession: new Map([['a', watches]]) }));
+  await column('a', { activity });
+};
+const watchRows = () => [...host.querySelectorAll('[data-section=watch] .oc-composer-row')];
+const watchToggle = (row: Element) => row.querySelector<HTMLButtonElement>('button[aria-expanded]');
+const shownText = (row: Element) => {
+  const copy = document.createElement('div');
+  copy.innerHTML = row.innerHTML;
+  copy.querySelectorAll('.sr-only').forEach((node) => node.remove());
+  return copy.textContent;
+};
+
+test('watched pull requests open independently and keep their state in the accessible name while closed', async () => {
+  const first = watch({ number: 11, title: 'Fix the login', status: 'pending' });
+  const second = watch({ number: 12, title: 'Speed up the list', status: 'failed' });
+  await watching([first, second]);
+  const state = () => watchRows().map((row) => watchToggle(row)?.getAttribute('aria-expanded'));
+  const toggle = (index: number) => act(async () => watchToggle(watchRows()[index])!.click());
+  expect(state()).toEqual(['false', 'false']);
+  expect(watchRows().map(shownText)).toEqual(['#11Fix the login', '#12Speed up the list']);
+  expect(watchToggle(watchRows()[0])?.textContent).toBe('#11Fix the loginchecks running');
+  expect(watchToggle(watchRows()[1])?.textContent).toBe('#12Speed up the lista check failed');
+  await toggle(0);
+  expect(state()).toEqual(['true', 'false']);
+  expect(watchRows().map(shownText)).toEqual(['#11Fix the loginchecks runningStop watching', '#12Speed up the list']);
+  await toggle(1);
+  expect(state()).toEqual(['true', 'true']);
+  await toggle(0);
+  expect(state()).toEqual(['false', 'true']);
+  expect(shownText(watchRows()[0])).toBe('#11Fix the login');
+  expect(watchRows().map((row) => row.querySelector('.oc-watch-touch button')?.textContent)).toEqual([undefined, 'Stop watching']);
+});
+
+test('a single watched pull request shows the same row as one in a list', async () => {
+  const only = watch({ number: 11, title: 'Fix the login' });
+  await watching([only, watch({ number: 12, title: 'Speed up the list' })]);
+  const markup = () => watchRows()[0].outerHTML.replace(/ (?:id|aria-describedby)="[^"]*"/g, '');
+  const inList = markup();
+  await watching([only]);
+  expect(host.querySelector('[data-section=watch] .oc-activity-heading')).toBeNull();
+  expect(watchRows()).toHaveLength(1);
+  expect(markup()).toBe(inList);
+});
+
+test('the stop button names its pull or merge request by number and stops only that watch', async () => {
+  const providers = useSourceControlProviderRegistry.getState();
+  const requests: { method?: string; url: string }[] = [];
+  const fetch = spyOn(globalThis, 'fetch').mockImplementation(Object.assign((input: RequestInfo | URL, init?: RequestInit) => {
+    const url = input instanceof Request ? input.url : String(input);
+    if (!url.includes('/api/pr-watch/')) return new Promise<Response>(() => {});
+    requests.push({ method: init?.method, url });
+    return Promise.resolve(Response.json({}));
+  }, { preconnect: () => {} }));
+  try {
+    await act(async () => useSourceControlProviderRegistry.setState({ ordered: [githubLikeDescriptor(), gitlabLikeDescriptor()] }));
+    const merge = watch({ number: 7, title: 'Merge me', url: 'https://gitlab.com/group/app/-/merge_requests/7' });
+    await watching([watch({ number: 7, title: 'Pull me' }), merge, watch({ number: 8, title: 'Leave me' })]);
+    const stops = () => watchRows().map((row) => row.querySelector<HTMLButtonElement>('.oc-watch-stop')!);
+    expect(watchRows().map(shownText)).toEqual(['#7Pull me', '!7Merge me', '#8Leave me']);
+    expect(stops().map((stop) => stop.getAttribute('aria-label'))).toEqual(['Stop watching #7', 'Stop watching !7', 'Stop watching #8']);
+    await act(async () => stops()[1].click());
+    expect(watchRows().map(shownText)).toEqual(['#7Pull me', '#8Leave me']);
+    expect(requests).toHaveLength(1);
+    expect(requests[0].method).toBe('DELETE');
+    const requested = new URL(requests[0].url, 'http://localhost');
+    expect(requested.pathname).toBe('/api/pr-watch/sessions/a');
+    expect(requested.searchParams.get('url')).toBe(merge.url);
+  } finally {
+    fetch.mockRestore();
+    await act(async () => useSourceControlProviderRegistry.setState(providers, true));
+  }
+});
+
+test('a watch without a title shows its number and state and has nothing to open', async () => {
+  await watching([watch({ number: 11, status: 'passed' }), watch({ number: 12, title: '  ', status: 'waking' }), watch({ number: 13, status: 'unknown' })]);
+  expect(watchRows().map(watchToggle)).toEqual([null, null, null]);
+  expect(watchRows().map((row) => row.querySelectorAll('.oc-watch-stop').length)).toEqual([1, 1, 1]);
+  expect(watchRows().map(shownText)).toEqual(['#11checks passed', '#12waking the agent', '#13waiting for the first result']);
+});
+
+test('every state has its icon and color, its words after a tap and its words in the title of the cut line', async () => {
+  const statuses = ['pending', 'waking', 'passed', 'failed', 'open', 'unknown'] as const;
+  await watching(statuses.map((status, index) => watch({ number: index + 1, title: 'Title', status })));
+  expect(watchRows().map((row) => row.querySelector('svg')?.style.color)).toEqual([
+    'var(--status-info-text)', 'var(--status-info-text)', 'var(--status-success-text)', 'var(--status-error-text)', 'var(--muted-foreground)', 'var(--muted-foreground)',
+  ]);
+  const [pending, , passed, failed] = watchRows().map((row) => row.querySelector('svg')?.innerHTML);
+  expect(new Set([pending, passed, failed]).size).toBe(3);
+  const words = ['checks running', 'waking the agent', 'checks passed', 'a check failed', 'no check results', 'waiting for the first result'];
+  expect(watchRows().map((row) => row.querySelector('[dir=auto]')?.getAttribute('title'))).toEqual(words.map((word) => `Title\n${word}`));
+  for (const [index, word] of words.entries()) {
+    await act(async () => watchToggle(watchRows()[index])!.click());
+    expect(shownText(watchRows()[index])).toBe(`#${index + 1}Title${word}Stop watching`);
+  }
+});
+
+test('outside the card a watched pull request keeps its sentence and its worded stop button', async () => {
+  await watching([watch({ number: 11, title: 'Fix the login', status: 'passed' })], false);
+  const row = [...host.querySelectorAll('.oc-composer-row')].find((candidate) => candidate.textContent?.includes('#11'))!;
+  expect(row.querySelector('span')?.textContent).toBe('Waiting on pull request #11 · checks passed');
+  expect([...row.querySelectorAll('button')].map((stop) => stop.textContent)).toEqual(['Stop watching']);
 });
 
 test('desktop activity opens the chosen section without folding its neighbours or losing state on close', async () => {
@@ -426,6 +535,20 @@ test('permission and question coexist, direct choice sends once and a multi-sele
   } finally {
     reply.mockRestore();
   }
+});
+
+test('a click on Allow once closes the card that opened for the permission', async () => {
+  await open('a');
+  await column('a', { activity: true });
+  const store = getSyncChildStores().getChild('/repo')!;
+  const reply = spyOn(sessionActions, 'respondToPermission').mockResolvedValue(undefined);
+  await act(async () => store.setState({ permission: { a: [{ id: 'per_a', sessionID: 'a', action: 'webfetch', resources: ['https://example.com/'] }] } }));
+  expect(host.querySelector('.oc-activity-card')?.hasAttribute('inert')).toBe(false);
+  await act(async () => [...host.querySelectorAll('button')].find((candidate) => candidate.textContent?.includes('Allow once'))!.click());
+  expect(reply).toHaveBeenCalledTimes(1);
+  reply.mockRestore();
+  await act(async () => store.setState({ permission: {} }));
+  expect(host.querySelector('.oc-activity-card')?.hasAttribute('inert')).toBe(true);
 });
 
 test('every strip shows its last known state with the pressed chat, before the column opens', async () => {

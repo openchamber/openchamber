@@ -4,6 +4,7 @@ import type { SourceControlIdentity } from '@/lib/api/types';
 import { useSourceControlAuthStore } from '@/stores/useSourceControlAuthStore';
 import { unknownProviderDescriptor, type ChangeRequestTerm, type SourceControlProviderDescriptor } from './providers/descriptor';
 import { useSourceControlProviderRegistry } from './providers/registry';
+import { formatChangeRequestReference } from './providers/terminology';
 import { parseRepositoryItemUrl, type RepositoryItemUrlMatch } from './providers/urlMatchers';
 import { proxyGuestServiceRequest } from '@/lib/guests/service';
 
@@ -71,6 +72,12 @@ export const createRepositoryUrlMatcher = (
 export const changeRequestTermOfUrl = (url: string, urls: RepositoryUrlMatcher): ChangeRequestTerm => {
   const item = urls.match(url);
   return item ? urls.descriptorOf(item.provider).terminology.changeRequest : 'pullRequest';
+};
+
+export const changeRequestReferenceOfUrl = (url: string, number: number, urls: RepositoryUrlMatcher): string => {
+  const item = urls.match(url);
+  if (item) return formatChangeRequestReference(urls.descriptorOf(item.provider), number);
+  return `${url.includes('/-/merge_requests/') ? '!' : '#'}${number}`;
 };
 
 export const useRepositoryUrlMatcher = (): RepositoryUrlMatcher => {
