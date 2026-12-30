@@ -2396,6 +2396,7 @@ export const dict: Record<I18nKey, string> = {
   'chat.revert.toast.undo': '已撤回至 {preview}',
   'chat.revert.toast.redo': '已重做',
   'chat.revert.toast.filesUnchanged': '已撤回对话。文件未更改。',
+  "chat.revert.toast.skippedChildren": "仅回退了此对话。未回退：{names}。简报和任务板未回退。",
   "chat.revert.actions.conversationOnly": "仅回退对话",
   "chat.revert.actions.conversationAndFiles": "回退对话和文件",
   "chat.revert.toast.stagedFiles": "此会话已有待处理的文件回退。请先恢复文件或发送新消息，再仅回退对话。",

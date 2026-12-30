@@ -2392,6 +2392,7 @@ export const dict: Record<I18nKey, string> = {
   'chat.revert.toast.undo': '{preview}に元に戻しました',
   'chat.revert.toast.redo': 'やり直しました',
   'chat.revert.toast.filesUnchanged': 'チャットを元に戻しました。ファイルは変更されていません。',
+  "chat.revert.toast.skippedChildren": "このチャットのみを元に戻しました。元に戻していないセッション: {names}。ブリーフとタスクボードは元に戻していません。",
   "chat.revert.actions.conversationOnly": "会話だけを巻き戻す",
   "chat.revert.actions.conversationAndFiles": "会話とファイルを巻き戻す",
   "chat.revert.toast.stagedFiles": "このセッションでファイルの巻き戻しが保留中です。会話だけを巻き戻すには、復元するか新しいメッセージを送信してください。",

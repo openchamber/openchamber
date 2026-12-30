@@ -1075,6 +1075,7 @@ export const dict: Record<I18nKey, string> = {
   'chat.revert.toast.undo': 'Cofnięte do {preview}',
   'chat.revert.toast.redo': 'Ponowione',
   'chat.revert.toast.filesUnchanged': 'Czat cofnięty. Pliki nie zostały zmienione.',
+  "chat.revert.toast.skippedChildren": "Cofnięto tylko ten czat. Nie cofnięto: {names}. Brief i tablica zadań nie zostały cofnięte.",
   "chat.revert.actions.conversationOnly": "Cofnij tylko rozmowę",
   "chat.revert.actions.conversationAndFiles": "Cofnij rozmowę i pliki",
   "chat.revert.toast.stagedFiles": "W tej sesji trwa już cofanie plików. Przywróć je lub wyślij nową wiadomość, zanim cofniesz samą rozmowę.",

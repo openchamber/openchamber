@@ -2415,6 +2415,7 @@ export const dict: Record<I18nKey, string> = {
   "chat.revert.toast.undo": "Відкочено до {preview}",
   "chat.revert.toast.redo": "Повторено",
   "chat.revert.toast.filesUnchanged": "Чат відкочено. Файли не змінено.",
+  "chat.revert.toast.skippedChildren": "Скасовано лише цей чат. Не скасовано: {names}. Бриф і дошку завдань не скасовано.",
   "chat.revert.actions.conversationOnly": "Перемотати лише розмову",
   "chat.revert.actions.conversationAndFiles": "Перемотати розмову й файли",
   "chat.revert.toast.stagedFiles": "У цій сесії вже є активне повернення файлів. Віднови їх або надішли нове повідомлення, перш ніж перемотувати лише розмову.",

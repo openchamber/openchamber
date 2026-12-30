@@ -2137,6 +2137,7 @@ export const dict = {
   'chat.revert.toast.undo': 'Zurückgesetzt auf {preview}',
   'chat.revert.toast.redo': 'Wiederholt',
   'chat.revert.toast.filesUnchanged': 'Chat zurückgesetzt. Dateien wurden nicht geändert.',
+  "chat.revert.toast.skippedChildren": "Nur dieser Chat wurde zurückgesetzt. Nicht zurückgesetzt: {names}. Brief und Task-Board wurden nicht zurückgesetzt.",
   "chat.revert.actions.conversationOnly": "Nur Unterhaltung zurücksetzen",
   "chat.revert.actions.conversationAndFiles": "Unterhaltung und Dateien zurücksetzen",
   "chat.revert.toast.stagedFiles": "In dieser Sitzung ist bereits ein Zurücksetzen von Dateien vorgemerkt. Mache es rückgängig oder sende eine neue Nachricht, bevor du nur die Unterhaltung zurücksetzt.",

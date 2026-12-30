@@ -12,6 +12,8 @@ import { getKnownSession } from "./known-session"
 type StagedRevert = NonNullable<Session["revert"]>
 export type RevertTurn = { since: number; until: number | null }
 export type DescendantRevert = { sessionId: string; directory: string; messageId: string; turns: RevertTurn[] }
+export type SkippedDescendant = { sessionId: string; title: string; reason: "no-turn" | "failed" }
+export type RevertPlan = { plans: DescendantRevert[]; skipped: SkippedDescendant[] }
 
 async function abortDescendantIfBusy(sessionId: string, directory: string, isBusy: (id: string) => boolean): Promise<void> {
   if (!isBusy(sessionId)) return
@@ -27,8 +29,9 @@ function firstUserMessageAtOrAfter(messages: Message[], cutoff: number): Message
   return target
 }
 
-async function planDescendantReverts(descendants: DescendantSession[], cutoff: number, assertRuntime: () => void, isBusy: (id: string) => boolean): Promise<DescendantRevert[]> {
+async function planDescendantReverts(descendants: DescendantSession[], cutoff: number, assertRuntime: () => void, isBusy: (id: string) => boolean): Promise<RevertPlan> {
   const plans: DescendantRevert[] = []
+  const skipped: SkippedDescendant[] = []
   for (const { session, directory } of descendants) {
     try {
       assertRuntime()
@@ -39,12 +42,14 @@ async function planDescendantReverts(descendants: DescendantSession[], cutoff: n
       assertRuntime()
       const target = firstUserMessageAtOrAfter(messages, cutoff)
       if (target) plans.push({ sessionId: session.id, directory, messageId: target.id, turns: revertTurns(messages, target.time.created) })
+      else skipped.push({ sessionId: session.id, title: session.title || session.id, reason: "no-turn" })
     } catch (error) {
       assertRuntime()
       console.error(`[session-actions] Failed to plan revert for descendant ${session.id}:`, error)
+      skipped.push({ sessionId: session.id, title: session.title || session.id, reason: "failed" })
     }
   }
-  return plans
+  return { plans, skipped }
 }
 
 export async function clearDescendantReverts(descendants: DescendantSession[], assertRuntime: () => void, mirror: (session: Session, directory: string) => void): Promise<void> {
@@ -132,14 +137,14 @@ export async function assertRevertRestoresSafe(restores: readonly RevertRestore[
 export async function planRevertTree(
   root: RevertRestore, descendants: DescendantSession[], cutoff: number,
   assertRuntime: () => void, isBusy: (id: string) => boolean, files?: boolean,
-): Promise<DescendantRevert[]> {
+): Promise<RevertPlan> {
   if (files === false) {
     if (isBusy(root.sessionId)) throw new Error("Cannot rewind while a session is active")
-    return []
+    return { plans: [], skipped: [] }
   }
-  const plans = await planDescendantReverts(descendants, cutoff, assertRuntime, isBusy)
+  const { plans, skipped } = await planDescendantReverts(descendants, cutoff, assertRuntime, isBusy)
   await assertRevertRestoresSafe([root, ...plans], assertRuntime)
-  return plans
+  return { plans, skipped }
 }
 
 export async function stageDescendantReverts(

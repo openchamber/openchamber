@@ -2396,6 +2396,7 @@ export const dict: Record<I18nKey, string> = {
   'chat.revert.toast.undo': '{preview}(으)로 되돌림',
   'chat.revert.toast.redo': '다시 실행',
   'chat.revert.toast.filesUnchanged': '채팅을 되돌렸습니다. 파일은 변경되지 않았습니다.',
+  "chat.revert.toast.skippedChildren": "이 채팅만 되돌렸습니다. 되돌리지 않은 세션: {names}. 브리프와 작업 보드는 되돌리지 않았습니다.",
   "chat.revert.actions.conversationOnly": "대화만 되감기",
   "chat.revert.actions.conversationAndFiles": "대화와 파일 되감기",
   "chat.revert.toast.stagedFiles": "이 세션에 진행 중인 파일 되감기가 있습니다. 대화만 되감기 전에 복원하거나 새 메시지를 보내세요.",

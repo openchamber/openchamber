@@ -2,7 +2,7 @@ import { afterAll, afterEach, beforeEach, describe, expect, spyOn, test } from "
 import { opencodeClient } from "@/lib/opencode/client"
 import type { Message, Session } from "@/lib/opencode/model"
 import { switchRuntimeEndpoint } from "@/lib/runtime-switch"
-import { revertTurns, stageRevertRemovingFolders } from "./revert-stage"
+import { planRevertTree, revertTurns, stageRevertRemovingFolders } from "./revert-stage"
 
 type Call = { url: URL; body: string }
 const originalWindow = globalThis.window
@@ -110,6 +110,41 @@ test("checks all snapshot paths after the exact cut, including the open revert's
     history.mockRestore()
     session.mockRestore()
   }
+})
+
+const childSession = (id: string, title: string): Session => ({
+  id, projectID: "p", directory: "/repo/app", title, cost: 0,
+  tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+  time: { created: 1, updated: 1 },
+})
+
+describe("planRevertTree", () => {
+  test("lists a child with no user message after the cut, and one whose history could not be read", async () => {
+    const history = spyOn(opencodeClient, "getSessionMessages")
+      .mockResolvedValueOnce({ items: [{ info: user("u1", 100), parts: [] }], cursor: {} })
+      .mockRejectedValueOnce(new Error("offline"))
+    const restores = spyOn(opencodeClient, "readRevertRestorePaths").mockResolvedValue({ directory: "/repo/app", files: [] })
+    const logged = spyOn(console, "error").mockImplementation(() => {})
+    try {
+      const plan = await planRevertTree(
+        { sessionId: "s", messageId: "u2", directory: "/repo/app" },
+        [
+          { session: childSession("c1", "Review one"), directory: "/repo/app" },
+          { session: childSession("c2", "Review two"), directory: "/repo/app" },
+        ],
+        200, ok, () => false, true,
+      )
+      expect(plan.plans).toEqual([])
+      expect(plan.skipped).toEqual([
+        { sessionId: "c1", title: "Review one", reason: "no-turn" },
+        { sessionId: "c2", title: "Review two", reason: "failed" },
+      ])
+    } finally {
+      history.mockRestore()
+      restores.mockRestore()
+      logged.mockRestore()
+    }
+  })
 })
 
 describe("revertTurns", () => {

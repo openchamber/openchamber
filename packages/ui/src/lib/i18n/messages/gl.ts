@@ -2415,6 +2415,7 @@ export const dict: LocaleDictionary = {
   "chat.revert.toast.undo": "Revertido a {preview}",
   "chat.revert.toast.redo": "Refeito",
   "chat.revert.toast.filesUnchanged": "Chat revertido. Os ficheiros non se modificaron.",
+  "chat.revert.toast.skippedChildren": "Só se reverteu esta conversa. Sen reverter: {names}. O brief e o taboleiro de tarefas non se reverteron.",
   "chat.revert.actions.conversationOnly": "Retroceder só na conversa",
   "chat.revert.actions.conversationAndFiles": "Retroceder na conversa e nos ficheiros",
   "chat.revert.toast.stagedFiles": "Hai unha reversión de ficheiros pendente nesta sesión. Desfaina ou envía unha mensaxe nova antes de retroceder só na conversa.",

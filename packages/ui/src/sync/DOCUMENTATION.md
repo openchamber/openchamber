@@ -1515,7 +1515,8 @@ children would read as their deletion and clear their tabs, folders and drafts.
   (archived state included, so Restore sees children archived meanwhile, and a
   held root the map now links is read again; a move carries only the verified
   active lineage). A subtree load that a stream gap overtakes fails. The revert cascade takes only active
-  descendants:
+  descendants, and names a descendant it leaves alone (no user message after
+  the cut, or an unreadable history) in a warning after the rewind:
   archive and delete, single and bulk, resolve the subtree before the
   confirmation counts it; archive-all, moving a tree, export, revert, clearing a
   revert and restoring a tree do the same. Records loaded for an action stay

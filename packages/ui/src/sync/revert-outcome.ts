@@ -3,6 +3,7 @@ import type { Message, Session } from "@/lib/opencode/model"
 import { findMessagePageItem } from "@/lib/opencode/messagePaging"
 import { captureRuntimeInstance } from "@/lib/runtime-switch"
 import { revertToMessage } from "./session-actions"
+import type { SkippedDescendant } from "./revert-stage"
 import { getKnownSessionDirectory } from "./known-session"
 
 const hasNoSnapshot = (message: Message) => message.role === "assistant" && !message.snapshot?.start
@@ -15,9 +16,10 @@ export async function revertLeftFilesUnchanged(sessionId: string, staged: NonNul
 
 export async function revertAndReportFiles(sessionId: string, messageId: string, files?: boolean): Promise<{ filesUnchanged: boolean }> {
   const isCurrentRuntime = captureRuntimeInstance()
+  const skipped: SkippedDescendant[] = []
   let staged: NonNullable<Session["revert"]>
   try {
-    staged = await revertToMessage(sessionId, messageId, { refresh: true, files })
+    staged = await revertToMessage(sessionId, messageId, { refresh: true, files, onSkippedChildren: (children) => skipped.push(...children) })
   } catch (error) {
     console.warn("[revert] failed to revert session:", error)
     if (isCurrentRuntime()) {
@@ -44,6 +46,13 @@ export async function revertAndReportFiles(sessionId: string, messageId: string,
     const { toast } = await import("sonner")
     const { useI18nStore, formatMessage } = await import("@/lib/i18n/store")
     toast.warning(formatMessage(useI18nStore.getState().dictionary, "chat.revert.toast.filesUnchanged"))
+  }
+  if (skipped.length) {
+    const { toast } = await import("sonner")
+    const { useI18nStore, formatMessage } = await import("@/lib/i18n/store")
+    toast.warning(formatMessage(useI18nStore.getState().dictionary, "chat.revert.toast.skippedChildren", {
+      names: skipped.map((child) => child.title).join(", "),
+    }))
   }
   return { filesUnchanged }
 }

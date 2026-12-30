@@ -2255,6 +2255,7 @@ export const dict = {
   'chat.revert.toast.undo': 'Geri alındı: {preview}',
   'chat.revert.toast.redo': 'Yinelendi',
   'chat.revert.toast.filesUnchanged': 'Sohbet geri alındı. Dosyalar değiştirilmedi.',
+  "chat.revert.toast.skippedChildren": "Yalnızca bu sohbet geri alındı. Geri alınmayanlar: {names}. Brief ve görev panosu geri alınmadı.",
   "chat.revert.actions.conversationOnly": "Yalnızca konuşmayı geri al",
   "chat.revert.actions.conversationAndFiles": "Konuşmayı ve dosyaları geri al",
   "chat.revert.toast.stagedFiles": "Bu oturumda bekleyen bir dosya geri alma işlemi var. Yalnızca konuşmayı geri almadan önce bu işlemi geri yükleyin veya yeni bir mesaj gönderin.",

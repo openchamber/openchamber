@@ -2415,6 +2415,7 @@ export const dict: Record<I18nKey, string> = {
   "chat.revert.toast.undo": "Revertido a {preview}",
   "chat.revert.toast.redo": "Rehecho",
   "chat.revert.toast.filesUnchanged": "Chat revertido. Los archivos no se modificaron.",
+  "chat.revert.toast.skippedChildren": "Solo se revirtió este chat. Sin revertir: {names}. El brief y el tablero de tareas no se revirtieron.",
   "chat.revert.actions.conversationOnly": "Retroceder solo la conversación",
   "chat.revert.actions.conversationAndFiles": "Retroceder la conversación y los archivos",
   "chat.revert.toast.stagedFiles": "Hay una reversión de archivos pendiente en esta sesión. Deshazla o envía un mensaje nuevo antes de retroceder solo la conversación.",
