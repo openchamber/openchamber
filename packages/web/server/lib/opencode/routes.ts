@@ -195,16 +195,19 @@ export const registerOpenCodeRoutes = <Settings extends { opencodeBinary?: unkno
   app.get('/api/opencode/upgrade-status', async (_req, res) => {
     try {
       const capability = getOpenCodeUpgradeCapability();
-      const [healthResponse, latestVersion] = await Promise.all([
-        fetch(buildOpenCodeUrl('/api/info', ''), {
+      const readInfo = async () => {
+        const healthResponse = await fetch(buildOpenCodeUrl('/api/info', ''), {
           method: 'GET',
           headers: { Accept: 'application/json', ...getOpenCodeAuthHeaders() },
           signal: AbortSignal.timeout(OPENCODE_INFO_TIMEOUT_MS),
-        }),
+        });
+        const rawInfo: unknown = await healthResponse.json().catch(() => null);
+        return { healthResponse, info: routeInputFields(rawInfo) };
+      };
+      const [{ healthResponse, info }, latestVersion] = await Promise.all([
+        readInfo(),
         fetchLatestOpenCodeVersion().catch(() => null),
       ]);
-      const rawInfo: unknown = await healthResponse.json().catch(() => null);
-      const info = routeInputFields(rawInfo);
       if (!healthResponse.ok) {
         return res.status(healthResponse.status).json({
           available: null,

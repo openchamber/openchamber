@@ -14,6 +14,7 @@ import { AboutHeader, GITHUB_URL, DISCORD_URL, X_URL } from './AboutHeader';
 import { checksConfirmLatestVersion } from './aboutUpdateChecks';
 import { Icon } from "@/components/icon/Icon";
 import { Spinner } from '@/components/ui/spinner';
+import { VersionLine } from '@/components/ui/VersionLine';
 import { getCurrentIntlLocale, useI18n } from '@/lib/i18n';
 import { getDesktopUpdateChannel, setDesktopUpdateChannel } from '@/lib/desktop';
 import { formatCanaryBuild, parseCanaryVersion, type UpdateChannel } from '@/lib/updateChannel';
@@ -22,7 +23,7 @@ import { loadDesktopSettings, updateDesktopSettings } from '@/lib/persistence';
 import { copyTextToClipboard } from '@/lib/clipboard';
 import { reloadOpenCodeConfiguration } from '@/stores/useAgentsStore';
 import { ContainerUpdateNotice } from '@/components/update/ContainerUpdateNotice';
-import { fetchOpenCodeUpgradeStatus, runOpenCodeUpgrade, type OpenCodeUpgradeStatus } from '@/components/update/openCodeUpgrade';
+import { useOpenCodeUpgrade } from './useOpenCodeUpgrade';
 import { useDesktopRemoteHostActive } from '@/hooks/useDesktopRemoteHostActive';
 import { getDesktopAppVersion } from '@/lib/desktopNative';
 import { getUpdateCheckErrorMessage } from '@/lib/updateCheckError';
@@ -73,54 +74,6 @@ function useConnectedServerUpdate(enabled: boolean) {
   }, [enabled]);
 
   return { ...state, check };
-}
-
-type OpenCodeUpgradePhase =
-  | { kind: 'idle' }
-  | { kind: 'upgrading' }
-  | { kind: 'installed'; version: string | null }
-  | { kind: 'failed'; error: string };
-
-function useOpenCodeUpgrade(failedFallback: string) {
-  const [status, setStatus] = React.useState<OpenCodeUpgradeStatus | null>(null);
-  const [phase, setPhase] = React.useState<OpenCodeUpgradePhase>({ kind: 'idle' });
-
-  const refresh = React.useCallback(async (): Promise<OpenCodeUpgradeStatus | null> => {
-    try {
-      const next = await fetchOpenCodeUpgradeStatus();
-      setStatus(next);
-      return next;
-    } catch {
-      return null;
-    }
-  }, []);
-
-  React.useEffect(() => {
-    void refresh();
-  }, [refresh]);
-
-  const upgrade = React.useCallback(async () => {
-    setPhase({ kind: 'upgrading' });
-    try {
-      const version = await runOpenCodeUpgrade(failedFallback);
-      setPhase({ kind: 'installed', version });
-    } catch (error) {
-      setPhase({ kind: 'failed', error: error instanceof Error ? error.message : failedFallback });
-    }
-  }, [failedFallback]);
-
-  const reloadAfterUpgrade = React.useCallback(async (reload: () => Promise<void>) => {
-    await reload().catch(() => undefined);
-    const next = await refresh();
-    if (!next?.currentVersion) return;
-    setPhase((current) => {
-      if (current.kind !== 'installed') return current;
-      if (current.version && current.version.replace(/^v/, '') !== next.currentVersion) return current;
-      return { kind: 'idle' };
-    });
-  }, [refresh]);
-
-  return { status, phase, refresh, upgrade, reloadAfterUpgrade };
 }
 
 function useNativeAppVersion(enabled: boolean): string | null {
@@ -267,7 +220,7 @@ export const AboutSettings: React.FC<AboutSettingsProps> = ({ initialUpdateDialo
     };
   }, [isDesktopApp, isNpmServer, openChamberVersion]);
   const openCode = useOpenCodeUpgrade(t('opencodeUpdate.toast.failed.description'));
-  const openCodeVersion = openCode.status?.currentVersion ?? null;
+  const openCodeVersion = openCode.currentVersion;
   const openCodeUpdateVersion = openCode.phase.kind === 'installed' ? null : openCode.status?.availableVersion ?? null;
   const [commandCopied, setCommandCopied] = React.useState(false);
 
@@ -549,19 +502,19 @@ export const AboutSettings: React.FC<AboutSettingsProps> = ({ initialUpdateDialo
             {isNativeApp ? (
               <>
                 <p>{t('settings.openchamber.about.native.serverOpenChamberVersion', { version: currentVersion })}</p>
-                <p>{t('settings.openchamber.about.native.serverOpenCodeVersion', { version: openCodeVersion || t('settings.openchamber.about.state.unknown') })}</p>
+                <VersionLine labelKey="settings.openchamber.about.native.serverOpenCodeVersion" version={openCodeVersion} />
                 {nativeAppVersion && <p>{t('settings.openchamber.about.native.appVersion', { version: nativeAppVersion })}</p>}
               </>
             ) : isDesktopRemote ? (
               <>
                 <p>{t('aboutDialog.appVersionLabel', { version: appVersion })}</p>
                 <p>{t('settings.openchamber.about.native.serverOpenChamberVersion', { version: remoteHostVersion })}</p>
-                <p>{t('settings.openchamber.about.native.serverOpenCodeVersion', { version: openCodeVersion || t('settings.openchamber.about.state.unknown') })}</p>
+                <VersionLine labelKey="settings.openchamber.about.native.serverOpenCodeVersion" version={openCodeVersion} />
               </>
             ) : (
               <>
                 <p>{t('aboutDialog.openChamberVersionLabel', { version: currentVersion })}</p>
-                <p>{t('aboutDialog.openCodeVersionLabel', { version: openCodeVersion || t('settings.openchamber.about.state.unknown') })}</p>
+                <VersionLine labelKey="aboutDialog.openCodeVersionLabel" version={openCodeVersion} />
               </>
             )}
           </div>
@@ -763,7 +716,9 @@ export const AboutSettings: React.FC<AboutSettingsProps> = ({ initialUpdateDialo
           </SettingsFieldRow>
           <DesktopAutoUpdateRow enabled={isDesktopApp} onEnabled={() => void update.checkForUpdates()} />
           <SettingsFieldRow label={t('settings.openchamber.about.field.openCodeVersion')} {...valueRow}>
-            {versionValue(openCodeVersion || t('settings.openchamber.about.state.unknown'))}
+            {openCodeVersion === undefined
+              ? <Spinner className="size-3.5" aria-label={t('settings.openchamber.about.state.checking')} />
+              : versionValue(openCodeVersion ?? t('settings.openchamber.about.state.unknown'))}
             {openCodeUpdate?.action}
           </SettingsFieldRow>
           <InstanceServiceUrls label={t('settings.openchamber.about.field.instanceUrls')} />

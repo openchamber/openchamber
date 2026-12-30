@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import http from 'node:http';
 import express from 'express';
 import request from 'supertest';
 import { registerOpenCodeRoutes } from './routes.js';
@@ -72,6 +73,34 @@ describe('OpenCode upgrade routes', () => {
       latestVersion: null,
       upgrade: supportedCapability,
     });
+  });
+
+  it('keeps the installed OpenCode version when the registry answers after the version read deadline', async () => {
+    const deadline = shortenAbortTimeout(3_000, 100);
+    onTestFinished(() => deadline.mockRestore());
+    const openCode = http.createServer((_req, res) => {
+      res.setHeader('Content-Type', 'application/json');
+      res.end(JSON.stringify({ version: '2.2.6' }));
+    });
+    await new Promise((resolve) => openCode.listen(0, '127.0.0.1', resolve));
+    onTestFinished(() => new Promise((resolve) => openCode.close(resolve)));
+    const { promise: afterDeadline, resolve: deadlinePassed } = Promise.withResolvers();
+    globalThis.fetch = vi.fn(async (input, init) => {
+      if (String(input).endsWith('/api/info')) {
+        init.signal.addEventListener('abort', deadlinePassed, { once: true });
+        return originalFetch(input, init);
+      }
+      await afterDeadline;
+      return jsonResponse({ version: '2.3.0' });
+    });
+    const { app } = createApp({
+      getOpenCodeUpgradeCapability: () => supportedCapability,
+      buildOpenCodeUrl: (pathname) => `http://127.0.0.1:${openCode.address().port}${pathname}`,
+    });
+
+    const response = await request(app).get('/api/opencode/upgrade-status').expect(200);
+
+    expect(response.body).toMatchObject({ available: true, currentVersion: '2.2.6', latestVersion: '2.3.0' });
   });
 
   it('uses the configured registry for the v2 package version without exposing URL credentials', async () => {

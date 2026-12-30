@@ -801,7 +801,9 @@ Nullish body destructuring retains the original Node error message.
 ### Server-owned read deadlines
 
 Version and upgrade-status reads of `/api/info` use the health probe's 3-second
-timeout. An aborted read returns the route's existing error response. These
+timeout. An aborted read returns the route's existing error response. The deadline
+also cancels a body nobody has read yet, so upgrade-status reads the answer before
+it waits for the npm registry. These
 routes register before the generic proxy and need their own deadline.
 
 ## CLI upgrades
