@@ -36,7 +36,7 @@ async function createTabsFixture() {
       <I18nProvider>
         <ThemeSystemProvider>
           <SyncRuntimeContext.Provider value={{ runtimeKey: 'fixture' }}>
-            <div style={{ height: 40, width: 560 }}>
+            <div className="app-region-drag" style={{ height: 40, width: 560 }}>
               <SessionTabsStrip renderMenu={() => null}>active session</SessionTabsStrip>
             </div>
           </SyncRuntimeContext.Provider>
@@ -215,4 +215,31 @@ test('the overflowing desktop tab strip keeps every no-drag region inside its vi
     return found;
   })()`);
   assert.deepEqual(leaks, []);
+}));
+
+/**
+ * macOS keeps a scroll over a window-drag region from reaching the page, so a
+ * drag region between two tabs stops the strip scrolling under the pointer.
+ */
+test('the overflowing desktop tab strip has no window-drag region that would swallow a scroll', browserTest, () => withFixtureStrip(async ({ evaluate }) => {
+  const drags = await evaluate(`(async () => {
+    document.documentElement.classList.add('desktop-runtime');
+    const scroller = document.querySelector('.session-tabs-scroll');
+    const frame = () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    const max = scroller.scrollWidth - scroller.clientWidth;
+    const found = [];
+    for (const scrollLeft of [0, Math.round(max / 2), max]) {
+      scroller.scrollLeft = scrollLeft;
+      await frame();
+      if (!scroller.hasAttribute('data-tabs-overflow')) return 'the fixture strip does not overflow';
+      for (const element of [scroller, ...scroller.querySelectorAll('*')]) {
+        for (const pseudo of [null, '::before', '::after']) {
+          if (getComputedStyle(element, pseudo).webkitAppRegion !== 'drag') continue;
+          found.push(scrollLeft + ': ' + (element.className.baseVal ?? element.className) + (pseudo ?? ''));
+        }
+      }
+    }
+    return found;
+  })()`);
+  assert.deepEqual(drags, []);
 }));
