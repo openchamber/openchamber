@@ -39,7 +39,7 @@ export function countPatch(patch: string | undefined, requireFile = false): { ad
     if (requireFile) {
         if (lines[0].startsWith('diff --git ')) {
             start++;
-            if (lines[start]?.startsWith('index ')) start++;
+            while (/^(?:index |(?:new file |deleted file |old |new )mode \d)/.test(lines[start] ?? '')) start++;
         }
         if (!/^--- \S/.test(lines[start]) || !/^\+\+\+ \S/.test(lines[start + 1])) return undefined;
         start += 2;
@@ -84,14 +84,15 @@ export function countPatch(patch: string | undefined, requireFile = false): { ad
             } else if (line.startsWith('-') && oldRemaining > 0) {
                 deletions++;
                 oldRemaining--;
-            } else if (line.startsWith(' ') && oldRemaining > 0 && newRemaining > 0) {
+            } else if ((line.startsWith(' ') || (!line && index < lines.length - 1)) && oldRemaining > 0 && newRemaining > 0) {
                 oldRemaining--;
                 newRemaining--;
             } else {
                 return undefined;
             }
-        } else if (requireFile && (line || index !== lines.length - 1)) {
-            return undefined;
+        } else if (requireFile) {
+            if (line) return undefined;
+            reachedEnd = true;
         }
     }
     return hasHunk && oldRemaining === 0 && newRemaining === 0 ? { additions, deletions } : undefined;
@@ -128,6 +129,11 @@ export function toolChangeMetadata(part: ToolPart): Metadata | undefined {
     return editOutputChanges(part) ?? ('metadata' in part.state ? part.state.metadata : undefined);
 }
 
+const restoreBlankContext = (patch: string): string => {
+    const end = patch.search(/(?:\r?\n)*$/);
+    return patch.slice(0, end).replace(/\n(?=\r?\n)/g, '\n ') + patch.slice(end);
+};
+
 export function toolEditorPatch(part: ToolPart, preview: string): string {
-    return part.state.status === 'completed' && editOutputChanges(part) ? part.state.output : preview;
+    return part.state.status === 'completed' && editOutputChanges(part) ? restoreBlankContext(part.state.output) : preview;
 }

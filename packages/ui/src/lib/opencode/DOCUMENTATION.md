@@ -254,7 +254,8 @@ generic rendering.
 - A collapsed tool row retains status, times, input, metadata and error when its
   result is shelled. Live events and history retain only an integer `exit` from
   the tool's `native` fields. A shell can finish with a nonzero code and still
-  have status `completed`. The code changes the label only.
+  have status `completed`. The row shows only a nonzero code, and a known failure
+  reason takes its place.
   Finished read and skill calls discard result bodies. Their file links and
   failure details use the fields the row already has.
 

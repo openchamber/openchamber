@@ -31,7 +31,7 @@ import { LiveDuration } from './LiveDuration';
 import { useDeferredExpandedContent } from '@/hooks/useDeferredExpandedContent';
 import { parseDiffStats, parseWriteLineCount } from './toolChangeSummary';
 import { toolChangeMetadata } from '../../../lib/toolChanges';
-import { getToolDescriptionPath, toolDisplayName, getToolDescription, describeOpenChamberRow, describeOpencodeRow, toolStatusDetail } from './toolDescriptions';
+import { getToolDescriptionPath, toolRowName, getToolDescription, describeOpenChamberRow, describeOpencodeRow, toolStatusDetail } from './toolDescriptions';
 import { SHELL_TOKEN_CLASS, tokenizeShellCommand } from './shellCommandPreview';
 import { ShellCallLabel } from './ShellCallLabel';
 import { SHELL_DESCRIBED_NAME_CLASS } from './shellCallLabelClasses';
@@ -115,8 +115,7 @@ export const ToolPartContent: React.FC<ToolPartProps & { header?: ToolRowHeader;
         [input, metadata, presentation, stateOutput],
     );
     const description = guestHeader?.subtitle ?? builtInDescription;
-    const rowTool = script?.tool ?? part.tool;
-    const displayName = guestHeader?.title ?? script?.title ?? toolDisplayName(rowTool, t);
+    const displayName = guestHeader?.title ?? script?.title ?? toolRowName(part.tool, t);
 
     const statusDetail = toolStatusDetail(part, t, script?.issue || (isError && !isExpanded ? failureReason : undefined));
 
@@ -199,7 +198,7 @@ export const ToolPartContent: React.FC<ToolPartProps & { header?: ToolRowHeader;
                                         'absolute inset-0 flex items-center justify-center transition-opacity',
                                         isExpanded ? 'opacity-0' : 'group-hover/tool:opacity-0',
                                     )} style={iconStyle}>
-                                        {getToolIcon(rowTool, presentation)}
+                                        {getToolIcon(script?.tool ?? part.tool, presentation, Boolean(script))}
                                     </span>
                                     <Icon
                                         name={isExpanded ? 'arrow-down-s' : 'arrow-right-s'}
@@ -242,7 +241,7 @@ export const ToolPartContent: React.FC<ToolPartProps & { header?: ToolRowHeader;
                                     )}
                                     style={iconStyle}
                                 >
-                                    {getToolIcon(rowTool, presentation)}
+                                    {getToolIcon(script?.tool ?? part.tool, presentation, Boolean(script))}
                                 </div>
                                 <div
                                     className={cn(
@@ -350,10 +349,10 @@ export const ToolPartContent: React.FC<ToolPartProps & { header?: ToolRowHeader;
                                         <span aria-hidden="true" className="flex-shrink-0 text-muted-foreground">·</span>
                                     ) : null}
                                     <span
-                                        className={cn('max-w-[50%] flex-shrink-0 truncate', statusDetail.className, TOOL_ROW_DESCRIPTION_CLASS)}
-                                        title={statusDetail.text}
+                                        className={cn('max-w-[50%] flex-shrink-0 truncate text-[var(--status-error)]', TOOL_ROW_DESCRIPTION_CLASS)}
+                                        title={statusDetail}
                                     >
-                                        {statusDetail.text}
+                                        {statusDetail}
                                     </span>
                                 </>
                             ) : null}

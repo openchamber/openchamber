@@ -2,7 +2,7 @@ import { getToolMetadata } from '@/lib/toolHelpers';
 import type { Agent, ToolInput, ToolPart as ToolPartType, ToolState as ToolStateUnion } from '@/lib/opencode/model';
 import { useI18n } from '@/lib/i18n';
 import { agentLabelById } from '@/lib/agentLabel';
-import { isShellTool, isSubagentTool, isTodoWriteTool, isOpenChamberTool, normalizeToolName, openChamberCallSummary, subagentAgent, subagentDescription, toolDescription, type ToolDescription } from '@/lib/opencode/tools';
+import { isShellTool, isSubagentTool, isTodoWriteTool, isOpenChamberTool, normalizeToolName, opencodeNamespaceTool, openChamberCallSummary, subagentAgent, subagentDescription, toolDescription, type ToolDescription } from '@/lib/opencode/tools';
 import { CANCEL_TOOL, cancelToolIds } from '@/lib/opencode/cancelTool';
 import { toolContentShellEnvelope } from '@/lib/opencode/toolContentShells';
 import { opencodeCallSucceeded, opencodeToolVerb } from '../opencodeToolResult';
@@ -25,8 +25,7 @@ type DescriptionTranslate = ReturnType<typeof useI18n>['t'];
 export const toolStatusDetail = (part: ToolPartType, t: DescriptionTranslate, failure?: string) => {
     const code = part.native && isShellTool(part.tool) && (part.state.status === 'completed' || part.state.status === 'error')
         ? part.native.exit : undefined;
-    const text = code === undefined ? failure : t('markdownRenderer.code.run.failed', { code });
-    return text ? { text, className: code === 0 ? 'text-muted-foreground' : 'text-[var(--status-error)]' } : undefined;
+    return failure || (code ? t('markdownRenderer.code.run.failed', { code }) : undefined);
 };
 
 const describeTool = (described: ToolDescription | null, currentDirectory: string, t: DescriptionTranslate, namespace?: string): string => {
@@ -62,6 +61,10 @@ const describeTool = (described: ToolDescription | null, currentDirectory: strin
 
 export const toolDisplayName = (toolName: string, t: DescriptionTranslate): string => (
     isTodoWriteTool(toolName) ? t('chat.workStatus.section.tasks') : getToolMetadata(toolName).displayName
+);
+
+export const toolRowName = (toolName: string, t: DescriptionTranslate): string => (
+    toolDisplayName(opencodeNamespaceTool(toolName) ? toolName : normalizeToolName(toolName) || toolName, t)
 );
 
 export const getToolDescription = (part: ToolPartType, state: ToolStateUnion, currentDirectory: string, t: DescriptionTranslate, agents: readonly Pick<Agent, 'name' | 'displayName' | 'native'>[], namespace?: string): string => {

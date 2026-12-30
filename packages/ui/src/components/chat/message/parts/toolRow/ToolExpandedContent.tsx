@@ -358,7 +358,9 @@ export const ToolExpandedContent: React.FC<ToolExpandedContentProps> = React.mem
             return renderScrollableBlock(
                 <div className="relative space-y-3">
                     <div className="absolute inset-e-1 top-1"><CopyToolOutputButton output={outputString} /></div>
-                    <PlainDiffFallback diff={outputString} />
+                    {isToolDiffPreviewOversized(outputString)
+                        ? <PlainDiffFallback diff={outputString} />
+                        : <ToolScrollableTextOutput output={outputString} part={source} metadata={metadata} input={input} />}
                     {renderDiagnosticsSection()}
                 </div>,
             );

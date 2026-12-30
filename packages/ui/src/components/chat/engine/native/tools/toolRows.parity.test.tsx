@@ -328,10 +328,29 @@ test('native tool rows match React markup and keep tool interactions on their or
         const structured = toolPart('edit', { path: 'src/a.ts' }, 'completed', { diff: outputDiff }, '--- ignored\n+++ ignored\n@@ -1 +1 @@\n-a\n+b');
         const nonzero = { ...toolPart('provider.shell', { command: 'test' }, 'completed', {}, 'no match'), native: { exit: 7 } };
         const zero = { ...toolPart('runtime.shell:2', { command: 'pwd' }, 'completed', {}, '/repo'), native: { exit: 0 } };
+        const failedShell = { ...toolPart('shell', { command: 'test' }, 'error'), native: { exit: 7 } };
+        const newFile = toolPart('runtime.edit:2', { path: 'src/new.ts' }, 'completed', {}, 'diff --git a/src/new.ts b/src/new.ts\nnew file mode 100644\nindex 0000000..123abcd\n--- /dev/null\n+++ b/src/new.ts\n@@ -0,0 +1,2 @@\n+one\n+two\n\n');
+        const twoFiles = toolPart('provider.edit', { path: 'src/a.ts' }, 'completed', {}, `${outputDiff}--- a/src/b.ts\n+++ b/src/b.ts\n@@ -1 +1 @@\n-a\n+b\n`);
+        const countsOnly = toolPart('edit', { path: 'src/a.ts' }, 'completed', { files: [{ file: 'src/a.ts', additions: 2, deletions: 1 }] }, outputDiff);
+        const names = new Map([
+            ['runtime.list_dir:2', ['tools', 'List dir']], ['antigravity.view_file', ['tools', 'View file']],
+            ['github.search', ['git-branch', 'Search']], ['notion.search', ['tools', 'Search']], ['notion.create', ['tools', 'Create']],
+            ['linear.search', ['linear', 'Search']], ['provider.grep:1', ['menu-search', 'Search Files']],
+            ['runtime.openchamber_web:2', ['global', 'OpenChamber Web']], ['runtime.generate_video', ['file-video', 'Generate video']],
+            ['opencode.session.rename', ['opencode', 'OpenCode']],
+        ]);
+        const scriptIcons = new Map([
+            ['github.list_issues', 'git-branch'], ['github.search', 'git-branch'], ['notion.search', 'tools'], ['notion.read', 'tools'],
+            ['linear.search', 'tools'], ['cloudflare.execute', 'tools'], ['read', 'file-text'],
+        ]);
+        const calls = [...scriptIcons.keys()].map((tool) => ({ tool, status: 'completed', input: { query: 'x' } }));
+        const scripts = calls.map((call) => toolPart('execute', { code: 'run()' }, 'completed', { toolCalls: [call] }));
+        const callList = toolPart('runtime.execute:2', { code: 'run()' }, 'completed', { toolCalls: calls });
         const rejected = toolPart('provider.read', { path: '/repo/private' }, 'error', {}, 'Permission rejected by the user');
         const shelledError = toolPart('read:1', { path: '/repo/private' }, 'error', { openchamberContentShell: { chars: 8 } }, 'Permission rejected by the user');
         const missing = toolPart('runtime.skill:2', { id: 'missing' }, 'error', {}, 'Skill not found: missing');
         const expandable = [
+            ...[...names.keys()].map((name) => toolPart(name, { path: 'src', title: 'Integration tests' })), ...scripts, callList, failedShell, newFile, twoFiles, countsOnly,
             rejected, shelledError, missing, nonzero, zero, outputEdit, truncated, oversized, structured,
             toolPart('runtime.write:2', { path: 'src/a.ts', content: 'a\nb\n' }),
             toolPart('runtime.todowrite:2', { todos: [{ content: 'Write tests', status: 'in_progress' }] }),
@@ -445,7 +464,10 @@ test('native tool rows match React markup and keep tool interactions on their or
                             try {
                                 await attach(view.element);
                                 const label = `${part.tool}/${part.state.status} (${part.id}), mobile=${isMobile}, expanded=${isExpanded}, fileIcons=${showToolFileIcons}`;
-                                expectParity(view.element, label);
+                                // Script rows fold with a different wrapper in each renderer, so only their headers are compared.
+                                if (part === callList || scripts.includes(part)) {
+                                    expect(normalized(view.element.firstElementChild)).toBe(normalized(reactHost.firstElementChild?.firstElementChild ?? null));
+                                } else expectParity(view.element, label);
                                 for (const row of [reactHost, view.element]) {
                                     if (part === rejected || part === missing || part === shelledError) {
                                         expect(titleColor(row)).toBe('var(--status-error)');
@@ -455,9 +477,31 @@ test('native tool rows match React markup and keep tool interactions on their or
                                         expect(row.querySelector('use')?.getAttribute('href')).toBe('#oc-terminal-box');
                                         expect(row.textContent?.includes('Exit code 7')).toBe(part === nonzero);
                                     }
-                                    if (part === zero) {
-                                        expect(row.textContent).toContain('Exit code 0');
-                                        expect(row.querySelector('[title="Exit code 0"]')?.classList.contains('text-[var(--status-error)]')).toBe(false);
+                                    if (part === zero) expect(row.textContent).not.toContain('Exit code');
+                                    if (part === failedShell) {
+                                        expect(row.textContent?.includes('Exited')).toBe(!isExpanded);
+                                        expect(row.textContent?.includes('Exit code 7')).toBe(isExpanded);
+                                    }
+                                    const named = names.get(part.tool);
+                                    if (named) {
+                                        expect(row.querySelector('use')?.getAttribute('href')).toBe(`#oc-${named[0]}`);
+                                        expect(row.querySelector('.typography-meta[title], .typography-meta')?.textContent).toBe(named[1]);
+                                    }
+                                    const script = scripts.indexOf(part);
+                                    if (script >= 0) expect(row.querySelector('use')?.getAttribute('href')).toBe(`#oc-${scriptIcons.get(calls[script].tool)}`);
+                                    if (part === callList) {
+                                        expect(row.querySelector('use')?.getAttribute('href')).toBe('#oc-braces');
+                                        if (isExpanded) {
+                                            const icons = [...row.querySelectorAll('button[aria-expanded]')].map((call) => call.querySelector('use')?.getAttribute('href'));
+                                            expect(icons).toEqual([...scriptIcons.values()].map((icon) => `#oc-${icon}`));
+                                        }
+                                    }
+                                    if (part === newFile) {
+                                        expect(row.textContent).toContain('+2');
+                                        if (isExpanded) expect(row.querySelector(`[aria-label="${context.i18n.t('chat.toolPart.openFileDiff')}"]`)).not.toBeNull();
+                                    }
+                                    if (isExpanded && [truncated, twoFiles, countsOnly, oversized].includes(part)) {
+                                        expect(row.querySelectorAll('code').length).toBe(part === oversized ? 0 : 1);
                                     }
                                     if (part === truncated || part === oversized) {
                                         expect(row.textContent).not.toContain('−1');

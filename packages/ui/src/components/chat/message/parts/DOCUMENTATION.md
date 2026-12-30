@@ -38,6 +38,15 @@ Use this doc when you ask an agent to change tool/header/description behavior.
 - `toolPresentation.tsx`
   - Shared icon mapping for tool names (`getToolIcon`).
   - Used by `ProgressiveGroup.tsx`, `toolRow/ToolPartContent.tsx`, and `ToolOutputDialog.tsx`.
+  - A direct call matches the full name first, with dots read as underscores, so
+    `github.search` keeps the git icon. Only then does the last segment count,
+    and only when it names a real tool (`isKnownTool`): `runtime.read:2` is a
+    read, `notion.search` is not a file search. A Code Mode call passes
+    `scriptCall` and matches its full name alone, because there the part before
+    the dot is the tool's namespace and not a provider prefix.
+  - Row titles use `toolRowName`: `runtime.list_dir:2` reads "List dir". Tools
+    of the `opencode` namespace keep the raw name, since the last segment of
+    `opencode.session.rename` no longer identifies them.
   - Takes an optional extension rule (below) whose `icon` wins when the sprite carries it.
 
 - Tool names, per-tool input/metadata fields, and the row description are owned by `@/lib/opencode/tools`. Branch on its predicates (`isShellTool`, `isSubagentTool`, `isFileChangeTool`, ...) instead of comparing tool names here; v2 has no `state.title`, so a row's description comes from `toolDescription(tool, input, metadata)`. Every v2 built-in answers from its own input before its result lands: `patch` from the `*** Update File:` headers of its text until `metadata.files` arrives, `skill` from its `id`, and the `opencode.*` namespace tools (`session_rename`, `session_move`, `models`) from their title, directory or search; `getToolMetadata` resolves a namespaced name by its last segment.
@@ -1058,9 +1067,14 @@ native, unusable-patch and long-diagnostic cases.
   the preview limits before the renderer can repair loose hunk ranges. The row,
   open actions and turn summary use the same result and the input file path.
   VS Code receives the original patch because the preview normalizes line
-  endings and rewrites hunk headers.
+  endings and rewrites hunk headers. Only blank context lines that lost their
+  space get it back, since the editor's parser skips empty lines.
+  File mode lines, extra trailing newlines and those blank lines are valid. An
+  empty last line never completes a hunk, because it can be the final newline
+  of a cut patch.
   The unchanged gaps between hunks must agree on both sides. Incomplete,
   explicitly truncated or oversized output stays available as text without inferred counts.
+  That text keeps diff highlighting. Only output over the preview limits is shown plain and capped.
 - Per-file totals win over a raw metadata diff in a tool row's counts. A metadata diff counts
   every visible change once, even in a fragment shorter or longer than its hunk
   ranges. Code starting with `--` or `++` looks like a file header there, so the
