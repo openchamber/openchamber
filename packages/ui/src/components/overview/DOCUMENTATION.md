@@ -20,6 +20,9 @@ left to build are in `ADR.md` beside this file.
   component file may export only components).
 - `OverviewAnswer.tsx` draws the Answer button and the area that answers a
   question form under its row.
+- `OverviewQuestionText.tsx` draws the text around the question in that area.
+  `hooks/useOverviewQuestionText.ts` reads it, and
+  `lib/overview/questionText.ts` picks what belongs to the question's turn.
 - `overviewReasons.ts` names why a row is listed and picks the guessed waits
   that Mark done covers.
 - `useWorktreeChangeRequests.ts` reads each worktree branch's change request.
@@ -72,7 +75,8 @@ sidebar's one repository-thread path (`getLinkedSidebarChanges`,
   replaced under that id with another title, wording, options, defaults or limits
   is another question (`formSignatureOf`), also when no settle was seen between
   them: the area goes off, its draft does not carry over, and the new form needs
-  its own "Answer". A reply refused for the same reason ends
+  its own "Answer". So is a form under that id that names another message or call
+  (`metadata.tool`); with the same fields, what was typed is still there. A reply refused for the same reason ends
   in that same message. After a successful reply the area closes, and for
   500 ms every click on the page does nothing, "Mark done", "Remove" and the
   counts included: the rows move up, so a second tap on Submit's place would
@@ -80,6 +84,52 @@ sidebar's one repository-thread path (`getLinkedSidebarChanges`,
   pause. Any other failure keeps the area and what was typed, with the chat's
   text. The
   session's next form needs its own "Answer".
+- "Show text" sits above the questions when the form names the message that
+  asked (`metadata.tool`). Nothing is read before the tap: not on opening the
+  page, and not on "Answer". One tap makes two reads of the asking session (a
+  subagent's own), one after the other: the 20 messages before the card's, then
+  21 from the card's own on (a page starts after its anchor, so the second is
+  anchored on the message before the card; a card that opens the chat is read
+  from the start). "Earlier" and "Later" read one more page of 20 each. No read
+  walks on by itself, so their number does not grow with the chat or the
+  distance. 20 covers the 14 messages that lie between a question and the last
+  text of its turn at the 90th percentile on one busy server.
+- A tap is not small. On 397 cards of one busy server, the card's message with
+  20 before and 20 after was 260 KB in the middle and 790 KB at the 90th
+  percentile as stored, and 140 KB and 257 KB with each tool part cut to 1,500
+  characters. The reads ask for tool shells, which keep whole edits and subagent
+  results, so what travels lies between the two, before compression.
+- It shows the card's turn in the order written: the agent's texts, the user's
+  messages among them (muted), and "Question asked here" where the call stands.
+  Tool calls and reasoning are left out. A turn ends at an `idle` marker only: a
+  message the user writes while the agent works belongs to the turn. A chat
+  without markers is one turn, as far as the pages read. Other turns show after
+  "Earlier" or "Later", with "Another turn" where one begins. "Later" stays,
+  since a running turn still writes. It pages on from the last finished
+  message, and reads the card's own message beside that page while it is
+  unfinished: a second read on that tap.
+- While the asking session has a staged revert, what the chat hides is hidden
+  here too; with the card's message among it, the view says the message is gone.
+  A marker set, moved, taken back or committed while the text is open drops
+  what was read, so text a commit deleted does not come back.
+- On the first read the mark is brought into view. The page scrolls only as far
+  as the text pushed the questions down, so they stay where they were unless
+  that would take the mark off screen; while the user types in them, or has
+  scrolled past the button, they do not move. Otherwise a wheel, touch or key
+  between the tap and the text leaves the page where it is. Desktop gives the
+  text its own 35vh scroll box; the phone has none.
+- A read belongs to the server, the session, the form, the message and the
+  folder the blocking index holds for that session while the form waits (the
+  last one once it is gone), and to the session's revert marker. A change of any of them, "Hide text" or closing
+  the area aborts it and drops its answer. A question answered elsewhere keeps
+  the text, also one still being read: it is the same message.
+- A failed read says so and offers "Try again"; it never reads as a turn with
+  no text, and answering stays possible. A message that no longer exists says
+  that. With the connection lost, or the machine unreachable, nothing is read.
+- The text is Markdown as the question is. File links and local images start in
+  the asking session's folder; with that folder unknown the text is plain. The
+  reads never go to the open project's folder. A selection that touches the text is not added to a composer: the
+  chat behind the page is another session's.
 - While an area is open, only order and height are held: a row keeps its place
   and whether it has a second line, and everything else is live. A second line
   with nothing left to say keeps its old text, invisible also to screen readers,

@@ -392,7 +392,7 @@ describe('what the index keeps of a waiting request', () => {
   ];
 
   for (const form of answerable) test(`keeps the fields and kind of form ${form.id}, alike from the snapshot and from a live event`, async () => {
-    const expected = { id: form.id, sessionID: 's1', title: form.title, fields: form.fields, metadata: { kind: String(form.metadata?.kind) } };
+    const expected = { id: form.id, sessionID: 's1', title: form.title, fields: form.fields, metadata: form.metadata };
     const live = fromLive(form);
     const seeded = await fromSnapshot(form);
     expect(live).toEqual(expected);
@@ -412,7 +412,20 @@ describe('what the index keeps of a waiting request', () => {
     for (const entry of [fromLive(form), await fromSnapshot(form)]) {
       expect(entry?.id).toBe('mixed');
       expect(entry?.fields).toBeUndefined();
-      expect(entry?.metadata).toEqual({ kind: 'question' });
+      expect(entry?.metadata).toEqual({ kind: 'question', tool: { messageID: 'msg_1', id: 'call_1' } });
+    }
+  });
+
+  test('keeps the call that asked, drops a bad one by itself, and keeps nothing else of the metadata', async () => {
+    const form = questionForm('one', [choice('q0')]);
+    const extra = { ...form, metadata: { ...form.metadata, secret: 'x', tool: { messageID: 'msg_1', id: 'call_1', input: 'x' } } };
+    for (const entry of [fromLive(extra), await fromSnapshot(extra)]) expect(entry?.metadata).toEqual(form.metadata);
+    for (const tool of ['"msg_1"', 'null', '{}', '{"messageID":"msg_1"}', '{"messageID":7,"id":"call_1"}', '{"messageID":"","id":"call_1"}']) {
+      const bad = { ...form, metadata: { kind: 'question', tool: JSON.parse(tool) } };
+      for (const entry of [fromLive(bad), await fromSnapshot(bad)]) {
+        expect(JSON.stringify(entry?.metadata)).toBe('{"kind":"question"}');
+        expect(entry?.fields).toEqual(form.fields);
+      }
     }
   });
 

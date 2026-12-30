@@ -16,10 +16,15 @@ import { useI18n } from '@/lib/i18n';
 import { isIMECompositionEvent } from '@/lib/ime';
 import { nodeIdOfLocation } from '@/lib/locations/location';
 import { isNodeUnreachable, useNodeMark } from '@/lib/locations/nodes-store';
+import { formToolOf } from '@/lib/opencode/session-status';
+import { getRuntimeKey, subscribeRuntimeEndpointChanged } from '@/lib/runtime-switch';
 import { agentUnavailableFrom, connectionLostMessage, isRequestSettledError } from '@/sync/form-request-error';
+import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
 import { useGlobalBlockingRequestsStore } from '@/sync/global-blocking-requests';
 import { replyToForm } from '@/sync/session-actions';
+import { sessionReadDirectory } from '@/sync/session-read-directory';
 import { useSessionUIStore } from '@/sync/session-ui-store';
+import { OverviewQuestionText } from './OverviewQuestionText';
 import type { OverviewAnswerArea } from './useOverviewData';
 
 const areaIdOf = (rowId: string) => `overview-area-${rowId}`;
@@ -59,6 +64,13 @@ export const OverviewAnswer: React.FC<{
   const machineOffline = isNodeUnreachable(machine);
   const answered = gone && !sending;
   const canSubmit = !gone && !offline && !machineOffline && !sending && fields.every((field) => isFieldAnswered(field, values));
+  const tool = formToolOf(form.metadata);
+  const runtimeKey = React.useSyncExternalStore(subscribeRuntimeEndpointChanged, getRuntimeKey, getRuntimeKey);
+  const [askedIn, setAskedIn] = React.useState(directory);
+  if (!gone && directory && askedIn !== directory) setAskedIn(directory);
+  const readDirectory = askedIn ? sessionReadDirectory(form.sessionID, askedIn) ?? askedIn : undefined;
+  const askedFrom = useSessionUIStore((state) => state.getDirectoryForSession(form.sessionID));
+  const revertedFrom = useGlobalSessionsStore((state) => state.entityById.get(form.sessionID)?.revert?.messageID);
 
   const focusArea = React.useCallback((area: HTMLDivElement | null) => {
     if (!area) return;
@@ -132,6 +144,18 @@ export const OverviewAnswer: React.FC<{
       className="flex min-w-0 flex-col gap-1 pe-2 ps-8 pb-2 [overflow-wrap:anywhere] focus-visible:outline-none"
     >
       {form.sessionID !== rootSessionId ? <span className="typography-micro text-muted-foreground">{t('chat.formCard.fromSubagent')}</span> : null}
+      {tool ? (
+        <OverviewQuestionText
+          key={JSON.stringify([runtimeKey, form.sessionID, form.id, tool, readDirectory, revertedFrom])}
+          layout={layout}
+          sessionID={form.sessionID}
+          tool={tool}
+          directory={readDirectory}
+          linkDirectory={askedFrom}
+          revertedFrom={revertedFrom}
+          connectionLost={offline}
+        />
+      ) : null}
       {layout === 'mobile' ? <div>{questions}</div> : <ScrollableOverlay outerClassName="max-h-[50vh]" className="overscroll-contain" disableHorizontal>{questions}</ScrollableOverlay>}
       <div className="flex flex-wrap items-center gap-2">
         <Button size="xs" disabled={!canSubmit} aria-busy={sending || undefined} onClick={() => void submit()}>

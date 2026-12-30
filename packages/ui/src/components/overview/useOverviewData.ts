@@ -3,6 +3,7 @@ import { isAnswerableField, type AnswerableField } from '@/components/chat/formC
 import { formSignatureOf } from '@/components/chat/formDrafts';
 import { safetyKindLabelKey, summarizePermission } from '@/components/chat/permissionSummary';
 import { useI18n } from '@/lib/i18n';
+import { formToolOf } from '@/lib/opencode/session-status';
 import { isIMECompositionEvent } from '@/lib/ime';
 import { safetyHoldOf } from '@/lib/permissionSafetyHold';
 import { formatPathForDisplay } from '@/lib/utils';
@@ -541,7 +542,8 @@ export function useOverviewAnswering() {
   const blockingBySession = useGlobalBlockingRequestsStore((state) => state.bySession);
   const [open, setOpen] = React.useState<OverviewAnswerArea | null>(null);
   const live = open && blockingBySession.get(open.form.sessionID)?.forms.find((entry) => entry.id === open.form.id);
-  const gone = !open || !live || !answerableFields(live) || formSignatureOf(live) !== formSignatureOf(open.form);
+  const gone = !open || !live || !answerableFields(live) || formSignatureOf(live) !== formSignatureOf(open.form)
+    || JSON.stringify(formToolOf(live.metadata)) !== JSON.stringify(formToolOf(open.form.metadata));
   if (open && open.gone !== gone) setOpen({ ...open, gone });
   const repliedAt = React.useRef(-Infinity);
   const close = (form?: BlockingFormRequest) => {
