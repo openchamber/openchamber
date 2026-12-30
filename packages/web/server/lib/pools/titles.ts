@@ -40,7 +40,7 @@ function finishTitle(prefix: string) {
 
 export function deriveTitle(text: string, key?: string) {
   const { prefix, cut } = titlePrefix(text, key);
-  return cut || /[\/\\\p{Ps}]\s*$/u.test(text) ? finishTitle(prefix) : prefix;
+  return cut || /[/\\\p{Ps}]\s*$/u.test(text) ? finishTitle(prefix) : prefix;
 }
 
 function restoredTitle(saved: string | undefined, text: string, key?: string) {
