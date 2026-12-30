@@ -79,9 +79,7 @@ to [review](../review/DOCUMENTATION.md).
   saved comment: desktop Send submits after that press has bubbled. A quote may
   be sent without a comment, so emptying one in its row or popover is a save;
   a code comment needs text and its row stays open.
-- A move carries unfinished comments to the new path and relabels the saved
-  comment of an unsaved edit in that edit's target. `closeDeletedPath` drops
-  everything under a deleted path. Both work with no files view mounted.
+- A move carries unfinished comments to the new path and relabels every saved line or selected-code comment under it, in each chat on that computer, whether or not it is being edited. Diff, plan, terminal and pull request comments keep their label: it names a diff, a saved plan or another place, which a rename in Files does not move. A comment made in the VS Code editor keeps its label too, because it names the file relative to the workspace and the move matches absolute paths only. `closeDeletedPath` drops everything under a deleted path. Both work with no files view mounted.
   A code selection field whose document changes updates only an entry that still
   exists, so a closing view cannot write a moved or deleted one back.
 - Comment shortcuts wait for IME composition to finish because Enter and Escape

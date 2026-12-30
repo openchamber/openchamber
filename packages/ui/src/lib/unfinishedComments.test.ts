@@ -1,7 +1,7 @@
 import { beforeEach, expect, test } from 'bun:test';
 
 import { closeDeletedPath } from '@/components/views/files/closeDeletedPath';
-import { getInlineCommentDraftKey, useInlineCommentDraftStore } from '@/stores/useInlineCommentDraftStore';
+import { getInlineCommentDraftKey, useInlineCommentDraftStore, type InlineCommentSource } from '@/stores/useInlineCommentDraftStore';
 import { beginFilePathMove } from './filePathMoves';
 import { getRuntimeKey } from './runtime-switch';
 import { fileCommentKey, fileCommentStore, heldCommentImageNames, type FileCommentPlace, type UnfinishedComment } from './unfinishedComments';
@@ -65,6 +65,34 @@ test('a move relabels the saved comment of an unsaved edit, and losing that comm
   drafts.removeDraft(target, draftId);
   expect(fileCommentStore.getState().fields).toEqual({});
   expect(heldCommentImageNames()).toEqual([]);
+});
+
+test('a moved folder relabels the saved Files comments of every chat, and leaves other comments and servers alone', () => {
+  const drafts = useInlineCommentDraftStore.getState();
+  const otherChat = { directory: '/repo', sessionKey: 'ses_2' };
+  const otherServer = { ...target, runtimeKey: 'another-server' };
+  const saved = (source: InlineCommentSource, fileLabel: string) => ({ source, fileLabel, startLine: 2, endLine: 2, code: 'x', language: '', text: 'saved' });
+  drafts.addDraft(target, saved('file', '/repo/src/a.ts'));
+  drafts.addDraft(target, saved('diff', '/repo/src/a.ts'));
+  drafts.addDraft(target, saved('plan', '/repo/src/plan.md'));
+  drafts.addDraft(otherChat, saved('file-quote', '/repo/src/deep/b.ts'));
+  drafts.addDraft(otherServer, saved('file', '/repo/src/a.ts'));
+
+  beginFilePathMove('/repo/src').commit('/repo/lib');
+
+  const labels = (key: string | null) => useInlineCommentDraftStore.getState().drafts[key ?? '']?.map((draft) => `${draft.source} ${draft.fileLabel}`);
+  expect(labels(getInlineCommentDraftKey(getRuntimeKey(), target.directory, target.sessionKey))).toEqual(['file /repo/lib/a.ts', 'diff /repo/src/a.ts', 'plan /repo/src/plan.md']);
+  expect(labels(getInlineCommentDraftKey(getRuntimeKey(), otherChat.directory, otherChat.sessionKey))).toEqual(['file-quote /repo/lib/deep/b.ts']);
+  expect(labels(getInlineCommentDraftKey(otherServer.runtimeKey, target.directory, target.sessionKey))).toEqual(['file /repo/src/a.ts']);
+});
+
+test('a rename to a longer path relabels saved comments already past the size limit', () => {
+  useInlineCommentDraftStore.getState().addDraft(target, { source: 'file', fileLabel: '/repo/a.ts', startLine: 2, endLine: 2, code: 'x'.repeat(1024 * 1024), language: '', text: 'saved' }, { written: true });
+
+  beginFilePathMove('/repo/a.ts').commit('/repo/longer.ts');
+
+  const key = getInlineCommentDraftKey(getRuntimeKey(), target.directory, target.sessionKey) ?? '';
+  expect(useInlineCommentDraftStore.getState().drafts[key]?.map((draft) => draft.fileLabel)).toEqual(['/repo/longer.ts']);
 });
 
 test('an edit returns with its comment when a send fails, and stays gone after an accepted one', () => {

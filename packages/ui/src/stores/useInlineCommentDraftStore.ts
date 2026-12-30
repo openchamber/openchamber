@@ -56,6 +56,7 @@ interface InlineCommentDraftActions {
   addDraft: (target: InlineCommentDraftTarget | InlineCommentDraftOwner, draft: NewInlineCommentDraft, options?: { written?: boolean }) => string | null;
   restoreWrittenDraft: (owner: InlineCommentDraftOwner, draft: NewInlineCommentDraft) => string | null;
   updateDraft: (target: InlineCommentDraftTarget | InlineCommentDraftOwner, draftId: string, updates: Partial<Omit<InlineCommentDraft, 'id' | 'createdAt' | 'sessionKey'>>) => boolean;
+  relabelDrafts: (runtimeKey: string, relabel: (draft: InlineCommentDraft) => string | null) => void;
   migrateCommitDraftLabels: (target: InlineCommentDraftOwner, hash: string, legacyPaths: ReadonlyMap<string, string>) => void;
   removeDraft: (target: InlineCommentDraftTarget, draftId: string) => void;
   clearDrafts: (target: InlineCommentDraftTarget) => void;
@@ -85,6 +86,16 @@ export const getInlineCommentDraftKey = (runtimeKey: string, directory: string, 
   const normalizedDirectory = normalizePath(directory);
   if (!runtimeKey || !normalizedDirectory || !sessionKey) return null;
   return JSON.stringify([runtimeKey, normalizedDirectory, sessionKey]);
+};
+
+const draftKeySchema = z.tuple([z.string(), z.string(), z.string()]);
+
+const draftKeyRuntime = (key: string): string | null => {
+  try {
+    return draftKeySchema.parse(JSON.parse(key))[0];
+  } catch {
+    return null;
+  }
 };
 
 const getCurrentKey = (target: InlineCommentDraftTarget): string | null =>
@@ -320,6 +331,22 @@ export const useInlineCommentDraftStore = create<InlineCommentDraftStore>()(
             return bounded;
           });
           return accepted;
+        },
+        relabelDrafts: (runtimeKey, relabel) => {
+          set((state) => {
+            let drafts: Record<string, InlineCommentDraft[]> | null = null;
+            for (const [key, bucket] of Object.entries(state.drafts)) {
+              if (draftKeyRuntime(key) !== runtimeKey) continue;
+              const relabeled = bucket.map((draft) => {
+                const fileLabel = relabel(draft);
+                return fileLabel ? { ...draft, fileLabel } : draft;
+              });
+              if (relabeled.every((draft, index) => draft === bucket[index])) continue;
+              drafts ??= { ...state.drafts };
+              drafts[key] = relabeled;
+            }
+            return drafts ? { drafts } : state;
+          });
         },
         migrateCommitDraftLabels: (target, hash, legacyPaths) => {
           const key = getOwnerKey(target);
