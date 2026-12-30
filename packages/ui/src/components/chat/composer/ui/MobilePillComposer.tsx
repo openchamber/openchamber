@@ -1,7 +1,7 @@
 
 import React, { useState } from 'react';
 import { useChatActionUnavailable } from '@/components/connection/connectionRecovery';
-import { mobileSendTarget } from './ComposerActionButtons';
+import { AlternateSendButton, mobileSendTarget } from './ComposerActionButtons';
 import type { SourceControlProvider } from '@/lib/api/types';
 import { Icon } from '@/components/icon/Icon';
 import { StopIcon } from '@/components/icons/StopIcon';
@@ -10,6 +10,7 @@ import { useUIStore } from '@/stores/useUIStore';
 import { formatShortcutForDisplay, getEffectiveShortcutCombo } from '@/lib/shortcuts';
 import { TooltipLabelWithShortcut } from '@/components/ui/action-toolbar';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import { swallowRepeatTap } from '@/lib/swallowRepeatTap';
 import { cn } from '@/lib/utils';
 import { useConfigStore } from '@/stores/useConfigStore';
 import { useMessageQueueStore } from '@/stores/messageQueueStore';
@@ -38,6 +39,7 @@ export interface MobilePillComposerProps {
     modelLineMayRest?: boolean;
     onExpand: () => void;
     onPrimaryAction: () => void;
+    onAlternateAction?: () => void;
     onPickLocalFiles: () => void;
     onOpenGitHubPicker: () => void;
     repositoryProvider?: SourceControlProvider | null;
@@ -70,6 +72,7 @@ export function MobilePillComposer(props: MobilePillComposerProps) {
         modelLineMayRest = false,
         onExpand,
         onPrimaryAction,
+        onAlternateAction,
         onPickLocalFiles,
         onOpenGitHubPicker,
         repositoryProvider,
@@ -183,12 +186,18 @@ export function MobilePillComposer(props: MobilePillComposerProps) {
                         )}
                     </button>
                 ) : null}
+                {canPrimaryAction && onAlternateAction && !offline ? (
+                    <AlternateSendButton buttonClass={footerIconButtonClass} iconSizeClass={sendIconSizeClass} onSend={onAlternateAction} />
+                ) : null}
                 {canPrimaryAction ? (
                     <button
                         type="button"
                         className={cn(footerIconButtonClass, mobileSendTarget)}
                         disabled={offline}
-                        onClick={onPrimaryAction}
+                        onClick={(event) => {
+                            swallowRepeatTap(event);
+                            onPrimaryAction();
+                        }}
                         title={sendLabel}
                         aria-label={sendLabel}
                     >

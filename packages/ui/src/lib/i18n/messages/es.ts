@@ -2600,6 +2600,7 @@ export const dict: Record<I18nKey, string> = {
   "chat.chatInput.actions.modelAgentSettings": "Configuración del modelo y agente",
   "chat.chatInput.actions.sendMessageAria": "Enviar mensaje",
   "chat.chatInput.actions.queueMessageAria": "Poner mensaje en cola",
+  "chat.chatInput.actions.sendNowAria": "Enviar ahora",
   "chat.chatInput.actions.stopGeneratingAria": "Detener generación",
   "chat.chatInput.placeholder.shell": "Escribe un comando de shell...",
   "chat.chatInput.agentStatus.nextMessage": "El próximo mensaje va a {agent}",

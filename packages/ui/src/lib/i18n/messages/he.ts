@@ -2433,6 +2433,7 @@ export const dict = {
   'chat.chatInput.actions.modelAgentSettings': 'הגדרות מודל וסוכן',
   'chat.chatInput.actions.sendMessageAria': 'שלח הודעה',
   'chat.chatInput.actions.queueMessageAria': 'הוסף הודעה לתור',
+  'chat.chatInput.actions.sendNowAria': 'שליחה עכשיו',
   'chat.chatInput.actions.stopGeneratingAria': 'עצור יצירה',
   'chat.chatInput.placeholder.shell': 'הזן פקודת מעטפת…',
   'chat.chatInput.agentStatus.nextMessage': 'ההודעה הבאה תישלח אל \u2068{agent}\u2069',

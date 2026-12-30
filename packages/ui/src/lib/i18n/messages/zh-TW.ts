@@ -2592,6 +2592,7 @@ export const dict: Record<I18nKey, string> = {
   'chat.chatInput.actions.modelAgentSettings': '模型與 Agent 設定',
   'chat.chatInput.actions.sendMessageAria': '傳送訊息',
   'chat.chatInput.actions.queueMessageAria': '將訊息加入佇列',
+  'chat.chatInput.actions.sendNowAria': '立即傳送',
   'chat.chatInput.actions.stopGeneratingAria': '停止生成',
   'chat.chatInput.placeholder.shell': '輸入 shell 命令...',
   'chat.chatInput.agentStatus.nextMessage': '下一則訊息會傳給 {agent}',

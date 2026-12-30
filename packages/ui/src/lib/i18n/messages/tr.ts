@@ -2415,6 +2415,7 @@ export const dict = {
   'chat.chatInput.actions.modelAgentSettings': 'Model ve agent ayarları',
   'chat.chatInput.actions.sendMessageAria': 'Mesaj gönder',
   'chat.chatInput.actions.queueMessageAria': 'Mesajı kuyruğa ekle',
+  'chat.chatInput.actions.sendNowAria': 'Şimdi gönder',
   'chat.chatInput.actions.stopGeneratingAria': 'Üretmeyi durdur',
   'chat.chatInput.placeholder.shell': 'Shell komutu gir...',
   'chat.chatInput.agentStatus.nextMessage': 'Sonraki mesaj {agent} ajanına gider',

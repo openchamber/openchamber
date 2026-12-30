@@ -78,7 +78,7 @@ type Dependencies = {
     draftHistory: Pick<ReturnType<typeof useComposerDraftHistory>, 'isPromptHistorySearchOpen' | 'historyValues'>;
     mobileActions: Pick<ReturnType<typeof useComposerMobileActions>, 'mobileCommentActive' | 'mobileComment' | 'pickPromptHistoryCandidate' | 'closePromptHistorySearch' | 'handleDictationSendStart' | 'handleDictationActiveChange'>;
     inlineContext: Pick<ReturnType<typeof useComposerInlineContext>, 'attachMobileCommentRef'>;
-    sendActions: Pick<ReturnType<typeof useComposerSendActions>, 'handlePrimaryAction' | 'handlePresetChipSubmit' | 'localCommand' | 'queueableLocalCommand'>;
+    sendActions: Pick<ReturnType<typeof useComposerSendActions>, 'handlePrimaryAction' | 'handleAlternateAction' | 'handlePresetChipSubmit' | 'localCommand' | 'queueableLocalCommand'>;
     expansion: Pick<ReturnType<typeof useComposerExpansion>, 'isDesktopExpanded' | 'isMobileExpanded' | 'isComposerExpanded'>;
     preferences: Pick<ReturnType<typeof useComposerPreferences>, 'isMobile' | 'inputBarOffset' | 'currentTheme' | 'chatInputRadius' | 'hasHardwareKeyboard' | 'mobileReturnKeySends' | 'inputSpellcheckEnabled'>;
     draftTarget: Pick<ReturnType<typeof useComposerDraftTarget>, 'showDesktopDraftPresentation' | 'draftPresentationClassName' | 'draftHeading' | 'showDraftTargetSelectors' | 'selectedDraftProject' | 'draftProjects' | 'selectedMachineId' | 'machineOptions' | 'handleDraftMachineChange' | 'selectedDraftDirectory' | 'selectedDraftBranchLabel' | 'selectedDraftBranchIsKnown' | 'selectedDraftDirectoryHasUncommittedChanges' | 'projectRootBranchOption' | 'worktreeBranchOptions' | 'spaceBranchOptions' | 'machineBranchOptions' | 'machineWorktreeOptions' | 'handleCreateMachineWorktree' | 'draftBranchItems' | 'shouldShowDraftBranchSelector' | 'handleDraftProjectChange' | 'handleDraftDirectoryChange' | 'refreshDraftTarget' | 'handleCreateSpace' | 'handleCreateCustomWorktree' | 'handleMobileDraftPickerChange' | 'unavailableDraftMachine'>;
@@ -133,7 +133,7 @@ export function renderComposerForm({
         handleDictationSendStart, handleDictationActiveChange,
     } = mobileActions;
     const { attachMobileCommentRef } = inlineContext;
-    const { handlePrimaryAction, handlePresetChipSubmit, localCommand, queueableLocalCommand } = sendActions;
+    const { handlePrimaryAction, handleAlternateAction, handlePresetChipSubmit, localCommand, queueableLocalCommand } = sendActions;
     const { isDesktopExpanded, isMobileExpanded, isComposerExpanded } = expansion;
     const {
         isMobile, inputBarOffset, currentTheme, chatInputRadius, hasHardwareKeyboard,
@@ -162,6 +162,8 @@ export function renderComposerForm({
     const canQueueFollowUp = !pendingFirstSend && hasContent && Boolean(currentSessionId)
         && !isBtwActive && !isPageWaiting && inputMode === 'normal'
         && (currentSessionPhase !== 'idle' || autoReviewRunning) && (!localCommand || queueableLocalCommand);
+    const canSteerFollowUp = canQueueFollowUp && !autoReviewRunning && !localCommand;
+    const onAlternateAction = isMobile && canSteerFollowUp ? handleAlternateAction : undefined;
     const { isVSCode } = runtime;
     const { trackerPickers, guestAttachItems, openGuestAttach } = referenceActions;
     const { composerTopRows, contextRows, sessionContextRows, mobileModelAgentRow, modelLineMayRest, videoPending } = rows;
@@ -313,6 +315,7 @@ export function renderComposerForm({
                         modelLineMayRest={modelLineMayRest}
                         onExpand={mobileShell.expand}
                         onPrimaryAction={handlePrimaryAction}
+                        onAlternateAction={onAlternateAction}
                         onPickLocalFiles={handlePickLocalFiles}
                         onOpenGitHubPicker={openGitHubPicker}
                         repositoryProvider={repositoryProvider}
@@ -531,6 +534,7 @@ export function renderComposerForm({
                         onOpenAttachSheet={openMobileAttachSheet}
                         onCyclePermissionMode={handlePermissionModeCycle}
                         onPrimaryAction={handlePrimaryAction}
+                        onAlternateAction={onAlternateAction}
                         onAbort={handleAbort}
                         onStartDictation={toggleDictation}
                         onDictationInsert={handleDictationInsert}

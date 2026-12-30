@@ -12,6 +12,8 @@ import { isChatActionUnavailable } from '@/components/connection/connectionRecov
 import { getChatDraftIdentityKey } from '@/lib/chatDraftPersistence';
 import type { ResolvedStarter } from '../../useDraftStarters';
 import type { useComposerLanguage } from './useComposerLanguage';
+import type { FollowUpBehavior } from '@/stores/messageQueueStore';
+import { oppositeFollowUpBehavior } from '../keyboardPolicy';
 import { useComposerTextValue } from '../state/composerText';
 import { planLocalSlashCommand } from '../submit/slashCommands';
 import { routeGuestSlashCommand } from '../submit/guestCommands';
@@ -48,19 +50,22 @@ export function useComposerSendActions({
         return command || routeGuestSlashCommand(text, inputMode, language.guestCommands) ? 'local' : 'none';
     });
 
-    const handlePrimaryAction = React.useCallback(() => {
+    const sendWithBehavior = React.useCallback((behavior: FollowUpBehavior) => {
         if (isChatActionUnavailable() || isMobileCommentOpen()) return;
         if (pendingFirstSend) return;
         const inputSnapshot = getCurrentInputSnapshot();
         const canQueue = !isBtwActive && !isPageWaiting && inputMode === 'normal' && inputSnapshot.hasContent && currentSessionId && (currentSessionPhase !== 'idle' || autoReviewRunning);
-        if (followUpBehavior === 'queue' && canQueue) {
+        if (behavior === 'queue' && canQueue) {
             void handleQueueMessage();
-        } else if (followUpBehavior === 'steer' && canQueue) {
+        } else if (behavior === 'steer' && canQueue) {
             void handleSubmitRef.current({ delivery: 'steer' });
         } else {
             void handleSubmitRef.current();
         }
-    }, [inputMode, getCurrentInputSnapshot, currentSessionId, currentSessionPhase, autoReviewRunning, followUpBehavior, handleQueueMessage, isBtwActive, isPageWaiting, isMobileCommentOpen, pendingFirstSend, handleSubmitRef]);
+    }, [inputMode, getCurrentInputSnapshot, currentSessionId, currentSessionPhase, autoReviewRunning, handleQueueMessage, isBtwActive, isPageWaiting, isMobileCommentOpen, pendingFirstSend, handleSubmitRef]);
+
+    const handlePrimaryAction = React.useCallback(() => sendWithBehavior(followUpBehavior), [sendWithBehavior, followUpBehavior]);
+    const handleAlternateAction = React.useCallback(() => sendWithBehavior(oppositeFollowUpBehavior(followUpBehavior)), [sendWithBehavior, followUpBehavior]);
 
     const submitPresetPrompt = React.useCallback(async (text: string, type: 'command' | 'skill') => {
         const shownDraftKey = () => (currentChatDraftIdentityRef.current ? getChatDraftIdentityKey(currentChatDraftIdentityRef.current) : null);
@@ -81,7 +86,7 @@ export function useComposerSendActions({
     }, [submitPresetPrompt]);
 
     return {
-        submitPresetPrompt, handlePrimaryAction, handlePresetChipSubmit,
+        submitPresetPrompt, handlePrimaryAction, handleAlternateAction, handlePresetChipSubmit,
         localCommand: localCommandPlan !== 'none',
         queueableLocalCommand: localCommandPlan === 'compact',
     };

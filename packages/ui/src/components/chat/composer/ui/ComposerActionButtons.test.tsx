@@ -3,6 +3,7 @@ import { Window } from 'happy-dom';
 import { describe, expect, test } from 'bun:test';
 import { createRoot } from 'react-dom/client';
 
+import { useConnectionRecoveryStore } from '@/components/connection/connectionRecovery';
 import { ThemeSystemProvider } from '@/contexts/ThemeSystemContext';
 import { I18nProvider } from '@/lib/i18n';
 import { useMessageQueueStore, type FollowUpBehavior } from '@/stores/messageQueueStore';
@@ -22,6 +23,9 @@ type RenderOptions = {
     escapeStops?: boolean;
     /** Clicks the only button and counts what it did. */
     click?: boolean;
+    clickLabel?: string;
+    alternate?: boolean;
+    offline?: boolean;
 };
 
 // Renders the control in a desktop footer and reports its buttons.
@@ -31,9 +35,12 @@ const renderActions = async (options: RenderOptions) => {
     const previous = new Map(Object.keys(values).map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
     for (const [key, value] of Object.entries(values)) Object.defineProperty(globalThis, key, { configurable: true, value });
     useMessageQueueStore.setState({ followUpBehavior: options.followUpBehavior ?? 'queue' });
+    const { actionsUnavailable } = useConnectionRecoveryStore.getState();
+    useConnectionRecoveryStore.setState({ actionsUnavailable: options.offline ?? false });
     const container = document.createElement('div');
     const root = createRoot(container);
     let primaryActions = 0;
+    let alternateActions = 0;
     let aborts = 0;
     try {
         await act(async () => root.render(
@@ -51,6 +58,7 @@ const renderActions = async (options: RenderOptions) => {
                     currentSessionId="session-1"
                     newSessionDraftOpen={false}
                     onPrimaryAction={() => { primaryActions += 1; }}
+                    onAlternateAction={options.alternate ? () => { alternateActions += 1; } : undefined}
                     onAbort={() => { aborts += 1; }}
                     escapeStops={options.escapeStops ?? true}
                 />
@@ -67,9 +75,14 @@ const renderActions = async (options: RenderOptions) => {
             markup: button.outerHTML,
         }));
         if (options.click) await act(async () => { buttons[0]?.click(); });
-        return { buttons: result, primaryActions, aborts };
+        if (options.clickLabel) {
+            const target = buttons.find((button) => button.getAttribute('aria-label') === options.clickLabel);
+            await act(async () => { target?.click(); });
+        }
+        return { buttons: result, primaryActions, alternateActions, aborts };
     } finally {
         await act(async () => root.unmount());
+        useConnectionRecoveryStore.setState({ actionsUnavailable });
         for (const [key, descriptor] of previous) {
             if (descriptor) Object.defineProperty(globalThis, key, descriptor);
             else Reflect.deleteProperty(globalThis, key);
@@ -149,6 +162,36 @@ describe('ComposerActionButtons', () => {
                 expect(sizes(buttons[0]?.classes ?? [])).toEqual(['h-7', 'w-7']);
             }
         }
+    });
+
+    const phoneFollowUp: RenderOptions = { isMobile: true, canAbort: true, alternate: true, escapeStops: false };
+
+    for (const { followUpBehavior, alternate, icon, main } of [
+        { followUpBehavior: 'queue', alternate: 'Send now', icon: '#oc-arrow-up', main: 'Queue message' },
+        { followUpBehavior: 'steer', alternate: 'Send after the current reply', icon: '#oc-time', main: 'Send message' },
+    ] as const) {
+        test(`on a phone under ${followUpBehavior}, "${alternate}" beside the main button does the opposite and only that`, async () => {
+            const tapped = await renderActions({ ...phoneFollowUp, followUpBehavior, clickLabel: alternate });
+            expect(tapped.buttons.map((button) => button.label)).toEqual(['Stop generating', alternate, main]);
+            expect(tapped.buttons[1]?.markup).toContain(icon);
+            expect(tapped).toMatchObject({ alternateActions: 1, primaryActions: 0, aborts: 0 });
+
+            const tappedMain = await renderActions({ ...phoneFollowUp, followUpBehavior, clickLabel: main });
+            expect(tappedMain).toMatchObject({ alternateActions: 0, primaryActions: 1, aborts: 0 });
+        });
+    }
+
+    test('the phone\'s second button is disabled with the main one while the draft cannot be sent yet', async () => {
+        const { buttons, alternateActions } = await renderActions({ ...phoneFollowUp, canSend: false, clickLabel: 'Send now' });
+        expect(buttons.map((button) => [button.label, button.disabled])).toEqual([
+            ['Stop generating', false], ['Send now', true], ['Queue message', true],
+        ]);
+        expect(alternateActions).toBe(0);
+    });
+
+    test('an outage leaves the phone only its disabled main button and Stop', async () => {
+        const { buttons } = await renderActions({ ...phoneFollowUp, offline: true });
+        expect(buttons.map((button) => button.label)).toEqual(['Reconnect to stop', 'Reconnect to send']);
     });
 
     // Every surface kind, running with a draft typed: the run stays stoppable

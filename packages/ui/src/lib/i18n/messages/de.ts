@@ -2305,6 +2305,7 @@ export const dict = {
   'chat.chatInput.actions.modelAgentSettings': 'Modell- und Agenteneinstellungen',
   'chat.chatInput.actions.sendMessageAria': 'Nachricht senden',
   'chat.chatInput.actions.queueMessageAria': 'Nachricht in die Warteschlange stellen',
+  'chat.chatInput.actions.sendNowAria': 'Jetzt senden',
   'chat.chatInput.actions.stopGeneratingAria': 'Generierung stoppen',
   'chat.chatInput.placeholder.shell': 'Shell-Befehl eingeben...',
   'chat.chatInput.agentStatus.nextMessage': 'Nächste Nachricht geht an {agent}',

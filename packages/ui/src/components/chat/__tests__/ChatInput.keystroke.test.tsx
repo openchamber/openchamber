@@ -6,6 +6,7 @@ import { dirname, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { Window } from 'happy-dom';
 import type { RuntimeAPIs } from '@/lib/api/types';
+import type { AutoReviewRun } from '@/stores/useAutoReviewStore';
 import type { Session } from '@/lib/opencode/model';
 import { AUTO_MODEL_ID, AUTO_PROVIDER_ID } from '@/lib/routing/autoModel';
 import type { EditorView as CodeMirrorView } from '@codemirror/view';
@@ -133,6 +134,12 @@ const { useServerAvailabilityStore } = await import('@/lib/serverAvailability');
 const { waitForConnectionOrThrow } = await import('@/sync/session-actions');
 const { opencodeClient } = await import('@/lib/opencode/client');
 const { stopCurrentOperation } = await import('@/sync/prompt-take-back');
+const { useUIStore } = await import('@/stores/useUIStore');
+const { observeNativeKeyboardHeight } = await import('@/lib/hardwareKeyboard');
+const { useGuestsStore } = await import('@/lib/guests/store');
+const { useAutoReviewStore } = await import('@/stores/useAutoReviewStore');
+const { useGlobalBlockingRequestsStore } = await import('@/sync/global-blocking-requests');
+const { useBtwStore } = await import('@/stores/useBtwStore');
 
 // Stands in for the window keydown listener that useKeyboardShortcuts installs
 // for search_prompt_history: the combo match is the dispatcher's job, and the
@@ -882,6 +889,233 @@ test('an outage blocks Enter and preserves the draft but the shared Stop path st
     useSessionUIStore.setState({ sendMessage });
     useConfigStore.setState({ isConnected: config.isConnected, connectionPhase: config.connectionPhase, currentProviderId: config.currentProviderId, currentModelId: config.currentModelId });
   }
+});
+
+type PhoneFollowUp = {
+  secondButton: () => string | undefined;
+  tap: (label: string, msAfterLastTap?: number) => Promise<void>;
+  aborts: () => number;
+  dictations: () => number;
+  type: (text: string) => Promise<void>;
+  press: (key: string) => Promise<void>;
+  setPhase: (type: 'busy' | 'idle') => Promise<void>;
+  sent: { content: string; delivery: string | undefined }[];
+  queued: string[];
+};
+
+let lastTapAt = 0;
+
+const withPhoneFollowUp = async (
+  { box, followUpBehavior = 'queue', draft = 'Focus on the tests' }: { box: 'closed' | 'open'; followUpBehavior?: 'queue' | 'steer'; draft?: string },
+  check: (phone: PhoneFollowUp) => Promise<void>,
+) => {
+  const { sendMessage } = useSessionUIStore.getState();
+  const config = useConfigStore.getState();
+  const { isMobile } = useUIStore.getState();
+  const previousBehavior = useMessageQueueStore.getState().followUpBehavior;
+  const sent: PhoneFollowUp['sent'] = [];
+  const queued: string[] = [];
+  const add = spyOn(useMessageQueueStore.getState(), 'addToQueue').mockImplementation(async (_target, message) => { queued.push(message.content); });
+  useSessionUIStore.setState({
+    sendMessage: async (...args) => { sent.push({ content: args[0], delivery: args[9]?.delivery }); },
+  });
+  useConfigStore.setState({ currentProviderId: 'provider', currentModelId: 'model', isConnected: true, hasEverConnected: true });
+  const viewport = { width: browser.innerWidth, height: browser.innerHeight };
+  browser.happyDOM.setViewport({ width: 390, height: 844 });
+  const abort = spyOn(opencodeClient, 'abortSession').mockResolvedValue(true);
+  let dictations = 0;
+  // Registered before the composer mounts, so the recorder never sees the request.
+  const countDictation = (event: Event) => {
+    event.stopImmediatePropagation();
+    dictations += 1;
+  };
+  window.addEventListener('openchamber:dictation-toggle', countDictation);
+  Object.defineProperty(browser.navigator, 'mediaDevices', { configurable: true, value: { getUserMedia: () => Promise.reject(new Error('no microphone')) } });
+  Object.defineProperty(browser, 'AudioContext', { configurable: true, value: class {} });
+  useConfigStore.setState({ dictationEnabled: true });
+  const composer = await mountComposer(draft);
+  const directory = getSyncChildStores().ensureChild('/workspace', { bootstrap: false });
+  const { session_status } = directory.getState();
+  const setPhase = (type: 'busy' | 'idle') => act(async () => {
+    directory.setState({ session_status: { ...session_status, [SEARCH_SESSION_ID]: { type } } });
+  });
+  const editor = () => {
+    const content = composer.container.querySelector<HTMLElement>('.cm-content');
+    const view = content ? EditorView.findFromDOM(content) : null;
+    if (!view) throw new Error('The phone composer is closed');
+    return view;
+  };
+  const button = (label: string) => composer.container.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
+  try {
+    await setPhase('busy');
+    await act(async () => {
+      useMessageQueueStore.setState({ followUpBehavior });
+      // A hardware keyboard keeps the phone's box open without focus.
+      if (box === 'open') observeNativeKeyboardHeight(50);
+      useUIStore.setState({ isMobile: true });
+    });
+    await flushFrames();
+    expect(composer.container.querySelector('.cm-content') !== null).toBe(box === 'open');
+    await check({
+      secondButton: () => ['Send now', 'Send after the current reply'].find((label) => button(label)),
+      tap: async (label, msAfterLastTap = 1000) => {
+        const target = button(label);
+        if (!target) throw new Error(`No "${label}" button to tap`);
+        const click = new MouseEvent('click', { bubbles: true, cancelable: true, clientX: 300, clientY: 800, detail: 1 });
+        lastTapAt += msAfterLastTap;
+        Object.defineProperty(click, 'timeStamp', { value: lastTapAt });
+        await act(async () => { target.dispatchEvent(click); });
+        await flushFrames();
+      },
+      aborts: () => abort.mock.calls.length,
+      dictations: () => dictations,
+      type: (text) => act(async () => {
+        const view = editor();
+        view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: text } });
+      }),
+      press: (key) => pressKey(editor().contentDOM, key),
+      setPhase,
+      sent,
+      queued,
+    });
+  } finally {
+    await unmountComposer(composer);
+    observeNativeKeyboardHeight(0);
+    browser.happyDOM.setViewport(viewport);
+    useUIStore.setState({ isMobile });
+    directory.setState({ session_status });
+    add.mockRestore();
+    abort.mockRestore();
+    window.removeEventListener('openchamber:dictation-toggle', countDictation);
+    Reflect.deleteProperty(browser.navigator, 'mediaDevices');
+    Reflect.deleteProperty(browser, 'AudioContext');
+    useMessageQueueStore.setState({ followUpBehavior: previousBehavior });
+    useSessionUIStore.setState({ sendMessage });
+    useConfigStore.setState({
+      dictationEnabled: config.dictationEnabled,
+      currentProviderId: config.currentProviderId, currentModelId: config.currentModelId,
+      isConnected: config.isConnected, hasEverConnected: config.hasEverConnected,
+    });
+  }
+};
+
+for (const box of ['closed', 'open'] as const) {
+  test(`the phone's second button in the ${box} box sends one draft the opposite way`, async () => {
+    await withPhoneFollowUp({ box, followUpBehavior: 'queue' }, async (phone) => {
+      expect(phone.secondButton()).toBe('Send now');
+      await phone.tap('Send now');
+      expect(phone).toMatchObject({ sent: [{ content: 'Focus on the tests', delivery: 'steer' }], queued: [] });
+    });
+    await withPhoneFollowUp({ box, followUpBehavior: 'steer' }, async (phone) => {
+      expect(phone.secondButton()).toBe('Send after the current reply');
+      await phone.tap('Send after the current reply');
+      expect(phone).toMatchObject({ sent: [], queued: ['Focus on the tests'] });
+    });
+  });
+}
+
+for (const box of ['closed', 'open'] as const) {
+  for (const send of ['Queue message', 'Send now']) {
+    test(`a double tap on "${send}" in the ${box} box sends once and leaves Stop and the microphone alone`, async () => {
+      await withPhoneFollowUp({ box }, async (phone) => {
+        await phone.tap(send);
+        expect(phone.sent.length + phone.queued.length).toBe(1);
+        await phone.tap('Stop generating', 150);
+        await phone.tap('Start dictation', 150);
+        expect([phone.aborts(), phone.dictations()]).toEqual([0, 0]);
+
+        await phone.tap('Stop generating');
+        await phone.tap('Start dictation');
+        expect([phone.aborts(), phone.dictations()]).toEqual([1, 1]);
+      });
+    });
+  }
+}
+
+test('on desktop a click on Stop right after sending stops the run', async () => {
+  await withPhoneFollowUp({ box: 'open' }, async (composer) => {
+    await act(async () => { useUIStore.setState({ isMobile: false }); });
+    await composer.tap('Queue message');
+    expect(composer.queued).toEqual(['Focus on the tests']);
+    await composer.tap('Stop generating', 150);
+    expect(composer.aborts()).toBe(1);
+  });
+});
+
+test('the second button shows only for text that could be queued or steered', async () => {
+  const { guests } = useGuestsStore.getState();
+  try {
+    await withPhoneFollowUp({ box: 'open' }, async (phone) => {
+      // Mounting the composer loads the extension catalog, so the extension joins after that.
+      await act(async () => {
+        useGuestsStore.setState({ guests: [{
+          id: 'desk', name: 'Desk', icon: 'window', entry: 'panel.html', capabilities: { requested: [], granted: [] }, commands: [{ name: 'task' }],
+        }] });
+      });
+      const shownFor: string[] = [];
+      for (const text of ['/compact', '/summary the plan', '/btw why', '/task a bug', '']) {
+        await phone.type(text);
+        if (phone.secondButton()) shownFor.push(text);
+        await phone.type('Focus on the tests');
+        expect(phone.secondButton()).toBe('Send now');
+      }
+      await phone.type('');
+      await phone.press('!');
+      await phone.type('bun test');
+      if (phone.secondButton()) shownFor.push('! bun test');
+      expect(shownFor).toEqual([]);
+    });
+  } finally {
+    useGuestsStore.setState({ guests });
+  }
+});
+
+test('the second button shows only while the session could take the draft either way', async () => {
+  await withPhoneFollowUp({ box: 'open' }, async (phone) => {
+    const run: AutoReviewRun = {
+      originalSessionID: SEARCH_SESSION_ID, reviewSessionID: 'ses_reviewer', directory: '/workspace',
+      status: 'running', step: 'review', round: 1, maxRounds: 3, startedAt: 1, updatedAt: 1,
+    };
+    const { bySession } = useGlobalBlockingRequestsStore.getState();
+    const moments: [string, () => void, () => void][] = [
+      ['on desktop', () => useUIStore.setState({ isMobile: false }), () => useUIStore.setState({ isMobile: true })],
+      ['during auto review',
+        () => useAutoReviewStore.setState({ runs: { [`\n${SEARCH_SESSION_ID}`]: run } }),
+        () => useAutoReviewStore.setState({ runs: {} })],
+      ['while the first send is pending',
+        () => useSessionUIStore.setState({ pendingDraftSends: new Map([[SEARCH_SESSION_ID, { draftId: 1, sessionCreated: true }]]) }),
+        () => useSessionUIStore.setState({ pendingDraftSends: new Map() })],
+      ['while a page waits for an answer',
+        () => useGlobalBlockingRequestsStore.setState({ bySession: new Map([[SEARCH_SESSION_ID, {
+          directory: '/workspace', permissions: [], forms: [], pages: [{ id: 'page', sessionID: SEARCH_SESSION_ID, title: 'Pick' }],
+        }]]) }),
+        () => useGlobalBlockingRequestsStore.setState({ bySession })],
+      ['offline',
+        () => useConnectionRecoveryStore.setState({ actionsUnavailable: true }),
+        () => useConnectionRecoveryStore.setState({ actionsUnavailable: false })],
+    ];
+    const shown: string[] = [];
+    for (const [name, enter, leave] of moments) {
+      await act(async () => { enter(); });
+      if (phone.secondButton()) shown.push(name);
+      await act(async () => { leave(); });
+      expect([name, phone.secondButton()]).toEqual([name, 'Send now']);
+    }
+
+    await phone.setPhase('idle');
+    if (phone.secondButton()) shown.push('while the agent is idle');
+    await phone.setPhase('busy');
+    expect(phone.secondButton()).toBe('Send now');
+
+    await act(async () => { useBtwStore.getState().setPanelState(SEARCH_SESSION_ID, { pending: true, collapsed: false }); });
+    try {
+      await phone.type('What does this file do?');
+      if (phone.secondButton()) shown.push('in a BTW question');
+    } finally {
+      await act(async () => { useBtwStore.getState().clearPanelState(SEARCH_SESSION_ID); });
+    }
+    expect(shown).toEqual([]);
+  });
 });
 
 test('a /btw question and a pinned comment recognize the snippets of the directory they send from', async () => {

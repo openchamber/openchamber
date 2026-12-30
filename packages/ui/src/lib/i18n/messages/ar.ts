@@ -2434,6 +2434,7 @@ export const dict: Record<I18nKey, string> = {
   'chat.chatInput.actions.modelAgentSettings': 'إعدادات النموذج والوكيل',
   'chat.chatInput.actions.sendMessageAria': 'إرسال الرسالة',
   'chat.chatInput.actions.queueMessageAria': 'إضافة الرسالة إلى قائمة الانتظار',
+  'chat.chatInput.actions.sendNowAria': 'إرسال الآن',
   'chat.chatInput.actions.stopGeneratingAria': 'إيقاف التوليد',
   'chat.chatInput.placeholder.shell': 'أدخل أمر shell…',
   'chat.chatInput.agentStatus.nextMessage': 'الرسالة التالية ستذهب إلى \u2068{agent}\u2069',

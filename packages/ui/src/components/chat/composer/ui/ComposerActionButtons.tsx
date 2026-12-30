@@ -6,6 +6,7 @@ import { Icon } from '@/components/icon/Icon';
 import { StopIcon } from '@/components/icons/StopIcon';
 import { isVSCodeRuntime } from '@/lib/desktop';
 import { useI18n } from '@/lib/i18n';
+import { swallowRepeatTap } from '@/lib/swallowRepeatTap';
 import { cn } from '@/lib/utils';
 import { useMessageQueueStore } from '@/stores/messageQueueStore';
 import { useUIStore } from '@/stores/useUIStore';
@@ -14,6 +15,34 @@ import { TooltipLabelWithShortcut } from '@/components/ui/action-toolbar';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 
 export const mobileSendTarget = 'relative justify-end after:absolute after:-inset-s-1 after:-inset-e-3 after:top-1/2 after:-mt-6 after:h-[45px]';
+
+type AlternateSendButtonProps = {
+    buttonClass: string;
+    iconSizeClass: string;
+    disabled?: boolean;
+    onSend: () => void;
+};
+
+export function AlternateSendButton({ buttonClass, iconSizeClass, disabled = false, onSend }: AlternateSendButtonProps) {
+    const { t } = useI18n();
+    const steers = useMessageQueueStore((state) => state.followUpBehavior) === 'queue';
+    return (
+        <button
+            type="button"
+            disabled={disabled}
+            onClick={(event) => {
+                swallowRepeatTap(event);
+                onSend();
+            }}
+            className={cn(buttonClass, 'ms-[max(var(--spacing-2),calc(12px-var(--spacing-1)))]')}
+            aria-label={t(steers ? 'chat.chatInput.actions.sendNowAria' : 'chat.pendingSteer.action.sendAfterReply')}
+        >
+            <span className="oc-action-disc size-7" data-idle="">
+                <Icon name={steers ? 'arrow-up' : 'time'} className={cn(iconSizeClass, !disabled && 'text-foreground')} />
+            </span>
+        </button>
+    );
+}
 
 type ComposerActionButtonsProps = {
     isMobile: boolean;
@@ -27,6 +56,7 @@ type ComposerActionButtonsProps = {
     currentSessionId: string | null;
     newSessionDraftOpen: boolean;
     onPrimaryAction: () => void;
+    onAlternateAction?: () => void;
     onAbort: () => void;
     sendLabel?: string;
     escapeStops?: boolean;
@@ -45,6 +75,7 @@ export const ComposerActionButtons = React.memo(function ComposerActionButtons(p
         currentSessionId,
         newSessionDraftOpen,
         onPrimaryAction,
+        onAlternateAction,
         onAbort,
         sendLabel,
         escapeStops = false,
@@ -100,6 +131,7 @@ export const ComposerActionButtons = React.memo(function ComposerActionButtons(p
                 }
 
                 event.preventDefault();
+                if (isMobile) swallowRepeatTap(event);
                 onPrimaryAction();
             }}
             className={cn(actionSlotClass, isMobile && mobileSendTarget)}
@@ -129,7 +161,12 @@ export const ComposerActionButtons = React.memo(function ComposerActionButtons(p
     ) : null;
 
     const sendReason = offline ? <span className="typography-meta text-muted-foreground">{sendText}</span> : null;
-    if (isMobile) return <>{sendReason}{visibleStop}{sendButton}</>;
+    if (isMobile) {
+        const alternateSend = onAlternateAction && !offline ? (
+            <AlternateSendButton buttonClass={footerIconButtonClass} iconSizeClass={sendIconSizeClass} disabled={!sendEnabled} onSend={onAlternateAction} />
+        ) : null;
+        return <>{sendReason}{visibleStop}{alternateSend}{sendButton}</>;
+    }
     const sendWithTooltip = (
         <Tooltip>
             <TooltipTrigger asChild>
@@ -159,6 +196,7 @@ export const ComposerActionButtons = React.memo(function ComposerActionButtons(p
     && prev.currentSessionId === next.currentSessionId
     && prev.newSessionDraftOpen === next.newSessionDraftOpen
     && prev.onPrimaryAction === next.onPrimaryAction
+    && prev.onAlternateAction === next.onAlternateAction
     && prev.onAbort === next.onAbort
     && prev.sendLabel === next.sendLabel
     && prev.escapeStops === next.escapeStops

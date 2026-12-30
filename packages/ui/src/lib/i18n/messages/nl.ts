@@ -2582,6 +2582,7 @@ export const dict: LocaleDictionary = {
   'chat.chatInput.actions.modelAgentSettings': 'Model- en agentinstellingen',
   'chat.chatInput.actions.sendMessageAria': 'Bericht verzenden',
   'chat.chatInput.actions.queueMessageAria': 'Bericht in wachtrij plaatsen',
+  'chat.chatInput.actions.sendNowAria': 'Nu verzenden',
   'chat.chatInput.actions.stopGeneratingAria': 'Genereren stoppen',
   'chat.chatInput.placeholder.shell': 'Voer een shell-opdracht in...',
   'chat.chatInput.agentStatus.nextMessage': 'Volgend bericht gaat naar {agent}',

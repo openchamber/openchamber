@@ -33,14 +33,16 @@ export const shouldSubmitEnter = (input: EnterKeyPolicyInput): boolean => {
     return isCtrlEnter || sendsWithEnter;
 };
 
+export const oppositeFollowUpBehavior = (behavior: FollowUpBehavior): FollowUpBehavior =>
+    behavior === 'steer' ? 'queue' : 'steer';
+
 export const resolveEffectiveFollowUpBehavior = (
     input: EnterKeyPolicyInput,
     defaultBehavior: FollowUpBehavior,
 ): FollowUpBehavior => {
     const isCtrlEnter = input.ctrlKey || input.metaKey;
     const useAlternate = plainEnterSubmits(input) ? isCtrlEnter : isCtrlEnter && input.shiftKey;
-    if (!useAlternate) return defaultBehavior;
-    return defaultBehavior === 'steer' ? 'queue' : 'steer';
+    return useAlternate ? oppositeFollowUpBehavior(defaultBehavior) : defaultBehavior;
 };
 
 export interface EnterModifierState {

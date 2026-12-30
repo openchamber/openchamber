@@ -2581,6 +2581,7 @@ export const dict: Record<I18nKey, string> = {
   'chat.chatInput.actions.modelAgentSettings': '모델 및 에이전트 설정',
   'chat.chatInput.actions.sendMessageAria': '메시지 보내기',
   'chat.chatInput.actions.queueMessageAria': '메시지 대기열에 추가',
+  'chat.chatInput.actions.sendNowAria': '지금 보내기',
   'chat.chatInput.actions.stopGeneratingAria': '생성 중지',
   'chat.chatInput.placeholder.shell': '셸 명령 입력…',
   'chat.chatInput.agentStatus.nextMessage': '다음 메시지는 {agent}(으)로 갑니다',

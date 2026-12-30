@@ -21,7 +21,7 @@ const session = (idle: number | undefined): Session => ({
     tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
 });
 
-const renderPill = async (options: { hasContent: boolean; newSessionDraftOpen: boolean; canAbort?: boolean; canQueueFollowUp?: boolean; dictationEnabled?: boolean; followUpBehavior?: FollowUpBehavior; offline?: boolean; turnEnded?: boolean; modelLineMayRest?: boolean }) => {
+const renderPill = async (options: { hasContent: boolean; newSessionDraftOpen: boolean; canAbort?: boolean; canQueueFollowUp?: boolean; dictationEnabled?: boolean; followUpBehavior?: FollowUpBehavior; offline?: boolean; turnEnded?: boolean; modelLineMayRest?: boolean; onAlternateAction?: () => void; tap?: string }) => {
     const win = new Window({ url: 'http://localhost' });
     Object.defineProperty(win.navigator, 'mediaDevices', {
         value: { getUserMedia: () => Promise.resolve() },
@@ -62,6 +62,7 @@ const renderPill = async (options: { hasContent: boolean; newSessionDraftOpen: b
                 modelLineMayRest={options.modelLineMayRest}
                 onExpand={() => {}}
                 onPrimaryAction={() => { primaryActions += 1; }}
+                onAlternateAction={options.onAlternateAction}
                 onPickLocalFiles={() => {}}
                 onOpenGitHubPicker={() => {}}
                 onOpenAttachSheet={() => {}}
@@ -80,6 +81,12 @@ const renderPill = async (options: { hasContent: boolean; newSessionDraftOpen: b
             await act(async () => { action?.click(); });
             expect(action?.disabled).toBe(options.offline ?? false);
             expect(primaryActions).toBe(options.offline ? 0 : 1);
+        }
+        if (options.tap) {
+            const second = container.querySelector<HTMLButtonElement>(`[aria-label="${options.tap}"]`);
+            expect(second).not.toBeNull();
+            await act(async () => { second?.click(); });
+            expect(primaryActions).toBe(1);
         }
         return container.innerHTML;
     } finally {
@@ -133,6 +140,28 @@ describe('MobilePillComposer', () => {
         expect(markup).not.toContain('aria-label="Queue message"');
         expect(markup).toContain('aria-label="Stop generating"');
         expect(markup).toContain('#oc-arrow-up');
+    });
+
+    for (const { followUpBehavior, tap, main } of [
+        { followUpBehavior: 'queue', tap: 'Send now', main: 'Queue message' },
+        { followUpBehavior: 'steer', tap: 'Send after the current reply', main: 'Send message' },
+    ] as const) {
+        test(`under ${followUpBehavior} the closed box offers "${tap}" between Stop and the main button`, async () => {
+            let alternateActions = 0;
+            const markup = await renderPill({
+                hasContent: true, newSessionDraftOpen: false, canAbort: true, followUpBehavior, tap,
+                onAlternateAction: () => { alternateActions += 1; },
+            });
+            expect(alternateActions).toBe(1);
+            const labels = [...markup.matchAll(/<button[^>]*? aria-label="([^"]*)"/g)].map((match) => match[1]);
+            expect(labels.slice(-3)).toEqual(['Stop generating', tap, main]);
+        });
+    }
+
+    test('the closed box has no second button in an outage or without a draft to send', async () => {
+        const running = { newSessionDraftOpen: false, canAbort: true, onAlternateAction: () => {} };
+        expect(await renderPill({ ...running, hasContent: true, offline: true })).not.toContain('aria-label="Send now"');
+        expect(await renderPill({ ...running, hasContent: false })).not.toContain('aria-label="Send now"');
     });
 
     test('a running composer that cannot queue keeps the send arrow', async () => {

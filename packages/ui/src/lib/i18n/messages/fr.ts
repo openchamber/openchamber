@@ -2335,6 +2335,7 @@ export const dict: LocaleDictionary = {
   'chat.chatInput.actions.modelAgentSettings': 'Paramètres du modèle et de l\'agent',
   'chat.chatInput.actions.sendMessageAria': 'Envoyer un message',
   'chat.chatInput.actions.queueMessageAria': 'Mettre le message en file d\'attente',
+  'chat.chatInput.actions.sendNowAria': 'Envoyer maintenant',
   'chat.chatInput.actions.stopGeneratingAria': 'Arrêter de générer',
   'chat.chatInput.placeholder.shell': 'Entrez la commande shell...',
   'chat.chatInput.agentStatus.nextMessage': 'Le prochain message ira à {agent}',

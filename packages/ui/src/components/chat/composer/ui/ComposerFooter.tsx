@@ -61,6 +61,7 @@ interface ComposerFooterProps {
     onOpenAttachSheet: () => void;
     onCyclePermissionMode: () => void;
     onPrimaryAction: () => void;
+    onAlternateAction?: () => void;
     onAbort: () => void;
     onStartDictation: () => void;
     onDictationInsert: (text: string) => void;
@@ -129,6 +130,7 @@ function ComposerFooterView(props: ComposerFooterProps) {
         onOpenAttachSheet,
         onCyclePermissionMode,
         onPrimaryAction,
+        onAlternateAction,
         onAbort,
         onStartDictation,
         onDictationInsert,
@@ -234,6 +236,7 @@ function ComposerFooterView(props: ComposerFooterProps) {
                                     currentSessionId={currentSessionId}
                                     newSessionDraftOpen={newSessionDraftOpen}
                                     onPrimaryAction={onPrimaryAction}
+                                    onAlternateAction={onAlternateAction}
                                     onAbort={onAbort}
                                     escapeStops={escapeStops}
                                 />
