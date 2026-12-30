@@ -10,6 +10,15 @@ type Region = {
 
 const movable = (node: ChildNode): node is HTMLElement => node instanceof HTMLElement && !node.hasAttribute('data-oc-island');
 
+type StateKeepingParent = Node & { moveBefore?: (node: Node, child: Node | null) => void };
+
+// Moving an iframe the ordinary way loads it again. `moveBefore` keeps it running, but throws
+// outside the document, and Safari does not have it.
+const move = (parent: StateKeepingParent, node: Node, before: Node | null): void => {
+    if (parent.moveBefore && parent.isConnected && node.isConnected) parent.moveBefore(node, before);
+    else parent.insertBefore(node, before);
+};
+
 const adjacentRuns = (nodes: readonly HTMLElement[]): HTMLElement[][] => {
     const runs: HTMLElement[][] = [];
     let current: HTMLElement[] = [];
@@ -40,8 +49,8 @@ export const createPartMotions = <V extends View>() => {
         const parent = region.element.parentNode;
         if (parent) {
             const kept = region.nodes.filter((node) => node.parentNode === region.element);
-            if (kept.length > 0) region.element.replaceWith(...kept);
-            else region.element.remove();
+            for (const node of kept) move(parent, node, region.element);
+            region.element.remove();
         }
     };
 
@@ -56,7 +65,7 @@ export const createPartMotions = <V extends View>() => {
         const previous = first.previousSibling;
         const existing = previous instanceof HTMLElement ? regionByBox.get(previous) : undefined;
         if (existing?.motion?.open) {
-            existing.element.append(...run);
+            for (const node of run) move(existing.element, node, null);
             existing.nodes.push(...run);
             for (const node of run) regionOf.set(node, existing);
             return;
@@ -65,7 +74,7 @@ export const createPartMotions = <V extends View>() => {
         box.className = 'flow-root';
         box.setAttribute('data-part-motion', '');
         first.before(box);
-        box.append(...run);
+        for (const node of run) move(box, node, null);
         const region: Region = { nodes: [...run], element: box, motion: null };
         for (const node of run) regionOf.set(node, region);
         regionByBox.set(box, region);

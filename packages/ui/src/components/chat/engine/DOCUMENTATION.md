@@ -133,6 +133,11 @@ Markdown, image export, follow stops, the scroll spy) keep working unchanged.
   in a live turn while the list is shown grows from 0 to its height on a
   critically damped spring (0.32 s), and a part that arrives in a message row
   after that row was first drawn does the same (`native/assistant/partMotion.ts`).
+  A part moves into its box and back with `moveBefore`, so an extension block's
+  iframe inside it keeps running. Where `moveBefore` is missing the move reloads
+  the frame, and the chat block's shell sends `hello` from a new window; the host
+  answers that new window, so the block still draws. Other extension surfaces
+  keep the old rule and can still go blank (#9879).
   That holds at the very end of the transcript too: the end follow pins the
   scroll to the end in the frame the height changes, so a row growing in at
   the end lifts the transcript above it (see *Why the follow pins and the

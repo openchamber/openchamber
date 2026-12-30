@@ -98,6 +98,16 @@ test('an open file editor follows its settings declaration without reloading', a
     await act(async () => install({ ...board, revision: 4 }));
     expect(settings()).toEqual({});
     expect(container.querySelector('iframe')).toBe(frame);
+
+    const movedWindow = new Window();
+    const movedReceived: HostMessage[] = [];
+    spyOn(movedWindow, 'postMessage').mockImplementation((data) => { movedReceived.push(hostMessageSchema.parse(data)); });
+    Object.defineProperty(frame, 'contentWindow', { configurable: true, value: movedWindow });
+    await act(async () => {
+      window.dispatchEvent(new MessageEvent('message', { source: frame.contentWindow, data: { channel: 'openchamber.sdk', v: 1, type: 'hello' } }));
+    });
+    expect(movedReceived).toEqual([]);
+    await movedWindow.happyDOM.close();
   } finally {
     await act(async () => root.unmount());
     fetch.mockRestore();
