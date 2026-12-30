@@ -41,9 +41,10 @@ through the declaration on `../session-goal/create.js`.
 
 An item carries the skill names the user mentioned with `$name`. At send the
 runtime lists OpenCode's skills for the directory and attaches the matches to
-the prompt as `skills`, the way a direct send from the composer does: an exact
-name first, then an exact id, then a name or id that matches one skill only
-without regard to case, the way `slash-command.ts` resolves a queued command.
+the prompt as `skills`, as a direct send from the composer does. The lookup is an
+exact name first, then an exact id, then a name or id that matches one skill
+only without regard to case, the way `slash-command.ts` resolves a queued
+command.
 A mention left over — one that names no skill or that two skills answer when
 case is ignored — is logged as unresolved. OpenCode then puts the skill's text
 into the message itself; an instruction alone fails for a skill whose frontmatter
