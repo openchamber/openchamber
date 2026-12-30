@@ -9,8 +9,12 @@ out of the member task count. Manual queues keep their task controls.
 The lead gives each squad a checkable result and uses `squad.enqueue` for
 follow-up work that needs the squad's prior knowledge. The lead coordinates
 dependencies across squads and delegates proof that the pieces work together.
-Team rules name shared resources once. The lead chooses how much heavy work
-to run together and monitors disk and memory. Local provider stalls trigger
+The lead starts independent directions together and monitors disk and memory.
+After starting several squads it sets one alarm to check their initial plans
+on the board. A one-time correction goes to the coordinator with `squad.message`.
+Standing rules belong in the squad's authority or the team rules file.
+A request for the lead to stop leaves running work alone unless the user
+also asks to stop that work. Local provider stalls trigger
 automatic recovery; remote work keeps the silence notice when the server
 cannot verify active commands.
 
@@ -206,17 +210,24 @@ refreshed by the wait poll, so a wait whose work just ended can still read
 
 ### Why an outdated summary stays visible
 
-Overview uses the same current board as `lead.board` (6,000 characters).
-The `basis` column stores a fingerprint of work states, the language, decision
+Overview reads the board as whole squads, sessions and runs. It sends up to
+5,600 characters of complete lines with titles, states, blockers, outcomes and
+remaining work. The tool's hints, counters and identifiers stay out.
+The `basis` column stores a fingerprint of those work facts, the language, decision
 sequence, open card revisions and the latest 4 published assistant IDs. The
 previous hex fingerprint has no cursors, so its first refresh starts with the
 current records. Elapsed time and spend alone cannot trigger a rewrite.
 Only new current decisions (latest 8), newly published replies and new or
 changed open questions contribute excerpts. Together they get 4,800 characters
 so a long transcript cannot make a short update expensive. Only a refresh reads
-the marked assistant messages by ID. Activity and old news stay out. Every
-update includes up to 800 characters of the previous summary as data, subject
-to correction by the records. The entire input stays below 12,800 characters.
+the marked assistant messages by ID. Activity and old news stay out. A valid
+previous summary accompanies the changes. If the response contains an internal
+ID, tool words, JSON brackets or a file path, the server names the problem on
+one extra line and retries once within the same claim
+and cooldown. An invalid old summary stays visible but triggers regeneration
+from current records without using its old cursors. After two rejected replies
+the `rejected:` prefix on the attempted basis prevents another repair for the
+same facts. The previous text and date stay intact.
 `summaryOutdated` marks the last success when inputs change or a source is stale.
 `refresh.needed` requires something to summarize. Incomplete sources prevent a start.
 Each success stores the start time, fingerprint and fact cursor of its input.
@@ -881,7 +892,7 @@ finds nothing, which a wait that the lead re-arms each time would.
 ### Why Squad is one of the lead's own means
 
 Three texts said a Squad was only for an explicit request, so a lead with
-many similar tasks over shared resources never weighed one and ran a dozen
+many similar tasks never weighed one and ran a dozen
 separate children instead. Choosing how to organize the work is the lead's
 technical call, like choosing between an owner and a subagent, so the rules
 list its means side by side with what each fits.

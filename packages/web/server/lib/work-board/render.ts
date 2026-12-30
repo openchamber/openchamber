@@ -99,7 +99,7 @@ const closing = (board: Board) => {
   ].join('\n');
 };
 
-export const boardText = (board: Board, notes: readonly string[] = []) => {
+export const boardText = (board: Board, notes: readonly string[] = [], queue = '') => {
   const { decisions, judge, finished, stopped, working } = groups(board);
   const sections: [string, BoardItem[], { most?: number; rest?: string }?][] = [
     ['Need a decision', decisions],
@@ -109,6 +109,7 @@ export const boardText = (board: Board, notes: readonly string[] = []) => {
   ];
   const filled = sections.filter(([, items]) => items.length > 0);
   const top = [...notes.map((note) => oneLine(note, 600)), ...(filled.length ? [] : [board.items.length ? 'Nothing needs you and nothing runs.' : 'The board is empty: this session runs no ownWork sessions, squads or workflows.'])];
+  if (queue) top.unshift(queue);
   const end = closing(board);
   let room = BOARD_LIMIT - [...top, end].join('\n\n').length - 2;
   const shown = filled.map(([title, items, options], index) => {

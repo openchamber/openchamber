@@ -18,12 +18,13 @@ const input = { runId: 'pool_example', requestId: 'request', agentKey: 'audit', 
   text: 'Inspect', title: 'Inspect', signal: new AbortController().signal, onSession() {},
   readDelivered: () => ({ state: 'completed', text: '', errorMessage: '' }) };
 
-function paired({ downgrade = false, v1 = false } = {}) {
+function paired({ downgrade = false, v1 = false, oldCoordinator = false } = {}) {
   const sent = [];
   const placed = [];
   const nodes = [old, current, { ...current, id: 'c1b2c3d4e5f6', agents: false }];
   const supported = new Set([current.id]);
-  const status = id => ({ slots: { busy: id === current.id ? 4 : 0, free: id === current.id ? 1 : 5, total: 5 }, capabilities: supported.has(id) ? NODE_CAPABILITIES : v1 ? ['node.hub.v1', 'node.squad.v1'] : ['node.hub.v1'] });
+  const legacy = oldCoordinator ? ['node.hub.v1', 'node.squad.v1', 'node.squad.coordinator.v1'] : v1 ? ['node.hub.v1', 'node.squad.v1'] : ['node.hub.v1'];
+  const status = id => ({ slots: { busy: id === current.id ? 4 : 0, free: id === current.id ? 1 : 5, total: 5 }, capabilities: supported.has(id) ? NODE_CAPABILITIES : legacy });
   const host = { known: async () => nodes, isBlocked: () => false, liveOf: id => ({
     reach: 'online', route: 'direct', projects: [project], status: status(id), checkedAt: Date.now(),
   }) };
@@ -72,13 +73,21 @@ it('refuses a new automatic role and blocks a saved one before dispatch', async 
   }
 });
 
+it('keeps members on machines with coordinator reports but no squad waiting contract', async () => {
+  const { start, sent } = paired({ oldCoordinator: true });
+  const target = { kind: 'node', node: old.name };
+  await start(target);
+  await expect(start(target, { agentKey: 'coordinator', coordinator: true })).rejects.toThrow(/Update OpenChamber on Older/);
+  expect(sent).toHaveLength(1);
+});
+
 it('keeps v1 members but requires coordinator reports for planning and resuming', async () => {
   const { port, sent, start, router, supported } = paired({ v1: true });
   await start({ kind: 'node', node: old.name });
   expect(sent[0].id).toBe(old.id);
   await start({ kind: 'node', node: current.name }, { agentKey: 'coordinator', coordinator: true });
   expect(sent[1].id).toBe(current.id);
-  expect(sent[1].body.action).toBe('node.squad.coordinator.v1');
+  expect(sent[1].body.action).toBe('node.squad.coordinator.v2');
   supported.clear();
   await expect(router.followUp({ ...input, directory, sessionId: 'ses_worker', agentKey: 'coordinator', coordinator: true })).rejects.toThrow(/Update OpenChamber on Updated/);
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'squad-compat-'));

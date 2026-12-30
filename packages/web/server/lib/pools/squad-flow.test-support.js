@@ -58,7 +58,11 @@ export async function runSquad(tasks, scenario, limit = 2, lead = false, wakeOnD
   const client = () => ({ message: { list: async ({ sessionID }) => ({ data: sessions.get(sessionID).state.records }) },
     shell: { list: async () => ({ data: [...sessions.values()].flatMap(s => Object.values(s.state.shells)) }) },
     experimental: { job: { list: async ({ sessionID }) => sessions.get(sessionID).state.jobs } },
-    session: { active: async () => Object.fromEntries([...sessions].filter(([, s]) => s.state.active).map(([id]) => [id, { type: 'running' }])), get: async ({ sessionID }) => ({
+    session: { active: async () => {
+      const active = Object.fromEntries([...sessions].filter(([, s]) => s.state.active).map(([id]) => [id, { type: 'running' }]));
+      if (await deliveryHeld) active[owner] = { type: 'running' };
+      return active;
+    }, get: async ({ sessionID }) => ({
     id: sessionID, location: { directory: dataDir }, metadata: lead && sessionID === owner
       ? { openchamber: { lead: { at: 1 } } } : sessions.get(sessionID)?.state.metadata,
   }) } });
@@ -134,8 +138,9 @@ export async function runSquad(tasks, scenario, limit = 2, lead = false, wakeOnD
       await tick();
     };
     await tick();
-    const call = async (action, input = {}) => {
-      const result = await tools.execute({ tool: 'openchamber', sessionID: owner, input: { action, ...input } });
+    const call = async (action, input = {}, worker) => {
+      if (worker) expect(isActionDenied(worker.session.state.permissions, 'openchamber')).toBe(false);
+      const result = await tools.execute({ tool: 'openchamber', sessionID: worker?.id ?? owner, poolFence: worker?.poolFence, input: { action, ...input } });
       if (!result.ok) throw new Error(result.error.message);
       return result.data;
     };

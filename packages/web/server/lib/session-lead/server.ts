@@ -341,7 +341,7 @@ export const createSessionLeadServer = ({
       const detail = directions.project(id, digest, pools, 0, roster.live(id), roster.known, team.continuing, team.background, { compact: false, directionId });
       return { direction: detail.directions[0] ?? null };
     }
-    const snapshot = overview.overview(id, before, summaryFacts(metadata, await board.items(id)), language);
+    const snapshot = overview.overview(id, before, summaryFacts(metadata, await board.units(id)), language);
     return {
       ...snapshot, evidence: compact ? [] : snapshot.evidence, strategy: strategy.state(id),
       ...directions.project(id, digest, snapshot.pools, snapshot.activeMs, roster.live(id), roster.known, team.continuing, team.background, { compact }),
@@ -385,7 +385,7 @@ export const createSessionLeadServer = ({
       directionId ? DEFAULT_LANGUAGE : await overviewLanguage(locale)),
     refreshOverview: async (id, directory, metadata, compact, locale) => {
       const language = await overviewLanguage(locale);
-      await overview.ensureSummary(id, directory, summaryFacts(metadata, await board.items(id)), language);
+      await overview.ensureSummary(id, directory, summaryFacts(metadata, await board.units(id)), language);
       return projection(id, await readSessionMetadata(id, { directory }), undefined, compact, undefined, language);
     },
     strategy: async (id, _directory, enabled, metadata, compact, locale) => {

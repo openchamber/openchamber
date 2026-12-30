@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
 import type { OutboxEntry } from '../node-self/outbox.js';
-import { NODE_SQUAD_CAPABILITY, NODE_SQUAD_COORDINATOR } from '../node-self/status.js';
+import { NODE_SQUAD_CAPABILITY, NODE_SQUAD_COORDINATOR_WAIT } from '../node-self/status.js';
 import { failureCode } from './errors.js';
 import { OpenChamberControlError } from '../openchamber-control/error.js';
 import type { AgentPlacement, DeliveredTurn } from '../workflows/contracts.js';
@@ -70,8 +70,8 @@ export function createMachineAgentPort({ host, delegation, askStatus, drain }: {
     const status = await askStatus(node.id, 5000).catch(() => null);
     if (!status) throw new OpenChamberControlError(`Could not check Squad support on ${node.name}. Reconnect the machine and retry.`, 503, { code: 'squad_status_unavailable' });
     if (!status.capabilities.includes(NODE_SQUAD_CAPABILITY)) throw updateRequired(node);
-    if (coordinator && !status.capabilities.includes(NODE_SQUAD_COORDINATOR)) {
-      throw new OpenChamberControlError(`Update OpenChamber on ${node.name} to support Squad coordinator decisions and results.`, 409, { code: 'squad_update_required' });
+    if (coordinator && !status.capabilities.includes(NODE_SQUAD_COORDINATOR_WAIT)) {
+      throw new OpenChamberControlError(`Update OpenChamber on ${node.name} so the squad coordinator can wait for members.`, 409, { code: 'squad_update_required' });
     }
   };
 
@@ -94,7 +94,7 @@ export function createMachineAgentPort({ host, delegation, askStatus, drain }: {
         && request.input.runId.startsWith('pool_');
       const coordinator = Boolean(squad && request.input.coordinator === true);
       if (squad) await requireSquad(node, coordinator);
-      const body = squad ? { action: coordinator ? NODE_SQUAD_COORDINATOR : NODE_SQUAD_CAPABILITY, input: request } : request;
+      const body = squad ? { action: coordinator ? NODE_SQUAD_COORDINATOR_WAIT : NODE_SQUAD_CAPABILITY, input: request } : request;
       try {
         return z.json().parse(await delegation.callJson(nodeId, { method: 'POST', path: MACHINE_AGENT_PATH, body, timeoutMs: CALL_TIMEOUT_MS }));
       } catch (error) {

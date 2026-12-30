@@ -18,7 +18,7 @@ it('routes a worker control call to its hub and refuses the same worker after it
   const settings = async () => ({ agentControlToolEnabled: true });
   const workflows = { shutdown() {} };
   const hub = createPoolServer(dir, {}, workflows, null, settings, () => {});
-  const worker = createPoolServer(machine, {}, workflows, null, settings, () => {});
+  const worker = createPoolServer(machine, { runningJobs: async () => [{ id: 'sh_test' }] }, workflows, null, settings, () => {});
   const control = createOpenChamberControlService({ poolRuntime: worker });
   const store = createPoolStore(dir);
   const node = { id: 'aaaabbbbcccc', agents: true };

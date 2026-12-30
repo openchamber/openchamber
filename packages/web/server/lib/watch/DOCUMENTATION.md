@@ -16,6 +16,9 @@ would add the report to the next turn. In 15 leads, 3,259 of 6,570 automatic
 turns ended without action. Waiting accounted for 78.6% of child messages.
 
 - A blocking question or a child stopping without a result wakes the lead.
+  Immediately before delivery, Watch checks each squad question against the
+  current task, attempt and question. Answered or withdrawn questions and
+  stopped squads drop out, including on retry. An empty batch sends nothing.
   A `failed` report remains a result even if the turn then errors or is
   cancelled. An interruption or error without a final report, or a missing
   status after one reminder, is a stop without a result.

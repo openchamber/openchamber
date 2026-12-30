@@ -10,10 +10,10 @@ import { WORKFLOW_PARKED } from '../workflows/agent-session.js';
 import type { DeliveredTurn, SyntheticMessage, WorkflowAgentSessions, WorkflowTurnOutcome } from '../workflows/contracts.js';
 import { agentTurnKey, createWorkflowAgentRouter, type MachineAgentPort } from '../workflows/machine-agents.js';
 import { createInput, enqueueInput, readWorkerReport, type Attempt, type Item, type Pool, type Report, type Usage } from './contracts.js';
-import { claim, create, eligibleTasks, enqueue, heldResources, mutate, projection, resourcesFor, settle, validateReport } from './queue.js';
+import { claim, create, eligibleTasks, enqueue, heldResources, mutate, projection, remember, resourcesFor, settle, validateReport } from './queue.js';
 import { parseSquadInput } from './input.js';
 import { batchId, batchResult, rememberEndings, taskEnding } from './task-ending.js';
-import { checkPlan, coordinatorTask, currentRequest, missingConclusion, NoCoordinatorProgress, resultText, startRequest } from './coordinator.js';
+import { checkPlan, coordinatorTask, currentRequest, missingConclusion, NoCoordinatorProgress, reservedForLead, resultText, startRequest } from './coordinator.js';
 import { decideForSquad } from './coordinator-decisions.js';
 import { assignment } from './contracts.js';
 import { createWorkerAccess } from './worker-access.js';
@@ -26,6 +26,7 @@ import { createPoolStore, type PoolPlan } from './store.js';
 import { createSupervision, recordReport, type PoolEvents } from './supervision.js';
 
 interface Options {
+  ownerBusy?: (owner: string) => Promise<boolean>;
   unanswered?: (session: string) => Promise<import('../watch/provider.js').Probe>;
   team?: {
     readTeamRules: (owner: string) => Promise<string | null>;
@@ -107,13 +108,22 @@ export function createPoolRuntime(options: Options) {
         const collected = await options.collect?.(pool.owner, {
           id: note.id, squad: shownId(pool.poolId), kind: category, key: pool.requests ? undefined : note.key, text: shownNote(note.text),
           ...(stall !== undefined && { silence: { poolId: pool.poolId, at: stall } }),
+          ...(task?.question && { pending: { poolId: pool.poolId, key: task.key, attempt: task.attempts, question: task.question } }),
         });
+        const current = () => !closed && Boolean(store.get(pool.poolId)?.outbox.some(n => n.id === currentId));
         const outcome = collected ? 'sent' : await sendSyntheticWithConflictRecovery(currentId, {
-          isCurrent: () => !closed && Boolean(store.get(pool.poolId)?.outbox.some(n => n.id === currentId)),
-          send: (id) => options.postSynthetic(pool.owner, {
-            id, description: 'Squad', text: shownNote(note.text), delivery: 'steer', resume: true,
-            metadata: { source: 'openchamber-pool', poolId: pool.poolId, kind: note.kind },
-          }),
+          isCurrent: current,
+          send: async (id) => {
+            if (task?.question && await options.ownerBusy?.(pool.owner)) {
+              later();
+              return false;
+            }
+            if (!current()) return false;
+            await options.postSynthetic(pool.owner, {
+              id, description: 'Squad', text: shownNote(note.text), delivery: 'steer', resume: true,
+              metadata: { source: 'openchamber-pool', poolId: pool.poolId, kind: note.kind },
+            });
+          },
           rotateId: rotatedNotes.has(currentId) ? undefined : async (conflictingId) => {
             const nextId = createMessageId(Date.now());
             reserved.push(nextId);
@@ -230,7 +240,7 @@ export function createPoolRuntime(options: Options) {
         return agents.followUp({ ...request, admission, onPrompt, text: prompt });
       }
       const started = await agents.start({
-        ...common, directory, parentSessionId: owner, title: `Squad: ${attempt.worker ?? item.title ?? item.key}`, agent: 'build',
+        ...common, directory, parentSessionId: owner, title: `Squad: ${item.title ?? attempt.worker ?? item.key}`, agent: 'build',
         model: profile.model, target, placement: attempt.placed, text: prompt, admission, readOnly: Boolean(item.replyTo),
         onPlaced: async placed => checkpoint({ placed }),
         onSession: sessionId => {
@@ -384,6 +394,7 @@ export function createPoolRuntime(options: Options) {
       if (help) {
         attempt.requestedHelp = true;
         report.requestedTask = help.task;
+        report.requestedTitle = help.title;
         report.question = `Help requested for attempt ${task.attempts}: ${help.task}\nWhy: ${help.reason}`;
       }
       if (artifacts?.length) {
@@ -399,23 +410,30 @@ export function createPoolRuntime(options: Options) {
       pool.outbox = pool.outbox.filter(note => note.kind !== 'stall' || note.key !== task.key);
       if (report.state === 'progress' || report.state === 'waiting') {
         (attempt.updates ??= []).push(report);
+        if (report.knowledge.length) remember(pool, report.knowledge, task);
         if (Buffer.byteLength(JSON.stringify(attempt.updates)) > MAX_UPDATE_BYTES) {
           throw new OpenChamberControlError('Interim reports exceed 256 KiB for this attempt. Keep the final report separate.', 413);
         }
       } else {
-        if (report.tasks.length) {
+        if (report.tasks.length && (!pool.requests || task === coordinatorTask(pool))) {
           if (report.tasks.some(t => t.followUp && storedId(t.followUp.squadId) !== id)) {
             throw new Error('Only the owner can link findings from another squad');
           }
-          enqueue(structuredClone(pool), report.tasks, task.key);
+          enqueue(pool.requests ? pool : structuredClone(pool), report.tasks, task.key);
         }
         attempt.report = report;
+        if (request && task !== coordinatorTask(pool) && !task.replyTo && report.state === 'needs-decision' && report.question && !reservedForLead(pool, task)) {
+          task.question = report.question;
+          task.continueAfterQuestion = true;
+          pool.changedInstructions = true;
+        }
       }
       return true;
     });
     if (duplicate) return { accepted: true };
     if (!accepted) throw new OpenChamberControlError('Only the active worker may report for this attempt', 403);
     supervision.reported(fence);
+    if (body.state === 'needs-decision') wake();
     if (!remote && artifacts?.length) discardStagedArtifacts(fence, artifacts);
     return { accepted: true };
   }
@@ -480,6 +498,11 @@ export function createPoolRuntime(options: Options) {
       }
     }
     const previous = action === 'squad.enqueue' ? owned() : undefined;
+    if (action === 'squad.resume' && bindWake) {
+      const stopped = owned();
+      const pending = currentRequest(stopped);
+      if (stopped.state === 'stopped' && pending) bindWake(batchId(stopped.poolId, pending.batch));
+    }
     const request = previous?.requests && !z.object({ tasks: z.array(z.unknown()) }).safeParse(raw).success
       ? parseSquadInput(action, assignment, raw) : undefined;
     const existing = previous?.tasks.map(task => task.key) ?? [];
@@ -575,7 +598,7 @@ export function createPoolRuntime(options: Options) {
         }
         const task = pool.tasks.find(t => item === `${squad}/${t.key}`);
         if (!task || pool.outbox.some(n => n.kind === 'question' && n.key === task.key)) continue;
-        const text = taskEnding(task);
+        const text = taskEnding(task, pool);
         if (text) result.completed.push({ item, text });
       }
     }
@@ -592,5 +615,9 @@ export function createPoolRuntime(options: Options) {
       return true;
     });
   }
-  return { list, work, openStatuses, squads, executeAction, receiveAgentTurn, wake, shutdown, nodes, workerAction, executing, recordOutput, details: store.details };
+  function coordinating(id: string, session: string) {
+    const pool = store.get(id);
+    return pool && coordinatorTask(pool)?.attempt?.sessionId === session;
+  }
+  return { list, work, openStatuses, squads, executeAction, receiveAgentTurn, wake, shutdown, nodes, workerAction, executing, recordOutput, coordinating, details: store.details };
 }

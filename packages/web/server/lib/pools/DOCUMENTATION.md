@@ -11,18 +11,50 @@ and instructions available to the coordinator. Only supplying tasks selects
 manual scheduling. `goal` alone still starts legacy discovery.
 
 The lead groups work by checkable result and reuses a squad for related
-requests. The coordinator lists each shared cache, port, checkout or other
-resource in `resources` under the exact name from the outcome or team rules.
-The server serializes tasks that reserve the same name across its squads.
+requests. The coordinator plans independent changes together. A check
+can start as soon as the part it verifies is ready.
 The lead manages machine load and arranges checks across squad results.
+New squads run up to eight members at once by default. Squad and role limits
+range from 1 to 32. Stored limits stay in effect. Coordinators and read-only
+replies run outside both limits. A named worker still handles one task at a time.
 
-The coordinator uses a named binding and the same fenced attempts, reservations
+The coordinator uses a named binding and the same fenced attempts
 and machine routing as other workers. Its report can add tasks and decide pending
 questions. The server checks the plan before accepting it. A dependency condition
 also creates its edge. Member events accumulate while the coordinator is busy.
 Before resuming, the scheduler collects changes for 250 ms. Ordinary passes
 release dependents without resuming the coordinator while other work runs.
+Failures and partial results without automatic correction, findings, exhausted
+technical retries and proposed follow-ups resume it. Events during one turn
+trigger a single follow-up turn. In a coordinated squad a member's final
+`tasks` are proposals in `proposedTasks`. Only the coordinator can schedule them.
 The next turn reads current task state, evidence and standing instructions.
+An idle coordinator without a final report yields to squad reconciliation.
+While members work, the prompt asks it to wait unless a decision is pending.
+Once the last member finishes, even during the idle grace period, the next
+turn asks for a conclusion. Empty turns still count toward the pass limit.
+An impossible dependency wakes the coordinator to change or cancel the task.
+The server refuses a wait until the coordinator repairs the plan.
+`waitingOn` can name open member keys, qualified keys or current member
+session IDs. These identify squad work even when the member runs elsewhere.
+The coordinator never relies on its own background job list for member events.
+An accepted member question wakes the coordinator before the worker reaches
+idle. An early answer is saved on the active claim; the worker keeps its
+claim until the previous turn settles. Helpers resume their requester through
+the task dependency after approval.
+
+`squad.resume` continues a paused squad or a fully stopped coordinated squad.
+Stopping first drains active claims. Resuming keeps results and history,
+restores unanswered questions and queues interrupted work. The lead gets a
+fresh notice for each reserved question. Other member questions appear in
+the coordinator's resumed turn. An answer accepted before the member went
+idle survives the stop. Only older records without a stop snapshot use
+history to recover questions. Explicitly cancelled tasks
+and their dependent branches stay cancelled, even when stop interrupts the
+cancellation. Repeating resume cannot create another attempt on a live claim.
+For older records, resume recovers missing tasks from an interrupted
+coordinator's accepted final plan.
+
 Only the owner can configure the scope, limit and models. A coordinator asks
 that owner one question with `needs-decision`; `squad.answer {squadId,answer}`
 resumes it. `squad.configure` patches only supplied fields and sends changed
@@ -30,11 +62,17 @@ outcome and authority to active attempts.
 
 `requireAcceptance` reserves the decision for the lead, including changes
 through a verifier or cancellation of an upstream task. The lead gets the
-acceptance question with the task key. Other coordinator decisions record
-the coordinator session as the actor. Repeated acceptance makes no progress.
-Three rejected passes without progress or 16 coordinator turns per request
-stop automatic scheduling and send the lead a summary of the recorded verdicts.
-An explicit lead answer grants another bounded run.
+acceptance question with the task key. The coordinator can still answer
+independent questions during that review. Other coordinator decisions record
+the coordinator session as the actor. The coordinator must address pending
+member questions in its next plan. Repeated acceptance and unchanged task
+definitions make no progress.
+Three rejected reports without progress or six consecutive empty coordinator
+passes pause the coordinator and send the lead a summary of recorded verdicts.
+Planning a new task, starting a member attempt, finishing, cancelling or
+accepting member work, or answering a question resets the empty pass count.
+An exceptional result that prompts a review counts only when acted on.
+The count persists across restarts. A lead answer resumes the coordinator.
 
 `squad.enqueue {squadId,outcome,authority}` queues another assignment on that
 binding. Each assignment stores its own conclusion, summary, evidence (including
@@ -82,10 +120,22 @@ reused worker cannot carry a previous task's grant into the next one. The
 worker can reread it in `squad.result`. Team rules reach workers through
 session instructions. Squad knowledge holds findings for the squad.
 
+Coordinators and members supply a `title` of three to six words in the
+language of the outcome. The server derives missing titles from the first
+clause of the brief or squad goal, stopping near 60 characters. Blank
+titles, the task key and numbered labels such as `Task 2` count as missing.
+Older records get the same titles on read, including the indexed Overview
+queue. The coordinator appears as `Squad coordinator` in detailed status
+and result records. Overview, the board and progress totals list members
+only.
+
 The owner supplies approved models. The first is the explicit default for
-discover and execute. Only owner configuration can change a model or target.
+discover, execute, verify, integrate and the coordinator. Only owner
+configuration can change a model or target.
+The prompt describes each remaining inherited role. For a role defined or
+changed by the owner it gives the name, model and first instruction sentence.
 Machine admission, permissions and placement use the workflow agent router.
-Only the server claims work. An attempt owns all its reservations until its
+Only the server claims work. An attempt keeps its claim until its
 turn ends. A lost connection never authorizes a second writer.
 
 `squad.status`, `squad.result`, `squad.messages`, `squad.message` and
@@ -95,8 +145,7 @@ machine and task. Only knowledge calls from older single-use sessions can
 omit the plugin's fence. The worker loses access on its final report or
 turn result. Only the owner can read a finished squad or change settings.
 Workers can inspect every task's brief, criteria, summaries and evidence
-without reading session transcripts. External resource blockers hide the
-other squad's identity from workers.
+without reading session transcripts. Workers cannot read another squad's identity.
 
 The user-only `lead.poolDetails` action verifies the lead and reads one squad
 by owner and ID. The queue response omits prompts, fences and knowledge.
@@ -129,8 +178,8 @@ runs it, because OpenCode's interrupt does not reach them. A squad stop also
 interrupts the worker's working descendants, so a subagent waiting for a
 permission cannot keep the squad `stopping`.
 The claim is released only once a later read shows no running job, whatever
-the last turn returned. While a cancel or a job read fails, the claim and its
-resources stay held, a stopped squad stays `stopping`, and the cancel is retried
+the last turn returned. While a cancel or a job read fails, the claim stays
+active, the squad stays `stopping`, and the cancel is retried
 on every poll.
 
 A job OpenCode lists as running is not proof that its command runs. After an
@@ -162,8 +211,9 @@ checked work, and a new check may take its place.
 
 `blockers` is the only rule for what may be claimed: `eligibleTasks` yields the
 queued tasks without one, and `squad.status` shows the same list as `waitingFor`.
-For a resource held by another squad it names that squad's id and task key, never
-its goal.
+The owner's compact status includes `queue` with a title and a reason for
+each queued task. The board and Overview use the same reasons. A task in a
+different squad is named only when both squads have the same owner.
 
 Times and spend are optional in the stored body, so older squads still load.
 A stored task may keep fields of removed features (`area`, `budget`, `landing`):
@@ -200,8 +250,8 @@ as `squad_<uuid>`, and either form is accepted. So data written before the
 rename needs no migration, and an earlier version can still read what this one
 writes. `squad-names.test.js` runs a store written before the rename.
 
-Coordinators additionally require `node.squad.coordinator.v1` for decisions
-and conclusions. The hub checks compatibility at creation and admission.
+Coordinators additionally require `node.squad.coordinator.v2` for decisions,
+conclusions and waiting on members. The hub checks compatibility at creation and admission.
 New remote Squad turns require `node.squad.v1` for fenced reports, worker
 permissions and read-only replies. Change an unsupported stored role target with `squad.configure`. A named
 machine must be updated before the task can start there. The hub checks
@@ -223,8 +273,8 @@ plugin predates the rename. No text an agent reads mentions the old names.
 ### Why a turn without a report holds the claim
 
 A worker ends its turn while a long command runs, and OpenCode wakes it with the
-result. Settling on that turn blocked the task with a parse error and freed its
-resources under a command that was still using them, so a second writer could
+result. Settling on that turn blocked the task with a parse error and ended
+its claim while the command was running, so a second writer could
 start. The wait lives in `../workflows/agent-session.ts`, which local and remote
 workers share, and each machine reads its own jobs. The 30 seconds cover the gap
 between the end of a command and the turn it wakes. They also delay the question
@@ -278,7 +328,7 @@ silence raises one notice. A worker that moves briefly and goes silent again
 is reported after a doubled interval, up to 2 hours, until it has worked
 longer than that interval. For leads, silence and ordinary completion stay
 on the board. Questions and missing results wake them immediately. The owner can investigate
-without interrupting a long command or freeing a resource on a disconnected
+without interrupting a long command or ending a claim on a disconnected
 machine. A technical failure blocks even an independent task and asks the
 owner for a decision. A completed negative audit is a result.
 
@@ -295,7 +345,7 @@ delivery. A crash can lose events since the last durable progress record.
 
 ### Why a transaction per transition
 
-One SQLite writer claims the task and its named resources across squads.
+One SQLite writer claims each task.
 `pools` and `pool_facts` live together in `<dataDir>/openchamber.sqlite`.
 `../orchestrator/` owns the schema and imports previous stores.
 The scheduler wakes on changes, reconnect and failed delivery, with no idle
@@ -329,10 +379,8 @@ last idle boundary and cumulative usage. A changed model or target needs a
 new session. Unnamed phases continue within a task. A fresh attempt starts
 without earlier context, and every verification round starts fresh.
 
-Task resources apply in every phase. Phase resources apply only while that
-phase owns the claim. The scheduler orders eligible claims across its squads
-by queue time, rechecks each under the writer lock and reserves the full
-set together. A `ready` report requeues the next phase only at idle. A
+The scheduler orders eligible claims across its squads by queue time and
+rechecks each under the writer lock. A `ready` report requeues the next phase only at idle. A
 measurement retry reenters the same phase at the back of the queue.
 
 ### Why workers return a report
@@ -347,26 +395,44 @@ The report tool stages updates and a final report against the current claim
 fence. Repeating the same call ID returns its receipt. Each attempt accepts up
 to 256 KiB of interim report JSON. A larger update rolls back with its attachments
 and leaves the final report available. On completion the attempt history owns
-its updates, each with its own evidence. Plain JSON can finish
+its updates, each with its own evidence. Any report can include knowledge.
+Interim updates publish facts when accepted. They can also include findings,
+artifacts and timing details, but cannot decide, assign work or give a verdict.
+Plans from the coordinator commit with the report. Reusing an unstarted
+task key replaces its title, brief, role, dependencies and verification target
+after validation. The coordinator cannot replace tasks or checks reserved
+for the lead. Once an author starts, its check must keep the same target.
+A started task needs a message or a decision instead.
+Plain JSON can finish
 only attempts admitted before the report tool existed. At idle the server
 commits discovery, evidence, facts and the completion that releases dependents
 together. A role question becomes a dependency.
 
 `done` says the work completed. Findings alone do not change the verdict.
-Technical failures block the task without a verdict. A `result` dependency
+Technical failures can include findings and block the task without a verdict.
+Status and full results omit empty task resource lists. Workers can only
+read tasks from their own squad. A `result` dependency
 can consume a negative audit, `pass` requires a positive verdict, and
 `accepted` (the default) accepts passing work automatically. Explicit
 checks and owner approval still gate integration under all three conditions.
 Only `verifies` requests an independent check in new squads. Older squads
 keep their special handling of the `verify` role.
 `verifies` adds a gate to work depending on either the author or its verifier.
+To insert a step, the coordinator re-sends the unstarted check under its key
+with `verifies` naming the author and `dependsOn` naming the step. That step
+can depend on the author's passing result before the check. Other dependents
+still wait for verification.
 A failure sends the findings to the author and queues a fresh check within
 `maxRework` (default 2). Partial results and exhausted retries stay unaccepted.
 `requireAcceptance` also requires a recorded owner decision. Each attempt
 keeps its own report and evidence, so a follow-up links to a specific finding
 even after a later correction. Only the owner can link across its squads.
 
-At the correction limit `squad.resolve` names the escalated attempt so a
+After the correction limit a coordinator may grant up to three more
+corrections per part, shared by its author and verifier across restarts.
+It can close the part with a reason or plan replacement tasks with new keys.
+The result records closures and their reasons. Reserved work and its checks
+still go to the owner. For manual squads `squad.resolve` names the escalated attempt so a
 replayed decision cannot grant another retry. Cancellation skips its blocked
 dependents and preserves independent work. Completion releases the scheduler.
 Adding a new key reopens the squad with its knowledge and retires pending
@@ -376,10 +442,12 @@ worker bindings while keeping results readable.
 ### Why a request for help ends the turn
 
 `openchamber_report` with `state:"needs-decision"`, `summary` and
-`help:{task,reason}` asks the owner for another worker. The request cannot
+`help:{task,title,reason}` asks the owner for another worker. The title is
+optional and carries over to the helper unless approval supplies another.
+The request cannot
 include tasks or target a role. The server saves the question in the existing
 report format and marks the attempt and its history entry with `requestedHelp`.
-At idle the worker stops counting toward the squad limit and releases its resources before the owner wakes.
+At idle the worker stops counting toward the squad limit before the owner wakes.
 Holding the claim while waiting would strand the helper in a squad limited to one agent at once.
 
 `node.squad.v1` also covers machines whose strict report schema predates
@@ -392,9 +460,9 @@ Only the owner can use `squad.answer` with `{key,decision,reason}`. It applies
 to the pending help request. An explicit `attempt` must still match it.
 `decline` resumes the worker with the reason. `approve` creates a fresh
 helper from the saved request and generates its key.
-On approval the owner can include `helper:{key,outcome,authority,role?,resources?,acceptance?}`.
+On approval the owner can include `helper:{key,title,outcome,authority,role?,acceptance?}`.
 The decision, fresh task and `result` dependency commit together. The usual
-role, model and resource checks apply. The requester gets the helper's
+role and model checks apply. The requester gets the helper's
 evidence even for a negative finding. A technical failure wakes the owner.
 A repeated or late decision cannot add work after that attempt's question
 closes. Ordinary questions keep `{key,answer}`.
@@ -402,7 +470,7 @@ closes. Ordinary questions keep `{key,answer}`.
 ### When a lead hears from a squad
 
 In a coordinated squad, the assignment's saved result triggers one wake.
-Questions, missing reports, stalls and failures go to the coordinator first.
+Questions, missing reports, stalls and failures on unreserved work go to the coordinator first.
 Its own question, failure or silence goes to the lead under the squad ID.
 The server checks a delayed silence alert against the current stall before
 sending it. Activity, an accepted report or completion invalidates the alert.
@@ -414,8 +482,8 @@ cancellation or a remote machine going silent counts. Silence leaves the
 claim active. A blocking question leaves the task open. Later rework,
 discovered tasks and automatic follow-ups never extend the original batch.
 
-By default Watch wakes the lead once with the goal and the first three
-tasks from this call. Each shows its title or a short requested outcome
+By default Watch wakes the lead once with the squad title and the first three
+tasks from this call. Each shows its title
 and its verdict. The wake counts the rest, gives reasons for up to three
 problems and points to `squad.result`. Closing a question as final keeps
 the worker's verdict and reason. `wakeOnDone:false` on the call skips it.
@@ -455,15 +523,19 @@ summaries. Both tell the reader how to fetch the complete reports.
 ### Why messages are separate from facts
 
 A message has recipients. A fact is for everyone. `squad.message` resolves a
-task, named worker, role, shared resource or `related` group at send time.
+task, named worker, role or `related` group at send time.
 `to:{tasks:["pin","pill"]}` selects specific parallel tasks without
-requiring a shared resource or dependency. Unknown keys reject the send.
-Related tasks share a dependency edge or an exclusive resource. The message
+requiring a dependency. Unknown keys reject the send. The message
 and its pending deliveries commit together. Active recipients get a steer
 with a repeatable ID. A queued recipient gets the message in its prompt.
 An idle worker reads pending messages on its next attempt. Sending a message
-never creates a worker. An owner message without an address is a standing
-instruction for the coordinator and future attempts. A sender cannot wake
+never creates a worker. In a coordinated squad an unaddressed owner message
+goes to the coordinator once. The coordinator can forward instructions to
+individual running or queued tasks with `squad.message {squadId,to:{task:"key"},text}`.
+The prompt supplies the public squad ID. A coordinator's claim cannot address
+another squad, even when the same lead owns both. Earlier unaddressed
+instructions remain visible only to the coordinator. Manual squads still
+apply unaddressed instructions to current and future attempts. A sender cannot wake
 itself, and repeating a message to the same address in one attempt returns
 its first receipt. `squad.messages` pages through the history; Overview
 reads the same public fields on demand. Public messages are append-only.

@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { REPORT_STATES, waitNoteSchema } from '../dispatch-results/report.js';
-import { publishedText, summaryChanges, summaryPrompt, type PublishedMessage, type SummaryFacts } from './summary.js';
+import { publishedText, summaryChanges, summaryLeak, summaryPrompt, type PublishedMessage, type SummaryFacts } from './summary.js';
 import { assignmentSchema } from '../dispatch-results/assignment.js';
 import { dispatchResultBody, type DispatchResultMessage } from '../dispatch-results/message.js';
 import { getTrustRefusal } from '../small-model/client.js';
@@ -13,7 +13,7 @@ const DISCOVERY_RETRY = 30_000;
 const count = z.number().int().nonnegative();
 const poolSchema = z.object({
   poolId: z.string(), goal: z.string(), state: z.string(), revision: count, closedAt: count.optional(),
-  total: count, done: count, running: count, blocked: count,
+  total: count, done: count, running: count, blocked: count, queued: count.optional(),
   issues: count.optional(), updatedAt: count.optional(),
   startedAt: count.optional(), tokens: count.optional(),
   title: z.string().optional(), summary: z.string().optional(), accepted: count.optional(),
@@ -161,7 +161,9 @@ export function createLeadOverview({ journal, listPools, readWatch, readReply, c
   };
   const summaryInput = (owner: string, saved: Summary | null, facts: SummaryFacts, language: Language) => {
     const sequence = Number(db().get('SELECT MAX(sequence) AS seq FROM lead_decisions WHERE owner=?', [owner])?.seq ?? 0);
-    return summaryChanges(facts, sequence, language, saved?.basis);
+    const repair = saved?.generated != null && (!saved.summary.trim() || Boolean(summaryLeak(saved.summary)));
+    const changes = summaryChanges(facts, sequence, language, repair ? null : saved?.basis);
+    return { ...changes, repair, needed: repair ? saved?.basis !== `rejected:${changes.basis}` : changes.needed };
   };
   const overview = (owner: string, before: number | undefined, facts: SummaryFacts, language: Language = DEFAULT_LANGUAGE) => {
     const snapshot = inputs(owner);
@@ -208,17 +210,30 @@ export function createLeadOverview({ journal, listPools, readWatch, readReply, c
       const replies = changes.replies.length ? await Promise.all(changes.replies.map(async id =>
         publishedText(id, await readReply(owner, directory, id, signal)))) : [];
       if (!ownsAttempt()) return;
-      const result = await generate({
-        directory, selection: 'configured-only', signal, timeoutMs: 45_000, onOverflow: 'error', maxOutputTokens: 600,
-        onConfiguredModel: key => { choice = key; },
-        onRequest: () => { requested = true; },
-        ...summaryPrompt(language, facts, changes, choices, replies, saved?.summary ?? ''),
-      });
-      if (!result.text.trim() || !ownsAttempt()) return;
-      db().run('UPDATE lead_summaries SET summary=?,through=?,basis=?,generated=?,error=NULL WHERE owner=? AND attempted=?',
-        [result.text.trim().slice(0, 3000), through, changes.basis, attempted, owner, attempted]);
-      await saveRecap?.(owner, directory, signal).catch(() => console.warn('[session-lead] Could not save the team summary to the session'));
-      return;
+      const prompt = summaryPrompt(language, facts, changes, choices, replies, saved?.summary ?? '');
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const result = await generate({
+          directory, selection: 'configured-only', signal, timeoutMs: 45_000, onOverflow: 'error', maxOutputTokens: 600,
+          onConfiguredModel: key => { choice = key; },
+          onRequest: () => { requested = true; },
+          ...prompt,
+        });
+        if (!ownsAttempt()) return;
+        requested = true;
+        const text = result.text;
+        const leak = summaryLeak(text);
+        if (leak) {
+          prompt.prompt += `\nYour previous answer contained ${leak}; leave it out.`;
+          continue;
+        }
+        if (!text.trim()) break;
+        db().run('UPDATE lead_summaries SET summary=?,through=?,basis=?,generated=?,error=NULL WHERE owner=? AND attempted=?',
+          [text, through, changes.basis, attempted, owner, attempted]);
+        await saveRecap?.(owner, directory, signal).catch(() => console.warn('[session-lead] Could not save the team summary to the session'));
+        return;
+      }
+      if (changes.repair) db().run('UPDATE lead_summaries SET basis=? WHERE owner=? AND attempted=?',
+        [`rejected:${changes.basis}`, owner, attempted]);
     } catch (cause) {
       if (getTrustRefusal(cause)) failure = 'trust';
       else if (cause instanceof ConfiguredSmallModelError) {

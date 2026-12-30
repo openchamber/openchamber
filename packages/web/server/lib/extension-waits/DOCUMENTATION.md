@@ -25,7 +25,9 @@ wakes on the first match. `when` takes one condition or up to 32 alternatives:
   `all` accepts up to 200 session and squad task ids together, remembers
   observed results across restarts and reassignment and fires once.
 - `{task:"squad_…/key"}` watches a task for a result, failure, stop or
-  remote silence, including a task in a closed squad.
+  remote silence, including a task in a closed squad. Task references here
+  and in `all` must exist in a squad the caller owns when the alarm starts.
+  A coordinator's planning turn does not finish the squad.
 - `{squad:"squad_…",afterMinutes:60,endedBelow:10}` checks the owner's
   squad once, relative to the original alarm start. Submitted, landed,
   stopped and dropped board items count as ended. A squad behind the target

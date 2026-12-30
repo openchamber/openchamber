@@ -4,6 +4,7 @@ import { shown } from './names.js';
 import type { PoolPlan } from './store.js';
 import { delta } from './workers.js';
 import { coordinatorTask } from './coordinator.js';
+import { occupiedNames, queueReason, queueText } from './queue-reasons.js';
 
 export interface LiveUsage { tokens?: number | undefined; cost?: number | undefined; updatedAt?: number | undefined }
 export type UsageOf = (sessionId: string, nodeId: string | null) => LiveUsage | null;
@@ -27,7 +28,7 @@ function taskStatus(pool: Pool, item: Item, held: Held, usageOf: UsageOf, now: n
     outcome: item.outcome, phaseIndex: item.phaseIndex, reworks: item.reworks, verifies: item.verifies,
     escalated: item.escalated, requireAcceptance: item.requireAcceptance, replyTo: item.replyTo, replyAttempt: item.replyAttempt,
     queuedAt: item.queuedAt, startedAt: item.startedAt, finishedAt: item.finishedAt,
-    dependsOn: item.dependsOn, resources: item.resources, dependencyConditions: item.dependencyConditions,
+    dependsOn: item.dependsOn, ...(item.resources.length && { resources: item.resources }), dependencyConditions: item.dependencyConditions,
     brief: item.brief.slice(0, 240), summary: item.summary?.slice(0, 240), acceptance: item.acceptance?.slice(0, 240),
     question: item.question?.slice(0, 240),
     truncated: [item.brief, item.summary, item.acceptance, item.question, update?.summary].some(s => s && s.length > 240) || undefined,
@@ -51,7 +52,12 @@ function taskStatus(pool: Pool, item: Item, held: Held, usageOf: UsageOf, now: n
 
 export function poolStatus(pool: Pool, plans: PoolPlan[], usageOf: UsageOf, now: number) {
   const held = heldResources(plans);
-  const tasks = pool.tasks.map(item => taskStatus(pool, item, held, usageOf, now));
+  const names = occupiedNames(pool.owner, plans);
+  const tasks = pool.tasks.map(item => {
+    const task = taskStatus(pool, item, held, usageOf, now);
+    const reasons = task.waitingFor?.map(b => b.reason === 'resource' ? names.get(b.name) ?? queueReason(pool, b) : queueReason(pool, b));
+    return { ...task, reasons, why: reasons && queueText(reasons) };
+  });
   const manager = coordinatorTask(pool)?.key;
   const queued = tasks.filter(task => task.state === 'queued' && !task.replyTo && task.key !== manager);
   const times = queued.flatMap(task => task.queuedAt ?? []);

@@ -1,12 +1,15 @@
 import { randomUUID } from 'node:crypto';
-import { isDeepStrictEqual } from 'node:util';
+import { planChanges } from './plan-changes.js';
 import { z } from 'zod';
 import { providerFailure } from '../watch/provider.js';
+import { parkCoordinator, resumeStopped, stopSquad } from './resume.js';
+import { canAnalyze, dependenciesFor, dependencyMet, verifierOf } from './dependencies.js';
 import { resumeStep } from '../watch/continuation.js';
+import { coordinatorTitle, deriveTitle, squadTitle, taskTitle, titleInstruction } from './titles.js';
 import type { JsonValue } from '../shared/json-values.js';
 import { createMessageId } from '../dispatch-results/message.js';
 import { lastReplyExcerpt } from '../dispatch-results/result-text.js';
-import { answerInput, changes, createInput, decisionInput, enqueueInput, helpPrefix, readReport, resolutionInput, taskDefinition, type Attempt, type Item, type Pool, type Profile, type Task, type Usage, type Report } from './contracts.js';
+import { answerInput, changes, createInput, decisionInput, enqueueInput, helpPrefix, readReport, resolutionInput, type Attempt, type Item, type Pool, type Profile, type Task, type Usage, type Report } from './contracts.js';
 import type { latest } from './knowledge.js';
 import { parseSquadInput } from './input.js';
 import { shownId } from './names.js';
@@ -15,61 +18,11 @@ import { messagePrompt, readdressPending, sendMessage } from './messaging.js';
 import { taskInputs, completionNote, resultLabel } from './results.js';
 import { closeAttempt, workerFor, resumeWorker } from './workers.js';
 import { rememberEnding } from './task-ending.js';
-import { alertLead, coordinator, coordinatorPrompt, coordinatorTask, currentRequest, memberInstructions, members, protectCoordinator } from './coordinator.js';
+import { alertLead, coordinator, coordinatorPrompt, coordinatorTask, currentRequest, memberInstructions, members, protectCoordinator, reservedForLead } from './coordinator.js';
 
-export function taskTotals({ tasks }: Pool) {
-  return {
-    startedAt: tasks.reduce<number | undefined>((at, task) => task.startedAt == null ? at : Math.min(at ?? task.startedAt, task.startedAt), undefined),
-    tokens: tasks.reduce((sum, task) => sum + (task.spent?.tokens ?? 0), 0),
-    issues: tasks.filter(task => task.state === 'done' && task.outcome === 'fail').length,
-    updatedAt: tasks.reduce((at, task) => Math.max(at, task.queuedAt ?? 0, task.startedAt ?? 0, task.finishedAt ?? 0,
-      task.attempt?.progressAt ?? 0, task.decisions?.at(-1)?.at ?? 0), 0),
-  };
-}
+export { projection, taskTotals } from './projection.js';
 
-export function projection(pool: Pool) {
-  const { poolId, goal, state, revision } = pool;
-  const tasks = members(pool);
-  const count = (value: Item['state']) => tasks.filter(t => t.state === value).length;
-  const issue = tasks.find(t => t.outcome === 'fail') ?? tasks.find(t => t.state === 'blocked') ?? tasks.find(t => t.outcome === 'partial');
-  const outcome = issue?.outcome ?? (state === 'done' && tasks.every(t => t.outcome === 'pass') ? 'pass' : undefined);
-  const last = issue ?? tasks.filter(t => t.summary).sort((a, b) => (b.finishedAt ?? 0) - (a.finishedAt ?? 0))[0];
-  return { poolId, goal, state, revision, title: pool.title, closedAt: pool.closedAt, outcome, summary: (pool.requests && pool.result?.summary || last?.question || last?.summary)?.slice(0, 240),
-    followUps: tasks.flatMap(({ key, title, followUp }) => followUp ? [{ key, title, followUp }] : []),
-    ...taskTotals(pool), accepted: tasks.filter(t => t.accepted).length, total: tasks.length, done: count('done'), running: count('running'),
-    blocked: count('blocked'), questions: pool.tasks.flatMap(t => t.question && (!pool.requests || t === coordinatorTask(pool) || (t.requireAcceptance && t.state === 'done')) ? [{ key: t.key, question: t.question }] : []) };
-}
-
-const verifierOf = (pool: Pool, key: string) => pool.tasks.find(t => t.verifies === key && t.state !== 'cancelled');
-
-export function dependenciesFor(pool: Pool, item: Item) {
-  const keys = new Set(item.dependsOn);
-  if (item.verifies) keys.add(item.verifies);
-  for (const verifier of pool.tasks) {
-    if (verifier.state === 'cancelled') continue;
-    if (verifier.verifies && keys.has(verifier.key)) keys.add(verifier.verifies);
-    if (verifier.verifies && verifier.verifies !== item.verifies && keys.has(verifier.verifies)
-      && !pool.tasks.find(t => t.key === verifier.verifies)?.closed) keys.add(verifier.key);
-  }
-  return [...keys];
-}
-
-function canAnalyze(pool: Pool, task: Item) {
-  return !task.requireAcceptance && !task.verifies && !verifierOf(pool, task.key)
-    && task.history?.at(-1)?.report?.state !== 'failed';
-}
-
-export function dependencyMet(pool: Pool, item: Item, key: string) {
-  const task = pool.tasks.find(t => t.key === key);
-  if (task?.state !== 'done') return false;
-  const condition = item.dependencyConditions?.[key] ?? 'accepted';
-  if (task.closed) return condition !== 'pass';
-  if (item.verifies === key) return !task.outcome || task.outcome === 'pass';
-  if (condition === 'result' && canAnalyze(pool, task)) {
-    return task.outcome !== 'blocked' && task.outcome !== 'ready';
-  }
-  return task.accepted !== false && (task.outcome === 'pass' || (!task.outcome && condition === 'accepted'));
-}
+export { dependenciesFor, dependencyMet };
 
 export function resourcesFor(item: Item) {
   return [...new Set([...item.resources, ...(item.phases?.[item.phaseIndex ?? 0]?.resources ?? [])])];
@@ -85,7 +38,7 @@ function validate(pool: Pool) {
     if (!task) throw new Error(`Unknown dependency: ${id}`);
     if (visiting.has(id)) {
       const path = [...visiting];
-      throw new Error(`Circular dependency: ${[...path.slice(path.indexOf(id)), id].join(' -> ')}. Each task waits for the next one, and a check also waits for the work it verifies.`);
+      throw new Error(`Circular dependency: ${[...path.slice(path.indexOf(id)), id].join(' -> ')}. Remove the backward dependsOn edge. To insert a step before an unstarted check, send the step with dependsOn:["author"] and re-send the check under its original key with verifies:"author", dependsOn:["step"]. The step must not depend on the check.`);
     }
     visiting.add(id);
     for (const dep of dependenciesFor(pool, task)) visit(dep);
@@ -107,28 +60,34 @@ function validate(pool: Pool) {
   }
 }
 
+function recordProgress(pool: Pool) {
+  const request = currentRequest(pool);
+  if (!request) return;
+  delete request.passPending;
+  request.emptyPasses = 0;
+}
+
 export function enqueue(pool: Pool, tasks: Task[], source?: string) {
-  for (const input of tasks) {
-    input.dependsOn = [...new Set([...input.dependsOn, ...Object.keys(input.dependencyConditions ?? {})])];
-    protectCoordinator(pool, input);
-    const prior = pool.tasks.find(t => t.key === input.key);
-    if (prior) {
-      if (!isDeepStrictEqual(taskDefinition.parse(prior), input)) {
-        throw new Error(`Conflicting task key: ${input.key}`);
-      }
-      continue;
-    }
+  let changed = false;
+  for (const { prior, input, fields } of planChanges(pool, tasks, source)) {
     const target = input.verifies;
     if (pool.tasks.some(t => t.state === 'cancelled' && (target === t.key || input.dependsOn.includes(t.key)))) {
       throw new Error('A cancelled task cannot supply a dependency');
     }
-    if (target && pool.tasks.some(t => t.dependsOn.includes(target) && t.state !== 'queued')) {
-      throw new Error('Add verification before dependent work begins');
+    const started = target && pool.tasks.find(t => t.dependsOn.includes(target) && t.state !== 'queued' && t.state !== 'cancelled');
+    if (started) {
+      throw new Error(`${started.key} already started after ${target}. Send a separate check with dependsOn:["${started.key}"] instead of adding a verifies gate retroactively. To insert a step before an existing unstarted check, re-send its key with verifies:"${target}" and dependsOn:["step"].`);
     }
-    pool.tasks.push({ ...input, source, batch: currentRequest(pool)?.batch, state: 'queued', attempts: 0, queuedAt: Date.now() });
+    if (prior) {
+      Object.assign(prior, fields);
+      if (prior.state === 'blocked') requeue(prior);
+      pool.outbox = pool.outbox.filter(note => note.key !== prior.key);
+    } else pool.tasks.push({ ...input, source, batch: currentRequest(pool)?.batch, state: 'queued', attempts: 0, queuedAt: Date.now() });
+    changed = true;
   }
   validate(pool);
-  if (!tasks.length) return;
+  if (!changed) return;
+  recordProgress(pool);
   for (const queued of pool.tasks) {
     if (queued.state !== 'queued') continue;
     for (const key of dependenciesFor(pool, queued)) {
@@ -163,6 +122,7 @@ export function create(owner: string, directory: string, raw: z.input<typeof cre
   const pool: Pool = { ...input, version: 1, poolId: `pool_${randomUUID()}`, owner, directory, revision: 0, pid: process.pid,
     tasks: [], roles: [], state: 'running', explicitVerification: true, knowledge: [], outbox: [], messages: [] };
   const [model] = input.approvedModels;
+  pool.title = squadTitle(pool);
   if (!model) throw new Error('Approve a model before starting a squad');
   const managed = input.authority && !input.tasks.length;
   const defaults = ['discover', 'execute', 'verify', 'integrate', ...managed ? [coordinator] : []];
@@ -171,7 +131,7 @@ export function create(owner: string, directory: string, raw: z.input<typeof cre
   setRoles(pool, input.roles);
   if (managed && input.authority) {
     pool.requests = [{ batch: 1, outcome: input.goal, authority: input.authority }];
-    pool.tasks.push({ key: coordinator, role: coordinator, worker: coordinator, brief: input.goal,
+    pool.tasks.push({ key: coordinator, title: coordinatorTitle, role: coordinator, worker: coordinator, brief: input.goal,
       state: 'queued', queuedAt: Date.now(), attempts: 0, dependsOn: [], resources: [] });
     validate(pool);
     return pool;
@@ -191,7 +151,7 @@ export function remember(pool: Pool, values: string[], task?: Item) {
   }
 }
 
-export function mutate(pool: Pool, action: string, raw: JsonValue | undefined) {
+export function mutate(pool: Pool, action: string, raw: JsonValue | undefined, extraCorrection = false) {
   if (pool.closedAt !== undefined) throw new Error('This squad is permanently closed');
   if (action === 'squad.close') {
     if (pool.state !== 'done') throw new Error('Finish the squad before closing it, or use squad.stop to cancel running work');
@@ -249,6 +209,7 @@ export function mutate(pool: Pool, action: string, raw: JsonValue | undefined) {
           ? `${key} still waits for its checks: ${checks.join(', ')}. Accept a check that passed, or cancel one you no longer need with squad.resolve.`
           : `${key} ended as ${item.outcome ?? 'no outcome'}, and only a pass can be accepted. Close it as it is with squad.resolve squad:{key:"${key}",decision:"close",reason}, return it with squad.rework, or let dependents take it as it is with squad.configure tasks:[{key:"<dependent>",dependencyConditions:{"${key}":"result"}}].`);
       }
+      if (!item.accepted) recordProgress(pool);
       item.accepted = true;
       delete item.escalated;
       const author = item.verifies && pool.tasks.find(t => t.key === item.verifies);
@@ -266,12 +227,25 @@ export function mutate(pool: Pool, action: string, raw: JsonValue | undefined) {
           ((t.dependsOn.includes(author.key) && t.dependencyConditions?.[author.key] !== 'result') || (verifier && t.dependsOn.includes(verifier.key))))) {
         throw new Error('Create a follow-up when downstream work has started');
       }
-      if (!rework(author, verifier, reason, Boolean(resolution))) throw new Error('Rework limit reached. Resolve the escalation or plan a separate follow-up');
+      if (!rework(author, verifier, reason, Boolean(resolution) || extraCorrection)) throw new Error('Rework limit reached. Resolve the escalation or plan a separate follow-up');
+      recordProgress(pool);
       if (pool.state === 'done') pool.state = 'running';
       pool.outbox = pool.outbox.filter(n => n.kind !== 'result' && n.key !== author.key && n.key !== verifier?.key);
     }
     (item.decisions ??= []).push({ action: resolution ? 'retry' : action, by: pool.owner, at: Date.now(), attempt: item.attempts, reason });
     pool.outbox = pool.outbox.filter(n => n.key !== key);
+    return;
+  }
+  if (action === 'squad.resume' && pool.state === 'stopped') {
+    const manager = coordinatorTask(pool);
+    const plan = manager?.state === 'cancelled' && manager.history?.at(-1)?.report;
+    resumeStopped(pool);
+    for (const task of members(pool)) {
+      if (!task.question || !reservedForLead(pool, task)) continue;
+      if (task.state === 'done') requestCorrection(pool, task, task.outcome === 'pass');
+      else askBlocked(pool, task, task.question);
+    }
+    if (plan && plan.state === 'done') enqueue(pool, plan.tasks.filter(t => !pool.tasks.some(old => old.key === t.key)), coordinator);
     return;
   }
   if (pool.state !== 'running' && pool.state !== 'paused') throw new Error('This squad is closing or finished');
@@ -305,7 +279,7 @@ export function mutate(pool: Pool, action: string, raw: JsonValue | undefined) {
         pool.approvedModels = input.approvedModels;
         pool.inheritedRoles = inherited;
       }
-      if (input.title) pool.title = input.title;
+      if (input.title !== undefined) pool.title = squadTitle({ ...pool, title: input.title });
       if (input.roles) {
         pool.inheritedRoles = pool.inheritedRoles?.filter(name => !input.roles?.some(r => r.name === name));
         setRoles(pool, input.roles);
@@ -316,7 +290,10 @@ export function mutate(pool: Pool, action: string, raw: JsonValue | undefined) {
         if (!task || (task.state !== 'queued' && task.state !== 'blocked')) throw new Error(`Only queued or blocked tasks can change: ${replacement.key}`);
         if (task === coordinatorTask(pool)) throw new Error('Set outcome and authority on the squad.');
         if (task.attempts && replacement.verifies !== undefined && task.verifies !== replacement.verifies) throw new Error('Keep the original verification target');
+        const derived = task.title === deriveTitle(task.brief, task.key);
         Object.assign(task, givenFields(replacement, raw));
+        if (derived && replacement.brief && replacement.title === undefined) delete task.title;
+        task.title = taskTitle(task);
         task.dependsOn = [...new Set([...task.dependsOn, ...Object.keys(task.dependencyConditions ?? {})])];
       }
       if (input.limit) pool.limit = input.limit;
@@ -334,15 +311,14 @@ export function mutate(pool: Pool, action: string, raw: JsonValue | undefined) {
     }
     case 'squad.answer': {
       const input = parseSquadInput(action, answerInput, raw);
-      const task = pool.tasks.find(t => t.key === input.key && t.state === 'blocked');
+      const task = pool.tasks.find(t => t.key === input.key && (t.state === 'blocked' || (t.question && t.attempt?.report?.state === 'needs-decision')));
       if (!task) {
         const named = pool.tasks.find(t => t.key === input.key);
         throw new Error(named ? `${named.key} has no pending question: it is ${named.state}. To tell its worker something use squad.message with squad:{to:{task:"${named.key}"},text:"..."}.` : `Unknown task: ${input.key}`);
       }
-      const help = task.continueAfterQuestion && task.history?.at(-1)?.requestedHelp;
+      const help = task.continueAfterQuestion && (task.attempt ? task.attempt.requestedHelp : task.history?.at(-1)?.requestedHelp);
       const request = currentRequest(pool);
       if (request && task === coordinatorTask(pool) && pool.result?.source === 'records') {
-        request.passes = 0;
         request.rejected = 0;
         delete pool.result;
       }
@@ -351,9 +327,9 @@ export function mutate(pool: Pool, action: string, raw: JsonValue | undefined) {
         task.answer = input.answer;
       } else {
         if (!help || (input.attempt !== undefined && task.attempts !== input.attempt)) throw new Error('No pending help request for this attempt');
-        const request = task.history?.at(-1)?.report;
+        const request = task.attempt?.report ?? task.history?.at(-1)?.report;
         const helper = input.decision === 'approve' && (input.helper ?? {
-          key: `help-${randomUUID()}`, brief: request?.requestedTask ?? request?.question ?? task.brief,
+          key: `help-${randomUUID()}`, title: input.title ?? request?.requestedTitle, brief: request?.requestedTask ?? request?.question ?? task.brief,
           role: 'execute', resources: task.resources, authority: task.authority,
         });
         if (helper) {
@@ -366,22 +342,22 @@ export function mutate(pool: Pool, action: string, raw: JsonValue | undefined) {
         task.answer = `Help ${verdict}${helper ? ` (see ${helper.key} in Inputs)` : ''}: ${input.reason}`;
         (task.decisions ??= []).push({ action: input.decision, by: pool.owner, at: Date.now(), attempt: task.attempts, reason: input.reason });
       }
-      requeue(task);
+      if (!task.replyTo) recordProgress(pool);
+      if (task.attempt) {
+        task.attempt.questionAnswered = true;
+        delete task.question;
+      } else requeue(task);
       pool.outbox = pool.outbox.filter(n => n.key !== task.key);
       break;
     }
     case 'squad.pause': pool.state = 'paused'; break;
     case 'squad.resume': pool.state = 'running'; break;
     case 'squad.stop':
-      pool.state = 'stopping';
-      pool.outbox = [];
-      for (const task of pool.tasks) {
-        if (!task.attempt && task.state !== 'done') {
-          task.state = 'cancelled';
-          task.finishedAt ??= Date.now();
-        }
-        delete task.question;
+      for (const item of pool.tasks) {
+        const resolution = item.attempt?.resolution;
+        if (resolution?.decision === 'cancel') cancelAfter(pool, item, resolution.reason);
       }
+      stopSquad(pool);
       finish(pool);
       break;
     default: throw new Error('Unknown squad action');
@@ -442,6 +418,7 @@ function closeResult(pool: Pool, item: Item, { attempt, reason, dependents }: z.
     readdressPending(pool, item);
   }
   item.closed = reason;
+  recordProgress(pool);
   item.accepted = true;
   delete item.question;
   delete item.escalated;
@@ -479,6 +456,7 @@ function cancelAfter(pool: Pool, item: Item, reason: string) {
 }
 
 function cancelBranch(pool: Pool, item: Item, reason: string) {
+  if (!item.replyTo) recordProgress(pool);
   cancelAfter(pool, item, reason);
   delete item.escalated;
   delete item.question;
@@ -528,14 +506,13 @@ function prompt(pool: Pool, item: Item, profile: Profile, recent: ReturnType<typ
   const more = (item.phaseIndex ?? 0) + 1 < (item.phases?.length ?? 0);
   return [
     pool.requests ? memberInstructions : 'You are a squad worker, and this assignment is yours to finish. Decide what it leaves open the way its outcome points, and name each choice that matters in your report. Keep a question for a real fork: a choice the owner would judge differently from you, or one the assignment says is not yours; it goes to the owner, never the user. Do not launch subagents, sessions, leads, squads or workflows. Tell the owner in your report when repository rules require a review. The owner arranges that review once.',
-    pool.authority && `Squad authority: ${pool.authority}`, ...pool.instructions ?? [],
-    `Call openchamber_report directly with summary. After jobs finish: done with evidence and outcome pass, fail (negative finding) or partial. Technical failure: failed without outcome. For decisions use needs-decision and question or help:{task,reason}. On older machines use question:"${helpPrefix} task" and summary for the reason.`,
+    pool.authority && `Squad authority: ${pool.authority}`, ...(pool.requests ? [] : pool.instructions ?? []),
+    `Call openchamber_report directly with summary. After jobs finish: done with evidence and outcome pass, fail (negative finding) or partial. Technical failure: failed without outcome. For decisions use needs-decision and question or help:{task,title,reason}. ${titleInstruction} On older machines use question:"${helpPrefix} task" and summary for the reason.`,
     pool.requests ? '' : item.replyTo ? 'This is a read-only reply. Answer from the prior result. Ask only the owner for any additional work. Do not assign tasks or target another role.'
-      : 'In the final report add knowledge as facts and put what landed, status, unchecked work and commit messages in summary or evidence. Add planned tasks as [{key,title,brief,role,dependsOn,resources,acceptance}]. Use unique keys. For synthesis set dependsOn:["audit"] and dependencyConditions:{audit:"result"} to include negative conclusions. Missing conditions require acceptance. Reserve target for a planned role question. Neither tasks nor target belongs in a help request.',
+      : `In the final report add knowledge as facts and put what landed, status, unchecked work and commit messages in summary or evidence. Add planned tasks as [{key,title,brief,role,dependsOn,acceptance}]. ${titleInstruction} Use unique keys. For synthesis set dependsOn:["audit"] and dependencyConditions:{audit:"result"} to include negative conclusions. Missing conditions require acceptance. Use target only for a planned role question. Neither tasks nor target belongs in a help request.`,
     reviewLine(pool, item),
     item.verifies ? `Independently verify ${item.verifies}. Require direct evidence for pass. Give reproducible findings for fail.` : '',
     phase ? `Only perform phase ${phase.name}: ${phase.brief}. ${more ? 'Report outcome ready with evidence when this phase ends. The scheduler starts the next phase.' : 'This is the final phase.'}` : '',
-    resourcesFor(item).length && `Reserved this turn: ${resourcesFor(item).join(', ')}.`,
     item.reason ? `Reason for this attempt: ${item.reason}` : '',
     item.followUp ? `Finding to address: ${JSON.stringify({ ...item.followUp, finding: item.linkedFinding })}` : '',
     messagePrompt(pool, item), artifactPrompt(fence),
@@ -569,11 +546,15 @@ export function blockers(pool: Pool, item: Item, held: Held): Blocker[] {
   const found: Blocker[] = [];
   const running = pool.tasks.filter(t => t.attempt);
   if (pool.state !== 'running') found.push({ reason: 'paused' });
-  if (running.length >= pool.limit) found.push({ reason: 'squad-limit', running: running.length, limit: pool.limit });
   const profile = pool.roles.find(r => r.name === item.role);
-  const limit = profile ? profile.limit ?? pool.limit : 0;
-  const inRole = running.filter(t => t.role === item.role).length;
-  if (inRole >= limit) found.push({ reason: 'role-limit', role: item.role, running: inRole, limit });
+  const manager = coordinatorTask(pool);
+  if (!item.replyTo && item !== manager) {
+    const active = running.filter(t => !t.replyTo && t !== manager);
+    if (active.length >= pool.limit) found.push({ reason: 'squad-limit', running: active.length, limit: pool.limit });
+    const limit = profile ? profile.limit ?? pool.limit : 0;
+    const inRole = active.filter(t => t.role === item.role).length;
+    if (inRole >= limit) found.push({ reason: 'role-limit', role: item.role, running: inRole, limit });
+  }
   const worker = profile && workerFor(item, profile);
   const source = item.replyTo ?? item.key;
   const occupied = running.find(t => (worker && t.attempt?.worker === worker) || (t.replyTo ?? t.key) === source);
@@ -603,7 +584,8 @@ export function claim(pool: Pool, held: Held, recent: () => ReturnType<typeof la
     const fence = randomUUID();
     const binding = resumeWorker(pool, item, profile);
     const request = currentRequest(pool);
-    if (request && item === coordinatorTask(pool)) request.passes = (request.passes ?? 0) + 1;
+    if (request && item === coordinatorTask(pool)) request.passPending = true;
+    else if (!item.replyTo) recordProgress(pool);
     item.attempt = { fence, profile, ...binding, knowledgeAfter: facts.newest,
       prompt: prompt(pool, item, profile, facts, fence, Boolean(binding.sessionId)), admitted: false, claimedAt: Date.now() };
     if (item.history?.at(-1)?.requestedHelp) delete item.answer;
@@ -622,6 +604,13 @@ function ask(pool: Pool, item: Item, question: string, instruction: string) {
   const context = item.history?.at(-1)?.context;
   pool.outbox.push({ id: createMessageId(Date.now()), kind: 'question', key: item.key,
     text: `Squad ${shownId(pool.poolId)}, task ${item.key}: ${item.question}\n${context ? `${context}\n` : ''}${instruction}` });
+}
+
+function askBlocked(pool: Pool, item: Item, question: string) {
+  const help = item.continueAfterQuestion && item.history?.at(-1)?.requestedHelp;
+  ask(pool, item, question, help
+    ? `Use squad.answer with squadId and squad:{key:"${item.key}",attempt:${item.attempts},decision:"approve" or "decline",reason}. Approval starts the requested helper. The worker resumes with its result.`
+    : 'Use squad.answer with squadId and squad:{key,answer}.');
 }
 
 function requestAcceptance(pool: Pool, item: Item) {
@@ -693,6 +682,7 @@ export function settle(pool: Pool, item: Item, text: string, failure?: string, u
     return;
   }
   let result = item.attempt?.report;
+  if (parkCoordinator(pool, item, result, failure, usage, idleId, context)) return;
   const stall = item.attempt?.providerStall;
   if (stall && !result && pool.state !== 'stopping') {
     failure = providerFailure(stall);
@@ -731,6 +721,8 @@ export function settle(pool: Pool, item: Item, text: string, failure?: string, u
   item.outcome = failure ? undefined : result?.outcome ?? 'pass';
   item.accepted = false;
   if (pool.state === 'stopping') delete item.outcome;
+  const answered = item.attempt?.questionAnswered;
+  if (result?.knowledge.length) remember(pool, result.knowledge, item);
   closeAttempt(pool, item, result, failure, usage, idleId, context);
   const closed = item.history?.at(-1);
   if (closed && !result && text) closed.lastReply = lastReplyExcerpt(text);
@@ -745,8 +737,8 @@ export function settle(pool: Pool, item: Item, text: string, failure?: string, u
     item.findings = result.findings;
     item.artifacts = result.artifacts;
     if (!failure || result.question === failure) {
-      remember(pool, result.knowledge, item);
-      enqueue(pool, result.tasks, item.key);
+      if (!pool.requests) enqueue(pool, result.tasks, item.key);
+      else if (item === coordinatorTask(pool) && result.tasks.length) enqueue(pool, result.tasks.filter(t => !pool.tasks.some(old => old.key === t.key)), item.key);
     }
     if (result.question && failure === result.question) item.continueAfterQuestion = true;
     if (result.question && result.target && result.target !== 'owner' && failure === result.question) {
@@ -758,11 +750,10 @@ export function settle(pool: Pool, item: Item, text: string, failure?: string, u
     }
   }
   if (failure) {
+    if (answered) return requeue(item);
     item.state = 'blocked';
-    const help = item.continueAfterQuestion && item.history?.at(-1)?.requestedHelp;
-    ask(pool, item, failure, help
-      ? `Use squad.answer with squadId and squad:{key:"${item.key}",attempt:${item.attempts},decision:"approve" or "decline",reason}. Approval starts the requested helper. The worker resumes with its result.`
-      : 'Use squad.answer with squadId and squad:{key,answer}.');
+    if (item.question && item.question === result?.question) return;
+    askBlocked(pool, item, failure);
     return;
   }
   if (item.outcome === 'ready') {
@@ -780,7 +771,11 @@ export function settle(pool: Pool, item: Item, text: string, failure?: string, u
       if (rework(author, item, reason)) return;
     }
   }
-  if (item.outcome !== 'pass' && (author || pool.tasks.some(t => dependenciesFor(pool, t).includes(item.key) && !dependencyMet(pool, t, item.key)))) {
+  const member = pool.requests && !item.replyTo && item !== coordinatorTask(pool);
+  const review = member && (item.outcome !== 'pass' || item.findings?.length || result?.tasks.length);
+  if (review && !reservedForLead(pool, item)) pool.changedInstructions = true;
+  else if (member) recordProgress(pool);
+  if (item.outcome !== 'pass' && (author || (member && reservedForLead(pool, item)) || pool.tasks.some(t => dependenciesFor(pool, t).includes(item.key) && !dependencyMet(pool, t, item.key)))) {
     requestCorrection(pool, item);
   } else if (item.requireAcceptance && item.outcome === 'pass' && !verifierOf(pool, item.key)) {
     requestAcceptance(pool, item);

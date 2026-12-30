@@ -30,10 +30,13 @@ The column binds one shown session to its transcript, composer, navigation, load
 
 - A squad page has its progress, four tabs that switch in place (tasks,
   dependencies, timeline, team messages) and a task list: blocked, working,
-  queued, then finished work folded. A check that passed or has not started is a
+  queued, then finished work folded. A passed check or a queued check on an older server without queue reasons is a
   note on the task it checks; any other check keeps its own row (`squadList.ts`).
-  A missing title falls back to the words of the task's key, then to its original
-  position, so a status change cannot rename it. The done count measures
+  The server supplies titles for both new and existing squads and tasks.
+  Older servers can omit them. The tabs then use a neutral localized label.
+  Queued rows show the scheduler's reasons, including the task or decision
+  they need. Changes in another active squad can change these reasons.
+  The coordinator stays out of the task list and progress counts. The done count measures
   execution. Only a reported outcome indicates success or findings.
 - A task page reads status, open question, result, then finding titles. Finding
   text, evidence, progress, decisions, instructions and technical details open

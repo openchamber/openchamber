@@ -729,6 +729,8 @@ describe('managed agent tool runtime', () => {
       expect(worker.help.required).toEqual(['task', 'reason']);
       expect(await schema('ses_child')).not.toHaveProperty('help');
       expect(worker.tasks.items.properties.followUp.properties.findingId.type).toBe('string');
+      expect(worker.tasks.items.properties.title.type).toBe('string');
+      expect(worker.tasks.items.properties).not.toHaveProperty('resources');
       expect(worker.artifacts.items.properties.kind.enum).toContain('screenshot');
       expect((await schema('ses_child')).state.enum).toEqual(['done', 'waiting', 'needs-decision', 'failed']);
     }
@@ -833,10 +835,10 @@ describe('managed agent tool runtime', () => {
       await vi.waitFor(() => expect(opencode.state.prompts).toBe(1));
       const first = opencode.state.metadata.openchamber.poolFence;
       await verifyWorker(squadId);
-      for (const extra of [{ knowledge: ['fact'] }, { tasks: [{ key: 'lost', brief: 'Lost' }] }, { question: 'Why?' }]) {
+      for (const extra of [{ tasks: [{ key: 'lost', brief: 'Lost' }] }, { question: 'Why?' }]) {
         expect(await send('invalid', { state: 'progress', summary: 'Running', ...extra })).toMatchObject({ ok: false });
       }
-      expect(await send('a', { state: 'progress', summary: 'Running' })).toMatchObject({ ok: true });
+      expect(await send('a', { state: 'progress', summary: 'Running', knowledge: ['fact'] })).toMatchObject({ ok: true });
       expect((await result()).tasks[0].progress.summary).toBe('Running');
       const done = { state: 'done', summary: 'Passed', evidence: ['12 tests'], knowledge: ['No failures'],
         tasks: [{ key: 'two', brief: 'Review' }], outcome: 'pass' };

@@ -359,7 +359,7 @@ export const createWorkflowAgentSessions = ({
       });
     }));
 
-  const createReportHold = (client: WorkflowSessionClient, sessionId: string, runId: string | undefined, directory: string, afterIdleId: string | null) => {
+  const createReportHold = (client: WorkflowSessionClient, sessionId: string, runId: string | undefined, directory: string, afterIdleId: string | null, coordinator: boolean) => {
     let pool: boolean | null = null;
     let quiet: { key: string | null; since: number } | null = null;
     const noted = new Set<string>();
@@ -450,7 +450,7 @@ export const createWorkflowAgentSessions = ({
         if (jobs === undefined) return false;
         const report = latestReport(records, afterIdleId);
         const answer = readReport(text);
-        const finished = stopping || reported?.() || report?.state === 'final' ||
+        const finished = stopping || reported?.() || report?.state === 'final' || (coordinator && report?.state === 'waiting') ||
           (answer.success && answer.data.state !== 'waiting' && answer.data.state !== 'progress');
         if (jobs && !finished && report?.state === 'waiting') {
           if (implicitWait?.idleId !== report.idleId) implicitWait = { idleId: report.idleId, ids: jobs.map(job => job.id) };
@@ -500,8 +500,8 @@ export const createWorkflowAgentSessions = ({
     };
   };
 
-  const waitForTurn = async (client: WorkflowSessionClient, sessionId: string, directory: string, afterIdleId: string | null, signal: AbortSignal, runId?: string, reported?: () => boolean) => {
-    const hold = createReportHold(client, sessionId, runId, directory, afterIdleId);
+  const waitForTurn = async (client: WorkflowSessionClient, sessionId: string, directory: string, afterIdleId: string | null, signal: AbortSignal, runId?: string, reported?: () => boolean, coordinator = false) => {
+    const hold = createReportHold(client, sessionId, runId, directory, afterIdleId, coordinator);
     let held = false;
     try {
       for (;;) {
@@ -540,7 +540,7 @@ export const createWorkflowAgentSessions = ({
 
   type OnPrompt = ((afterIdleId: string | null) => void | Promise<void>) | undefined;
 
-  const prompt = async (client: WorkflowSessionClient, sessionId: string, directory: string, text: string, signal: AbortSignal, onPrompt: OnPrompt, admission?: PromptAdmission, runId?: string) => {
+  const prompt = async (client: WorkflowSessionClient, sessionId: string, directory: string, text: string, signal: AbortSignal, onPrompt: OnPrompt, admission?: PromptAdmission, runId?: string, coordinator = false) => {
     const afterIdleId = admission?.afterIdleId === undefined ? await latestIdleId(client, sessionId) : admission.afterIdleId;
     if (signal.aborted) throw new WorkflowAgentStopped();
     if (admission) {
@@ -556,7 +556,7 @@ export const createWorkflowAgentSessions = ({
       await client.session.interrupt({ sessionID: sessionId }).catch(() => undefined);
       throw new WorkflowAgentStopped();
     }
-    return waitForTurn(client, sessionId, directory, afterIdleId, signal, runId);
+    return waitForTurn(client, sessionId, directory, afterIdleId, signal, runId, undefined, coordinator);
   };
 
   const interrupt: AgentSessions['interrupt'] = async (directory, sessionId) => {
@@ -580,7 +580,7 @@ export const createWorkflowAgentSessions = ({
     await client.session.update({ sessionID: sessionId, permissions: readOnlyAgentRules(permissions, allowTools) });
   };
 
-  const start: AgentSessions['start'] = async ({ directory, parentSessionId, runId = '', requestId, approvedRound, remoteOwner, defaults, forkFromSessionId, createId, existingForkId, title, agent, model, allowTools = [], readOnly = false, text, signal, onSession, onPrompt, admission }) => {
+  const start: AgentSessions['start'] = async ({ directory, parentSessionId, runId = '', requestId, approvedRound, remoteOwner, defaults, forkFromSessionId, createId, existingForkId, title, agent, model, allowTools = [], readOnly = false, text, signal, onSession, onPrompt, admission, coordinator }) => {
     const client = await getClient(directory);
     const poolFence = runId.startsWith('pool_') ? requestId : undefined;
     if (runId.startsWith('pool_')) {
@@ -613,7 +613,7 @@ export const createWorkflowAgentSessions = ({
       }
       if (readOnly) await keepAgentReadLimits(client, created.id, useAgent ?? created.agent, allowTools);
       if (remoteOwner) await tellRemotePlace(created.id, created.location?.directory || directory, remoteOwner.hubLabel);
-      const outcome = await prompt(client, created.id, directory, text, signal, onPrompt, admission, runId);
+      const outcome = await prompt(client, created.id, directory, text, signal, onPrompt, admission, runId, coordinator);
       return { sessionId: created.id, outcome };
     }
     if (!parentSessionId) {
@@ -625,7 +625,7 @@ export const createWorkflowAgentSessions = ({
       if (remoteOwner) await tellRemotePlace(created.id, created.location?.directory || request.location?.directory || directory, remoteOwner.hubLabel);
       if (readOnly) await keepAgentReadLimits(client, created.id, created.agent, allowTools);
       if (signal.aborted) throw new WorkflowAgentStopped();
-      return { sessionId: created.id, outcome: await prompt(client, created.id, directory, text, signal, onPrompt, admission, runId) };
+      return { sessionId: created.id, outcome: await prompt(client, created.id, directory, text, signal, onPrompt, admission, runId, coordinator) };
     }
     const parent = sessionSchema.parse(await client.session.get({ sessionID: parentSessionId }));
     if (!modelRef && parent.model) modelRef = parent.model;
@@ -652,7 +652,7 @@ export const createWorkflowAgentSessions = ({
     await onSession(created.id);
     if (readOnly) await keepAgentReadLimits(client, created.id, created.agent, allowTools);
     if (signal.aborted) throw new WorkflowAgentStopped();
-    const outcome = await prompt(client, created.id, directory, text, signal, onPrompt, admission, runId);
+    const outcome = await prompt(client, created.id, directory, text, signal, onPrompt, admission, runId, coordinator);
     return { sessionId: created.id, outcome };
   };
 
@@ -662,7 +662,7 @@ export const createWorkflowAgentSessions = ({
     return sessionSchema.parse(await client.session.create({ title, location })).id;
   };
 
-  const followUp: AgentSessions['followUp'] = async ({ runId, requestId, directory, sessionId, text, signal, onPrompt, admission }) => {
+  const followUp: AgentSessions['followUp'] = async ({ runId, requestId, directory, sessionId, text, signal, onPrompt, admission, coordinator }) => {
     released.delete(sessionId);
     const client = await getClient(directory);
     if (runId?.startsWith('pool_') && requestId) {
@@ -683,12 +683,12 @@ export const createWorkflowAgentSessions = ({
         else await client.session.update({ sessionID: sessionId, metadata: { ...metadata, openchamber: { ...link, poolFence: requestId } } });
       }
     }
-    return prompt(client, sessionId, directory, text, signal, onPrompt, admission, runId);
+    return prompt(client, sessionId, directory, text, signal, onPrompt, admission, runId, coordinator);
   };
 
-  const attach: AgentSessions['attach'] = async ({ runId, directory, sessionId, afterIdleId, signal, reported }) => {
+  const attach: AgentSessions['attach'] = async ({ runId, directory, sessionId, afterIdleId, signal, reported, coordinator }) => {
     const client = await getClient(directory);
-    return waitForTurn(client, sessionId, directory, afterIdleId, signal, runId, reported);
+    return waitForTurn(client, sessionId, directory, afterIdleId, signal, runId, reported, coordinator);
   };
 
   const readUsage: AgentSessions['readUsage'] = async ({ directory, sessionId }) => {
@@ -725,5 +725,5 @@ export const createWorkflowAgentSessions = ({
 
   const runsCommand = async (sessionId: string) => ((await activityProbe.fetchRunningBackgroundJobs(sessionId))?.length ?? 0) > 0;
 
-  return { start, createSession, followUp, attach, interrupt, readUsage, sessionGone, hasPrompt, postSynthetic, runsCommand, stop: unsubscribe };
+  return { start, createSession, followUp, attach, interrupt, readUsage, sessionGone, hasPrompt, postSynthetic, runsCommand, runningJobs: activityProbe.fetchRunningBackgroundJobs, stop: unsubscribe };
 };

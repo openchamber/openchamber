@@ -53,10 +53,12 @@ export const parseInput = <T>(result: z.ZodSafeParseResult<T>) => {
 export type Config = z.infer<typeof config>;
 export type QuotaConfig = Extract<Config, { mode: 'quota' }>;
 const silence = z.object({ poolId: z.string(), at: z.number() });
+const squadQuestion = z.object({ poolId: z.string(), key: z.string(), attempt: z.number(), question: z.string() });
 export interface SquadNote {
   id: string; squad: string; kind: 'result' | 'stall' | 'question' | 'failed' | 'missing'; text: string;
   key?: string | undefined;
   silence?: z.infer<typeof silence>;
+  pending?: z.infer<typeof squadQuestion>;
 }
 export type WatchReports = {
   replaceChild?: (owner: string, previous: string, next: string) => void;
@@ -77,6 +79,7 @@ export const eventSchema = z.object({
 export type WatchEvent = z.infer<typeof eventSchema>;
 export const batchSchema = z.object({
   silence: silence.optional(),
+  parts: z.array(z.object({ text: z.string(), pending: squadQuestion.optional() })).optional(),
   sealed: z.boolean().optional(),
   stoppedAt: z.number().optional(),
   sessionID: z.string(), id: z.string(), text: z.string(), description: z.string(), early: z.literal(true).optional(),

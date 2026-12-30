@@ -27,6 +27,7 @@ interface Told {
 }
 
 export interface BoardItem extends Told {
+  result?: { conclusion?: string; summary: string; remaining?: string | undefined } | undefined;
   wake?: string;
   machineId?: string | undefined;
   id: string;

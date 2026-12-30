@@ -3,7 +3,7 @@ import type { SquadRow } from '@/hooks/usePoolDetails';
 const squadGroups = ['blocked', 'running', 'queued', 'done', 'cancelled'] as const;
 export type SquadGroup = { state: SquadRow['state']; tasks: SquadRow[] };
 
-const addsNothing = ({ state, outcome }: SquadRow) => state === 'queued' || (state === 'done' && outcome === 'pass');
+const addsNothing = ({ state, outcome, reasons }: SquadRow) => (state === 'queued' && !reasons) || (state === 'done' && outcome === 'pass');
 
 export function squadList(tasks: SquadRow[]) {
   const keys = new Set(tasks.map(({ key }) => key));

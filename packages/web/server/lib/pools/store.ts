@@ -2,13 +2,15 @@ import { hasOrchestrator, openOrchestrator } from '../orchestrator/database.js';
 import { z } from 'zod';
 import type { SqliteConnection } from '../message-search/sqlite.js';
 import { intervalSchema, itemSchema, outcome, poolMessages, poolSchema, poolState, unitResult, type Item, type Pool, type Report } from './contracts.js';
-import { dependenciesFor, dependencyMet, eligibleTasks, projection, resourcesFor, taskTotals } from './queue.js';
+import { blockers, dependenciesFor, dependencyMet, eligibleTasks, projection, resourcesFor, taskTotals } from './queue.js';
+import { occupiedNames, queueReason, reasonSchema } from './queue-reasons.js';
 import { hasMessages, publicMessage } from './messaging.js';
 import { readArtifact, saveArtifacts } from './artifacts.js';
 import { latest, page, publish } from './knowledge.js';
 import { OpenChamberControlError } from '../openchamber-control/error.js';
 import { isString } from '../shared/guards.js';
 import { reconcileCoordinator } from './coordinator.js';
+import { coordinatorTitle, namePool, readable, squadTitle, taskTitle } from './titles.js';
 import { composeResult, manualBatches } from './unit-result.js';
 
 const row = z.object({ body: z.string() });
@@ -17,12 +19,12 @@ const summary = z.object({
   closedAt: z.number().optional(),
   title: z.string().optional(), summary: z.string().optional(), outcome: outcome.optional(), accepted: z.number().optional(),
   followUps: z.array(itemSchema.pick({ key: true, title: true, followUp: true }).required({ followUp: true })).optional(),
-  total: z.number(), done: z.number(), running: z.number(), blocked: z.number(),
+  total: z.number(), done: z.number(), running: z.number(), blocked: z.number(), queued: z.number().optional(),
   issues: z.number().optional(), updatedAt: z.number().optional(),
   startedAt: z.number().optional(), tokens: z.number().optional(),
   questions: z.array(z.object({ key: z.string(), question: z.string() })),
 });
-const parseBody = (body: string): Pool => poolSchema.parse(JSON.parse(body));
+const parseBody = (body: string): Pool => namePool(poolSchema.parse(JSON.parse(body)));
 const isLive = (pool: Pool) => pool.outbox.length > 0 || pool.state !== 'done' && pool.state !== 'stopped';
 function withLegacyVerify(pool: Pool) {
   if (!pool.explicitVerification) {
@@ -32,8 +34,10 @@ function withLegacyVerify(pool: Pool) {
 }
 
 const planSchema = z.object({
+  owner: z.string().optional(), title: z.string().optional(),
   pid: z.number().optional(), stopping: z.boolean(), delivery: z.boolean(), ready: z.boolean(),
   workers: z.array(z.object({
+    title: z.string().optional(),
     key: z.string().optional(), fence: z.string(), admitted: z.boolean(), sessionId: z.string().optional(), resources: z.array(z.string()),
     machine: z.object({ nodeId: z.string(), name: z.string(), directory: z.string() }).optional(),
   })),
@@ -41,10 +45,11 @@ const planSchema = z.object({
 export type PoolPlan = z.infer<typeof planSchema> & { id: string };
 function planFor(pool: Pool) {
   return {
+    owner: pool.owner, title: pool.title,
     pid: pool.pid, stopping: pool.state === 'stopping' || pool.tasks.some(item => item.attempt?.resolution), delivery: pool.outbox.length > 0 || hasMessages(pool),
     ready: !eligibleTasks(pool, new Map()).next().done,
     workers: pool.tasks.flatMap(item => item.attempt ? [{
-      key: item.key, fence: item.attempt.fence, admitted: item.attempt.admitted, sessionId: item.attempt.sessionId,
+      key: item.key, title: item.title, fence: item.attempt.fence, admitted: item.attempt.admitted, sessionId: item.attempt.sessionId,
       machine: item.attempt.placed, resources: resourcesFor(item),
     }] : []),
   };
@@ -73,6 +78,8 @@ function queueFor(pool: Pool) {
     const fields = taskFields(task);
     const dependencies = dependenciesFor(pool, task);
     return { ...fields, key, state, role, startedAt, finishedAt, attempts, dependencies,
+      reasons: state === 'queued' ? blockers(pool, task, new Map()).map(b => queueReason(pool, b)) : undefined,
+      required: state === 'queued' ? resourcesFor(task) : undefined,
       brief: brief.slice(0, 240), question: question?.slice(0, 240), summary: fields.summary?.slice(0, 240),
       waiting: state === 'queued' ? dependencies.filter(id => !dependencyMet(pool, task, id)).slice(0, 3) : [],
       model: attempt ? attempt.profile.model : task.model,
@@ -87,9 +94,10 @@ const queueSchema = z.array(itemSchema.pick({
 }).extend({
   dependencies: z.array(z.string()), intervals: z.array(intervalSchema).optional(), summary: z.string().optional(),
   brief: z.string(), question: z.string().optional(), waiting: z.array(z.string()),
+  reasons: z.array(reasonSchema).optional(), required: z.array(z.string()).optional(),
   machine: z.string().optional(), machineId: z.string().optional(),
 }));
-const scheduleVersion = 4;
+const scheduleVersion = 6;
 const scheduleJoin = `LEFT JOIN pool_schedule s ON s.id=p.id AND s.revision=json_extract(p.summary,'$.revision')
   AND json_extract(s.plan,'$.version')=${scheduleVersion}`;
 function indexPool(db: SqliteConnection, pool: Pool) {
@@ -136,6 +144,11 @@ export function createPoolStore(dataDir: string) {
   const owned = (owner: string, overview = false) => !exists() ? [] : open().all('SELECT summary AS body FROM pools WHERE owner=? ORDER BY rowid DESC', [owner])
     .map(value => {
       const saved = summary.parse(JSON.parse(row.parse(value).body));
+      saved.title = squadTitle(saved);
+      if (saved.followUps?.some(item => !readable(item.title, item.key))) {
+        const pool = get(saved.poolId);
+        if (pool?.owner === owner) saved.followUps = projection(pool).followUps;
+      }
       if (!overview || saved.tokens !== undefined) return saved;
       let totals = legacyTotals.get(saved.poolId);
       if (totals?.revision !== saved.revision) {
@@ -186,10 +199,17 @@ export function createPoolStore(dataDir: string) {
     if (!found) throw new OpenChamberControlError('Squad not found for this lead', 404);
     const revision = z.number().parse(found.revision);
     const task = isString(found.task) ? itemSchema.parse(JSON.parse(found.task)) : undefined;
+    if (task) task.title = found.coordinated && task.key === 'coordinator' ? coordinatorTitle : taskTitle(task);
     const details = task && { sessionId, poolId, revision, ...taskDetails(task) };
-    if (!key) return { sessionId, poolId, revision, messageCount: z.number().int().nonnegative().optional().parse(found.messageCount ?? undefined),
-      result: isString(found.result) ? unitResult.parse(JSON.parse(found.result)) : legacyResult(),
-      tasks: queueSchema.parse(JSON.parse(z.string().parse(found.queue))).filter(t => !found.coordinated || t.key !== 'coordinator'), details };
+    if (!key) {
+      const rows = queueSchema.parse(JSON.parse(z.string().parse(found.queue))).filter(t => !found.coordinated || t.key !== 'coordinator');
+      const held = occupiedNames(sessionId, rows.some(t => t.required?.length) ? plans() : []);
+      const tasks = rows.map(({ required, reasons, ...t }) => ({
+        ...t, title: taskTitle(t), reasons: reasons?.concat(required?.flatMap(name => held.get(name) ?? []) ?? []),
+      }));
+      return { sessionId, poolId, revision, messageCount: z.number().int().nonnegative().optional().parse(found.messageCount ?? undefined),
+        result: isString(found.result) ? unitResult.parse(JSON.parse(found.result)) : legacyResult(), tasks, details };
+    }
     if (!details) throw new OpenChamberControlError('Squad task not found', 404);
     return details;
 
@@ -202,6 +222,7 @@ export function createPoolStore(dataDir: string) {
   function transaction<T>(change: (save: (pool: Pool) => void) => T) {
     const db = open();
     return db.transaction(() => change((pool) => {
+      namePool(pool);
       reconcileCoordinator(pool);
       if (!pool.requests) {
         pool.result = composeResult(pool);

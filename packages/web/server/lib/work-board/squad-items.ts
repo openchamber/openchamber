@@ -1,5 +1,4 @@
 import type { Item, Pool } from '../pools/contracts.js';
-import type { Blocker } from '../pools/queue.js';
 import type { poolStatus } from '../pools/status.js';
 import { shownId } from '../pools/names.js';
 import { composeResult, unitStatus } from '../pools/unit-result.js';
@@ -18,6 +17,14 @@ export function squadItem({ pool, status }: Squad): BoardItem {
   const state = pool.state === 'stopped' ? 'stopped' : why && !pool.requests ? 'needs decision' : result ? 'submitted' : why ? 'needs decision' : 'working';
   return {
     id: shownId(pool.poolId), kind: 'squad', title: oneLine(pool.title ?? pool.goal, 100), outcome: pool.goal,
+    result: result?.source === 'records' ? {
+      conclusion: result.conclusion,
+      summary: members(pool).filter(task => task.outcome === 'pass' && task.summary)
+        .sort((a, b) => (b.finishedAt ?? 0) - (a.finishedAt ?? 0)).slice(0, 4).map(task => task.summary).join('\n'),
+      remaining: members(pool).filter(task => task.outcome !== 'pass' || task.state !== 'done')
+        .map(task => task.summary ?? task.reason ?? task.question).filter(Boolean).slice(0, 4).join('\n'),
+    } : result,
+    said: stalled ? 'The model provider stopped responding' : why,
     state: stalled && state === 'working' ? 'stopped' : state, stuck: Boolean(stalled), since: stalled?.attempt?.providerStall?.since ?? result?.at ?? status.startedAt ?? null, resultAt: result?.at ?? null,
     why: [stalled && `${stalled.key}: stalled-on-provider`, result ? `${result.conclusion}: ${result.summary}` : `${pool.state}, ${pace.ended} of ${pace.planned} ended`, why && `Needs you: ${why}`].filter(Boolean).join('. '),
     worker: null, machine: null, attempts: 1, sessionId: null, tokens, cost,
@@ -51,36 +58,13 @@ type TaskStatus = Squad['status']['tasks'][number];
 const WHY_SHOWN = 240;
 const CLOSE = 'squad.resolve with decision "close"';
 
-const blockerText = (blocker: Blocker) => {
-  switch (blocker.reason) {
-    case 'paused': return 'its squad is paused';
-    case 'squad-limit': return `squad limit reached, ${blocker.running} of ${blocker.limit} agents running`;
-    case 'role-limit': return `role limit reached for ${blocker.role}, ${blocker.running} of ${blocker.limit} agents running`;
-    case 'worker': return `worker ${blocker.worker} is on ${blocker.key}`;
-    case 'dependency': return `${blocker.key} (${blocker.state})`;
-    case 'resource': return `${blocker.name} is held by ${blocker.key ? `${blocker.squadId}/${blocker.key}` : blocker.squadId}`;
-  }
-};
-
 const titleOf = (pool: Pool, key: string) => oneLine(pool.tasks.find((task) => task.key === key)?.title ?? key, 100);
 
-const blockerCause = (pool: Pool, blocker: Blocker): Cause => {
-  switch (blocker.reason) {
-    case 'paused': return { code: 'squadPaused' };
-    case 'squad-limit': case 'role-limit': return { code: 'agentLimit', count: blocker.running, of: blocker.limit };
-    case 'worker': return { code: 'workerBusy', name: titleOf(pool, blocker.key) };
-    case 'dependency': return { code: 'dependsOn', name: titleOf(pool, blocker.key) };
-    case 'resource': return { code: 'lockHeld', name: blocker.name };
-  }
-};
-
-const queued = (pool: Pool, { waitingFor = [], queuedAt }: TaskStatus): Placed => {
-  const since = queuedAt ?? null;
-  const dependencies = waitingFor.filter(({ reason }) => reason === 'dependency');
-  const [first] = dependencies.length ? dependencies : waitingFor;
-  const cause = first && { ...blockerCause(pool, first), ...(dependencies.length > 1 && { count: dependencies.length - 1 }) };
-  if (dependencies.length) return { state: 'planned', since, why: `waits for ${dependencies.map(blockerText).join(', ')}`, cause };
-  return { state: 'ready', since, cause, why: waitingFor.length ? waitingFor.map(blockerText).join('; ') : 'starts as soon as the scheduler takes it' };
+const queued = ({ reasons = [], why, queuedAt }: TaskStatus): Placed => {
+  const dependencies = reasons.filter(r => r.code === 'dependsOn' || r.code === 'waits');
+  const first = dependencies[0] ?? reasons[0];
+  const cause = first && { code: first.code, name: first.name, of: first.of, count: dependencies.length > 1 ? dependencies.length - 1 : first.count };
+  return { state: dependencies.length ? 'planned' : 'ready', since: queuedAt ?? null, cause, why: why ?? 'Ready to start' };
 };
 
 const waitOf = ({ updates = [], waitSince, lastOutputAt }: NonNullable<Item['attempt']>) => {
@@ -137,7 +121,7 @@ const finished = (pool: Pool, item: Item): Placed => {
 };
 
 const place = (pool: Pool, item: Item, status: TaskStatus, now: number): Placed => {
-  if (item.state === 'queued') return queued(pool, status);
+  if (item.state === 'queued') return queued(status);
   if (item.state === 'running' && item.attempt) return running(item.attempt, now);
   if (item.state === 'blocked') return pool.state === 'stopped' ? { state: 'dropped', since: item.finishedAt ?? null, why: 'its squad was stopped' } : blocked(item);
   if (item.state === 'cancelled') return { state: 'dropped', since: item.finishedAt ?? null, why: item.reason ? oneLine(item.reason, WHY_SHOWN) : null, said: item.reason ? oneLine(item.reason, WHY_SHOWN) : null };

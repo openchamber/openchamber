@@ -7,6 +7,9 @@ projection over what other modules store. The only thing it owns is the
 
 ## Invariants
 
+- When members queue, the first lines show working and queued counts for the
+  team and each squad, plus the most common blocker and its known holder.
+  Overview uses the same member counts and excludes coordinators and replies.
 - The lead sees one row per squad. `item:"squad_…"` opens the result,
   obstacles, decisions and spend. A coordinated result appears once in
   To judge. `judged` marks that result through its timestamp and leaves

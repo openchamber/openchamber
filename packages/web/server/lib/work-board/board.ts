@@ -5,6 +5,7 @@ import { boardInput, inputError, LISTS, type Board, type BoardItem } from './con
 import { runDetails, sessionDetails, taskDetails } from './details.js';
 import { applyMark, canJudge, createMarks } from './marks.js';
 import { boardText, itemText, listOf, listText } from './render.js';
+import { queueSummary } from './queue-summary.js';
 import { runItem, type Run } from './run-items.js';
 import { sessionItems, type Team } from './session-items.js';
 import { squadDetail, squadItem, squadItems, type Squad } from './squad-items.js';
@@ -146,16 +147,18 @@ export const createWorkBoard = ({ readTeam, readSquads, readRuns, readLastReply,
     const board = project(owner, sources, Boolean(wakes) || sources.squads.some(s => s.pool.requests));
     if (wakes) board.squadWakes = showWakes(owner, board.items, wakes, sources.squads);
     if (list) return { board: listText(board, list) };
-    if (!judged) return { board: boardText(board) };
+    const queue = queueSummary(sources.squads);
+    if (!judged) return { board: boardText(board, [], queue) };
     const notes = judge(owner, board, judged);
     const updated = project(owner, sources, Boolean(wakes) || sources.squads.some(s => s.pool.requests));
     if (wakes) updated.squadWakes = showWakes(owner, updated.items, wakes, sources.squads);
-    return { board: boardText(updated, notes) };
+    return { board: boardText(updated, notes, queue) };
   };
 
   return {
     execute,
     items: async (owner: string) => project(owner, await gather(owner)),
+    units: async (owner: string) => project(owner, await gather(owner), true),
     batches: (owner: string) => activeBatches(readSquads(owner).squads),
   };
 };

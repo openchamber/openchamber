@@ -9,7 +9,7 @@ import { SortableTabsStrip } from '@/components/ui/sortable-tabs-strip';
 import { useMinuteTickerNow } from '@/hooks/useDurationTicker';
 import { useLeadVisible } from '@/hooks/useLeadOverview';
 import { usePageValue } from '@/hooks/useLeadPages';
-import { boardAge, boardAgo } from './boardText';
+import { boardAge, boardAgo, boardCause } from './boardText';
 import { Line } from './LeadBoard';
 import { SquadChart } from './SquadChart';
 import { SquadTask } from './SquadTask';
@@ -51,7 +51,7 @@ function Progress({ pool }: { pool: Squad }) {
 function Summary({ pool, props }: { pool: Squad; props: Props }) {
   const { t } = useI18n();
   const date = useLeadDate();
-  const title = squadTitle(pool, props.pools, t);
+  const title = squadTitle(pool, t);
   const { closedAt, state, running, blocked } = pool;
   const idle = state !== 'done' && (!running || state !== 'running') ? props.status(state) : '';
   const facts = [
@@ -87,7 +87,7 @@ const TeamMessage = React.memo(function TeamMessage({ from, to, at, text }: { fr
 const Messages = React.memo(function Messages({ request, directory, tasks }: { request: PoolRequest; directory: string; tasks: SquadRow[] }) {
   const { t } = useI18n();
   const { data, failed, reload } = usePoolDetails(request, directory, messagesSchema);
-  const names = new Map(tasks.map(task => [task.key, squadTaskTitle(task, tasks, t)]));
+  const names = new Map(tasks.map(task => [task.key, squadTaskTitle(task, t)]));
   return <>
     <ReadState failed={failed} reload={reload} loading={!data} />
     {data?.messages.length === 0 && !failed ? <p className="text-muted-foreground">{t('lead.squad.noMessages')}</p> : null}
@@ -125,13 +125,14 @@ function TaskLine({ task, tasks, checks, status, select, now }: Rows & { task: S
   const check = checks.get(key);
   const next = tasks.find((item) => item.key === waiting[0]);
   const note = state === 'blocked' ? question || reason
-    : state === 'queued' ? next && `${t('lead.poolWaiting')}: ${squadTaskTitle(next, tasks, t)}`
+    : state === 'queued' ? task.reasons ? task.reasons.map(cause => boardCause({ cause, state: 'planned' }, now, locale, t)).join(' · ') || t('lead.board.cause.ready')
+      : next && `${t('lead.poolWaiting')}: ${squadTaskTitle(next, t)}`
     : state === 'done' && outcome && outcome !== 'pass' ? squadOutcome(outcome, t) : '';
   const checked = check ? `${t('lead.squad.verification')}: ${squadStatusText(check, t, status)}` : '';
   const at = state === 'running' ? startedAt : finishedAt;
   const time = at === undefined ? undefined : state === 'running' ? boardAge(now - at, locale) : state === 'done' ? boardAgo(t, at, now) : undefined;
   const { icon, color } = squadLook(task);
-  return <Line data-pool-task={key} icon={icon} color={color} title={squadTaskTitle(task, tasks, t)} quiet={state === 'done' || state === 'cancelled'}
+  return <Line data-pool-task={key} icon={icon} color={color} title={squadTaskTitle(task, t)} quiet={state === 'done' || state === 'cancelled'}
     note={note || checked ? <bdi>{[note, checked].filter(Boolean).join(' · ')}</bdi> : undefined}
     warning={state === 'blocked' && task.escalated ? t('chat.leadDigest.track.needsLead') : undefined}
     time={time} open={() => select(key)} />;
@@ -178,7 +179,7 @@ function Queue({ props, pool, entry }: { props: Props; pool: Squad; entry: Entry
   const result = data?.result;
   const selected = entry.key && data?.tasks.find(task => task.key === entry.key);
   const select = (key: string, id = poolId) => props.navigate({ squads: true, entry: { poolId: storedPoolId(id), key, view: 'tasks' } },
-    selected && data ? squadTaskTitle(selected, data.tasks, t) : squadTitle(pool, props.pools, t));
+    selected && data ? squadTaskTitle(selected, t) : squadTitle(pool, t));
   const read = <ReadState failed={failed} reload={reload} loading={!data} />;
   const conclusion = view === 'tasks' && result ? <section className="space-y-1 px-2 py-2 whitespace-pre-wrap [overflow-wrap:anywhere]">
       <h4 className="typography-meta font-medium">{t('lead.squad.result')} · {t(`lead.squad.${result.conclusion === 'not met' ? 'unmet' : result.conclusion}`)}</h4>

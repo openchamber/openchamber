@@ -92,7 +92,7 @@ function withChildren(data: ReturnType<typeof visibleBoard> | undefined, childre
 export function overviewWork(pools: Squad[], read: LeadBoard | undefined, needs: BoardNeeds, t: ReturnType<typeof useI18n>['t'], children: SubagentRow[] = []) {
   const data = read && visibleBoard(read, needs);
   const sections = withChildren(data, children, needs, t);
-  const names = new Map(pools.map(pool => [pool.poolId, squadTitle(pool, pools, t)]));
+  const names = new Map(pools.map(pool => [pool.poolId, squadTitle(pool, t)]));
   const origins = new Map<string, string>();
   const waiting = new Map<string, number>();
   const held = new Map<string, number>();
@@ -126,10 +126,11 @@ export function squadProgress(pool: Squad, work: OverviewWork, { t, locale }: Pi
   const asking = work.waiting.get(poolId) ?? 0;
   const working = Math.max(0, running - (work.held.get(poolId) ?? 0));
   const activity = finished ? state === 'stopped' ? t('multirun.overview.status.stopped') : ''
-    : state === 'paused' ? t('chat.goal.status.paused') : working ? t('chat.leadDigest.summary.working', { count: working }) : '';
+    : state === 'paused' ? t('chat.goal.status.paused') : working || pool.queued ? t('chat.leadDigest.summary.working', { count: working }) : '';
+  const queue = !finished && pool.queued ? t('chat.activity.queue', { count: pool.queued }) : '';
   const answer = asking ? t(asking === 1 ? 'lead.board.wait' : 'lead.board.waits', { count: asking.toLocaleString(locale) }) : '';
   const issues = finished && pool.issues ? t('lead.board.issues', { count: pool.issues.toLocaleString(locale) }) : undefined;
-  const note = [t('lead.squad.progress', { done, total }), activity, answer].filter(Boolean).join(' · ');
+  const note = [t('lead.squad.progress', { done, total }), activity, queue, answer].filter(Boolean).join(' · ');
   const warning = stuck ? t('lead.board.stuckCount', { count: stuck.toLocaleString(locale) }) : issues;
   return { note, warning, asking, working, finished };
 }

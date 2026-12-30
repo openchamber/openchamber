@@ -69,17 +69,46 @@ it('refuses repeated acceptance and escalates without another turn', () => coord
   expect((await call('squad.result', { squadId })).result.source).toBe('records');
 }));
 
-it('bounds total coordinator turns for one request across restart', () => coordinated(async ({ act, prompts, idle, report, notes, tick, restart }) => {
-  for (let i = 0; i < 16; i++) {
-    await act('report.send', plan([{ ...build, key: `part${i}` }]), prompts.at(-1));
+it('keeps working through forty productive passes with 25 parts and member questions', () => coordinated(async ({ act, prompts, idle, report, notes, restart, saved }) => {
+  for (let i = 0; i < 25; i++) {
+    const key = `part${i}`;
+    await act('report.send', plan([{ ...build, key }]), prompts.at(-1));
     await idle(prompts.at(-1));
+    if (i < 15) {
+      await act('report.send', { state: 'needs-decision', summary: 'Compiler', question: 'Which version?' }, prompts.at(-1));
+      await idle(prompts.at(-1));
+      await act('report.send', { state: 'done', summary: 'Version', decisions: [{ key, answer: 'Stable' }] }, prompts.at(-1));
+      await idle(prompts.at(-1));
+    }
     await report(prompts.at(-1), `Compiled ${i}`);
     await idle(prompts.at(-1));
+    expect(saved().tasks[i + 1].accepted).toBe(true);
+    expect(saved().tasks[0].state).toBe('running');
     if (i === 4) await restart();
   }
+  expect(saved().tasks[0].attempts).toBe(41);
+  expect(notes.some(n => /coordinator produced no result/i.test(n.text))).toBe(false);
+}), 30000);
+
+it('alerts on the sixth consecutive empty pass across restart and resumes after a lead answer', () => coordinated(async ({ act, prompts, idle, notes, tick, restart, saved }) => {
+  await act('report.send', plan([build]), prompts[0]);
+  await idle(prompts[0]);
+  for (let i = 0; i < 6; i++) {
+    await act('squad.message', { text: `Check in ${i}` });
+    await tick();
+    const turn = prompts.at(-1);
+    expect(turn.id).toBe(prompts[0].id);
+    await act('report.send', { state: 'waiting', summary: 'Still waiting' }, turn);
+    await idle(turn);
+    if (i === 2) await restart();
+    expect(saved().tasks[0].state).toBe(i === 5 ? 'blocked' : 'done');
+  }
   await tick();
-  expect(prompts.filter(p => p.id === prompts[0].id)).toHaveLength(16);
   expect(notes.at(-1).text).toMatch(/coordinator produced no result/i);
+  await act('squad.answer', { key: 'coordinator', answer: 'Continue' });
+  await tick();
+  expect(saved().tasks[0].state).toBe('running');
+  expect(prompts.at(-1).text).toContain('Lead answer: Continue');
 }));
 
 it('keeps manual batch results separate after enqueue and restart', () => runSquad([build], async ({ act, report, idle, restart, prompts, call, squadId, tick }) => {
@@ -163,7 +192,7 @@ it('keeps all 200 requested task records available through the agent tool', () =
 it.each(['answer', 'help', 'failure'])('handles a member interruption inside the squad: %s', mode => coordinated(async ({ prompts, act, idle, restart, report, notes, saved }) => {
   await act('report.send', plan([build]), prompts[0]);
   await idle(prompts[0]);
-  const question = mode === 'help' ? { help: { task: 'Find flags', reason: 'Missing docs' } } : { question: 'Which flags?' };
+  const question = mode === 'help' ? { help: { task: 'Find flags', title: 'Supported compiler flags', reason: 'Missing docs' } } : { question: 'Which flags?' };
   await act('report.send', mode === 'failure' ? { state: 'failed', summary: 'No compiler' } : { state: 'needs-decision', summary: 'Blocked', ...question }, prompts[1]);
   await idle(prompts[1]);
   await restart();
@@ -175,6 +204,7 @@ it.each(['answer', 'help', 'failure'])('handles a member interruption inside the
   expect(saved().tasks[1].decisions.at(-1).by).toBe(prompts[2].id);
   await idle(prompts[2]);
   if (mode === 'help') {
+    expect(saved().tasks[2].title).toBe('Supported compiler flags');
     expect(prompts[3].text).toContain('Find flags');
     await report(prompts[3], 'Use -Os');
     await idle(prompts[3]);
@@ -211,12 +241,12 @@ it('asks the lead once and reuses the coordinator for a further request', () => 
   expect(notes).toHaveLength(3);
 }));
 
-it('keeps the coordinator within retry limits and preserves its lead question across restart', () => coordinated(async ({ act, prompts, idle, tick, notes, restart, call, squadId }) => {
+it('preserves a coordinator’s explicit lead question across restart after exhaustion', () => coordinated(async ({ act, prompts, idle, tick, notes, restart, call, squadId }) => {
   await act('report.send', plan([{ ...build, maxRework: 0 }]), prompts[0]);
   await idle(prompts[0]);
   await act('report.send', { state: 'failed', summary: 'No compiler' }, prompts[1]);
   await idle(prompts[1]);
-  await expect(act('report.send', { state: 'done', summary: 'Retry', decisions: [{ key: 'build', decision: 'retry', reason: 'Retry' }] }, prompts[2])).rejects.toThrow(/limit/);
+  expect(notes).toHaveLength(0);
   await act('report.send', { state: 'needs-decision', summary: 'No retries', question: 'Skip this build?' }, prompts[2]);
   await idle(prompts[2]);
   await tick();
@@ -259,7 +289,7 @@ it.each(['silent', 'failed'])('alerts the lead once when the coordinator is %s',
   expect(notes[0].text).toContain(mode === 'silent' ? 'silent' : 'Runtime crashed');
 }));
 
-it('passes negative audit evidence to synthesis and keeps a correction for future attempts', () => coordinated(async ({ prompts, act, idle, tick, notes, call, squadId, report }) => {
+it('passes negative audit evidence to synthesis but routes the lead correction only to the coordinator', () => coordinated(async ({ prompts, act, idle, tick, notes, call, squadId, report }) => {
   await act('report.send', plan([{ key: 'audit', brief: 'Find issues' }, { key: 'summary', brief: 'Explain', dependencyConditions: { audit: 'result' } }]), prompts[0]);
   await idle(prompts[0]);
   expect(prompts).toHaveLength(2);
@@ -269,7 +299,8 @@ it('passes negative audit evidence to synthesis and keeps a correction for futur
   await idle(prompts[1]);
   const synthesis = prompts.find(p => p.text.includes('Task summary:'));
   expect(synthesis.text).toContain('Wrong path');
-  expect(synthesis.text).toContain('Include severity');
+  expect(synthesis.text).not.toContain('Include severity');
+  expect(prompts[2].text).toMatch(/Latest.*Include severity/);
   expect(notes).toHaveLength(0);
 }));
 
@@ -368,7 +399,7 @@ it('identifies each enqueue by its own tasks and verdicts with a bounded preview
   { key: 'hold', outcome: 'Prepare artifacts', authority: 'Choose tools' },
 ], async ({ act, tick, prompts, report, idle, notes }) => {
   const task = (key, outcome, title) => ({ key, outcome, ...(title && { title }), authority: 'Choose tools' });
-  await act('squad.enqueue', { tasks: [task('build', 'Fix the build')] });
+  await act('squad.enqueue', { tasks: [task('build', 'Fix the build; keep the existing tools.', 'Task 2')] });
   await tick();
   await report(prompts[1], 'Long report');
   await idle(prompts[1]);

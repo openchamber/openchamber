@@ -304,8 +304,8 @@ it('holds the claim and its resources while the worker waits for its command, un
   opencode.state.jobs = [opencode.job()];
   opencode.endTurn('Waiting for the tests');
   await opencode.turnHeld();
-  expect(await act('squad.status')).toMatchObject({ running: 1, limit: 2, tasks: [{ state: 'running', resources: ['checkout'] }] });
-  expect(open('ses_owner')).toMatchObject([{ running: 1, limit: 2 }]);
+  expect(await act('squad.status')).toMatchObject({ running: 1, limit: 8, tasks: [{ state: 'running', resources: ['checkout'] }] });
+  expect(open('ses_owner')).toMatchObject([{ running: 1, limit: 8 }]);
   expect(open('ses_other')).toEqual([]);
   Object.assign(opencode.state, { cancelFails: true, removeFails: true });
   await act('squad.stop');

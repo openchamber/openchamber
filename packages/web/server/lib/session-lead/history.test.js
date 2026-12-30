@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createLeadJournal } from './journal.js';
 import { measureAssignment } from '../dispatch-results/assignment.js';
 import { createLeadOverview } from './overview.js';
-import { summaryFacts } from './summary.js';
+import { summaryChanges, summaryFacts, summaryLeak, summaryPrompt } from './summary.js';
 import { createDirections } from './directions.js';
 import { createStrategy } from './strategy.js';
 import { createLeadTeam } from './team.js';
@@ -803,7 +803,8 @@ describe('lead history', () => {
     overview.recordReport(owner, 'locale-report', message);
     await overview.refreshOverview(owner, '/repo', facts('Build'), 'zh-CN');
     const { system } = generate.mock.calls[0][0];
-    expect(system).toContain('plain sentences in Simplified Chinese');
+    expect(system).toContain('two or three short sentences in Simplified Chinese');
+    expect(system).toContain('If nothing changed for the user since the previous summary, one sentence is the whole answer: what still holds.');
     expect(system).not.toContain('stop a task manually');
     expect(system).not.toContain("the user's language");
   });
@@ -936,7 +937,105 @@ describe('lead history', () => {
     expect(generate).toHaveBeenCalledTimes(1);
   });
 
-  it('bounds the entire model input on a large board and leaves incomplete boards pending', async () => {
+  it.each(['ses_x', 'sh_one', 'task_7', 'squad_a', 'wf_123', 'msg_x', 'pool_12', '["ready"]', '{"ok":true}', '{key:value}', '/tmp', '~/projects',
+    'lead.board', 'squad.status', 'wait.start', 'wakeOnDone', 'waitFor', 'C:\\Users\\Test.txt', './build',
+    'See src/main.ts.', 'See packages/web/server.ts.', '`Linux`', 'item:"finished"', 'judged:["finished"]', 'dispatch{',
+    '247 tasks have landed; 8 are working, 6 planned, 8 ready, and 91 dropped. judged: ["squad_11f971f8-…"]',
+  ])('rejects leaked machinery in %s', text => {
+    expect(summaryLeak(text)).toBeTruthy();
+    const told = facts('Linux');
+    const { prompt } = summaryPrompt('en', told, summaryChanges(told, 0, 'en'), [], [{ text, at: 1 }], '');
+    expect(summaryLeak(prompt)).toBeNull();
+  });
+
+  it.each([
+    'The team judged the result ready.', 'Node.js works.', 'Login [including mobile] works.', 'Linux + Windows work 24/7.',
+    'The install/native checks passed.', 'Choose email and/or SMS.', 'Stable/Canary/Stable works.', 'See packages/web/server.',
+    'The build (including Windows) passed.', 'Next.js is ready.', 'Use the new sign-in screen.', 'Run the preview later.',
+    'The item is ready.', 'The name is main.ts.', 'The prefix is ses_.', 'OpenChamber starts.', 'Status: [ready] for testing.',
+    'Вхід [з телефона також] працює.', 'Збірка (включно з Linux) готова.', 'Працює Node.js.', 'Версія для iOS готова.',
+    'Перевірка пакетів/вебу пройшла.', 'Перемикання Stable/Canary/Stable працює.', 'Запуск триває.', 'Можна вибрати та/або додати.',
+    'Доступ є 24/7.', 'Оцінку завершено.', 'Проєкт уже відкривається.', 'Виклик завершено.', 'Сайт на Next.js працює.',
+    'Тестування [перший етап] завершено.', 'Збірка готова: лишився підпис.',
+  ])('keeps valid recap text: %s', text => {
+    expect(summaryLeak(text)).toBeNull();
+    const told = facts('Linux');
+    const { prompt } = summaryPrompt('en', told, summaryChanges(told, 0, 'en'), [], [{ text, at: 1 }], '');
+    expect(prompt).toContain(text);
+  });
+
+  it('detects a changed result beyond the excerpt and sends only whole sentences', () => {
+    const told = facts('Signing');
+    const item = told.board.items[0];
+    const prefix = `Linux works. ${'very long detail '.repeat(20)}ends here. `;
+    item.result = { conclusion: 'partly', summary: 'Build ready.', remaining: `${prefix}Signing is broken.` };
+    item.resultAt = 1;
+    const before = summaryChanges(told, 0, 'en');
+    item.result.remaining = `${prefix}Signing is fixed.`;
+    const after = summaryChanges(told, 0, 'en', before.basis);
+    expect(after.needed).toBe(true);
+    item.result.remaining = item.result.remaining.replace('ends here', 'ends differently');
+    const hidden = summaryChanges(told, 0, 'en', after.basis);
+    expect(hidden.needed).toBe(true);
+    expect(summaryPrompt('en', told, hidden, [], [], '').prompt).toBe(summaryPrompt('en', told, after, [], [], '').prompt);
+    item.resultAt++;
+    expect(summaryChanges(told, 0, 'en', hidden.basis).needed).toBe(true);
+    const { prompt } = summaryPrompt('en', told, after, [], [], '');
+    expect(prompt).toContain('Linux works. [Text omitted] Signing is fixed.');
+    expect(prompt).not.toContain('very long detail');
+  });
+
+  it.each([['ses_private', 'an internal ID'], ['src/main.ts', 'a file path'], ['lead.board', 'tool words'],
+    ['{"ok":true}', 'JSON brackets']])('explains %s once without echoing it', async (leak, reason) => {
+    const generate = vi.fn().mockResolvedValueOnce({ text: leak }).mockResolvedValueOnce({ text: 'Linux works.' });
+    const overview = createLeadOverview({ journal, ...sources, generate });
+    await overview.refreshOverview(owner, '/repo', facts('Linux'));
+    expect(generate).toHaveBeenCalledTimes(2);
+    const [first, retry] = generate.mock.calls;
+    expect(retry[0].prompt).toBe(`${first[0].prompt}\nYour previous answer contained ${reason}; leave it out.`);
+    expect(retry[0].system).toBe(first[0].system);
+  });
+
+  it('retries leaked tool output once and charges one cooldown', async () => {
+    const told = facts('Linux installation');
+    Object.assign(told.board.items[0], { kind: 'squad', state: 'submitted',
+      result: { conclusion: 'partly', summary: 'Installation works without packages/web.', remaining: 'Signing failed.' },
+      why: 'judged: ["squad_a"]' });
+    const generate = vi.fn().mockResolvedValueOnce({ text: 'judged: ["squad_a"]' })
+      .mockResolvedValueOnce({ text: 'Installation works. Signing failed.' });
+    const overview = createLeadOverview({ journal, ...sources, generate, now: () => HOUR });
+    expect(await overview.refreshOverview(owner, '/repo', told)).toMatchObject({
+      summary: 'Installation works. Signing failed.', refresh: { nextAllowedAt: HOUR + 900_000 },
+    });
+    expect(generate).toHaveBeenCalledTimes(2);
+    const { prompt } = generate.mock.calls[0][0];
+    expect(prompt).toContain('Linux installation');
+    expect(prompt).toContain('Signing failed.');
+    expect(prompt).toContain('without the web package.');
+    expect(prompt).not.toMatch(/judged|squad_|lead\.board|wakeOnDone/);
+    told.board.items[0].result.remaining = 'Signing works.';
+    expect(overview.overview(owner, undefined, told).refresh.needed).toBe(true);
+  });
+
+  it('keeps the date and text after two invalid replies and repairs unchanged legacy text only once', async () => {
+    let at = HOUR;
+    const told = facts('Linux');
+    const generate = vi.fn().mockResolvedValueOnce({ text: 'Linux works.' })
+      .mockResolvedValueOnce({ text: 'See ses_private' }).mockResolvedValue({ text: 'Use wakeOnDone' });
+    const overview = createLeadOverview({ journal, ...sources, generate, now: () => at });
+    const refresh = () => overview.refreshOverview(owner, '/repo', told);
+    await refresh();
+    journal.database().run('UPDATE lead_summaries SET summary=? WHERE owner=?', ['Old msg_bad', owner]);
+    at += HOUR;
+    expect(overview.overview(owner, undefined, told).refresh.needed).toBe(true);
+    expect(await refresh()).toMatchObject({ summary: 'Old msg_bad', summaryAt: HOUR, refresh: { error: 'failed' } });
+    at += HOUR;
+    await refresh();
+    expect(generate).toHaveBeenCalledTimes(3);
+    expect(generate.mock.calls[1][0].prompt).not.toContain('msg_bad');
+  });
+
+  it('bounds new records on a large board and leaves incomplete boards pending', async () => {
     journal.database().run('INSERT INTO lead_summaries(owner,attempted,generated,summary) VALUES(?,?,?,?)',
       [owner, 1, 1, 'Previous result. '.repeat(200)]);
     const { board } = facts();
@@ -974,12 +1073,13 @@ describe('lead history', () => {
     await refresh();
     expect(readReply).toHaveBeenCalledTimes(4);
     const { system, prompt } = generate.mock.calls[0][0];
-    expect(prompt).toContain('squad_0/migration-0');
-    expect(prompt).toContain('msg_199');
+    expect(prompt).toContain('Перевірка синхронізації');
+    expect(prompt).not.toMatch(/squad_|msg_|ses_|judged/);
+    expect(prompt).toContain('Доступ без мережі');
     expect(prompt).toContain('Мобільний клієнт 99');
     expect(prompt).toContain('Синхронізація 11');
-    expect(prompt.split('Previous summary, still true unless a record contradicts it:\n')[1]).toHaveLength(800);
-    expect(system.length + 2 + prompt.length).toBeLessThan(12_800);
+    expect(prompt).toContain('Previous result.');
+    expect(system.length + prompt.split('Previous summary,')[0].length).toBeLessThan(12_800);
     board.at += HOUR;
     board.spend.tokens = 1e8;
     expect((await refresh()).refresh.needed).toBe(false);

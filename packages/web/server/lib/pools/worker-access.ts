@@ -56,7 +56,7 @@ export function createWorkerAccess({ store, wake, status, changed, postSynthetic
           const { batch } = assignment;
           const request = (pool.requests ?? pool.batches ?? manualBatches(pool)).find(r => r.batch === batch);
           if (!request) throw new OpenChamberControlError('No such squad assignment', 404);
-          return { squadId: overview.squadId, batch, outcome: request.outcome, authority: request.authority, result: request.result ?? null };
+          return { squadId: overview.squadId, title: pool.title, batch, outcome: request.outcome, authority: request.authority, result: request.result ?? null };
         }
         const unit = z.strictObject({ view: z.literal('unit') }).safeParse(raw).success;
         if (owner && unit) {
@@ -70,7 +70,7 @@ export function createWorkerAccess({ store, wake, status, changed, postSynthetic
           return { ...view, result, roles: action === 'squad.status' ? pool.roles.map(({ name, worker, model, limit }) => ({ name, worker, model, limit })) : pool.roles,
             approvedModels: pool.approvedModels, knowledge: store.latest(id) };
         }
-        return { ...view, tasks: view.tasks.map(t => ({ ...t, waitingFor: t.waitingFor?.map(blocker =>
+        return { ...view, tasks: view.tasks.map(t => ({ ...t, reasons: undefined, why: undefined, waitingFor: t.waitingFor?.map(blocker =>
           blocker.reason === 'resource' && blocker.squadId !== view.squadId ? { reason: blocker.reason, name: blocker.name } : blocker) })) };
       }
       if (action === 'squad.messages') return messagePage(pool, parseSquadInput(action, pageInput, raw));
@@ -83,13 +83,15 @@ export function createWorkerAccess({ store, wake, status, changed, postSynthetic
         const instruction = owner && messageInput.pick({ text: true }).safeParse(raw).data;
         if (instruction) {
           const manager = coordinatorTask(pool);
-          (pool.instructions ??= []).push(instruction.text);
-          if (manager?.state === 'blocked') mutate(pool, 'squad.answer', { key: manager.key, answer: instruction.text });
-          else if (manager) {
+          if (manager) {
+            if (manager.state === 'blocked') {
+              mutate(pool, 'squad.answer', { key: manager.key, answer: instruction.text });
+              delete manager.answer;
+            }
+            sendMessage(pool, { to: { task: manager.key }, text: instruction.text });
             pool.changedInstructions = true;
-            if (manager.attempt && !manager.attempt.report) sendMessage(pool, { to: { task: manager.key }, text: instruction.text });
-          }
-          else {
+          } else {
+            (pool.instructions ??= []).push(instruction.text);
             const active = pool.tasks.filter(t => t.attempt && !t.attempt.report).map(t => t.key);
             if (active.length) sendMessage(pool, { to: { tasks: active }, text: instruction.text });
           }
@@ -133,7 +135,7 @@ export function createWorkerAccess({ store, wake, status, changed, postSynthetic
     if (!page || facts?.length) {
       const text = page
         ? `New squad facts since ${after}. Read full entries with squad.knowledge after:${after} if needed. ${JSON.stringify(facts?.map(f => ({ id: f.id, source: f.source, text: f.text.slice(0, 240) })))}`
-        : `Squad message #${message?.id} from ${message?.from}. Reply only if needed. ${message?.text}`;
+        : `${task === coordinatorTask(pool) ? 'Latest squad message' : 'Squad message'} #${message?.id} from ${message?.from}. Reply only if needed. ${message?.text}`;
       const id = `msg_${createHash('sha256').update(`${fence}:${kind}:${page?.after ?? message?.id}`).digest('hex').slice(0, 40)}`;
       const input = { directory: placed ? parseNodeKey(placed.directory)?.path ?? placed.directory : pool.directory,
         runId: poolId, sessionId, fence, agentKey: task.key, id, kind, text };

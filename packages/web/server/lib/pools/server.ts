@@ -28,6 +28,7 @@ export function createPoolServer(
   const enabled = async () => (await settings()).agentControlToolEnabled !== false;
   const mailbox = createPoolMailbox(local.postSynthetic, enabled);
   const pools = createPoolRuntime({
+    ownerBusy: async owner => Boolean((await client().session.active({ signal: AbortSignal.timeout(10_000) }))[owner]),
     unanswered: session => unanswered(client(), session, Date.now()),
     dataDir, local, machines: machineAgentPort, postSynthetic: local.postSynthetic, changed, enabled, events, collect, team,
     usageOf: (id, nodeId) => {
@@ -52,6 +53,16 @@ export function createPoolServer(
     readCaller: (sessionID: string) => client().session.get({ sessionID }),
     async executeAction(...args: Parameters<typeof pools.executeAction>) {
       const [action, input, session] = args;
+      if (session && action === 'report.send') {
+        const wait = z.object({ state: z.literal('waiting'), waitingOn: z.array(z.string().trim()).optional() }).safeParse(input.squad);
+        if (wait.success && !(mailbox.active(session) ? mailbox.coordinating(session) : pools.coordinating(storedId(z.string().parse(input.squadId)), session))) {
+          const jobs = await local.runningJobs(session);
+          if (!jobs) throw new Error('Cannot check background jobs right now. Retry the report.');
+          if (!jobs.length || wait.data.waitingOn?.some(id => !jobs.some(job => job.id === id || job.childSessionID === id))) {
+            throw new Error('waitingOn must name a running background job of this session (job ID or child session ID). For a helper use needs-decision with help:{task,title,reason}.');
+          }
+        }
+      }
       if (session && input.poolFence && action.startsWith('squad.') && !mailbox.active(session) && !input.squadId) {
         const link = workerLink((await client().session.get({ sessionID: session })).metadata);
         if (!link || link.poolFence !== input.poolFence) throw new Error('This squad claim is no longer current');

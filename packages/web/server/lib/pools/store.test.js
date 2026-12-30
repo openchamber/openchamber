@@ -23,6 +23,33 @@ afterEach(async () => {
   await rm(dir, { recursive: true, force: true });
 });
 
+it('recovers readable titles from old bodies, summaries, queue rows and individual details', () => {
+  const pool = create('owner', dir, { goal: 'Transfer projects between machines; preserve history.', approvedModels: [model], tasks: [
+    { key: 'move', brief: 'Task 1: move: Transfer the project files, preserving permissions.' },
+    { key: 'test', brief: 'Check transfer results.', title: 'Verify project history' },
+  ] });
+  store.transaction(save => save(pool));
+  const db = openOrchestrator(dir);
+  try {
+    db.run(`UPDATE pools SET body=json_remove(body,'$.title','$.tasks[0].title'), summary=json_remove(summary,'$.title')`);
+    db.run(`UPDATE pool_schedule SET plan=json_set(plan,'$.version',4), queue=json_set(queue,'$[0].title','Task 1')`);
+  } finally { db.close(); }
+  const titles = ['Transfer the project files', 'Verify project history'];
+  expect(store.owned('owner', true)[0].title).toBe('Transfer projects between machines');
+  expect(store.get(pool.poolId).tasks.map(t => t.title)).toEqual(titles);
+  expect(store.details('owner', pool.poolId).tasks.map(t => t.title)).toEqual(titles);
+  expect(store.details('owner', pool.poolId, 'move').title).toBe(titles[0]);
+});
+
+it('derives task titles without ids, numbered labels or cut words', () => {
+  const pool = create('owner', dir, { ...goal, tasks: [
+    { key: 'check', title: 'check', brief: 'ses_ab12 Перевірити перенесення проєкту. Додати звіт.' },
+    { key: 'b', title: 'taSK12', brief: 'Build a portable package for the desktop application including documentation.' },
+    { key: 'c', title: ' ', brief: 'Check Node.js support!' },
+  ] });
+  expect(pool.tasks.map(t => t.title)).toEqual(['Перевірити перенесення проєкту', 'Build a portable package for the desktop application', 'Check Node.js support']);
+});
+
 it('recovers dependencies and spend from the body of a squad with an older queue index', async () => {
   const fixture = JSON.parse(await readFile(new URL('./stored-pool.fixture.json', import.meta.url), 'utf8'));
   const { id, owner } = fixture.pools[0];
@@ -116,7 +143,7 @@ it('keeps reports private to task details and waits for a passing verifier', () 
   store.transaction(save => save(pool));
   store.close();
   expect(store.owned('owner')[0]).toMatchObject({ title: 'Release', accepted: 1, issues: 1, outcome: 'fail', summary: 'Test failed' });
-  expect(store.owned('owner')[0].followUps).toEqual([{ key: 'build', followUp }]);
+  expect(store.owned('owner')[0].followUps).toEqual([{ key: 'build', title: 'Build', followUp }]);
   const { tasks, details } = store.details('owner', pool.poolId, undefined, 'test');
   expect(tasks[2].waiting).toEqual(['test']);
   expect(tasks[1]).toMatchObject({ title: 'Tests', worker: 'qa', verifies: 'build', accepted: false, spent, outcome: 'fail' });

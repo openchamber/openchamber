@@ -15,7 +15,7 @@ type Props = { sessionId: string; directory: string; digestAt?: number; sent: nu
 const error = z.enum(['unavailable', 'failed', 'trust']);
 const records = z.object({
   pools: z.array(z.object({
-    poolId: z.string(), revision: z.number(), goal: z.string(), state: z.string(), total: z.number(), done: z.number(), running: z.number(), blocked: z.number(),
+    poolId: z.string(), revision: z.number(), goal: z.string(), state: z.string(), total: z.number(), done: z.number(), running: z.number(), blocked: z.number(), queued: z.number().optional(),
     issues: z.number().optional(), updatedAt: z.number().optional(),
     startedAt: z.number().optional(), tokens: z.number().optional(),
     title: z.string().optional(), summary: z.string().optional(), accepted: z.number().optional(), outcome: squadOutcomeSchema.optional(), closedAt: z.number().optional(),

@@ -263,7 +263,7 @@ test('the panel reads from the summary through what needs attention to squads, a
     finished: section([row('Audit', { state: 'submitted', cause: { code: 'toJudge' } }), row('Old idea', { state: 'dropped' })], 40),
   };
   await showBoard(boardState(board({ sections, stuckTasks: { pool_b: 1 } }), { more: (name) => asked.push(name) }), {
-    opened, sidebar: true, squads: [squad('pool_a', { updatedAt: 5 }), squad('pool_b', { title: 'Search' }), squad('pool_old', { state: 'done', running: 0, done: 7, closedAt: 1 })],
+    opened, sidebar: true, squads: [squad('pool_a', { updatedAt: 5, queued: 3 }), squad('pool_b', { title: 'Search' }), squad('pool_old', { state: 'done', running: 0, done: 7, closedAt: 1 })],
   });
   const text = host.textContent ?? '';
   const order = ['All is well', 'Your turn', 'Relay', 'In progress', 'Workflow', 'Goal of pool_a', 'Docs', '1 squad · 7 of 7 tasks · 40 agents'].map((part) => text.indexOf(part));
@@ -275,6 +275,7 @@ test('the panel reads from the summary through what needs attention to squads, a
   expect(Array.from(host.querySelectorAll('nav li button'), el => el.getAttribute('data-lead-nav'))).toEqual(['pool_b', 'pool_a']);
   expect(squads.map((item) => item.getAttribute('data-lead-pool'))).toEqual(['pool_b', 'pool_a']);
   expect(squads[0].textContent).toContain('1 stuck');
+  expect(squads[1].textContent).toContain('1 working · 3 queued');
   await click(squads[1].querySelector('button') ?? undefined);
   await click(list('stuck')?.querySelector('button') ?? undefined);
   expect(opened).toEqual(['pool_a', 'pool_b/relay']);
@@ -537,6 +538,14 @@ test('a remote summary names its own machine and never links to the host setting
     await act(async () => useNodesStore.setState(previous));
   }
 });
+test('Overview wraps the entire lead summary including the last blocker', async () => {
+  const text = `${'Stable/Canary works. '.repeat(30)}Signing is blocked.`;
+  await showSummary({ needed: false }, text);
+  const intro = host.querySelector('[data-lead-intro]');
+  expect(intro?.textContent).toContain(text);
+  expect(intro?.querySelector('[aria-expanded]')).toBeNull();
+});
+
 test('a failed join cannot turn a running generation into a summary failure', async () => {
   await showSummary({ running: true, error: 'failed' }, 'Previous result', false, '/repo', true);
   expect(host.querySelector('[data-lead-intro]')?.textContent).toContain('Previous result');

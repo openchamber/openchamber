@@ -57,6 +57,16 @@ const board = ({ pools = [], runs = [], ...extra } = {}) => createWorkBoard({
 });
 const sections = (text) => Object.fromEntries(text.split('\n\n').map((part) => [part.split(/[:(,]/)[0].trim(), part]));
 
+it('shows six squads behind a single holder at the top of one board', async () => {
+  const pools = Array.from({ length: 6 }, (_, i) => squad([{ key: 'part', title: i ? `Part ${i}` : 'Build CLI', resources: ['dist'] }], { title: `Group ${i}` }));
+  claim(pools[0], new Map());
+  const plans = [{ id: pools[0].poolId, owner, title: pools[0].title, workers: [{ key: 'part', title: 'Build CLI', resources: ['dist'] }] }];
+  const work = board({ readSquads: () => ({ squads: pools.map(pool => ({ pool, status: poolStatus(pool, plans, () => null, NOW) })), closedTasks: 0, followUps: new Set() }) });
+  const { board: text } = await work.execute(owner, {}, { read: () => ({ requests: [] }) });
+  expect(text.split('\n')[0]).toContain('1 working, 5 waiting · 5 wait for "dist", held by "Build CLI" in "Group 0"');
+  for (let i = 1; i < 6; i++) expect(text).toContain(`Group ${i}: 0 working, 1 waiting · 1 waits for "dist"`);
+});
+
 it('keeps a working session visible alongside sixty active squad batches', async () => {
   const pool = squad(Array.from({ length: 60 }, (_, i) => ({ key: `job${i}` })));
   pool.title = 'Long title '.repeat(7);

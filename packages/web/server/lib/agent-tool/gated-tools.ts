@@ -32,14 +32,14 @@ export const REPORT_TOOL_DESCRIPTION = 'Report where this session stands as the 
 
 const { $schema: _dialect, ...reportInput } = z.toJSONSchema(workerReport, { io: 'input' });
 const { properties: taskFields } = z.toJSONSchema(taskDefinition.pick({
-  key: true, brief: true, resources: true, acceptance: true, verifies: true, dependsOn: true, followUp: true,
+  key: true, title: true, brief: true, acceptance: true, verifies: true, dependsOn: true, followUp: true,
 }), { io: 'input' });
 const squadParameters = {
   ...reportInput,
   properties: {
     ...reportInput.properties,
     tasks: { type: 'array', items: { type: 'object', properties: taskFields, required: ['key', 'brief'] },
-      description: 'Optional role, worker, dependencyConditions, requireAcceptance, maxRework, title, authority and phases.' },
+      description: 'Optional role, worker, dependencyConditions, requireAcceptance, maxRework, authority and phases.' },
     decisions: { type: 'array', items: { type: 'object' }, description: 'Coordinator: {key,answer} or {key,decision,reason,attempt?,dependents?}.' },
   },
 };
@@ -68,7 +68,7 @@ export const SQUAD_REPORT_HOOK = `
         if (!report) return
         draft.tools.openchamber_report = {
           ...report,
-          description: "Send state and summary. For running jobs use waiting with waitingFor, optional waitingOn IDs (default all), minutes for display, waitOver to replace a wait. Share durable facts in knowledge. After acceptance end with one visible sentence.",
+          description: "Send state and summary. For waiting, coordinators can omit waitingOn or give open member task keys. Members can wait for their own running background jobs by ID. Use waitingFor to describe the wait, minutes for display, waitOver to replace a wait. Share durable facts in knowledge. After acceptance end with one visible sentence.",
           input: { type: "object", properties: { parameters: ${JSON.stringify(squadParameters)} }, required: ["parameters"] },
         }
       } else if (report?.input?.properties?.parameters) {

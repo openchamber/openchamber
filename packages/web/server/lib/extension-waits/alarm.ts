@@ -60,6 +60,14 @@ export const prepareAlarm = (raw: Parameters<typeof alarmArgs.safeParse>[0], now
   if (!parsed.success) throw Object.assign(new Error(`An alarm takes note (1 to 1000 characters) and when (one condition or an array of up to 32): ${EXAMPLES}`), { status: 400 });
   const { note, when } = parsed.data;
   for (const c of when) {
+    const tasks = 'task' in c ? [c.task] : 'all' in c ? c.all.filter(id => id.includes('/')) : [];
+    for (const id of tasks) {
+      const slash = id.indexOf('/');
+      const squad = owner && sources?.readSquads(owner, storedId(id.slice(0, slash))).squads[0];
+      if (!squad || !squad.pool.tasks.some(t => t.key === id.slice(slash + 1))) {
+        throw Object.assign(new Error('Use squad_…/key for an existing task in a squad you own. Coordinators wait with report state waiting.'), { status: 400 });
+      }
+    }
     if ('squad' in c && owner && sources && !sources.readSquads(owner, storedId(c.squad)).squads.length) {
       throw Object.assign(new Error('Unknown squad. Use a squad id like squad_abc from squad.list, without a task key or batch number.'), { status: 400 });
     }
@@ -173,7 +181,7 @@ export const createAlarmCheck = (sources: AlarmSources, now: () => number) => {
         const slash = id.indexOf('/');
         const squad = readSquads(wait.sessionID, storedId(id.slice(0, slash))).squads[0];
         const task = squad?.pool.tasks.find(t => t.key === id.slice(slash + 1));
-        return task && taskEnding(task);
+        return task && taskEnding(task, squad?.pool);
       } catch {
         unavailable = true;
       }

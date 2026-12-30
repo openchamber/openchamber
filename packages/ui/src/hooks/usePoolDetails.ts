@@ -43,6 +43,7 @@ const queue = base.extend({
     dependsOn: z.array(text).default([]), dependencies: z.array(text).optional(),
     startedAt: z.number().optional(), finishedAt: z.number().optional(), attempts: z.number().optional(),
     question: text.optional(), waiting: z.array(text), model: text.optional(),
+    reasons: z.array(z.object({ code: text, name: text.optional(), count: z.number().optional(), of: z.number().optional() })).optional(),
     machine: text.optional(), machineId: text.optional(), sessionId: text.optional(),
   })),
 });
@@ -102,18 +103,19 @@ export function useSquadArtifact({ sessionId, poolId, key }: SquadDetail, direct
 
 export function usePoolDetails<T extends PoolRequest & { key?: string; messages?: unknown[] }>(
   { sessionId, poolId, revision, messageCount }: PoolRequest & { messageCount?: number }, directory: string, schema: z.ZodType<T>, key?: string,
-  selectedKey?: string, supplied?: T,
+  selectedKey?: string, supplied?: T, peers?: string,
 ) {
   const visible = useLeadVisible();
   const messages = Object.is(schema, messagesSchema);
   const selected = React.useRef(selectedKey);
+  const loadedPeers = React.useRef<string | undefined>(undefined);
   React.useLayoutEffect(() => { selected.current = selectedKey; }, [selectedKey]);
   const [data, setData] = React.useState<T>();
   const [failed, setFailed] = React.useState(false);
   const [retry, reload] = React.useReducer((n: number) => n + 1, 0);
   React.useEffect(() => {
     if (!visible || supplied || !poolId) return;
-    if (data && data.sessionId === sessionId && data.poolId === poolId && data.key === key) {
+    if (data && data.sessionId === sessionId && data.poolId === poolId && data.key === key && loadedPeers.current === peers) {
       if (data.revision >= revision || (messages && messageCount !== undefined && data.messages?.length === messageCount)) return;
     }
     const controller = new AbortController();
@@ -128,19 +130,23 @@ export function usePoolDetails<T extends PoolRequest & { key?: string; messages?
       if (result.sessionId !== sessionId || result.poolId !== poolId || result.key !== key || result.revision < revision) {
         throw new Error('Unexpected squad response');
       }
-      if (!signal.aborted) setData(result);
+      if (!signal.aborted) {
+        loadedPeers.current = peers;
+        setData(result);
+      }
     };
     setFailed(false);
     void read().catch(() => { if (!signal.aborted) setFailed(true); });
     return () => controller.abort();
-  }, [sessionId, directory, poolId, revision, schema, key, retry, visible, supplied, data, messages, messageCount]);
+  }, [sessionId, directory, poolId, revision, schema, key, retry, visible, supplied, data, messages, messageCount, peers]);
   const own = data?.poolId === poolId && data.sessionId === sessionId && data.key === key ? data : undefined;
   return { data: supplied ?? own, failed: !supplied && failed, reload };
 }
 
-export function useSquadQueue({ sessionId, directory, poolId = '', revision = 0, selectedKey }: {
+export function useSquadQueue({ sessionId, directory, poolId = '', revision = 0, selectedKey, peers }: {
+  peers?: string | undefined;
   sessionId: string; directory: string; poolId?: string; revision?: number; selectedKey?: string;
 }) {
-  return usePoolDetails({ sessionId, poolId, revision }, directory, queueSchema, undefined, selectedKey);
+  return usePoolDetails({ sessionId, poolId, revision }, directory, queueSchema, undefined, selectedKey, undefined, peers);
 }
 export type SquadQueue = ReturnType<typeof useSquadQueue>;

@@ -2,6 +2,7 @@ import { z } from 'zod';
 import type { messageInput, Item, Pool } from './contracts.js';
 import { dependenciesFor, resourcesFor } from './queue.js';
 import { workerFor } from './workers.js';
+import { coordinatorTask } from './coordinator.js';
 
 type Message = Pool['messages'][number];
 export const pageInput = z.strictObject({
@@ -62,7 +63,7 @@ export function sendMessage(pool: Pool, { to, text }: z.infer<typeof messageInpu
   const from = sender?.replyTo ?? name ?? sender?.key ?? 'owner';
   const duplicate = pool.messages.find(m => m.senderTask === sender?.key && m.senderAttempt === sender?.attempts &&
     m.text === text && JSON.stringify(m.to) === JSON.stringify(to));
-  if (duplicate) return publicMessage(duplicate);
+  if (duplicate && (sender || !('task' in to) || to.task !== coordinatorTask(pool)?.key || duplicate.pending.length)) return publicMessage(duplicate);
   if (sender?.replyTo && !('task' in to || 'agent' in to)) throw new Error('Send a direct reply to an active teammate');
   if (pool.messages.length >= 1000) throw new Error('This squad has reached its message limit');
   const id = pool.messages.length + 1;
@@ -107,7 +108,7 @@ export function messagePrompt(pool: Pool, item: Item) {
   for (const message of incoming) message.pending = message.pending.filter(key => key !== item.key);
   return [
     ...(agreements.length ? [`Saved agreements for ${item.replyTo} (${agreements.length}, last 4 shown): ${JSON.stringify(agreements.slice(-4).map(publicMessage))}`] : []),
-    ...(incoming.length ? [`Incoming messages (${incoming.length}, read earlier ones with squad.messages): ${JSON.stringify(incoming.slice(-4).map(publicMessage))}`] : []),
+    ...(incoming.length ? [`${item === coordinatorTask(pool) ? 'Latest' : 'Incoming'} messages (${incoming.length}, read earlier ones with squad.messages): ${JSON.stringify(incoming.slice(-4).map(publicMessage))}`] : []),
   ].join('\n');
 }
 

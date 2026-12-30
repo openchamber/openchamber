@@ -88,7 +88,7 @@ function page<T>(rows: T[], after = 0, limit = 200) {
 
 type TaskStatus = ReturnType<typeof poolStatus>['tasks'][number];
 function fullTask(item: Item, status: TaskStatus) {
-  const { attempt, machine: _machine, ...task } = item;
+  const { attempt, machine: _machine, resources: _resources, ...task } = item;
   return { ...task, ...status, brief: item.brief, acceptance: item.acceptance, summary: item.summary,
     question: item.question, progress: attempt?.updates?.at(-1), truncated: false };
 }

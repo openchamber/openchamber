@@ -143,7 +143,12 @@ export const createWatchRuntime = ({ dataDir, now = Date.now, archiveState, send
             open().attention.discardStop(batch.sessionID);
             return false;
           }
-          await send(id === batch.id ? batch : { ...batch, id, metadata: { ...batch.metadata, batchId: id } });
+          const current = open().openQuestions(batch);
+          if (!current) {
+            open().ack(id);
+            return false;
+          }
+          await send(id === batch.id ? current : { ...current, id, metadata: { ...current.metadata, batchId: id } });
         },
         rotateId: rotatedDeliveries.has(batch.id)
           ? undefined

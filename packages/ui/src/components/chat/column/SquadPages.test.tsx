@@ -78,6 +78,33 @@ const showList = (...tasks: Partial<SquadRow>[]) => render(<LeadPool sessionId="
   pools={[{ poolId: 'pool', revision: 1, goal: 'Audit', state: 'running', total: 2, done: 1, running: 1, blocked: 0 }]}
   page={{ squads: true, entry: { poolId: 'pool', view: 'tasks' } }} queue={{ data: tasksOf(...tasks), failed: false, reload: nothing }} />);
 
+test('the squad tabs keep readable titles and use a neutral label for old servers', async () => {
+  const data = tasksOf(
+    { key: 'a', title: 'Transfer project files', state: 'running', startedAt: Date.now() - 10000 },
+    { key: 'b', title: 'Verify project history', state: 'queued', dependencies: ['a'], waiting: ['a'] },
+    { key: 'c', state: 'running', startedAt: Date.now() - 5000 },
+  );
+  for (const view of ['tasks', 'graph', 'time'] as const) {
+    await render(<LeadPool sessionId="ses" directory="/repo" status={state => state} open={nothing} navigate={nothing} replace={nothing}
+      pools={[{ poolId: 'pool', revision: 1, goal: 'Transfer projects', state: 'running', total: 3, done: 0, running: 2, blocked: 0 }]}
+      page={{ squads: true, entry: { poolId: 'pool', view } }} queue={{ data, failed: false, reload: nothing }} />);
+    expect(host.textContent).toContain('Transfer project files');
+    if (view !== 'time') expect(host.textContent).toContain('Verify project history');
+    expect(/Task \d/.test(host.textContent ?? '')).toBe(false);
+    expect(Array.from(host.querySelectorAll('*')).some(node => node.textContent === 'Task')).toBe(true);
+  }
+});
+
+test('queued rows explain the limit, a decision, a dependency and a busy machine', async () => {
+  await showList(...[
+    { code: 'agentLimit', count: 4, of: 4 }, { code: 'waits', name: 'Review checks' },
+    { code: 'dependsOn', name: 'Build server' }, { code: 'lockHeld', name: 'device · Check login (Mobile)' },
+  ].map((cause, i) => ({ key: `queued${i}`, title: `Queued ${i}`, state: 'queued' as const, reasons: [cause] })));
+  for (const expected of ['4/4', 'Decision: Review checks', 'Starts after: Build server', 'device · Check login (Mobile)']) {
+    expect(host.textContent).toContain(expected);
+  }
+});
+
 test('folded finished tasks come into view when the last open task finishes', async () => {
   await showList({ key: 'first', state: 'done' }, { key: 'second', state: 'running' });
   expect(host.querySelector('[data-pool-task="first"]')).toBeNull();

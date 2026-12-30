@@ -39,13 +39,13 @@ const waiting = ({ name, at, of }: NonNullable<BoardRow['cause']>, now: number, 
   return `${what} · ${of === undefined ? t('chat.leadDigest.track.elapsed', { elapsed }) : t('chat.leadDigest.track.elapsedOf', { elapsed, minutes: Math.round(of) })}`;
 };
 
-export function boardCause({ cause, state }: BoardRow, now: number, locale: string, t: Translate): string {
+export function boardCause({ cause, state }: Pick<BoardRow, 'cause' | 'state'>, now: number, locale: string, t: Translate): string {
   if (!cause) return state === 'ready' ? t('lead.board.cause.ready') : '';
   const { code, name = '', count = 0, of = 0, at = now } = cause;
   switch (code) {
-    case 'waits': return waiting(cause, now, t);
+    case 'waits': return state === 'planned' ? `${t('walkthrough.observation.decision')}: ${name}` : waiting(cause, now, t);
     case 'silent': return t('lead.board.cause.silent', { time: boardAge(now - at, locale) });
-    case 'agentLimit':
+    case 'agentLimit': return [name, t('lead.board.cause.agentLimit', { count: count.toLocaleString(locale), of: of.toLocaleString(locale) })].filter(Boolean).join(' · ');
     case 'agents': return t(`lead.board.cause.${code}`, { count: count.toLocaleString(locale), of: of.toLocaleString(locale) });
     case 'workerBusy':
     case 'dependsOn': return t('lead.board.cause.after', { name });

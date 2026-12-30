@@ -16,7 +16,7 @@ type AssignmentReceipt = { resultDelivery?: unknown; squadId?: unknown };
 
 export function prepareWake(action: string, input: ControlInput, owner: string | undefined, lead: boolean, watch?: Watch) {
   const session = ['session.create', 'session.send', 'session.fork'].includes(action);
-  const squad = action === 'squad.create' || action === 'squad.enqueue';
+  const squad = action === 'squad.create' || action === 'squad.enqueue' || action === 'squad.resume';
   const choice = (value: ControlInput['wakeOnDone']): WakeChoice | undefined => {
     if (!lead || !owner) throw new OpenChamberControlError('wakeOnDone needs a lead.', 400);
     if (!watch) throw new OpenChamberControlError('Team alarms are unavailable.', 503);

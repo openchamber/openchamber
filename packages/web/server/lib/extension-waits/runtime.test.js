@@ -1335,6 +1335,13 @@ return args.trigger`;
       expect(openCode.state.admitted[0].text).toMatch(/squad_abc\/one[\s\S]*Compiled/);
     });
 
+    it('rejects unknown or unowned tasks when setting an alarm', async () => {
+      const { alarmSources } = watchedSquad();
+      const { runtime } = await setup([], { alarmSources });
+      await expect(start(runtime, { task: 'squad_abc/missing' })).rejects.toThrow(/squad_.*key/);
+      await expect(start(runtime, { all: ['ses_a', 'squad_other/one'] })).rejects.toThrow(/squad_.*key/);
+    });
+
     it('waits once for both a session and a squad task', async () => {
       const task = { key: 'proof', state: 'running' };
       const { runtime, advance, openCode, removed } = await setup([], { alarmSources: {

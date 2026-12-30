@@ -30,7 +30,8 @@ it('describes one result and the short owner actions without obsolete worker ste
   expect(descriptions['squad.result']).toContain('batch:n reads an earlier request');
   expect(descriptions['squad.configure']).toContain('Fields you leave out stay as they are');
   expect(descriptions['squad.answer']).toContain('approve starts the helper it asked for');
-  expect(descriptions['squad.message']).toContain('kept for later attempts');
+  expect(descriptions['squad.message']).toContain('a one-time message to the coordinator');
+  expect(descriptions['squad.message']).toContain('In manual squads the message applies to current and future attempts.');
   expect(Object.values(descriptions).join(' ')).not.toMatch(/Query before writing|Standby replies/i);
 });
 
@@ -53,7 +54,7 @@ beforeEach(async () => {
   opencode.state.active = true;
   local = createWorkflowAgentSessions({ ...opencode.options, pollMs: 5 });
   changed = [];
-  const client = () => ({ session: { get: async ({ sessionID }) => ({ id: sessionID, location: { directory: '/repo' } }) } });
+  const client = () => ({ session: { active: async () => ({}), get: async ({ sessionID }) => ({ id: sessionID, location: { directory: '/repo' } }) } });
   squads = createPoolServer(dir, local, { shutdown() {} }, client, async () => ({}), (owner, pool) => changed.push([owner, pool]));
   const control = createOpenChamberControlService({ poolRuntime: squads });
   tool = createAgentToolRuntime({

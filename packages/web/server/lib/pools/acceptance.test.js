@@ -92,7 +92,8 @@ it('continues an unnamed worker after a question and only accepts interim fields
   const id = await start([{ key: 'inspect', role: 'verify', brief: 'Explore' }]);
   const first = await next('inspect');
   for (const state of ['progress', 'waiting']) {
-    for (const extra of [{ tasks: [] }, { knowledge: [] }, { findings }, { outcome: 'fail' }, { question: 'Choose' }, { target: 'owner' }]) {
+    await report(first, { state, summary: 'Working', tasks: [], knowledge: [], findings, minutes: 5 }, state);
+    for (const extra of [{ tasks: [{ key: 'next', brief: 'Start' }] }, { outcome: 'fail' }, { question: 'Choose' }, { target: 'owner' }]) {
       await expect(report(first, { state, summary: 'Working', ...extra })).rejects.toThrow(/accepts only/);
     }
   }

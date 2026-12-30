@@ -32,6 +32,7 @@ export function noticeBody({ id, text, kind, runId }: z.infer<typeof workerNotic
     delivery: 'steer', resume: kind === 'message' };
 }
 export interface Route {
+  coordinator?: boolean | undefined;
   runId: string;
   agentKey: string;
   hub: string;
@@ -123,6 +124,7 @@ export function createPoolMailbox(post: (session: string, message: SyntheticMess
     });
   }
   return { bind, exchange, answer, notice, recordOutput, active: (session: string) => claims.has(session),
+    coordinating: (session: string) => claims.get(session)?.route.coordinator,
     poolOf: (session: string) => claims.get(session)?.route.runId };
 }
 

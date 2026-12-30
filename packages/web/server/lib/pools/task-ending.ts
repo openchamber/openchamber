@@ -20,7 +20,10 @@ function ending(task: Item): Item['firstEnding'] {
   }
 }
 
-export function taskEnding(task: Item) {
+export function taskEnding(task: Item, pool?: Pool) {
+  if (pool?.requests && task.key === 'coordinator' && pool.state !== 'stopped') {
+    return pool.result ? `${pool.result.conclusion}: ${pool.result.summary}` : undefined;
+  }
   const result = ending(task);
   if (result) return `${result.state}: ${result.reason ?? task.summary ?? 'finished'}`;
 }
@@ -47,7 +50,7 @@ export function batchResult(pool: Pool, id: string) {
   if (tasks.length > preview.length) preview.push(`${tasks.length - preview.length} more`);
   const silent = tasks.filter(t => t.firstEnding?.state === 'silent').length;
   return [
-    `Squad ${id}: ${pool.goal.replace(/\s+/g, ' ').slice(0, 500)}`,
+    `Squad ${id}: ${pool.title ?? pool.goal.replace(/\s+/g, ' ').slice(0, 500)}`,
     preview.join('; '),
     `${tasks.length - silent} of ${tasks.length} finished. ${issues.length ? `Needs attention: ${issues.length}.` : 'All succeeded.'}`,
     ...issues.slice(0, 3).map(({ key, firstEnding }) =>

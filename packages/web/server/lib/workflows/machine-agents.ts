@@ -44,7 +44,7 @@ export const machineAgentRequestSchema = z.discriminatedUnion('action', [
     }),
   }),
   z.object({ action: z.literal('workflow-agent.follow-up'), input: admissionSchema.extend({ sessionId: idSchema, text: z.string() }) }),
-  z.object({ action: z.literal('workflow-agent.attach'), input: addressSchema.extend({ requestId: idSchema.optional(), sessionId: idSchema, afterIdleId: z.string().nullable() }) }),
+  z.object({ action: z.literal('workflow-agent.attach'), input: addressSchema.extend({ coordinator: z.boolean().optional(), requestId: idSchema.optional(), sessionId: idSchema, afterIdleId: z.string().nullable() }) }),
   z.object({ action: z.literal('workflow-agent.interrupt'), input: sessionTargetSchema }),
   z.object({ action: z.literal('workflow-agent.cancel-admission'), input: z.object({ directory: z.string().min(1), requestId: idSchema }) }),
   z.object({ action: z.literal('workflow-agent.usage'), input: sessionTargetSchema }),
@@ -306,7 +306,7 @@ export function createWorkflowAgentRouter({ local, machines, rearmMs = REARM_MS,
     const machine = onMachine(input.directory);
     if (!machine) return local.attach(input);
     const address = addressOf(input, machine.path);
-    const rearm = () => portOf().call(machine.nodeId, { action: 'workflow-agent.attach', input: { ...address, requestId: input.requestId, sessionId: input.sessionId, afterIdleId: input.afterIdleId } });
+    const rearm = () => portOf().call(machine.nodeId, { action: 'workflow-agent.attach', input: { ...address, ...(input.coordinator && { coordinator: true }), requestId: input.requestId, sessionId: input.sessionId, afterIdleId: input.afterIdleId } });
     await rearm().catch(() => undefined);
     machines()?.drain(machine.nodeId);
     return waitTurn(machine.nodeId, agentTurnKey(input.sessionId, input.afterIdleId), rearm, input.signal, () => input.readDelivered?.(input.sessionId, input.afterIdleId));
