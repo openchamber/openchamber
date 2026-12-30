@@ -8,6 +8,7 @@ export const FLOATING_COMPOSER_DEFAULT_TAIL_INSET_PX = FLOATING_COMPOSER_DEFAULT
 const restingHeights = new WeakMap<HTMLElement, number>();
 const persistentHeights = new WeakMap<HTMLElement, number>();
 const columnsWithRestedModelLine = new WeakSet<HTMLElement>();
+const workingCarry = new WeakMap<HTMLElement, number>();
 
 export const resolveComposerTailInset = (restingHeight: number, height: number): number => Math.max(
     restingHeight + FLOATING_COMPOSER_GAP_PX,
@@ -53,10 +54,10 @@ export const forgetComposerSlot = (column: HTMLElement): void => {
 export const composerTailInsetFor = (column: HTMLElement, height: number): number => {
     const resting = restingHeights.get(column);
     const effectiveResting = resting === undefined ? height : resting + (persistentHeights.get(column) ?? 0);
-    return resolveComposerTailInset(restingHeightAt(column, Math.min(effectiveResting, height), height), height);
+    const tailInset = resolveComposerTailInset(restingHeightAt(column, Math.min(effectiveResting, height), height), height);
+    const carry = workingCarry.get(column);
+    return carry === undefined ? tailInset : Math.max(tailInset, height + FLOATING_COMPOSER_GAP_PX - carry);
 };
-
-const workingCarry = new WeakMap<HTMLElement, number>();
 
 export const workingTailInset = (column: HTMLElement, tailInset: number, height: number, working: boolean): number => {
     const whole = height + FLOATING_COMPOSER_GAP_PX;

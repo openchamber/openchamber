@@ -207,7 +207,7 @@ export const WorkStatusContextSection: React.FC<Props> = ({ sessionId, directory
   const runtimeApis = React.useContext(RuntimeAPIContext);
   const leaveWorkStatus = useLeaveWorkStatus();
   const openLoadedSkill = (skill: LoadedSkill) => {
-    const target = resolveLoadedSkillTarget(skill, installedSkills);
+    const target = resolveLoadedSkillTarget(skill, installedSkills, directory);
     if (target.kind === 'settings') {
       openSkillSettings(target.name, directory);
       leaveWorkStatus?.();

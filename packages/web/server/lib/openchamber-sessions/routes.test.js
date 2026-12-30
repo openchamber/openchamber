@@ -1677,7 +1677,7 @@ describe('openchamber session routes', () => {
     const released = vi.fn();
     const unregister = vi.fn(async () => undefined);
     const children = createRemoteChildren({
-      reserveSlot: async () => ({ bind: () => {}, release: released }),
+      trackStart: async () => ({ bind: () => {}, release: released }),
       register: async () => ({ id: 'dispatch-test' }),
       unregister,
     });
@@ -2628,7 +2628,7 @@ describe('openchamber session routes', () => {
 
     it.each([
       { sender: 'ses_root', restores: true, reports: true },
-      { sender: 'ses_root', returnResult: false, restores: true, reports: false },
+      { sender: 'ses_root', returnResult: false, restores: true, reports: true },
       { sender: 'ses_other', restores: false, reports: false },
     ])('resumes an archived ownWork child only for its owner: %j', async ({ sender, returnResult, restores, reports }) => {
       const worker = {

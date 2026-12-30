@@ -65,12 +65,13 @@ export const openWatchStore = (directory: string, now: () => number) => {
     if (sub.config.mode !== 'batch' || sub.due !== null) return;
     save({ ...sub, due: now() + sub.config.minutes * 60_000 });
   };
-  const acceptNote = (owner: string, { id, squad, kind, text, key }: SquadNote) => db.transaction(() => {
+  const acceptNote = (owner: string, { id, squad, kind, text, key, silence, pending }: SquadNote) => db.transaction(() => {
     if (db.get('SELECT 1 FROM watch_events WHERE owner=? AND id=?', [owner, id])) return true;
     insert(owner, { id, at: now(), source: 'squad', watchId: LEAD_WATCH, title: squad, state: kind, text }, true, false);
+    if (silence) attention.reported(owner, { item: squad, text, question: true, urgent: 'Squad coordinator silent.', silence });
     if (kind !== 'stall' && kind !== 'result') attention.reported(owner, {
-      item: `${squad}/${key}`, text, question: kind === 'question', missing: kind === 'missing',
-      urgent: kind === 'question' ? 'Squad needs a decision.' : kind === 'missing' ? `Worker ${NO_RESULT}.` : undefined,
+      item: key ? `${squad}/${key}` : squad, text: kind === 'failed' ? `failed: ${text}` : text, question: kind === 'question', missing: kind === 'missing',
+      pending, urgent: kind === 'question' ? 'Squad needs a decision.' : kind === 'missing' ? `Worker ${NO_RESULT}.` : undefined,
     });
     return true;
   });
@@ -212,6 +213,19 @@ export const openWatchStore = (directory: string, now: () => number) => {
     db.run('DELETE FROM watch_deliveries WHERE owner=?', [owner]);
     db.run('UPDATE watch_events SET pending=0 WHERE owner=? AND pending=1', [owner]);
   });
+  const seal = (batches: Batch[]) => db.transaction(() => {
+    const [first, ...rest] = batches.filter(b => db.get('SELECT 1 FROM watch_deliveries WHERE id=?', [b.id]));
+    if (!first) return;
+    first.sealed = true;
+    if (first.parts || rest.some(b => b.parts)) first.parts = [first, ...rest].flatMap(b => b.parts ?? [{ text: b.text }]);
+    for (const batch of rest) {
+      first.text += `\n\n${batch.text}`;
+      first.metadata.count += batch.metadata.count;
+      db.run('DELETE FROM watch_deliveries WHERE id=?', [batch.id]);
+    }
+    db.run('UPDATE watch_deliveries SET payload=? WHERE id=?', [JSON.stringify(first), first.id]);
+    return first;
+  });
   const rotateDeliveryId = (previousId: string, nextId: string) => db.transaction(() => {
     const row = db.get('SELECT owner,payload FROM watch_deliveries WHERE id=?', [previousId]);
     if (!row) return null;
@@ -222,12 +236,29 @@ export const openWatchStore = (directory: string, now: () => number) => {
     return next;
   });
   return {
-    subscriptions, read, readQuota, replace, advance, accept, acceptNote, attention, retireBatches, due, forget, archive, rotateDeliveryId,
+    subscriptions, read, readQuota, replace, advance, accept, acceptNote, attention, retireBatches, due, forget, archive, rotateDeliveryId, seal,
     completed: (owner: string, child: string, machine?: string) => db.get(`SELECT json_extract(payload,'$.state') AS state
       FROM watch_events WHERE owner=? AND child=? AND json_extract(payload,'$.machineId') IS ? ORDER BY seq DESC LIMIT 1`,
     [owner, child, machine ?? null])?.state === 'done',
     ownersWithOldWatches: () => db.all("SELECT DISTINCT owner FROM watch_subscriptions WHERE id='lead-default' AND json_extract(payload,'$.config.mode')!='quota'").map(r => String(r.owner)),
     hasDelivery: (id: string) => Boolean(db.get('SELECT 1 FROM watch_deliveries WHERE id=?', [id])),
+    openQuestions: (batch: Batch) => {
+      if (!batch.parts) return batch;
+      const parts = batch.parts.filter(({ pending }) => !pending || db.get(`
+        SELECT 1 FROM pools p, json_each(p.body,'$.tasks') t WHERE p.id=? AND p.owner=?
+        AND json_extract(p.body,'$.state') NOT IN ('stopping','stopped')
+        AND json_extract(t.value,'$.key')=? AND CASE WHEN json_extract(t.value,'$.key')='coordinator'
+          THEN coalesce(json_extract(p.body,'$.questionAttempt'),json_extract(t.value,'$.attempts'))
+          ELSE json_extract(t.value,'$.attempts') END=?
+        AND json_extract(t.value,'$.question')=?`,
+      [pending.poolId, batch.sessionID, pending.key, pending.attempt, pending.question]));
+      if (!parts.length) return;
+      return { ...batch, parts, text: parts.map(p => p.text).join('\n\n'), metadata: { ...batch.metadata, count: parts.length } };
+    },
+    stillSilent: ({ poolId, at }: NonNullable<Batch['silence']>) => Boolean(db.get(`
+      SELECT 1 FROM pools p, json_each(p.body, '$.tasks') t WHERE p.id=?
+      AND json_extract(t.value,'$.key')='coordinator' AND json_extract(t.value,'$.attempt.stallAt')=?
+      AND json_extract(t.value,'$.attempt.progressAt')<=? AND json_type(t.value,'$.attempt.delivered') IS NULL`, [poolId, at, at])),
     matches: (owner: string, child: string) => Boolean(find(owner, child)),
     pendingChildren: (owner: string) => db.all('SELECT DISTINCT child FROM watch_events WHERE owner=? AND pending=1 AND child IS NOT NULL', [owner]).map((r) => String(r.child)),
     deliveries: () => db.all('SELECT payload FROM watch_deliveries ORDER BY rowid').flatMap((r) => readable(batchSchema, r.payload)),

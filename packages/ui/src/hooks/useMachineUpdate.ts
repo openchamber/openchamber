@@ -17,7 +17,7 @@ import { everyDelay } from '@/lib/timing/everyDelay';
 const CHECK_REFRESH_MS = 60_000;
 
 type Translate = ReturnType<typeof useI18n>['t'];
-export type UpdatableMachine = Pick<Machine, 'id' | 'name' | 'reach' | 'last' | 'linked' | 'slots'>;
+export type UpdatableMachine = Pick<Machine, 'id' | 'name' | 'reach' | 'last' | 'linked' | 'running' | 'slots'>;
 type FailedRun = Extract<MachineUpdateRun, { phase: 'failed' }>;
 
 export const machineUpdateFailureText = (t: Translate, name: string, run: FailedRun) => {
@@ -72,7 +72,7 @@ export function useRequestMachineUpdate(onMachineChange?: (machine: Machine) => 
         }
       });
     };
-    const busy = machine.slots?.busy ?? 0;
+    const busy = machine.running ?? machine.slots?.busy ?? 0;
     if (busy > 0) useMachineUpdateConfirm.setState({ pending: { name: machine.name, busy, start } });
     else start();
   }, [onMachineChange, t]);

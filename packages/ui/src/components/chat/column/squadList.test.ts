@@ -22,7 +22,8 @@ test('a check that passed or has not started shows on the task it checks, any ot
     { key: 'c' }, { key: 'check-c', verifies: 'c', outcome: 'fail' },
     { key: 'd' }, { key: 'check-d', verifies: 'd', state: 'blocked' },
     { key: 'check-gone', verifies: 'gone', outcome: 'pass' },
+    { key: 'check-waiting', verifies: 'c', state: 'queued', reasons: [{ code: 'agentLimit', count: 2, of: 2 }] },
   );
-  expect(groupKeys(tasks)).toEqual([['blocked', ['check-d']], ['done', ['a', 'b', 'c', 'check-c', 'd', 'check-gone']]]);
+  expect(groupKeys(tasks)).toEqual([['blocked', ['check-d']], ['queued', ['check-waiting']], ['done', ['a', 'b', 'c', 'check-c', 'd', 'check-gone']]]);
   expect(Array.from(squadList(tasks).checks.keys())).toEqual(['a', 'b']);
 });

@@ -122,6 +122,8 @@ import { tooltipsChatI18n } from './tooltips-chat.i18n';
 
 export const dict = {
   'chat.activity.title': 'Oturum etkinliği',
+  'chat.activity.titleMore': 'Oturum etkinliği, {count} tane daha',
+  'chat.activity.status': 'Durum ayrıntıları',
   'chat.activity.permission': 'İzin',
   'chat.activity.question': 'Soru',
   'chat.activity.queue': 'Kuyrukta: {count}',
@@ -1832,6 +1834,9 @@ export const dict = {
   'chat.prWatch.status.failed': 'bir kontrol başarısız oldu',
   'chat.prWatch.status.waking': 'ajan uyandırılıyor',
   'chat.prWatch.actions.stop': 'İzlemeyi bırak',
+  'chat.prWatch.status.open': 'kontrol sonucu yok',
+  'chat.prWatch.status.unknown': 'ilk sonuç bekleniyor',
+  'chat.prWatch.actions.stopOne': '{reference} öğesini izlemeyi bırak',
   'chat.prWatch.actions.stopAll': 'Tümünü durdur',
   'chat.prWatch.toast.stopFailed': 'İzlemeyi durdurmak için sunucuya ulaşılamadı. Yeniden deneyin.',
   'chat.extensionWait.title': '{title} bekleniyor',
@@ -3570,6 +3575,7 @@ export const dict = {
   'chat.permissionCard.summary.grep': "Dosya içeriklerinde ara",
   'chat.permissionCard.summary.webfetch': "Web sayfası aç",
   'chat.permissionCard.summary.websearch': "Web'de ara",
+  'chat.tool.readSkill': 'Skill oku',
   'chat.permissionCard.summary.skill': "Skill yükle",
   'chat.permissionCard.summary.tool': "{tool} kullan",
   'chat.permissionCard.summary.inPath': "konum: {path}",

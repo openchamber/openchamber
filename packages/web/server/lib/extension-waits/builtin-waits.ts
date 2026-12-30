@@ -157,7 +157,7 @@ export function createBuiltInWaits({ alarmSources, request, owner, storedWaits, 
 
   const prepare = (name: string, input: StartInput) => {
     if (name === ALARM.source && alarmSources) return async () => ({
-      record: recordOf(input, prepareAlarm(readArgs(input.rawArgs), now())),
+      record: recordOf(input, prepareAlarm(readArgs(input.rawArgs), now(), input.sessionID, alarmSources)),
       next: 'The first matching condition wakes you once with your note. End your turn when you have nothing else to do.',
     });
     if (name === TIMER_SOURCE) return () => prepareTimer(input);
@@ -201,7 +201,10 @@ export function createBuiltInWaits({ alarmSources, request, owner, storedWaits, 
       if (!isCurrent(wait)) return;
       if (archived) return dropWait(wait).catch(() => undefined);
       if (isScript(wait)) return checkScript(wait);
-      if (wait.type === ALARM.source && checkAlarm) return checkAlarm(wait);
+      if (wait.type === ALARM.source && checkAlarm) {
+        if (await checkAlarm(wait) === 'silent' && isCurrent(wait)) await dropWait(wait);
+        return;
+      }
       endWait(wait, 'This server cannot check the saved condition');
     }));
   };

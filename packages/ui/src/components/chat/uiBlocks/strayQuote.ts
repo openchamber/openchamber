@@ -52,11 +52,13 @@ function quotedWords(source: string, cut: QuotedString, next: QuotedString, betw
   if (cut.quote !== '"' || cut.close === null || next.close === null) return false;
   const before = source.slice(cut.open + 1, cut.close);
   const after = source.slice(next.open + 1, next.close);
+  const hanContinuation = /^\p{Script=Han}/u.test(after);
   return /^[\p{L}\p{N}][\p{L}\p{N}\p{M} ._-]*$/u.test(between)
     && !between.endsWith(' ')
-    && (!before || before.endsWith(' '))
-    && (!after || /^[ .!?]/.test(after))
-    && !/[,()[\]{}\\\r\n]/.test(before + after);
+    && (!before || /[ \p{Script=Han}]$/u.test(before))
+    && (!after || /^[ .!?]/.test(after) || hanContinuation)
+    && !before.includes(',') && (hanContinuation || !after.includes(','))
+    && !/[()[\]{}\\\r\n]/.test(before + after);
 }
 
 export function escapeStrayQuotes(source: string): { source: string; paired: boolean } | null {

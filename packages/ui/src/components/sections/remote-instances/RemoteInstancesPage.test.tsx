@@ -247,7 +247,8 @@ test("on another computer's server lists each computer once, marks that server, 
 
   const workshopItems = await openMenu('Workshop');
   const texts = workshopItems.map((item) => item.textContent);
-  for (const action of ['Switch this window to it', 'Open in its own window', 'Open at start', 'Edit connection', 'Rename', 'Agents at once…', 'Remove connection', 'Remove from Studio']) {
+  expect(texts).not.toContain('Agents at once…');
+  for (const action of ['Switch this window to it', 'Open in its own window', 'Open at start', 'Edit connection', 'Rename', 'Remove connection', 'Remove from Studio']) {
     expect(texts).toContain(action);
   }
   expect(texts).not.toContain('Remove');

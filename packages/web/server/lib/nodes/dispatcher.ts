@@ -36,6 +36,7 @@ export type NodeReachState = 'checking' | 'online' | 'unreachable' | 'needs_upda
 export interface NodeDispatcherNodes {
   isKnown(nodeId: string): Promise<boolean>;
   reachOf(nodeId: string): NodeReachState | null;
+  checkReach(nodeId: string): Promise<boolean>;
   capabilitiesOf(nodeId: string): Promise<readonly string[]>;
   tokenOf(nodeId: string): Promise<string | null>;
   requester: UpstreamRequester;
@@ -254,7 +255,8 @@ export function createNodeDispatcher({ nodes, sessions, project = (_, record) =>
       }
       nodes.want(nodeId);
       const reach = nodes.reachOf(nodeId);
-      if (reach === 'refused' || reach === 'needs_update') {
+      if (reach === 'refused' || reach === 'needs_update' ||
+        (method === 'POST' && /^\/api\/session\/?$/i.test(url.pathname) && !await nodes.checkReach(nodeId))) {
         answerFailure(res, 503, 'node_unreachable', 'The machine cannot be reached right now.');
         return;
       }

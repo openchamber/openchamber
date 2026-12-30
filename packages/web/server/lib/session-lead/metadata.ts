@@ -1,5 +1,7 @@
+import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { storedId } from '../pools/names.js';
+import { isLeadSession } from './lead-policy.js';
 import type { SessionMetadata } from '../openchamber-sessions/session-metadata-store.js';
 import type { SessionMetadata as KnowledgeSessionMetadata } from '../session-knowledge/contracts.js';
 
@@ -136,7 +138,10 @@ const metadataSchema = z.object({ openchamber: z.object({ lead: leadSchema }) })
 
 export type Lead = z.infer<typeof leadSchema>;
 
-export const readLead = (metadata: SessionMetadata | KnowledgeSessionMetadata | null | undefined): Lead | null => metadataSchema.safeParse(metadata).data?.openchamber.lead ?? null;
+export const readLead = (metadata: SessionMetadata | KnowledgeSessionMetadata | null | undefined, parentID?: string | null): Lead | null => {
+  const parsed = metadataSchema.safeParse(metadata).data;
+  return parsed && isLeadSession({ metadata: parsed, parentID }) ? parsed.openchamber.lead : null;
+};
 
 export const answeredKey = ({ id, at }: Pick<LeadQuestion, 'id' | 'at'>) => `${id}@${at}`;
 
@@ -209,26 +214,32 @@ const optionInputSchema = z.union([
 ]);
 const questionInputSchema = z.union([closeInputSchema, z.object({
   directionId: z.string().regex(DIGEST_ID).optional(),
-  id: z.string(),
+  id: z.string().optional(),
+  close: z.literal(false).optional(),
   title: optionalText,
   about: optionalText,
   question: optionalText,
   options: z.array(optionInputSchema).nullish(),
   recommended: optionalText,
   sessionId: optionalText,
-})]);
+}).transform(input => ({
+  ...input, generated: input.id === undefined,
+  id: input.id ?? `q-${createHash('sha256').update(JSON.stringify([
+    input.title, input.about, input.question, input.options, input.recommended, input.sessionId, input.directionId,
+  ])).digest('hex').slice(0, 20)}`,
+}))]);
 const withStoredLinks = <Track extends { squadIds?: string[] | undefined }>({ squadIds, ...track }: Track) => ({ ...track, poolIds: squadIds?.map(storedId) });
 const finish = closeInputSchema.extend({ ...givenLinks, line: z.string().trim().min(1).max(DIGEST_LIMITS.trackLine * REFUSED_OVER).optional() }).transform(withStoredLinks);
 const trackInputSchema = z.union([finish, z.object({ id: z.string(), title: optionalText, line: optionalText, sessionId: optionalText, ...givenLinks }).transform(withStoredLinks)]);
 
 type Close = z.infer<typeof closeInputSchema>;
-export type QuestionChange = Close | Omit<LeadQuestion, 'at'>;
+export type QuestionChange = Close | (Omit<LeadQuestion, 'at'> & { generated?: true });
 export type TrackChange = z.infer<typeof finish> | LeadTrack;
 
 const invalidId = (id: string) => (DIGEST_ID.test(id) ? null : `"${id.slice(0, 60)}" is not an id: use lowercase letters, digits and hyphens, at most 40`);
 
 const readQuestion = (input: z.infer<typeof questionInputSchema>): Parsed<QuestionChange> => {
-  if ('close' in input) return { value: input };
+  if (input.close === true) return { value: input };
   const name = `Question ${input.id}`;
   const title = cleanLine(input.title);
   const about = cleanLine(input.about);
@@ -244,7 +255,7 @@ const readQuestion = (input: z.infer<typeof questionInputSchema>): Parsed<Questi
     const effect = cleanLine(option.effect);
     if (label && !options.has(label)) options.set(label, effect ? { label, effect } : { label });
   }
-  if (options.size < DIGEST_LIMITS.optionsMin) return { error: `${name} needs at least ${DIGEST_LIMITS.optionsMin} options the user can pick, each { label, effect }` };
+  if (input.options?.length && options.size < DIGEST_LIMITS.optionsMin) return { error: `${name} needs at least ${DIGEST_LIMITS.optionsMin} options the user can pick, each { label, effect }` };
   if (options.size > DIGEST_LIMITS.options) return { error: `${name} takes at most ${DIGEST_LIMITS.options} options` };
   const long = [
     overLimit(`The title of ${name.toLowerCase()}`, title, DIGEST_LIMITS.title),
@@ -259,7 +270,8 @@ const readQuestion = (input: z.infer<typeof questionInputSchema>): Parsed<Questi
   const recommended = cleanLine(input.recommended);
   if (recommended && !options.has(recommended)) return { error: `${name}: recommended must be one of its option labels, word for word: "${recommended.slice(0, 40)}"` };
   const sessionId = cleanLine(input.sessionId);
-  const value: Omit<LeadQuestion, 'at'> = { id: input.id, title, about, question, options: [...options.values()] };
+  const value: Omit<LeadQuestion, 'at'> & { generated?: true } = { id: input.id, title, about, question, options: [...options.values()] };
+  if (input.generated) value.generated = true;
   if (recommended) value.recommended = recommended;
   if (input.directionId) value.directionId = input.directionId;
   if (sessionId) value.sessionId = sessionId;
@@ -347,12 +359,18 @@ export const applyDigestChanges = (lead: Pick<Lead, 'digest' | 'answered' | 'dis
   const stored = lead.digest;
   const isAnswered = answeredTest(lead);
   let questions = stored?.questions ?? [];
-  for (const change of changes.questions) {
-    const previous = questions.find(({ id }) => id === change.id);
-    if ('close' in change) {
-      questions = questions.filter(({ id }) => id !== change.id);
+  for (const next of changes.questions) {
+    if ('close' in next) {
+      questions = questions.filter(({ id }) => id !== next.id);
       continue;
     }
+    const { generated, ...change } = next;
+    if (generated) {
+      if (questions.some(card => !isAnswered(card) && sameCard(card, change))) continue;
+      let suffix = 1;
+      while (questions.some(card => card.id === change.id && !isAnswered(card))) change.id = `${next.id}-${suffix++}`;
+    }
+    const previous = questions.find(({ id }) => id === change.id);
     const keepsRevision = previous && !isAnswered(previous) && sameCard(previous, change);
     questions = withChange(questions, { ...change, at: keepsRevision ? previous.at : at });
   }

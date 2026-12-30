@@ -1,11 +1,10 @@
 import React from 'react';
-import { SettingsCheckboxRow, SettingsSection, SettingsStackedField, SETTINGS_NUMBER_INPUT_CLASS } from '@/components/sections/shared/SettingsSection';
+import { MachineStateLine } from '@/components/machine-work/MachineStateLine';
+import { SettingsCheckboxRow, SettingsSection } from '@/components/sections/shared/SettingsSection';
 import { SettingsInlineLink } from '@/components/sections/classification/JevAccessNote';
 import { Button } from '@/components/ui/button';
-import { NumberInput } from '@/components/ui/number-input';
 import { toast } from '@/components/ui';
 import { Icon } from '@/components/icon/Icon';
-import { useAgentSlots } from '@/hooks/useAgentSlots';
 import { ThisMachineIconPicker } from './MachineIconPicker';
 import { useAutoIncludesLocal } from '@/hooks/useAutoIncludesLocal';
 import { useMachineAccess } from '@/hooks/useMachineAccess';
@@ -22,7 +21,7 @@ import { useAccountMachineSource } from '@/hooks/useAccountMachineSource';
 import { AccountKeysDialog } from '@/components/sections/account/AccountKeysDialog';
 import type { MachineConnector } from '@/lib/account/machineConnectFlow';
 import type { AccountSummary } from '@/lib/account/status';
-import type { Machine } from '@/lib/locations/nodes-api';
+import type { Machine, MachineActivity } from '@/lib/locations/nodes-api';
 import { AccountMachineRow } from './AccountMachineRow';
 import { AddMachineDialog } from './AddMachineDialog';
 import { MachineAccountDialog } from './MachineAccountDialog';
@@ -43,26 +42,6 @@ export interface DesktopWindows {
 }
 
 const NO_ACCOUNTS: AccountSummary[] = [];
-
-function AgentSlotsField() {
-  const { t } = useI18n();
-  const { slots, loadFailed, saving, save } = useAgentSlots();
-  return (
-    <SettingsStackedField label={t('settings.machines.slots.labelPlain')} info={t('settings.machines.slots.info')} settingsItem="machines.local-slots">
-      <NumberInput
-        value={slots}
-        min={1}
-        max={64}
-        disabled={slots === undefined || saving}
-        deferExternalValueWhileFocused
-        aria-label={t('settings.machines.slots.labelPlain')}
-        className={SETTINGS_NUMBER_INPUT_CLASS}
-        onValueChange={(value) => void save(value)}
-      />
-      {loadFailed && <p role="status" className="typography-meta text-destructive">{t('settings.machines.slots.loadFailed')}</p>}
-    </SettingsStackedField>
-  );
-}
 
 function AutoIncludesLocalField() {
   const { t } = useI18n();
@@ -103,14 +82,14 @@ export function MachineAccessField({ onChange }: { onChange: () => void }) {
   );
 }
 
-export function ThisComputerSection() {
+function ThisComputerSection({ activity }: { activity: MachineActivity }) {
   const { t } = useI18n();
   const remoteMachines = useEnterprisePolicyStore((state) => state.status === 'known' && state.remoteMachines);
   if (!remoteMachines) return null;
   return (
     <SettingsSection title={t('settings.machines.thisComputer')} titleAccessory={<ThisMachineIconPicker />} contentClassName="space-y-4">
-      <div className="grid grid-cols-1 gap-4 @3xl:grid-cols-[auto_minmax(0,24rem)] @3xl:gap-10">
-        <AgentSlotsField />
+      <MachineStateLine activity={activity} />
+      <div className="grid grid-cols-1 gap-4 @3xl:grid-cols-2 @3xl:gap-10">
         <ProjectsFolderField />
         <PreviewDomainField />
       </div>
@@ -119,13 +98,26 @@ export function ThisComputerSection() {
   );
 }
 
-export function MachinesSection({ windows, onAdd, canAdd, onConnectPhone, webAdding, onWebAddingDone }: {
+type MachineSectionProps = {
   windows?: DesktopWindows;
   onAdd: () => void;
   canAdd: boolean;
   onConnectPhone?: () => void;
   webAdding: boolean;
   onWebAddingDone: () => void;
+};
+
+export function MachinesSection({ children, ...props }: React.PropsWithChildren<MachineSectionProps>) {
+  const list = useMachineList();
+  return <>
+    <OtherMachinesSection {...props} list={list} />
+    {children}
+    <ThisComputerSection activity={list.activityFor('local')} />
+  </>;
+}
+
+function OtherMachinesSection({ windows, onAdd, canAdd, onConnectPhone, webAdding, onWebAddingDone, list }: MachineSectionProps & {
+  list: ReturnType<typeof useMachineList>;
 }) {
   const { t } = useI18n();
   const [accountFor, setAccountFor] = React.useState<{ machine: Machine; autoStart: boolean } | null>(null);
@@ -136,7 +128,7 @@ export function MachinesSection({ windows, onAdd, canAdd, onConnectPhone, webAdd
   const { lists, reload } = useAccountMachineLists(accountIds);
   const accountWindowFor = useAccountWindows(lists, reload, windows?.connectAccountMachine ?? null);
   const { keys } = useAccountStorage(hasAccount);
-  const { machines, error, applyChange } = useMachineList();
+  const { machines, error, applyChange } = list;
   const policyKnown = useEnterprisePolicyStore((state) => state.status === 'known');
   const remoteMachines = useEnterprisePolicyStore((state) => state.remoteMachines);
   const hubOff = error instanceof MachineRequestError && error.code === 'enterprise_mode';

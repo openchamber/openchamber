@@ -19,7 +19,11 @@ const OPENCODE_ARTIFACT = 'openchamber';
 
 const truthy = (value) => value === '1' || value?.toLowerCase() === 'true';
 
-export const watchesFiles = () => !truthy(process.env.OPENCODE_FILEWATCHER_DISABLE ?? process.env.OPENCODE_DISABLE_FILEWATCHER);
+export const watchesFiles = () => !truthy(
+  process.env.OPENCODE_FILEWATCHER_DISABLE
+    ?? process.env.OPENCODE_DISABLE_FILEWATCHER
+    ?? process.env.OPENCODE_EXPERIMENTAL_DISABLE_FILEWATCHER,
+);
 
 export const databasePath = (data = Global.Path.data) => {
   const filename = process.env.OPENCODE_DB ?? 'opencode.db';

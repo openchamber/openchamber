@@ -605,11 +605,11 @@ describe('a pool worker turn that ends while its background command runs', () =>
     expect(seen.outcome).toMatchObject({ state: 'completed', text: POOL_REPORT });
   });
 
-  it.each([true, false])('reminds the idle worker once even with another job running (explicit binding: %s)', async explicit => {
+  it('reminds the idle worker once about its named job even with another job running', async () => {
     const opencode = createFakeOpenCode();
     opencode.state.jobs = [opencode.job(), { ...opencode.job(), id: 'job_2' }];
     opencode.reportTurn('Tests running', 'waiting');
-    Object.assign(opencode.state.records[1].content[1].state.input.parameters, { minutes: 1, waitingOn: explicit ? ['job_1'] : undefined });
+    Object.assign(opencode.state.records[1].content[1].state.input.parameters, { minutes: 1, waitingOn: ['job_1'] });
     const { seen } = follow(opencode);
     await minutes(5);
     expect(opencode.state.notes).toEqual([]);
@@ -628,6 +628,7 @@ describe('a pool worker turn that ends while its background command runs', () =>
   it('recognizes the original reminder after reconnect and a rejected report, but checks a new wait', async () => {
     const opencode = createFakeOpenCode();
     opencode.reportTurn('Building', 'waiting');
+    opencode.state.records[1].content[1].state.input.parameters.waitingOn = ['job_1'];
     const first = follow(opencode);
     await vi.advanceTimersByTimeAsync(40_000);
     expect(opencode.state.notes).toHaveLength(1);
@@ -649,13 +650,13 @@ describe('a pool worker turn that ends while its background command runs', () =>
     expect(opencode.state.notes[1].text).toContain('job_2');
   });
 
-  it('gives a worker with no identifiable wake one check-in, and none after an ordinary wake', async () => {
+  it('leaves a member waiting for a message parked without reminders', async () => {
     const opencode = createFakeOpenCode();
     opencode.reportTurn('Tests running', 'waiting');
     const { seen } = follow(opencode);
     await minutes(2);
-    expect(opencode.state.notes).toMatchObject([{ resume: true, description: 'Status check' }]);
-    expect(seen.outcome).toMatchObject({ state: 'completed' });
+    expect(opencode.state.notes).toEqual([]);
+    expect(seen.outcome).toBeNull();
     const live = createFakeOpenCode();
     live.reportTurn('Tests running', 'waiting');
     const next = follow(live);
@@ -734,17 +735,15 @@ describe('a pool worker turn that ends while its background command runs', () =>
     expect(seen.outcome.text).toBe('Still waiting for the second command');
   });
 
-  it.each(['tool', 'legacy'])('holds a %s report until the last job ends', async (source) => {
+  it.each(['tool', 'legacy'])('releases a %s report at idle and lists the command left running', async (source) => {
     const opencode = createFakeOpenCode();
     opencode.state.jobs = [opencode.job()];
     if (source === 'tool') opencode.reportTurn();
     else opencode.endTurn(POOL_REPORT);
     const { seen } = follow(opencode);
-    await minutes(1);
-    expect(seen.outcome).toBeNull();
-    opencode.state.jobs = [];
     await poll();
-    expect(seen.outcome).toMatchObject({ state: 'completed', idleId: 'idle_1' });
+    expect(seen.outcome).toMatchObject({ state: 'completed', idleId: 'idle_1', leftRunning: ['Left running: bun test (job_1)'] });
+    expect(opencode.state.jobs).toHaveLength(1);
   });
 
   it.each([
@@ -931,24 +930,21 @@ describe('a pool worker turn that ends while its background command runs', () =>
       expect(opencode.state.notes).toHaveLength(1);
     });
 
-    it.each(['running', 'unreadable'])('keeps holding while the command is %s', async (shell) => {
+    it.each(['running', 'unreadable'])('releases an accepted report while the command is %s', async (shell) => {
       const opencode = restarted(shell);
       opencode.reportTurn();
       const { seen } = follow(opencode);
-      await minutes(10);
-      expect(seen.outcome).toBeNull();
-      opencode.state.shells.job_1 = 'gone';
-      await minutes(1.2);
-      expect(seen.outcome).not.toBeNull();
+      await poll();
+      expect(seen.outcome).toMatchObject({ state: 'completed' });
     });
 
     it('lets go of a command that outlived the restart and ended without OpenCode settling its job', async () => {
       const opencode = restarted('exited');
-      opencode.reportTurn();
+      opencode.endTurn('Waiting for the tests');
       const { seen } = follow(opencode);
       await poll();
       expect(seen.outcome).toBeNull();
-      await minutes(1.2);
+      await minutes(2);
       expect(seen.outcome).not.toBeNull();
     });
 

@@ -168,6 +168,13 @@ export function createChatReplies(journal: LeadJournal, client: (directory: stri
     const { caller, direct, turn, started, arrived } = await readTurn(client(directory), owner, anchor);
     if (direct) return { published: false, instruction: 'Your reply already appears in Chat. Answer the user normally.' };
     if (text === undefined) {
+      const saved = journal.database().get('SELECT id FROM lead_chat_replies WHERE owner=? AND anchor=? ORDER BY rowid DESC LIMIT 1', [owner, anchor]);
+      if (saved) {
+        const messageId = String(saved.id);
+        const queued = journal.database().get('SELECT 1 FROM lead_publications WHERE owner=? AND anchor=?', [owner, REPLY_PREFIX + messageId]);
+        return queued ? { pending: true, messageId, instruction: 'The reply is saved. OpenChamber will retry delivery. Do not send it again.' }
+          : { published: true, messageId };
+      }
       journal.stagePublication(owner, anchor, mark);
       return { pending: true, instruction: 'Write the final answer now, without further tools.' };
     }

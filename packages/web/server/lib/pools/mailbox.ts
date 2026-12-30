@@ -8,13 +8,14 @@ import type { JsonValue } from '../shared/json-values.js';
 import { areRemoteMachineFilesBlocked } from '../enterprise-mode.js';
 import { OpenChamberControlError } from '../openchamber-control/error.js';
 import { formatSyntheticConflictWarning, sendSyntheticWithConflictRecovery } from '../opencode/synthetic-conflict.js';
-import { knowledgeInput, workerReport } from './contracts.js';
+import { knowledgeInput, readWorkerReport } from './contracts.js';
 import { captureArtifacts, capturedArtifacts, discardStagedArtifacts } from './artifacts.js';
 import type { createPoolRuntime } from './runtime.js';
 
 const actionName = z.enum(['squad.knowledge', 'squad.message', 'squad.messages', 'squad.status', 'squad.result', 'report.send']);
 const address = z.object({ fence: z.string().min(1), directory: z.string().min(1) });
 const request = z.discriminatedUnion('kind', [
+  address.extend({ kind: z.literal('pool-activity'), activity: z.enum(['active', 'idle', 'job']) }),
   address.extend({ kind: z.literal('pool-output'), jobId: z.string().min(1), at: z.number().int().nonnegative() }),
   address.extend({ kind: z.literal('pool-knowledge'), input: knowledgeInput }),
   address.extend({ kind: z.literal('pool-request'), action: actionName, input: z.json(), captured: capturedArtifacts.optional(), reportId: z.string().max(512).optional() }),
@@ -32,6 +33,7 @@ export function noticeBody({ id, text, kind, runId }: z.infer<typeof workerNotic
     delivery: 'steer', resume: kind === 'message' };
 }
 export interface Route {
+  coordinator?: boolean | undefined;
   runId: string;
   agentKey: string;
   hub: string;
@@ -67,12 +69,16 @@ export function createPoolMailbox(post: (session: string, message: SyntheticMess
   }
   async function exchange(session: string, poolId: string, input: JsonValue, action: string, poolFence?: string, reportId?: string) {
     const claim = claims.get(session);
-    if (!claim || claim.route.runId !== poolId) throw new Error('No current claim for this squad');
+    if (!claim) throw new Error('No current claim for this squad');
+    if (claim.route.runId !== poolId) {
+      if (action !== 'squad.message' || !claim.route.coordinator) throw new Error('Members do not message other squads. Tell your coordinator what you need from that squad; if you cannot go on without it, report state:"waiting" with that in the summary.');
+      input = { ...z.record(z.string(), z.json()).parse(input), peer: poolId };
+    }
     const { hub, runId, agentKey, requestId, directory } = claim.route;
     const store = claim.outbox();
     if (!store) throw new Error('The machine outbox is unavailable');
     if (!requestId || poolFence !== requestId) throw new Error('No current claim for this squad');
-    const report = action === 'report.send' ? workerReport.parse(input) : undefined;
+    const report = action === 'report.send' ? readWorkerReport(input) : undefined;
     if (report?.artifacts?.length && areRemoteMachineFilesBlocked()) throw new Error('The administrator turned off sending files between machines');
     const captured = report?.artifacts?.length ? captureArtifacts(requestId, report.artifacts) : undefined;
     const outcome = request.parse(action === 'squad.knowledge'
@@ -110,7 +116,7 @@ export function createPoolMailbox(post: (session: string, message: SyntheticMess
     wait.chunks.push(text);
     if (last) wait.resolve({ ...input, page: z.json().parse(JSON.parse(wait.chunks.join(''))) });
   }
-  async function recordOutput(runId: string, sessionId: string, jobId: string, at: number) {
+  async function notify(runId: string, sessionId: string, update: { kind: 'pool-output'; jobId: string; at: number } | { kind: 'pool-activity'; activity: 'active' | 'idle' | 'job' }) {
     const claim = claims.get(sessionId);
     if (!claim || claim.route.runId !== runId || !claim.route.requestId || !await enabled()) return;
     const { hub, agentKey, directory, requestId: fence } = claim.route;
@@ -118,11 +124,20 @@ export function createPoolMailbox(post: (session: string, message: SyntheticMess
     if (!store) throw new Error('The machine outbox is unavailable');
     await store.write({
       id: createMessageId(Date.now()), hub, sessionId, recipient: { kind: 'workflow-agent', runId, agentKey },
-      metadata: { source: 'openchamber-session', sessionID: sessionId, state: 'completed', outcome: { kind: 'pool-output', directory, fence, jobId, at } },
-      text: '', description: 'Squad command output time', wake: false, at: new Date().toISOString(), acked: false,
+      metadata: { source: 'openchamber-session', sessionID: sessionId, state: 'completed', outcome: { ...update, directory, fence } },
+      text: '', description: 'Squad activity', wake: false, at: new Date().toISOString(), acked: false,
     });
   }
-  return { bind, exchange, answer, notice, recordOutput, active: (session: string) => claims.has(session) };
+  function observe(session: string, activity: 'active' | 'idle' | 'job') {
+    const route = claims.get(session)?.route;
+    if (route) return notify(route.runId, session, { kind: 'pool-activity', activity });
+  }
+  function recordOutput(runId: string, session: string, jobId: string, at: number) {
+    return notify(runId, session, { kind: 'pool-output', jobId, at });
+  }
+  return { bind, exchange, answer, notice, recordOutput, observe, active: (session: string) => claims.has(session),
+    coordinating: (session: string) => claims.get(session)?.route.coordinator,
+    poolOf: (session: string) => claims.get(session)?.route.runId };
 }
 
 export function receivePoolKnowledge(
@@ -136,6 +151,11 @@ export function receivePoolKnowledge(
     if (!data.success) return fallback(entry, node);
     const port = machines();
     if (!port || !node.agents) return 'skipped';
+    if (data.data.kind === 'pool-activity') {
+      if (!await enabled()) return 'skipped';
+      pools.observeRemote(recipient.runId, entry.sessionId, data.data.activity, { key: recipient.agentKey, nodeId: node.id, fence: data.data.fence });
+      return 'delivered';
+    }
     if (data.data.kind === 'pool-output') {
       if (!await enabled()) return 'skipped';
       const { jobId, at, fence } = data.data;

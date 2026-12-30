@@ -36,7 +36,7 @@ function TaskList({ tasks, selected, open }: { tasks: SquadRow[]; selected: stri
   const shown = current && !listed.includes(current) ? [...listed, current] : listed;
   return <>
     <ul className="ms-4 border-s border-edge-muted ps-1">{shown.map((task) => {
-      const title = squadTaskTitle(task, tasks, t);
+      const title = squadTaskTitle(task, t);
       return <li key={task.key}>
         <button type="button" ref={task.key === selected ? bringIntoView : undefined} data-lead-nav-task={task.key} aria-current={task.key === selected ? 'page' : undefined} onClick={() => open(task.key)} className={row} title={title}>
           <SquadStatusIcon task={task} />

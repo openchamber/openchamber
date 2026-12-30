@@ -52,15 +52,15 @@ export const createPublishReminder = ({ client, readSessionMetadata, readArchive
   readSessionMetadata: (sessionId: string, options: { directory: string }) => Promise<SessionMetadata | null | undefined>;
   readArchiveOverlay: () => Promise<ArchiveOverlay>;
 }) => async (sessionID: string, directory: string, end: TurnEnd, turns: readonly UnseenTurn[], stop: AbortSignal) => {
-  const lead = readLead(await readSessionMetadata(sessionID, { directory }));
+  const signal = AbortSignal.any([stop, AbortSignal.timeout(SEND_TIMEOUT_MS)]);
+  const session = await client(directory).session.get({ sessionID }, { signal });
+  const lead = readLead(await readSessionMetadata(sessionID, { directory }), session.parentID);
   const missed = turns.filter(({ mark }) => mark === lead?.at);
   if (!lead || !missed.length) return;
   const cards = missed.flatMap((turn) => turn.cards);
   const cancelled = missed.some(({ publishes }) => publishes.length > 0);
   const titles = (openDigest(lead)?.questions ?? []).filter((card) => cards.includes(answeredKey(card))).map(({ title }) => title);
   if (!cancelled && !titles.length) return;
-  const signal = AbortSignal.any([stop, AbortSignal.timeout(SEND_TIMEOUT_MS)]);
-  const session = await client(directory).session.get({ sessionID }, { signal });
   if (session.revert || archivedWithOverlay(sessionID, session.time.archived ?? null, await readArchiveOverlay()) != null) return;
   await client(directory).session.synthetic({
     sessionID, id: reminderId(end), delivery: 'queue', resume: true,

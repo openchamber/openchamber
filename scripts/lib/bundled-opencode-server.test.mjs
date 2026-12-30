@@ -45,8 +45,11 @@ test('a same-version bundle is stale when its OpenChamber build recipe changed',
       fs.mkdirSync(path.join(dir, 'scripts'), { recursive: true });
       fs.writeFileSync(path.join(dir, 'scripts', 'prepare-opencode-server.mjs'), '// original recipe');
     }
-    const plugins = ['pacote-git-fallback-plugin.mjs', 'retry-kind-plugin.mjs', 'wildcard-match-plugin.mjs']
+    const plugins = ['opencode-session-plugins.mjs', 'pacote-git-fallback-plugin.mjs', 'retry-kind-plugin.mjs', 'wildcard-match-plugin.mjs']
       .map((name) => path.join(web, 'scripts', name));
+    const policy = path.join(web, 'server', 'lib', 'session-lead', 'lead-policy.ts');
+    fs.mkdirSync(path.dirname(policy), { recursive: true });
+    plugins.push(policy);
     for (const plugin of plugins) fs.writeFileSync(plugin, '// original plugin');
     fs.writeFileSync(path.join(electron, 'package.json'), JSON.stringify({ devDependencies: { '@opencode/server': '2.5.1' } }));
     fs.writeFileSync(path.join(artifact, 'serve.mjs'), '');

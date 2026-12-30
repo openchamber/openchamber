@@ -16,6 +16,7 @@ import { startRelayFixture } from '../relay/relay-fixture.test-support.js';
 import { createNodeRegistry } from './registry.js';
 import { chooseRoute } from './route-choice.js';
 import { autoCandidates } from './auto.js';
+import { createDraftChooser } from './draft-chooser.js';
 import { createDelegation } from './delegation.js';
 
 const deferred = () => {
@@ -153,7 +154,10 @@ const fakeRelay = (answerAs) => {
         requests.push(requestPath);
         if (answerAs.serverId === null) throw new NodeError('node_unreachable', 'relay down');
         if (requestPath === '/health') return answer({ serverId: answerAs.serverId ?? route.serverId });
-        if (requestPath === '/api/openchamber/node/status') return answer({ ...statusOf('machine-1'), models: ['a/b'] }, answerAs.status ?? 200);
+        if (requestPath.startsWith('/api/openchamber/node/status')) {
+          if (requestPath.endsWith('?confirm=1')) await answerAs.confirmReady;
+          return answer({ ...statusOf('machine-1'), models: ['a/b'], ...answerAs.report }, answerAs.status ?? 200);
+        }
         if (requestPath === '/api/openchamber/control') return answer({ sessionId: 'ses_remote', directory: '/srv/app', promptDispatched: true });
         await answerAs.projectsReady;
         return answer({ projects: answerAs.projects ?? [] });
@@ -175,6 +179,7 @@ const hostWith = async (routes, relayAnswer, headstart = () => new Promise(() =>
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'openchamber-nodes-'));
   const registry = createNodeRegistry({ directory });
   const host = createNodesHost({
+    now: () => Date.now(),
     registry,
     hubIdentity: async () => ({ serverId: 'hub', label: 'hub', version: '9.9.9' }),
     controlDirectory: null,
@@ -195,10 +200,104 @@ const hostWith = async (routes, relayAnswer, headstart = () => new Promise(() =>
     }
   });
   const node = routes ? (await registry.add({ name: 'island', serverId: 'machine-1', source: 'pairing', routes, clientId: 'c1', token: 'oc_client_test', last: null })).node : null;
-  return { host, node, relayFake: tunnels, directory, saved };
+  return { host, node, relayFake: tunnels, directory, saved, registry };
+};
+
+const draftHub = async () => {
+  const identity = 'github.com/acme/app';
+  const resources = { cpuLoad: .1, memoryAvailable: 16 * 1024 ** 3, diskFree: 40 * 1024 ** 3 };
+  const remote = {
+    projects: [{ directory: '/srv/app', name: 'app', identity, defaultBranch: 'main', worktrees: [] }],
+    report: { resources },
+  };
+  const { host, node, relayFake, registry } = await hostWith([{ ...relay, serverId: 'machine-1' }], remote);
+  await host.retry(node.id);
+  await vi.waitFor(() => expect(host.liveOf(node.id).projects).toHaveLength(1));
+  const local = { included: true, running: 1, resources: { ...resources, cpuLoad: .8 }, models: ['a/b'] };
+  const chooseAuto = createDraftChooser({
+    host, nodes: registry.list, local: async () => local, identity: async () => identity, localName: () => 'Laptop',
+    exists: async () => true, localProjects: async () => [{ directory: '/repo', identity }],
+  });
+  const app = express();
+  registerNodesRoutes(app, { express, getHost: () => host, chooseAuto, localActivity: async () => ({ kind: 'idle' }) });
+  const selected = { id: node.id, directory: `/nodes/${node.id}/srv/app` };
+  const confirm = () => request(app).post('/api/openchamber/nodes/auto/confirm').send({ directory: '/repo', model: 'a/b', selected }).expect(200);
+  return { app, local, remote, host, node, relayFake, selected, confirm };
 };
 
 describe('machine probing across routes', () => {
+  it('shares draft probes and tolerates a slightly early second poll', async () => {
+    const { host, node, relayFake } = await draftHub();
+    relayFake.requests.length = 0;
+    const start = Date.now() + 15_000;
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(start);
+    try {
+      await Promise.all([host.list(true), host.list(true)]);
+      await vi.waitFor(() => expect(host.liveOf(node.id).checkedAt).toBe(start));
+      clock.mockReturnValue(start + 5000);
+      await host.list(true);
+      expect(relayFake.requests).toHaveLength(2);
+      clock.mockReturnValue(start + 9995);
+      await host.list(true);
+      await vi.waitFor(() => expect(host.liveOf(node.id).checkedAt).toBe(start + 9995));
+      expect(relayFake.requests).toHaveLength(4);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+  it('checks the live route, folder, model and disk before applying Auto', async () => {
+    const { confirm, selected, remote, local, relayFake, host, node } = await draftHub();
+    relayFake.requests.length = 0;
+    expect((await confirm()).body.directory).toBe(selected.directory);
+    expect(relayFake.requests).toEqual(['/health', '/api/openchamber/node/status?confirm=1', '/api/openchamber/node/projects']);
+    remote.projects[0].directory = '/moved';
+    expect((await confirm()).body.directory).toBe('/repo');
+    remote.projects[0].directory = '/srv/app';
+    remote.report.models = ['a/c'];
+    expect((await confirm()).body.directory).toBe('/repo');
+    remote.report.models = ['a/b'];
+    remote.report.resources.diskFree = 100;
+    expect((await confirm()).body.directory).toBe('/repo');
+    local.included = false;
+    const none = (await confirm()).body;
+    expect(none.target).toBeNull();
+    expect(none.passed).toHaveLength(2);
+    remote.serverId = null;
+    expect(await host.checkReach(node.id)).toBe(false);
+  });
+
+  it('returns the local project path when a remote draft falls back to this computer', async () => {
+    const { app, selected, remote } = await draftHub();
+    remote.report.models = [];
+    const response = await request(app).post('/api/openchamber/nodes/auto/confirm')
+      .send({ directory: selected.directory, model: 'a/b', selected }).expect(200);
+    expect(response.body).toMatchObject({ target: { kind: 'local' }, directory: '/repo' });
+  });
+
+  it('does not apply a different local folder after preview', async () => {
+    const { app, remote } = await draftHub();
+    remote.report.models = [];
+    const response = await request(app).post('/api/openchamber/nodes/auto/confirm')
+      .send({ directory: '/repo', model: 'a/b', selected: { id: 'local', directory: '/old' } }).expect(200);
+    expect(response.body.target).toBeNull();
+    expect(response.body.passed).toContainEqual({ name: 'Laptop', reason: 'could not confirm the local project folder' });
+  });
+
+  it('cannot place from an old report alone when the only machine stops answering', async () => {
+    const { confirm, local, remote } = await draftHub();
+    const slow = deferred();
+    remote.confirmReady = slow.promise;
+    local.included = false;
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 32_000);
+    try {
+      const result = (await confirm()).body;
+      expect(result.target).toBeNull();
+      expect(result.passed.at(-1).reason).toContain('in time');
+    } finally {
+      clock.mockRestore();
+      slow.resolve();
+    }
+  });
   it('adds over LAN before relay discovery finishes and adopts the verified fallback in the background', async () => {
     const machine = await startMachine('machine-1');
     opened.push(machine.stop);
@@ -321,18 +420,36 @@ describe('machine probing across routes', () => {
     expect(relayFake.requests.at(-1)).toBe('/health');
   });
 
-  it('chooses a relay-only machine for Auto before any Machines page asks for it', async () => {
+  it('refreshes stale reports behind the draft and prefers a fresh machine', async () => {
     const identity = 'github.com/acme/app';
     const projects = [{ directory: '/srv/app', name: 'app', identity, defaultBranch: 'main', worktrees: [] }];
-    const { host, node, relayFake } = await hostWith([{ ...relay, serverId: 'machine-1' }], { projects });
+    const report = { resources: { cpuLoad: .1, memoryAvailable: 8 * 1024 ** 3, diskFree: 32 * 1024 ** 3 } };
+    const { host, node, relayFake } = await hostWith([{ ...relay, serverId: 'machine-1' }], { projects, report });
     expect(host.liveOf(node.id).reach).toBe('checking');
     expect(relayFake.requests).toEqual([]);
-    const { candidates } = await autoCandidates({
-      nodes: host.known, liveOf: host.liveOf, askStatus: host.demandStatus,
-      local: async () => ({ included: false, free: 0, total: 1, models: [] }),
-    }, { identity, model: 'a/b', localName: 'laptop', caller: 'person' });
-    expect(candidates).toEqual([{ kind: 'node', node, route: 'relay', free: 2 }]);
-    expect(relayFake.requests).toEqual(['/health', '/api/openchamber/node/status', '/api/openchamber/node/projects']);
+    const preview = (included = false) => autoCandidates({
+      nodes: host.known, liveOf: host.liveOf,
+      local: async () => ({ included, running: 2, models: ['a/b'] }),
+    }, { identity, model: 'a/b', localName: 'laptop' });
+    const app = express();
+    registerNodesRoutes(app, { express, getHost: () => host });
+    const list = () => request(app).get('/api/openchamber/nodes?reported=1').expect(200);
+    expect((await preview()).candidates).toEqual([]);
+    expect(relayFake.requests).toEqual([]);
+    await host.retry(node.id);
+    await vi.waitFor(() => expect(host.liveOf(node.id).projects).toHaveLength(1));
+    expect((await list()).body.nodes[0].activity.kind).toBe('idle');
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 32_000);
+    try {
+      expect((await preview(true)).candidates.map(c => c.kind)).toEqual(['local']);
+      expect((await list()).body.nodes[0]).toMatchObject({ reach: 'online', activity: { kind: 'unknown' } });
+      await vi.waitFor(() => expect(host.liveOf(node.id).checkedAt).toBe(Date.now()));
+      expect((await preview()).candidates).toMatchObject([{ kind: 'node', node: { id: node.id }, route: 'relay' }]);
+      expect((await list()).body.nodes[0].activity.kind).toBe('idle');
+    } finally {
+      clock.mockRestore();
+    }
+    expect(relayFake.requests).toEqual(['/health', '/api/openchamber/node/status', '/api/openchamber/node/projects', '/health', '/api/openchamber/node/status']);
   });
 
   it('waits for the cold relay before sending the first explicit delegation', async () => {

@@ -17,7 +17,7 @@ it('names every reason a queued task waits, and calls claimable exactly what the
       { key: 'free', brief: 'Free' },
     ],
   });
-  claim(pool, new Map());
+  claim(pool, new Map()).attempt.admitted = true;
   const plans = [{ id: 'pool_other', workers: [{ key: 'migrate', resources: ['db'] }] }];
   const read = () => poolStatus(pool, plans, none, Date.now());
   const scheduled = () => [...eligibleTasks(pool, heldResources(plans))].map(({ item }) => item.key);
@@ -28,12 +28,12 @@ it('names every reason a queued task waits, and calls claimable exactly what the
     seed: [{ reason: 'resource', name: 'db', squadId: 'squad_other', key: 'migrate' }],
     free: [],
   });
-  expect(read()).toMatchObject({ limit: 3, free: 2, queued: 4, claimable: 1 });
+  expect(read()).toMatchObject({ limit: 3, running: 1, queued: 4, claimable: 1 });
   expect(scheduled()).toEqual(['free']);
 
   mutate(pool, 'squad.configure', { limit: 1 });
   expect(waits(read()).free).toEqual([{ reason: 'squad-limit', running: 1, limit: 1 }]);
-  expect(read()).toMatchObject({ free: 0, claimable: 0 });
+  expect(read()).toMatchObject({ limit: 1, running: 1, claimable: 0 });
   expect(scheduled()).toEqual([]);
 
   mutate(pool, 'squad.configure', { limit: 3 });

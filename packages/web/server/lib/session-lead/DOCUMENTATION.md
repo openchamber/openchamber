@@ -1,5 +1,24 @@
 # Session lead
 
+The lead gives a squad an outcome and authority. Its coordinator assigns and
+checks the work. The lead answers decisions outside that authority and judges
+one squad result. Overview reads the result before the existing task list via
+`lead.poolDetails`. The coordinator's attempts contribute to spend and stay
+out of the member task count. Manual queues keep their task controls.
+
+The lead gives each squad a checkable result and uses `squad.enqueue` for
+follow-up work that needs the squad's prior knowledge. Coordinators handle
+dependencies directly. The lead resolves disagreements, changes outcomes or
+authority and delegates proof that the pieces work together.
+The lead starts independent directions together and monitors disk and memory.
+After starting several squads it sets one alarm to check their initial plans
+on the board. A one-time correction goes to the coordinator with `squad.message`.
+Standing rules belong in the squad's authority or the team rules file.
+A request for the lead to stop leaves running work alone unless the user
+also asks to stop that work. Local provider stalls trigger
+automatic recovery; remote work keeps the silence notice when the server
+cannot verify active commands.
+
 `lead.publish({ text })` sends a complete Markdown reply on a background turn.
 Calls run in arrival order per lead. The tool reads the invoking step and its
 inputs back to the previous completed answer or idle boundary. A direct reply
@@ -72,6 +91,28 @@ entries (`../session-knowledge/`), the control service routes the actions
 (`../openchamber-sessions/work-naming.js`).
 
 ## Invariants
+
+- A lead starts sessions and forks through OpenChamber so its assignments
+  reach the board. The bundled server reads the current lead marker when
+  selecting tools and evaluating permissions. It hides direct session creation
+  and denies creation and forks through `opencode_api` by method and path.
+  A session with a parent is never a lead, even before inherited metadata
+  is cleared. These rules never enter the user's agent configuration or
+  the session's stored permissions.
+- Scripts cannot change `metadata.openchamber` on any session. Metadata
+  updates replace the whole object, so callers must retain the current
+  value when changing other keys. Creating a session with control data,
+  inheriting it via `parentID` or copying it via fork is refused.
+- Both rules cover agent tools and script calls. A shell command an agent
+  runs inherits the server's credentials (see `opencode/DOCUMENTATION.md`)
+  and can call the HTTP API directly; that path is open. Closing it means
+  giving agent processes a separate, narrower credential.
+- The external plugin checks `permission.evaluate` and filters direct
+  request tools. It can compare a complete JSON preview with the target
+  session and rejects unreadable or truncated create/update bodies. It
+  cannot arbitrate concurrent writes at storage time, filter Code Mode's
+  own catalog or replace the native error for a missing tool. Only the
+  bundled server has those integration points.
 
 ### Decisions and Overview
 
@@ -192,17 +233,27 @@ refreshed by the wait poll, so a wait whose work just ended can still read
 
 ### Why an outdated summary stays visible
 
-Overview uses the same current board as `lead.board` (6,000 characters).
-The `basis` column stores a fingerprint of work states, the language, decision
+Overview reads the board as whole squads, sessions and runs. It sends up to
+5,600 characters of complete lines with titles, states, blockers, outcomes and
+remaining work. The tool's hints, counters and identifiers stay out.
+The `basis` column stores a fingerprint of those work facts, the language, decision
 sequence, open card revisions and the latest 4 published assistant IDs. The
 previous hex fingerprint has no cursors, so its first refresh starts with the
-current records. Elapsed time and spend alone cannot trigger a rewrite.
-Only new current decisions (latest 8), newly published replies and new or
-changed open questions contribute excerpts. Together they get 4,800 characters
+current records. Crossing the 30-minute progress window changes the facts;
+spend and clock ticks within the same window do not. Counts of finished
+directions, unfinished work and blockers precede recent successes. When work
+remains, a result on a finished direction cannot mask inactivity on the rest.
+New current decisions (latest 8), newly published replies and all open
+questions contribute excerpts. Together they get 4,800 characters
 so a long transcript cannot make a short update expensive. Only a refresh reads
-the marked assistant messages by ID. Activity and old news stay out. Every
-update includes up to 800 characters of the previous summary as data, subject
-to correction by the records. The entire input stays below 12,800 characters.
+the marked assistant messages by ID. Activity and old news stay out. A valid
+previous summary accompanies the changes. If the response contains an internal
+ID, tool words, JSON brackets or a file path, the server names the problem on
+one extra line and retries once within the same claim
+and cooldown. An invalid old summary stays visible but triggers regeneration
+from current records without using its old cursors. After two rejected replies
+the `rejected:` prefix on the attempted basis prevents another repair for the
+same facts. The previous text and date stay intact.
 `summaryOutdated` marks the last success when inputs change or a source is stale.
 `refresh.needed` requires something to summarize. Incomplete sources prevent a start.
 Each success stores the start time, fingerprint and fact cursor of its input.
@@ -214,10 +265,10 @@ Writing a summary does not change its own inputs.
 
 ### Why the summary fingerprint includes the UI locale
 
-The summary is prose for the person reading Overview. The same facts can need a
-new summary after that person changes language, so locale is part of the input
-identity. Keeping it in the fingerprint makes the previous summary visibly
-outdated and lets the normal cooldown govern the replacement.
+During generation, the newest identifiable human prose in the lead chat
+sets the language. Published lead replies are the next source. The UI locale
+is the fallback and remains part of the fingerprint so reads do not need
+to load chat messages. Tool output and cross-session reports have no vote.
 
 ### Why Overview keeps one summary across client locales
 
@@ -230,9 +281,9 @@ would require a journal migration and is outside this fix.
 ### Tracks of earlier versions
 
 A lead no longer writes tracks and the panel does not show them: they went stale,
-and the board lists the same work from its records. The agent tool drops `tracks`
-and `directionId` from a call, so a lead whose instructions still name them keeps
-working. Stored tracks are kept, and clients of earlier versions still get them
+and the board lists the same work from its records. The agent tool ignores
+obsolete identifiers alone. Writing or closing a track refuses the whole
+call and points to the board. Stored tracks stay available to earlier clients
 from `lead.overview` as directions.
 
 `lead.overview` without selectors keeps the full response. Compact reads send
@@ -387,7 +438,7 @@ with nonzero or unknown usage and no observed interval, not missing minutes.
   Review compares the first recorded objective with current constraints and
   challenges methods and measurements. Each experiment needs a success check.
   Capacity advice requires a parallelism objective, a ready task and cited
-  feasibility. A concurrency limit alone says nothing about free machines.
+  feasibility. The squad limit controls how many agents run at once, independently of machine load.
   Empty advice is valid. Reviews never request progress reports.
   New nonempty advice goes straight to the lead as one `openchamber-strategy`
   synthetic input with the review ID and recommendations. It queues behind a
@@ -435,7 +486,11 @@ page and lets other clients pay only for the digest they already show.
   runtime's `session.created` handler clears what a new child copied from its
   parent (`inheritedFromParentPatch`, owned by `openchamber-sessions`) and the
   `openchamber_report` allow rule it copied (`dropInheritedReportRule`), and the
-  UI never counts a session with a parent as a lead. A fork drops the
+  UI never counts a session with a parent as a lead. The server checks
+  `isLeadSession` before using a marker. Metadata-only readers get a view
+  without an inherited lead, even before the first index event. Updates
+  still read the original record so cleanup can remove the stored copy.
+  A fork drops the
   mark through `sourceOwnedLinksPatch`.
 - Only the lead edits `<data-dir>/leads/<id>.md` on its own machine, using
   ordinary file tools. The brief holds the goal, agreed outcomes, rules and
@@ -474,13 +529,17 @@ page and lets other clients pay only for the digest they already show.
   (`packages/ui/src/lib/sessionLead.ts`); the limits are `DIGEST_LIMITS`.
 - `lead.digest` changes parts of the digest and keeps what the call leaves
   out: `questions` sets or replaces one by id or closes it with
-  `{ id, close: true }`, `suggestions` replaces the list. An older lead can
-  still send `news`: the server reports that it ignored the field, saves any
-  other changes and preserves historical news in metadata. Reading the digest
+  `{ id, close: true }`, `suggestions` replaces the list. The tool rejects
+  obsolete writes such as `news` and `tracks` (including `close: true`)
+  before applying any part. New questions can omit the id. The server
+  derives one from the full question, including context, options and source.
+  An identical retry keeps the open card. A generated id already in use
+  by another card gets a suffix. Mark a choice with `recommended: true`;
+  the stored recommendation is its label. Reading the digest
   omits news so the lead does not resume writing it after compaction.
   Without parameters the call returns the open digest and
   writes nothing. One call is one write: a question without `about` or with
-  one under 40 characters, fewer than 2 options, a recommendation that is no
+  one under 40 characters, exactly one option (omit options for free text), a recommendation that is no
   option label, a field over its limit, an id named twice, more than 12 open
   questions refuses the whole call. Closing an id that is already gone is
   accepted.
@@ -840,15 +899,21 @@ legacy publication. A question mark in an unpublished reply was left out as a gu
 The server does not publish the reply itself, because the lead wrote it for
 Activity and it may hold what the user should not have to read.
 
-### Why the lead is woken by exception and looks at its own cadence
+### When a lead returns to its work
 
 Every report used to start a lead turn, so the lead's attention followed its
 agents' turn ends. Blocking questions and missing results reach the lead
 between turns. The last work stopping wakes an idle lead only when nothing
 else wakes it (`../watch/`). OpenCode already wakes the lead for its own
-background commands. A lead can ask to wake
-on completion in the assignment itself, or set an alarm for later. It reads
-`lead.board` when it needs the other results, waiting times and spend.
+background commands. By default, one delegated prompt or one squad call
+brings the lead back once. A squad reports its goal, counts, problems and
+hand-off together. `wakeOnDone:false` skips the completion wake. On
+`lead.board` a running session or squad batch shows its finish wake.
+`lead.wake {item:"squad_…#1",wakeOnDone:false}` clears it; `true` sets it.
+The result stays on the board. For separate calls, `wait.start` with
+`source:"alarm"` and `when:{all:["ses_…","squad_…/key"]}` waits for all
+listed work. `{squad:"squad_…",afterMinutes:60,endedBelow:10}` checks the
+whole squad once and wakes the lead only if it is behind.
 A script wait remains for a condition only
 the lead can name. For a duty with no end the rules name a scheduled task with a check
 command (`../scheduled-tasks/`): it costs no model call while the check
@@ -857,7 +922,7 @@ finds nothing, which a wait that the lead re-arms each time would.
 ### Why Squad is one of the lead's own means
 
 Three texts said a Squad was only for an explicit request, so a lead with
-many similar tasks over shared resources never weighed one and ran a dozen
+many similar tasks never weighed one and ran a dozen
 separate children instead. Choosing how to organize the work is the lead's
 technical call, like choosing between an owner and a subagent, so the rules
 list its means side by side with what each fits.

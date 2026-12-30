@@ -41,6 +41,7 @@ export const createWatchServer = ({ readSettings, client, broadcast, ...options 
     readUsage: async (providerId) => (await usage({ providerId })).providers[0],
   });
   const processPayload = (event: TranslatedEvent) => {
+    if (event.type === 'session.idle' && isString(event.properties?.sessionID)) runtime.idle(event.properties.sessionID);
     if ((event.type === 'session.deleted' || event.type === 'session.archived') && isString(event.properties?.sessionID)) {
       runtime.remove(event.properties.sessionID, event.type === 'session.deleted');
     }

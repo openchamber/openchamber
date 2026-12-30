@@ -30,10 +30,13 @@ The column binds one shown session to its transcript, composer, navigation, load
 
 - A squad page has its progress, four tabs that switch in place (tasks,
   dependencies, timeline, team messages) and a task list: blocked, working,
-  queued, then finished work folded. A check that passed or has not started is a
+  queued, then finished work folded. A passed check or a queued check on an older server without queue reasons is a
   note on the task it checks; any other check keeps its own row (`squadList.ts`).
-  A missing title falls back to the words of the task's key, then to its original
-  position, so a status change cannot rename it. The done count measures
+  The server supplies titles for both new and existing squads and tasks.
+  Older servers can omit them. The tabs then use a neutral localized label.
+  Queued rows show the scheduler's reasons, including the task or decision
+  they need. Changes in another active squad can change these reasons.
+  The coordinator stays out of the task list and progress counts. The done count measures
   execution. Only a reported outcome indicates success or findings.
 - A task page reads status, open question, result, then finding titles. Finding
   text, evidence, progress, decisions, instructions and technical details open
@@ -101,7 +104,7 @@ The column binds one shown session to its transcript, composer, navigation, load
 - The click that decides the last open question (a pick or a note-only answer) and the last open suggestion sends the reply, the same rule a chat UI block follows. A note typed before the pick goes with it; a note wanted after a pick is added through Change.
 - `lib/sessionLead.ts` ignores historical `news` because Overview summarizes the board, decisions, published replies and open questions automatically. Each legacy `needsYou` question becomes a card titled with its text and the id `q-` plus the FNV-1a hash of that text in base 36. Each `now` line becomes track `s-<n>` counted from 1. The server derives the same ids, so `lead.answered` matches on both sides.
 
-- Transcript edge fades track the scroller. Dragging its overlay scrollbar transfers ownership from automatic follow to the reader.
+- Only the bottom of the transcript fades under the composer. Dragging the overlay scrollbar transfers ownership from automatic follow to the reader.
 - `ChatTranscriptContext` marks the main transcript as eligible for settled assistant table expansion. Each table finds its own nearest chat scroller in the DOM, so retained timelines never measure against the currently selected session's scroller. Pinned columns mount the same viewport with the context off, so their tables keep the message-width layout and controls; the context is also absent from Btw transcripts and other Markdown surfaces.
 
 ## Decisions
@@ -204,11 +207,11 @@ Read-only banners, mobile comment composers, and morph-pinned inline heights can
 
 ### Why anchor composer riders together and not position them independently
 
-A shared zero-height anchor on the slot's top edge makes the status row and scroll button follow keyboard movement and the mobile pill morph without jumps. The status row shares the pill's column and distance from the input; its glass chip lives inside `StatusRow` because the size-container root cannot shrink-wrap.
+A shared zero-height anchor on the slot's top edge makes the status row and scroll button follow keyboard movement and the mobile pill morph without jumps. The status row shares the pill's column and distance from the input; its glass chip lives inside `StatusRow` because the size-container root cannot shrink-wrap. The riders also hold `StatusRuler`, an unseen line whose widths decide how the status and the session activity pill share the row (*How the row above the input shares its width* in `../composer/DOCUMENTATION.md`).
 
 ### Why reserve status height before measurement and not only after it appears
 
-A fixed minimum reserve keeps the transcript end stationary when the status row appears a commit after opening. Measurement only extends that reserve and includes the external 8 px margin that the node's box omits.
+A fixed minimum reserve keeps the transcript end stationary when the status row appears a commit after opening. Measurement only extends that reserve and includes the external 8 px margin that the node's box omits. Touch layouts reserve more because their status chip is 38 px high.
 
 ### Why a hidden desktop timeline is only clipped
 

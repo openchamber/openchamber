@@ -65,6 +65,10 @@ the directory to resolve only the active children in its own scope (`packages/ui
   the pagination cursor. Marked sessions
   are read again by id (`GET /api/session/:id`), at most six at a time, 250 ms
   after the first mark; a reconnect stops an older generation before its next read.
+- Local `ownWork` creation puts OpenCode's returned record in the index before
+  the first prompt. A board read in the same script can see the assignment
+  without waiting for the event batch. A newer entry or deletion wins. The
+  stream still refreshes the row, including during a list rebuild.
 - `session.deleted` removes the entry and leaves a tombstone until the next walk,
   so neither the walk's page nor a by-id read already in flight brings it back; a
   `session.created` for the same id (an import keeps the id) lifts it. Creation and

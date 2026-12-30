@@ -733,6 +733,10 @@ Both of its interrupts, the take-back's and the plain stop's, pass `resume`, as 
 
 Stop passes `resume` without looking at the inbox, so a waiting background item (a child's report, a wake) also starts the next turn. Resuming only when the user's own steered message waits would keep Stop a full stop in that case, at the cost of an inbox read before every Stop and a rule OpenCode's own app does not have. The maintainer chose OpenCode's behavior: a steered item was meant to reach the agent at the next step, and Stop ends the step, not the work the item asks for.
 
+### Moving work after a steer
+
+Once OpenCode accepts a steered prompt in a busy session, including Send now from the queue, `optimisticSend` asks it to move work still blocking that session. Moving work earlier could end the step before the prompt reaches the inbox. Tool events can arrive late, so the server decides which jobs to move. A failed move leaves the accepted prompt and the manual action intact. If the send response was lost, only a confirmed, still waiting steer triggers the move.
+
 ### Why a withdrawn steer is confirmed by reading the message and not by the cancel's answer
 
 A steered message still in OpenCode's inbox can be taken back from its bubble (`pending-steer-actions.ts`): Edit puts it back in the composer, Send after the current reply moves it to OpenChamber's own follow-up queue, Delete drops it. Each cancels the inbox item first. OpenCode answers that cancel with success also when the agent already took the item, so the module reads the message afterwards: not found means withdrawn, found means delivered and nothing is restored or queued (a toast says the agent has it). A refused cancel restores nothing: the message is still in the inbox. When the cancel went through but the read fails twice (the network dropped), the outcome is unknown: Edit and Send after the current reply put the text back in the composer (never into the queue) with a warning to check the chat before sending, because the row disappears once the cancel's event arrives and keeping nothing would lose the text. Trusting the cancel would put a delivered message back in the composer or send it twice. Restored context gets ids (`withContextIds`) so a draft switch moves it with its draft and it never rides along with another session's prompt. The synthetic context items sent with the message are separate inbox items right before it; they are cancelled after the message is withdrawn and travel with it as synthetic context. Edit appends to what the composer holds rather than replacing it, because the user may have typed since. A message the prompt request has not echoed yet is not in the inbox, so the bubble does not offer the actions. Moving to the queue rather than switching OpenCode's own delivery to `queue` keeps a deferred message visible and editable in the queue strip.
@@ -1975,8 +1979,10 @@ Rows that need the result (an expanded tool, an extension header that reads
 `{output}`) complete the message by id through `tool-content-completion.ts`;
 a failed or empty completion shows a retry, never an empty result. A page's
 shell never replaces a whole call the store already holds
-(`mergeMaterializedPart`), so a tail refresh cannot undo a completion or a
-live call. Every tool row opens on a click, so the client keeps no tool whole;
+(`mergeMaterializedPart`), and an incoming text or reasoning part that lacks
+`time.end` never unseals an already-finalized part whose text starts with the
+incoming text, so a tail refresh cannot undo a completion or a live call. Every
+tool row opens on a click, so the client keeps no tool whole;
 file edits, subagent calls and the results the chat draws a card from (`workflow.run`, `image.generate`) are never shelled by the server. Single-message reads are
 always whole, and so are calls arriving by the event stream, except `read` and
 `skill`: their rows open the file in the app and never show the result, so the
@@ -2672,9 +2678,9 @@ minute. A repeated click on the same link is a new request and is shown
 again. Controls that raise a request can show progress through a separate
 status channel (`subscribeMessageFocusStatus`, `readMessageFocusInFlight`):
 the timeline marks a request shown when it lands, which is progress and does
-not serve the request again. The message lands just below the scroller's top fade
-(`--scroll-shadow-size` plus a small gap), not inside it where it reads as
-cut off, and is tinted briefly (`[data-message-link-target]`). A target
+not serve the request again. The message keeps a top margin
+(`--scroll-shadow-size` plus a small gap) and is tinted briefly
+(`[data-message-link-target]`). A target
 folded into a collapsed turn (an assistant step before the turn's last one,
 whose text lives in the folded activity) opens that turn first
 (`MessageList` `revealFoldedMessage`), the way a browser's find opens a closed

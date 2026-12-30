@@ -541,8 +541,8 @@ div[data-chat-input-footer="true"] {
   /* A concrete default, not var(--scroll-shadow-size, 48px): a custom
      property referencing itself is a cycle and computes to invalid, which
      silently killed every mask below for consumers that don't set the
-     variable inline (the hook-based chat scroller). Inline styles from the
-     ScrollShadow component still override this. */
+      variable inline. Chat also uses this size for message link spacing.
+      Inline styles from the ScrollShadow component still override this. */
   --scroll-shadow-size: 48px;
   /* The band at the scroller's end that floating chrome covers. The end fade
      sits above it, so content dissolves before it reaches that chrome. */
@@ -582,38 +582,15 @@ div[data-chat-input-footer="true"] {
    strength. In flow (draft, expanded editor) the inset is unset and the
    fade stays at the scroller's edge.
 
-   The chat draws its edge fades as two bands over the scroller rather than a
-   mask on it: a mask made the GPU recomposite the whole transcript every
-   frame it scrolled or grew. Each band is painted in the chat's background
-   (`bg-background` on the column, the only thing behind the scroller), with
-   alpha 1 - a where the mask had alpha a; over an opaque background that
-   composites to the same pixels. The bands are later siblings of the
-   scroller (ChatContainer) and follow its scroll-shadow attributes through
-   `~`, so they switch in the same style pass the mask did. They sit under the
-   overlay scrollbar, the prompt navigator and the composer, none of which the mask
-   covered either. */
+   A fixed band paints the chat background over the bottom of the transcript,
+   below the overlay scrollbar, prompt navigator and composer. A mask on the
+   scroller made the GPU recomposite the whole transcript on every frame. */
 .chat-scroll-fade {
   --scroll-shadow-size: 48px;
   position: absolute;
   inset-inline: 0;
   z-index: 1;
   pointer-events: none;
-}
-
-.chat-scroll-fade--top {
-  display: none;
-  top: 0;
-  height: var(--scroll-shadow-top-size, var(--scroll-shadow-size));
-  background-image: linear-gradient(
-    to bottom,
-    var(--background) var(--scroll-shadow-top-clear-size, 0px),
-    transparent 100%
-  );
-}
-
-.chat-scroll[data-top-scroll="true"] ~ .chat-scroll-fade--top,
-.chat-scroll[data-top-bottom-scroll="true"] ~ .chat-scroll-fade--top {
-  display: block;
 }
 
 /* Always on, as the mask's end fade was: the band covers the inset under the
@@ -637,13 +614,13 @@ div[data-chat-input-footer="true"] {
   --scroll-shadow-end-size: var(--scroll-shadow-size);
 }
 
-/* The same two bands for any other scroller that sits on an opaque surface
+/* Two bands for other scrollers that sit on an opaque surface
    (`surface` on ScrollShadow, `scrollShadowSurface` on ScrollableOverlay): a
    mask costs the GPU a texture the size of the scroller for as long as it is
    on screen, about 15 MB for the two side panels of a desktop window. A
    scroller on glass keeps the mask below, since no single colour is behind
    it. The bands are later siblings of the scroller inside its positioned
-   frame and follow its scroll-shadow attributes, as the chat's do. */
+   frame and follow its scroll-shadow attributes. */
 .scroll-fade-band {
   display: none;
   position: absolute;

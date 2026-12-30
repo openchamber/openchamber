@@ -25,12 +25,15 @@ const browser = ['tabId', 'dialog'];
 export const SECRET_RUN_FIELDS = ['program', 'args', 'reason', 'inputs', 'timeoutMs'];
 
 export const ACTION_PARAMETER_NAMES = new Map(Object.entries({
-  ...Object.fromEntries(squadActions.map(({ action }) => [action, action === 'squad.list' ? [] : action === 'squad.create' ? ['squad'] : ['squadId', 'squad']])),
+  ...Object.fromEntries(squadActions.map(({ action }) => [action, action === 'squad.list' ? [] : ['squadId', 'squad']])),
+  'squad.create': ['squad', 'wakeOnDone'],
+  'squad.enqueue': ['squadId', 'squad', 'wakeOnDone'],
   'projects.list': ['target'],
   'models.list': ['target'],
   'models.search': ['directory', 'query', 'provider', 'all', 'limit', 'offset', 'target'],
   'machines.list': [],
-  'session.list': [...project, 'limit', 'all', 'query', 'inWork', 'busy', 'mine', 'peers', 'leads', 'children', 'withStatus', 'target'],
+  'session.list': [...project, 'limit', 'cursor', 'allProjects', 'all', 'query', 'inWork', 'busy', 'mine', 'peers', 'leads', 'children', 'withStatus', 'target'],
+  'session.stop': ['sessionId'],
   'session.archive': ['sessionId'],
   'session.markDone': ['sessionId'],
   'session.track': ['sessionId'],
@@ -46,16 +49,17 @@ export const ACTION_PARAMETER_NAMES = new Map(Object.entries({
   'watch.start': ['watchId', 'mode', 'childIds', 'minutes', 'providerId', 'window', 'remainingPercent', 'reset'],
   'watch.list': [],
   'watch.read': ['watchId', 'cursor', 'limit'],
-  'watch.stop': ['watchId'],
+  'watch.stop': ['watchId', 'all'],
   'wait.start': ['source', 'args', 'waitId'],
-  'wait.stop': ['waitId', 'url'],
+  'wait.stop': ['waitId', 'url', 'all'],
   'work.name': ['sessionId', 'title', 'branch'],
   'lead.brief': [],
   'lead.publish': ['text'],
   'lead.board': ['item', 'judged'],
+  'lead.wake': ['item', 'wakeOnDone'],
   'lead.team': [],
-  'lead.decisions': [...session, 'topic', 'decision', 'reason', 'supersedes', 'before'],
-  'lead.digest': [...session, 'questions', 'suggestions'],
+  'lead.decisions': ['topic', 'decision', 'reason', 'supersedes', 'before'],
+  'lead.digest': ['questions', 'suggestions'],
   'file.open': ['path', 'directory'],
   'folder.list': project,
   'folder.create': [...project, 'name', 'parentId'],
@@ -182,6 +186,7 @@ export const unknownParameterError = (
     for (const entry of Object.entries(value)) {
       const [key, child] = entry;
       if (child === undefined) continue;
+      if (action === 'lead.digest' && /^questions\[\d+\]$/.test(path) && key === 'recommended') continue;
       const property = Object.hasOwn(schema.properties, key) ? schema.properties[key] : undefined;
       if (!property) {
         const expected = Object.keys(schema.properties).map((name) => schema.required?.includes(name) ? name : `${name}?`);

@@ -291,7 +291,7 @@ The script writes the thumb's position only when it lands on another device pixe
 
 ### Why scroll shadows have a hook outside their wrapper
 
-The virtualized chat list owns its scroll element, so it cannot hand that element to a `ScrollShadow` wrapper. The shared hook keeps that path and the wrapper's fades consistent.
+The side conversation (`BtwPanel`) owns its scroll element. The shared hook keeps its fades consistent with the `ScrollShadow` wrapper.
 
 ### Why provider masks use decoded bytes
 

@@ -416,8 +416,8 @@ children report.
 
 ## Other machines
 
-How to send work to another machine (`machines.list`, `target: { kind: 'node' }`
-and `{ kind: 'auto' }`, setting up a missing project) is guidance, not tool
+How to send work to another machine (`machines.list`, `target: { kind: 'node' }`,
+setting up a missing project) is guidance, not tool
 description: `MACHINES_GUIDANCE` for a session with the control tool,
 `WORKFLOW_MACHINES_GUIDANCE` for one with the workflow tool. Both appear only
 while at least one machine lets this computer's agents use it

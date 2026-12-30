@@ -61,17 +61,15 @@ form around (what a port or start command is, what installing does) sit behind
 info hints; the SSH start command is always visible and disabled while
 "Install OpenChamber there" is on.
 
-The concurrent session limit is separate from the opt-in for auto machine
-selection because workflows can send agents to a specific machine. A linked
-machine without live slot data shows the limit action as unavailable.
+Automatic machine selection is opt-in. Rows share the machine picker’s activity, pressure and unknown states. This computer and its draft picker row both use `localActivity` from the machine list.
 
 ### Why the Machines page is three sections by direction
 
 The page reads as "machines I use from here" (Other machines, with Add
-machine in its header), "this computer's own limits" (This computer, plain
+machine in its header), "settings for this computer" (This computer, plain
 setting rows), and "who can come in" (Who can use this computer, with Connect
 a device in its header). Each machine is one tile: name and reach dot, how it
-is reached and its version, a busy-share meter with "N of M slots free",
+is reached and its version, the running agent count,
 project chips. A machine outside the account shows that one fact and its
 Set up action at the tile's foot; a machine in the account keeps the account
 facts and Remove from your account in its menu, so a settled fact takes no

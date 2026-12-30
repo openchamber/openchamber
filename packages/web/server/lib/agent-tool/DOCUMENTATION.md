@@ -14,8 +14,8 @@ the user can want independently:
   setting is not `false`. `machines.list` names the machines available to this
   agent. Session creation, model and project reads, session listing, usage and
   schedules accept `target: { kind: 'node', node: '<id or name>' }`. Omitting
-  it uses the caller's machine. `session.list` with `mine: true` lists owned
-  children on all machines unless a target is explicit. Only `session.create`
+  it uses the caller's machine. `session.list` with `mine: true` keeps the
+  caller's directory unless a wider scope is requested. Only `session.create`
   accepts `auto`. Session actions by ID go to the machine holding that session.
   The tool's descriptions (and the workflow tool's script description) say
   nothing about other machines: they are static plugin text, and a computer
@@ -23,8 +23,9 @@ the user can want independently:
   another machine is session guidance, given only while one allows agents
   (`../session-knowledge/DOCUMENTATION.md`, *Other machines*).
   `session.create`, `session.send` and `session.fork` share the dispatch
-  allowlist. `accepted-input.ts` drops `directionId` and `tracks`, which leads
-  of earlier versions still send.
+  allowlist. `accepted-input.ts` drops obsolete `directionId` and id-only
+  `tracks`. A track write, including a close, reaches validation and
+  refuses the entire digest change.
 - `openchamber_schedule` — the `schedule.*` actions of the same control
   service, for scheduled tasks. Enabled while `agentScheduleToolEnabled` is not
   `false`. It used to be part of `openchamber`; reading settings sets it to
@@ -278,19 +279,6 @@ from the schema rather than leaving them visible. The plugin is injected only
 when OpenChamber launches and owns the OpenCode process, and not at all when
 both settings are `false`.
 
-- `openchamber_interim` (`interim-note.ts`) — how a subagent says the turn it
-  ends is only a pause for its own background work. It takes no input and
-  never calls the OpenChamber server: it marks the session in a registry that the bundled OpenCode
-  publishes as `globalThis[Symbol.for("openchamber.subagent.interim")]`, and
-  the bundle then leaves that report unread in the parent's inbox
-  (`packages/web/opencode-server/DOCUMENTATION.md`, *Why a declared interim note
-  waits in an agent-run parent's inbox*). An OpenCode without the registry gets
-  no such tool. Only a subagent whose parent is a top-level `ownWork` session
-  is offered it; a subagent copies its parent's metadata, so the check reads
-  the parent. Any other tool call or a new message clears the mark, so a
-  question or a result that follows is delivered at once. Models skipped the
-  tool when only its description named it, so the result of a shell command
-  that goes to the background reminds such a subagent of it.
 - `openchamber`, `openchamber_schedule`, `openchamber_web`,
   `openchamber_memory`, `openchamber_knowledge` and `openchamber_notify` are
   registered with `codemode: true`, behind OpenCode's Code Mode `execute`
@@ -307,8 +295,8 @@ both settings are `false`.
   All other actions of the four tools require a visible row before the
   callback. Only the host can mark a call as visible. The result
   adds saved image paths or the proposed run ID to the row; no secret value
-  or command output goes into card metadata. `openchamber_workflow_answer`,
-  `openchamber_report` and `openchamber_interim` stay direct for the reasons in their entries above.
+  or command output goes into card metadata. `openchamber_workflow_answer`
+  and `openchamber_report` stay direct for the reasons in their entries above.
 - Behind Code Mode each tool also registers a namespace of its own name with
   a one-line description (`toolNamespaces`). The catalog always
   lists namespaces with their descriptions but tools only within a small
@@ -339,8 +327,8 @@ both settings are `false`.
   value. `secret.run` checks field names before requesting shell approval too.
   Stale `wait` or `timeout` on session actions still explain how to get a
   result without waiting inside the call.
-  Older leads can still send `news` to `lead.digest` so the action can
-  explain its retirement and apply the other fields in the same call.
+  A `lead.digest` write with `news` explains where updates go and leaves
+  the entire digest unchanged. Obsolete routing ids alone are ignored.
 - A new action input needs both its declaration in the tool's shared schema
   and its name in the action's allowlist. Cover the new field with a valid
   call so it cannot be documented yet refused.
@@ -422,7 +410,9 @@ default and when to set it. Field names and JSON types carry the rest.
   `html`, is that input's description.
 - The tool exposes one shared parameter object rather than repeating parameters
   in a large per-action union.
-- The action schema carries `enum` and no `oneOf`. A node combining `enum` and
+- The main control tool accepts a string for `action`. Its description lists
+  canonical names. Other multi-action tools use `enum` without `oneOf`.
+  A node combining `enum` and
   `oneOf` is valid JSON Schema, but some OpenAI-compatible gateways reject it
   and answer with an empty completion instead of an error. Using `enum` alone
   avoids the gateway collision while preventing OpenAPI 3.0 / Gemini schema
@@ -688,7 +678,8 @@ Every completed call returns JSON:
 }
 ```
 
-Command and operational failures use the same envelope with `ok: false` and
+In Code Mode a refused call throws, so a script cannot continue past a
+failed write without handling it. Direct calls use `ok: false` and
 an `error` object. OpenCode-level cancellation can still produce a native tool
 error state. No output schema is declared, so the envelope travels as text
 content and a result never carries an `output` field: OpenCode rejects a result
@@ -710,9 +701,10 @@ drop the namespace their tool's name appears to supply — `openchamber_memory`
 asked for `memory.read` gets called as `read` — and resolving the bare name
 inside the calling tool's action set makes that unambiguous even where it is not
 globally (`delete` belongs to both schedule and memory). OpenCode checks a call
-against the tool's schema before it runs, so the action `enum` lists each bare
-name that means one action of that tool, after the full names, and the
-generated plugin turns it into the full name.
+against the tool's schema before it runs. The main control tool lets short
+names reach the plugin as strings. Other multi-action tools include their
+aliases in the enum. The plugin resolves unique names, and `status` with
+`sessionId` selects `session.status`. The server validates the scoped action.
 
 Resolution never reaches outside the tool that asked: `open` from the memory
 tool fails rather than driving the browser. An unresolvable action answers with

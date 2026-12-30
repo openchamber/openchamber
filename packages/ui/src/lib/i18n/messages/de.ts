@@ -122,6 +122,8 @@ import { tooltipsChatI18n } from './tooltips-chat.i18n';
 
 export const dict = {
   'chat.activity.title': 'Sitzungsaktivität',
+  'chat.activity.titleMore': 'Sitzungsaktivität, {count} weitere',
+  'chat.activity.status': 'Statusdetails',
   'chat.activity.permission': 'Berechtigung',
   'chat.activity.question': 'Frage',
   'chat.activity.queue': 'Warteschlange: {count}',
@@ -1717,6 +1719,9 @@ export const dict = {
   'chat.prWatch.status.failed': 'eine Prüfung ist fehlgeschlagen',
   'chat.prWatch.status.waking': 'weckt den Agenten',
   'chat.prWatch.actions.stop': 'Nicht mehr beobachten',
+  'chat.prWatch.status.open': 'keine Prüfergebnisse',
+  'chat.prWatch.status.unknown': 'wartet auf das erste Ergebnis',
+  'chat.prWatch.actions.stopOne': '{reference} nicht mehr beobachten',
   'chat.prWatch.actions.stopAll': 'Alle stoppen',
   'chat.prWatch.toast.stopFailed': 'Der Server ist nicht erreichbar, um die Beobachtung zu beenden. Versuche es erneut.',
   'chat.extensionWait.title': 'Wartet auf {title}',
@@ -3570,6 +3575,7 @@ export const dict = {
   'chat.permissionCard.summary.grep': "Dateiinhalte durchsuchen",
   'chat.permissionCard.summary.webfetch': "Webseite öffnen",
   'chat.permissionCard.summary.websearch': "Im Web suchen",
+  'chat.tool.readSkill': 'Skill lesen',
   'chat.permissionCard.summary.skill': "Skill laden",
   'chat.permissionCard.summary.tool': "{tool} verwenden",
   'chat.permissionCard.summary.inPath': "in {path}",

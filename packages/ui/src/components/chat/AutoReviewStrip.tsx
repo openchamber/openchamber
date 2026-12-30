@@ -87,22 +87,24 @@ export const AutoReviewStrip = memo(() => {
           {t('chat.autoReview.title')}
           <span className="text-muted-foreground"> · {statusLabel}</span>
         </span>
-        {openButton}
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <Button
-              type="button"
-              variant="destructive"
-              size="sm"
-              onClick={handleRemove}
-              onMouseDown={(event) => event.preventDefault()}
-              className="typography-meta shrink-0"
-            >
-              {t('chat.autoReview.actions.stop')}
-            </Button>
-          </TooltipTrigger>
-          <TooltipContent side="top" sideOffset={6}>{t('contextTooltips.chat.reviewStop')}</TooltipContent>
-        </Tooltip>
+        <div className="oc-row-actions contents">
+          {openButton}
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                type="button"
+                variant="destructive"
+                size="sm"
+                onClick={handleRemove}
+                onMouseDown={(event) => event.preventDefault()}
+                className="typography-meta shrink-0"
+              >
+                {t('chat.autoReview.actions.stop')}
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent side="top" sideOffset={6}>{t('contextTooltips.chat.reviewStop')}</TooltipContent>
+          </Tooltip>
+        </div>
       </div>
       </ActivityItem>
     );
@@ -145,22 +147,24 @@ export const AutoReviewStrip = memo(() => {
             <TooltipContent side="top" sideOffset={6}>{t(unfolded ? 'contextTooltips.chat.disputeHide' : 'contextTooltips.chat.disputeShow')}</TooltipContent>
           </Tooltip>
         ) : label}
-        {openButton}
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              onClick={handleRemove}
-              onMouseDown={(event) => event.preventDefault()}
-              className="typography-meta shrink-0"
-            >
-              {t('chat.autoReview.actions.dismiss')}
-            </Button>
-          </TooltipTrigger>
-          <TooltipContent side="top" sideOffset={6}>{t('contextTooltips.chat.reviewDismiss')}</TooltipContent>
-        </Tooltip>
+        <div className="oc-row-actions contents">
+          {openButton}
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={handleRemove}
+                onMouseDown={(event) => event.preventDefault()}
+                className="typography-meta shrink-0"
+              >
+                {t('chat.autoReview.actions.dismiss')}
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent side="top" sideOffset={6}>{t('contextTooltips.chat.reviewDismiss')}</TooltipContent>
+          </Tooltip>
+        </div>
       </div>
       {unfolded ? (
         <ScrollableOverlay id={disputeId} outerClassName="max-h-48" className="whitespace-pre-wrap break-words ps-8 pe-3 pb-2 typography-meta text-muted-foreground" disableHorizontal>

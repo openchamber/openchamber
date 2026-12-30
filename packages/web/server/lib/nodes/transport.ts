@@ -171,6 +171,22 @@ const socketConnection = ({ host, origin, dial, routeHeaders = {}, asksBareFirst
   };
 };
 
+export const nodeTimedOut = () => new NodeError('node_unreachable', 'The machine did not answer in time');
+
+export const withinDeadline = async <Result,>(signal: AbortSignal, work: () => Promise<Result>) => {
+  if (signal.aborted) throw nodeTimedOut();
+  let abort = () => {};
+  const expiry = new Promise<never>((_, reject) => {
+    abort = () => reject(nodeTimedOut());
+    signal.addEventListener('abort', abort, { once: true });
+  });
+  try {
+    return await Promise.race([work(), expiry]);
+  } finally {
+    signal.removeEventListener('abort', abort);
+  }
+};
+
 export const nodeRequestSignal = (timeoutMs: number | undefined, signal?: AbortSignal) => {
   if (!timeoutMs || timeoutMs < 0) return signal;
   const deadline = AbortSignal.timeout(timeoutMs);

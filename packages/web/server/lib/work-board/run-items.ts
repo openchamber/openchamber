@@ -27,6 +27,7 @@ export const runItem = (run: Run): BoardItem => {
   const machines = [...new Set(run.agents.flatMap(({ machine }) => machine?.name ?? []))];
   return {
     id: run.id, kind: 'run', title: oneLine(run.name, 100), outcome: oneLine(run.description || run.name, 240), ...placed, stuck,
+    result: run.state === 'completed' && run.resultPreview ? { summary: String(run.resultPreview) } : undefined,
     worker: `workflow, ${run.agents.length} agents`, machine: machines.length ? machines.join(', ') : null, attempts: run.attempt,
     tokens: usage.length ? usage.reduce((sum, one) => sum + one.input + one.output + one.reasoning + one.cacheRead + one.cacheWrite, 0) : null,
     cost: usage.length ? usage.reduce((sum, one) => sum + one.cost, 0) : null,

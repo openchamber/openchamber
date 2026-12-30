@@ -42,6 +42,9 @@ export type WaitingRequest =
 export type PublicSessionStatus = { type: 'idle' | 'busy' } | { type: 'waiting'; waitingOn: WaitingRequest[] };
 
 export interface SessionActionResult {
+  model?: import('../openchamber-sessions/catalog-models.js').ModelSelection;
+  variant?: string;
+  agent?: string;
   sessionId: string;
   directory: string;
   projectId?: string;
@@ -162,6 +165,7 @@ export interface ControlInput {
   color?: unknown;
   remove?: unknown;
   all?: unknown;
+  allProjects?: unknown;
   children?: unknown;
   query?: unknown;
   provider?: unknown;
@@ -211,6 +215,7 @@ export interface ControlInput {
   planId?: unknown;
   dependsOn?: unknown;
   sessionId?: unknown;
+  terminalId?: unknown;
   expected?: unknown;
   ready?: unknown;
   source?: unknown;

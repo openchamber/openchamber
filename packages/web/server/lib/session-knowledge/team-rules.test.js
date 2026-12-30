@@ -47,18 +47,21 @@ function host(readTeamRules) {
   return { metadata, entries, put, prompts, runtime, sessionService };
 }
 
-it('rejects incomplete and mixed lead handoffs before dispatch and leaves ordinary prompts alone', async () => {
+it('appends prompt as context to one lead handoff and rejects incomplete assignments', async () => {
   const local = host(async () => 'Keep fixtures private.');
   const poolRuntime = { readCaller: async id => ({ metadata: id === owner ? { openchamber: { lead: { at: 1 } } } : {} }) };
-  const control = createOpenChamberControlService({ poolRuntime, sessionService: local.sessionService });
+  const control = createOpenChamberControlService({ poolRuntime, sessionService: local.sessionService, dispatchResults: { register: vi.fn() } });
   const create = (input, id = owner) => control.execute('session.create', { ownWork: true, ...input }, '/project', { contextSessionId: id });
-  for (const input of [{ prompt: 'Steps' }, { outcome }, { authority }, { outcome, authority: ' ' }, { outcome, authority, prompt: 'Steps' }]) {
+  for (const input of [{ prompt: 'Steps' }, { outcome }, { authority }, { outcome, authority: ' ' }]) {
     await expect(create(input)).rejects.toThrow(/outcome.*authority/);
   }
   expect(local.prompts).toEqual([]);
   await create({ prompt: 'Old prompt' }, 'ordinary');
   await create({ outcome, authority });
-  expect(local.prompts).toEqual(['Old prompt', `Outcome: ${outcome}\n\nYou decide: ${authority}`]);
+  await create({ outcome, authority, prompt: '  Read status.txt  ' });
+  await control.execute('session.create', { outcome, authority, prompt: 'More details' }, '/project', { contextSessionId: owner });
+  const handoff = `Outcome: ${outcome}\n\nYou decide: ${authority}`;
+  expect(local.prompts).toEqual(['Old prompt', handoff, `${handoff}\n\nContext: Read status.txt`, `${handoff}\n\nContext: More details`]);
   expect(local.entries.get('ses_child:openchamber.authority')).toContain(authority);
   expect(local.entries.get('ses_child:openchamber.team-rules')).toBe('Keep fixtures private.');
   local.metadata.set('ses_child', {});
@@ -73,7 +76,7 @@ it('delivers rules before the remote prompt, follows edits and deletion without 
   const local = host(store.readTeamRules);
   const remote = host(async () => 'Wrong machine');
   const node = createNodeWorkflowAgents({ syncTeam: remote.runtime.syncTeam });
-  const machine = createOpenChamberControlService({ sessionService: remote.sessionService, syncTeam: remote.runtime.syncTeam });
+  const machine = createOpenChamberControlService({ sessionService: remote.sessionService, syncTeam: remote.runtime.syncTeam, dispatchResults: { register: async () => ({ id: 'dispatch' }) } });
   const delegation = createDelegation({
     host: {
       want() {}, liveOf: () => ({ projects: [{ identity: 'app', directory: '/srv/app' }] }),

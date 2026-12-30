@@ -64,7 +64,7 @@ test('shows machine status and enrollment errors, and only requests SSH installa
     }
     if (path === '/api/openchamber/nodes') {
       return canLoadMachines
-        ? Response.json({ nodes: additions >= 3 ? [{ ...node, icon: remoteIcon }, offlineNode] : [] })
+        ? Response.json({ nodes: additions >= 3 ? [{ ...node, icon: remoteIcon }, offlineNode] : [], localActivity: { kind: 'running', count: 2 } })
         : Response.json({ error: 'Unexpected server failure', code: 'nodes_failed' }, { status: 500 });
     }
     return Response.json({}, { status: 404 });
@@ -94,11 +94,11 @@ test('shows machine status and enrollment errors, and only requests SSH installa
   const { toast } = await import('@/components/ui');
   const { I18nProvider } = await import('@/lib/i18n');
   const React = await import('react');
-  const { MachinesSection, ThisComputerSection } = await import('./MachinesSection');
+  const { MachinesSection } = await import('./MachinesSection');
   (await import('@/stores/useEnterprisePolicyStore')).useEnterprisePolicyStore.setState({ status: 'known', remoteMachines: true });
   const MachinesPage = () => {
     const [adding, setAdding] = React.useState(false);
-    return <><MachinesSection onAdd={() => setAdding(true)} canAdd webAdding={adding} onWebAddingDone={() => setAdding(false)} /><ThisComputerSection /></>;
+    return <MachinesSection onAdd={() => setAdding(true)} canAdd webAdding={adding} onWebAddingDone={() => setAdding(false)} />;
   };
   const host = document.createElement('div');
   document.body.append(host);
@@ -113,8 +113,9 @@ test('shows machine status and enrollment errors, and only requests SSH installa
   try {
     await act(async () => root.render(<I18nProvider><MachinesPage /></I18nProvider>));
     expect(host.textContent).toContain('No machines yet.');
+    expect(host.textContent).toContain('This computer2 agents running');
     const localLimit = () => host.querySelector<HTMLInputElement>('input[aria-label="Agents at once"]');
-    const localOptIn = host.querySelector<HTMLElement>('[role="switch"][aria-label="Send work here when it has room"]');
+    const localOptIn = host.querySelector<HTMLElement>('[role="switch"][aria-label="Include in automatic machine selection"]');
     if (!localOptIn) throw new Error('Missing auto machine selection switch');
     // The opt-in shows checked and disabled until its settings read answers.
     const deadline = performance.now() + 2_000;
@@ -122,12 +123,12 @@ test('shows machine status and enrollment errors, and only requests SSH installa
       await act(async () => { await new Promise((resolve) => requestAnimationFrame(resolve)); });
     }
     expect(localOptIn.getAttribute('aria-checked')).toBe('false');
-    expect(localLimit()?.value).toBe('4');
+    expect(localLimit()).toBeNull();
     await act(async () => {
       localOptIn.click();
       await settingSaved.promise;
     });
-    expect(localLimit()?.value).toBe('4');
+    expect(localLimit()).toBeNull();
 
     await click('Add machine');
     const link = document.querySelector<HTMLTextAreaElement>('textarea[name="link"]');
@@ -305,28 +306,20 @@ test('shows a saved window and its hub half as one row and removes both without 
     expect(host.textContent).toContain('Update Old box to see its sessions here.');
     expect(host.textContent).toContain('Connect it over SSH to see its sessions here.');
     expect(host.textContent).not.toContain("Couldn't reach the machine");
+    expect(host.textContent).toContain('1 agent running');
+    expect(host.textContent).not.toContain('of 4 agents');
     const items = await openActions('Workshop');
-    const inclusion = items.find((item) => item.textContent?.startsWith('Send work here when it has room'));
+    const inclusion = items.find((item) => item.textContent?.startsWith('Include in automatic machine selection'));
     if (!inclusion) throw new Error('Missing auto machine selection control');
-    expect(items.some((item) => item.textContent === 'Agents at once…')).toBe(true);
+    expect(items.some((item) => item.textContent === 'Agents at once…')).toBe(false);
     await act(async () => inclusion.click());
     const updatedItems = menuItems();
-    expect(updatedItems.find((item) => item.textContent?.startsWith('Send work here when it has room'))?.getAttribute('aria-checked')).toBe('false');
-    expect(updatedItems.some((item) => item.textContent === 'Agents at once…')).toBe(true);
+    expect(updatedItems.find((item) => item.textContent?.startsWith('Include in automatic machine selection'))?.getAttribute('aria-checked')).toBe('false');
+    expect(updatedItems.some((item) => item.textContent === 'Agents at once…')).toBe(false);
     const switchItem = updatedItems.find((item) => item.textContent === 'Switch this window to it');
     if (!switchItem) throw new Error('Missing switch action');
     await act(async () => switchItem.click());
     expect(switched).toEqual(['host-workshop']);
-
-    const slotsItem = (await openActions('Workshop')).find((item) => item.textContent === 'Agents at once…');
-    if (!slotsItem) throw new Error('Missing session limit action');
-    await act(async () => slotsItem.click());
-    const slotsDialog = document.querySelector('[role="dialog"]');
-    expect(slotsDialog?.textContent).toContain('How many sessions can work on Workshop at the same time');
-    expect(slotsDialog?.querySelector<HTMLInputElement>('input[aria-label="Agents at once"]')?.value).toBe('4');
-    const cancelSlots = [...(slotsDialog?.querySelectorAll('button') ?? [])].find((button) => button.textContent === 'Cancel');
-    if (!cancelSlots) throw new Error('Missing cancel action');
-    await act(async () => cancelSlots.click());
 
     const removeItem = (await openActions('Workshop')).find((item) => item.textContent === 'Remove');
     if (!removeItem) throw new Error('Missing remove action');

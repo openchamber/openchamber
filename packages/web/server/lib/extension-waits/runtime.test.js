@@ -238,14 +238,7 @@ const controlledTimers = () => {
   };
 };
 
-const until = async (check, timeoutMs = 2_000) => {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    if (await check()) return true;
-    await new Promise((resolve) => setTimeout(resolve, 5));
-  }
-  return check();
-};
+const until = check => vi.waitUntil(check, { timeout: 2_000 });
 
 describe('isWaitProvider', () => {
   it('needs the extension enabled, its waits declared, and both service and wake granted', () => {
@@ -1265,6 +1258,105 @@ return args.trigger`;
       await advance(500);
       await removed();
       expect(openCode.state.admitted[0].text).toContain(`Time reached: ${at}`);
+    });
+
+    const pace = { squad: 'squad_abc', afterMinutes: 60, endedBelow: 2 };
+    const watchedSquad = (state = 'running') => {
+      const tasks = [
+        { key: 'one', state: 'done', accepted: true },
+        { key: 'two', state: 'running', attempt: { placed: { name: 'remote' } } },
+        { key: 'three', state: 'running', attempt: { stallAt: 5, progressAt: 1 } },
+        { key: 'four', state: 'blocked', history: [{ report: { state: 'needs-decision' } }] },
+      ].map(t => ({ ...t, brief: t.key, attempts: 1 }));
+      const pool = { poolId: 'pool_abc', state, tasks };
+      const status = { tasks: tasks.map(t => ({ key: t.key, spent: {} })) };
+      return { pool, alarmSources: {
+        readTeam: async () => { throw new Error('offline'); },
+        readSquads: (owner, id) => ({ squads: owner === SESSION && id === pool.poolId ? [{ pool, status }] : [] }),
+      } };
+    };
+
+    it('checks squad pace once at the original deadline after restart', async () => {
+      const dataDir = await makeDataDir();
+      const { alarmSources } = watchedSquad();
+      const first = await setup([], { dataDir, alarmSources });
+      expect((await first.runtime.listWaits(SESSION)).sources[0].params.when.description).toContain('endedBelow');
+      await start(first.runtime, pace);
+      await first.advance(40 * minute);
+      first.runtime.stop();
+      await first.runtime.flush();
+      const second = await setup([], { dataDir, alarmSources, now: first.clock.now });
+      await second.advance(19 * minute);
+      expect(second.openCode.state.admitted).toHaveLength(0);
+      await second.advance(minute);
+      await second.removed();
+      await second.advance(minute);
+      expect(second.openCode.state.admitted).toHaveLength(1);
+      expect(second.openCode.state.admitted[0].text).toContain('1 of 4 ended, 1 working, 1 stuck, 1 waiting for an answer');
+    });
+
+    it.each(['done', 'stopped', 'stopping', 'running'])('drops a satisfied pace check silently (%s)', async state => {
+      const { alarmSources, pool } = watchedSquad(state);
+      const { runtime, advance, openCode, removed } = await setup([], { alarmSources });
+      await start(runtime, pace);
+      if (state === 'running') pool.tasks[1].state = 'cancelled';
+      await advance(60 * minute);
+      await removed();
+      expect(openCode.state.admitted).toHaveLength(0);
+    });
+
+    it('retires only the satisfied condition in a list and refuses unknown squad ids', async () => {
+      const { alarmSources } = watchedSquad();
+      const { runtime, advance, clock, openCode, removed } = await setup([], { alarmSources });
+      await expect(start(runtime, { ...pace, squad: 'squad_other' })).rejects.toThrow(/squad_abc/);
+      await start(runtime, [{ ...pace, endedBelow: 1 }, { at: new Date(clock.now + 61 * minute).toISOString() }]);
+      await advance(60 * minute);
+      expect(openCode.state.admitted).toHaveLength(0);
+      await advance(minute);
+      await removed();
+      expect(openCode.state.admitted[0].text).toContain('Time reached');
+    });
+
+    it('keeps a squad answer through a team outage and reassignment', async () => {
+      const { alarmSources, pool } = watchedSquad();
+      let offline = true;
+      alarmSources.readTeam = async () => {
+        if (offline) throw new Error('offline');
+        return { members: [child('ses_a', 'Compiled')] };
+      };
+      const { runtime, advance, openCode, removed } = await setup([], { alarmSources });
+      await start(runtime, { all: ['squad_abc/one', 'ses_a'] });
+      await advance(minute);
+      expect(openCode.state.admitted).toHaveLength(0);
+      pool.tasks[0].state = 'queued';
+      offline = false;
+      await advance(minute);
+      await removed();
+      expect(openCode.state.admitted[0].text).toMatch(/squad_abc\/one[\s\S]*Compiled/);
+    });
+
+    it('rejects unknown or unowned tasks when setting an alarm', async () => {
+      const { alarmSources } = watchedSquad();
+      const { runtime } = await setup([], { alarmSources });
+      await expect(start(runtime, { task: 'squad_abc/missing' })).rejects.toThrow(/squad_.*key/);
+      await expect(start(runtime, { all: ['ses_a', 'squad_other/one'] })).rejects.toThrow(/squad_.*key/);
+    });
+
+    it('waits once for both a session and a squad task', async () => {
+      const task = { key: 'proof', state: 'running' };
+      const { runtime, advance, openCode, removed } = await setup([], { alarmSources: {
+        readTeam: async () => ({ members: [child('ses_a', 'Compiled')] }),
+        readSquads: () => ({ squads: [{ pool: { tasks: [task] } }] }),
+      } });
+      await start(runtime, { all: ['ses_a', 'squad_abc/proof'] });
+      await advance(minute);
+      expect(openCode.state.admitted).toHaveLength(0);
+      Object.assign(task, { state: 'cancelled', reason: 'Cancelled by owner' });
+      await advance(minute);
+      await removed();
+      await advance(minute);
+      expect(openCode.state.admitted).toHaveLength(1);
+      expect(openCode.state.admitted[0].text).toMatch(/Compiled[\s\S]*Cancelled by owner/);
     });
 
     it('reads the task from the owning squad even if team data is missing', async () => {

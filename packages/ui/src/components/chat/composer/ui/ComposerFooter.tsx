@@ -171,8 +171,8 @@ function ComposerFooterView(props: ComposerFooterProps) {
         >
             {isMobile ? (
                 <>
-                    <div className="flex w-full items-center justify-between gap-x-1.5">
-                        <div className="composer-mobile-actions flex items-center gap-x-2 ps-1">
+                    <div className="@container/composer-footer flex w-full items-center justify-between gap-x-1.5">
+                        <div className="composer-mobile-actions flex flex-1 items-center gap-x-2 @max-[12.1rem]/composer-footer:gap-x-1 ps-1">
                             <ComposerAttachmentControls
                                 isVSCode={isVSCode}
                                 footerIconButtonClass={footerIconButtonClass}
@@ -202,11 +202,13 @@ function ComposerFooterView(props: ComposerFooterProps) {
                                 footerIconButtonClass={footerIconButtonClass}
                                 iconSizeClass={iconSizeClass}
                             /> : null}
-                            {!isBtw ? <SessionGoalObjectiveCounter length={messageLength} /> : null}
+                            {!isBtw ? <div className="flex h-6 w-0 flex-1 flex-wrap content-start items-center overflow-hidden before:h-full empty:hidden @max-[12.1rem]/composer-footer:hidden">
+                                <SessionGoalObjectiveCounter length={messageLength} />
+                            </div> : null}
                         </div>
                         <div className="flex items-center min-w-0 gap-x-1 justify-end">
-                            {waitingForOpenCode ? <OpenCodeStartupNote /> : null}
-                            <div className="flex items-center gap-x-1 flex-shrink-0">
+                            {waitingForOpenCode ? <OpenCodeStartupNote className="shrink-[999]" /> : null}
+                            <div className="flex min-w-0 items-center justify-end gap-x-1 @max-[12.1rem]/composer-footer:gap-x-0.5 [&>button]:shrink [&_.oc-action-disc]:shrink-0">
                                 {!isBtw && showDictation ? <Tooltip><TooltipTrigger asChild><button
                                     type="button"
                                     className={footerIconButtonClass}

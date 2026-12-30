@@ -1,43 +1,43 @@
-import React from 'react';
-
 import { toast } from '@/components/ui';
+import { useRef } from 'react';
+import { confirmAutoTarget } from '@/lib/locations/nodes-api';
+import { machinesDisabled, useDraftMachineReports } from './useDraftMachineReports';
 import { useI18n } from '@/lib/i18n';
-import { chooseAutoTarget } from '@/lib/locations/nodes-api';
-import { captureRuntimeInstance } from '@/lib/runtime-switch';
 import { isAutoModel } from '@/lib/routing/autoModel';
 import { useConfigStore } from '@/stores/useConfigStore';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 
-export function useAutoMachineTarget(projectDirectory: string | null, onDirectoryChange: (directory: string) => void) {
+export function useAutoMachineTarget(enabled: boolean, directory: string | null, onDirectoryChange: (directory: string) => void) {
     const { t } = useI18n();
-    const pending = React.useRef<AbortController | null>(null);
-    return React.useCallback(() => {
-        if (!projectDirectory) return;
+    const model = useConfigStore(({ currentProviderId: provider, currentModelId: id }) =>
+        provider && id && !isAutoModel(provider, id) ? `${provider}/${id}` : null);
+    const { current, choice, accepts, replace, refuse, loading, activityFor } = useDraftMachineReports(enabled, directory, model);
+    const pending = useRef<AbortController | null>(null);
+
+    const pick = async () => {
         const draft = useSessionUIStore.getState().newSessionDraft;
         if (!draft.open) return;
+        if (!current() || !directory || !choice || !accepts(choice)) return toast.error(t('chat.chatInput.machines.autoFailed'));
         pending.current?.abort();
-        const controller = new AbortController();
-        pending.current = controller;
-        const isCurrentRuntime = captureRuntimeInstance();
-        const { currentProviderId, currentModelId } = useConfigStore.getState();
-        const model = currentProviderId && currentModelId && !isAutoModel(currentProviderId, currentModelId)
-            ? `${currentProviderId}/${currentModelId}` : null;
-        const stillSelected = () => {
-            if (controller.signal.aborted || !isCurrentRuntime() || useSessionUIStore.getState().newSessionDraft !== draft) return false;
-            const selected = useConfigStore.getState();
-            return selected.currentProviderId === currentProviderId && selected.currentModelId === currentModelId;
-        };
-        void chooseAutoTarget(projectDirectory, model, controller.signal).then((choice) => {
-            if (!stillSelected()) return;
-            if (!choice.target || !choice.directory) {
-                const reasons = choice.passed.map(({ name, reason }) => `${name}: ${reason}`).join('\n');
-                toast.error(t('chat.chatInput.machines.autoNone'), reasons ? { description: reasons } : undefined);
-                return;
-            }
-            onDirectoryChange(choice.directory);
-            toast.success(choice.target.kind === 'node' ? t('chat.chatInput.machines.autoPicked', { machine: choice.target.name }) : t('chat.chatInput.machines.autoPickedHere'));
-        }, () => {
-            if (stillSelected()) toast.error(t('chat.chatInput.machines.autoFailed'));
-        });
-    }, [onDirectoryChange, projectDirectory, t]);
+        const request = new AbortController();
+        pending.current = request;
+        const confirmed = choice.target && choice.directory ? await confirmAutoTarget(directory, model, {
+            id: choice.target.kind === 'node' ? choice.target.nodeId : 'local', directory: choice.directory,
+        }, request.signal).catch(error => {
+            if (!request.signal.aborted && current() && machinesDisabled(error)) refuse();
+            return null;
+        }) : choice;
+        const latest = useSessionUIStore.getState().newSessionDraft;
+        if (request.signal.aborted || !current() || !latest.open || latest.draftId !== draft.draftId ||
+            latest.directoryOverride !== draft.directoryOverride || latest.selectedProjectId !== draft.selectedProjectId || latest.target !== draft.target) return;
+        if (!confirmed || !accepts(confirmed)) return toast.error(t('chat.chatInput.machines.autoFailed'));
+        replace?.(confirmed);
+        if (!confirmed.target || !confirmed.directory) {
+            const reasons = confirmed.passed.map(({ name, reason }) => `${name}: ${reason}`).join('\n');
+            return toast.error(t('chat.chatInput.machines.autoNone'), reasons ? { description: reasons } : undefined);
+        }
+        onDirectoryChange(confirmed.directory);
+        toast.success(confirmed.target.kind === 'node' ? t('chat.chatInput.machines.autoPicked', { machine: confirmed.target.name }) : t('chat.chatInput.machines.autoPickedHere'));
+    };
+    return { choice, pick, loading, activityFor };
 }

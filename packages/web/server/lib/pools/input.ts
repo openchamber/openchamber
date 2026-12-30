@@ -3,10 +3,10 @@ import type { ControlInput } from '../openchamber-control/contracts.js';
 import { OpenChamberControlError } from '../openchamber-control/error.js';
 
 const EXAMPLES = new Map(Object.entries({
-  'squad.create': 'squad:{title:"Settings audit",goal:"...",approvedModels:["provider/model"],roles:[{name:"check",model:"provider/model",limit:2}],tasks:[{key:"audit",outcome:"...",authority:"...",role:"execute"}],limit:4}',
+  'squad.create': 'squad:{title:"Settings audit",goal:"...",approvedModels:["provider/model"],roles:[{name:"check",model:"provider/model"}],tasks:[{key:"audit",title:"Settings accessibility audit",outcome:"...",authority:"...",role:"execute"}]}',
   'squad.configure': 'squad:{roles:[{name:"check",model:"provider/model",limit:2}],tasks:[{key:"audit",dependsOn:["prepare"]}],limit:4}',
-  'squad.enqueue': 'squad:{tasks:[{key:"audit",outcome:"...",authority:"...",role:"execute",dependsOn:["prepare"],acceptance:"..."}]}',
-  'squad.answer': 'squad:{key:"audit",answer:"..."}, or for a help request squad:{key:"audit",attempt:1,decision:"approve",reason:"...",helper:{key:"audit-review",outcome:"...",authority:"...",role:"execute"}}',
+  'squad.enqueue': 'squad:{tasks:[{key:"audit",title:"Settings accessibility audit",outcome:"...",authority:"...",role:"execute",dependsOn:["prepare"],acceptance:"..."}]}',
+  'squad.answer': 'squad:{key:"audit",answer:"..."}, or for a help request squad:{key:"audit",attempt:1,decision:"approve",reason:"...",helper:{key:"audit-review",title:"Verify audit findings",outcome:"...",authority:"...",role:"execute"}}',
   'squad.accept': 'squad:{key:"audit",reason:"..."}',
   'squad.rework': 'squad:{key:"audit",reason:"..."}',
   'squad.resolve': 'squad:{key:"audit",attempt:1,decision:"retry",reason:"..."}',

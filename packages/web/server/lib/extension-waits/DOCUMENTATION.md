@@ -22,9 +22,18 @@ wakes on the first match. `when` takes one condition or up to 32 alternatives:
 - `{session:id}`, `{all:[ids]}` or `{any:[ids]}` watches up to 100 direct
   children per condition. A current done or failed report counts. An idle
   turn, missing data and an answer from before a new assignment do not.
-  `all` remembers observed results across restarts and reassignment.
-- `{task:"squad_…/key"}` watches the owner's task for `done`, including a
-  task in a closed squad.
+  `all` accepts up to 200 session and squad task ids together, remembers
+  observed results across restarts and reassignment and fires once.
+- `{task:"squad_…/key"}` watches a task for a result, failure, stop or
+  remote silence, including a task in a closed squad. Task references here
+  and in `all` must exist in a squad the caller owns when the alarm starts.
+  A coordinator's planning turn does not finish the squad.
+- `{squad:"squad_…",afterMinutes:60,endedBelow:10}` checks the owner's
+  squad once, relative to the original alarm start. Submitted, landed,
+  stopped and dropped board items count as ended. A squad behind the target
+  returns counts for ended, working, stuck and waiting for an answer.
+  Meeting the target, finishing or stopping retires this condition silently.
+  Other alternatives remain eligible. The last retirement removes the wait.
 - `{waitingMinutes:30}` measures the current wait. `{silentMinutes:30}`
   measures time without progress, including command output. Both cover
   working or waiting children and running squad workers. Add `sessionId` to

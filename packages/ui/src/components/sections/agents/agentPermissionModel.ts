@@ -16,6 +16,7 @@ export const BUILTIN_ACTIONS = [
   'subagent',
   'question',
   'external_directory',
+  'opencode_api',
 ] as const;
 
 export const OPENCHAMBER_ACTIONS = ['openchamber', 'openchamber_schedule', 'openchamber_web', 'openchamber_memory', 'openchamber_knowledge', 'openchamber_notify', 'openchamber_usage', 'openchamber_actions', 'openchamber_render', 'openchamber_image', 'openchamber_secret'] as const;

@@ -149,6 +149,36 @@ describe('parseUiBlock', () => {
     expect(parsed.dropped).toEqual([STRAY_QUOTE_ERROR]);
   });
 
+  test('reply text keeps ASCII quotes touching Han characters and the entire suffix', () => {
+    for (const term of ['包裹真名', '内置被跳过', '非发布构件', '接口只做加法', '坐标拼出的合成文件名']) {
+      const text = `整条线上只有"${term}"带平台信息, ...`;
+      const source = `root = Stack([Callout("${text}")])`;
+      const expected = parseUiBlock(`root = Stack([Callout(${JSON.stringify(text)})])`, true);
+      expect(expected.kind).toBe('ready');
+      expect(parseUiBlock(source, true, true)).toEqual(expected);
+      expect(parseUiBlock(source, true).kind).toBe('invalid');
+    }
+  });
+
+  test('a missing closing quote on a step title key preserves every title and description', () => {
+    const items = ['生存服 B', '创建 ConnectedPlayer', '检查连接归属'].map((title) => `{"title:"${title}",markdown:"..."}`);
+    for (const list of [...items, items.join(',')]) {
+      const source = `root = Stack([Steps([${list}])])`;
+      const expected = parseUiBlock(source.replaceAll('"title:', '"title":'), true);
+      expect(expected.kind).toBe('ready');
+      expect(parseUiBlock(source, true, true)).toEqual(expected);
+      expect(parseUiBlock(source, true).kind).toBe('invalid');
+    }
+    for (const body of [
+      'Steps([{"title:"生存服 B",title:"other"}])',
+      'Steps([{"title:"生存服 B",markdown:"..."}]), Button("OK")',
+    ]) {
+      expect(parseUiBlock(`root = Stack([${body}])`, true, true).kind).toBe('invalid');
+    }
+    const cut = parseUiBlock('root = Stack([Steps([{"title:"生存服 B}])])', true, true);
+    expect(cut).toMatchObject({ dropped: expect.arrayContaining([expect.stringContaining('missing required field')]) });
+  });
+
   test('finished replies recover quoted labels and series without changing the chart data', () => {
     for (const chart of ['LineChart', 'BarChart', 'Heatmap']) {
       const source = `root = Stack([chart])\nchart = ${chart}(["Team "Альфа" today","Feb"], [Series("Plan "A"",[3,5])])`;

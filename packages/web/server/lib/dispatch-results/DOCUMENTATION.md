@@ -2,7 +2,20 @@
 
 ## Purpose
 
-Delivers the result of a session an agent dispatched with `returnResult` back
+Background assignments to owned workers register automatically. For other
+sessions the caller requests a reply with `returnResult`. If registration
+fails after dispatch, retry the same assignment without sending its prompt
+again. After two failures, retain the receipt in `dispatch-receipts`, retry
+on startup and every 30 seconds, and expose the pending delivery problem
+to team status until the store accepts the registration.
+For a remote follow-up the worker saves the receipt and the hub records
+the delivery problem on the matching delegation. While loading the team,
+the hub checks affected online machines only. The machine verifies the
+hub and owner and confirms the follower after startup recovery and all
+pending registrations for that pair have cleared. A missing response
+keeps the warning visible. A newer failure supersedes an in-flight check.
+
+Delivers the result of a session an agent dispatched back
 into the session that dispatched it, and wakes that session. The agent's
 `session.create`, `session.send` or `session.fork` call returns at once; when
 the dispatched session's turn ends, its final answer arrives as a synthetic
@@ -15,6 +28,24 @@ agent's whole turn open for up to ten minutes. The CLI keeps `--wait`, since a
 terminal has no session to deliver into.
 
 ## Files
+
+`provider-recovery.ts` stores the local owned session's hand-off, retry
+number and pending prompt ID with its delivery receipt. After ten minutes
+without output it checks live OpenCode activity, the latest assistant step,
+tools, jobs, shells and reported waits. The server records the interruption
+before requesting it. Only that interrupted turn advances the cursor without
+delivery. A scheduled retry gets ten minutes from the latest retry time,
+up to thirty minutes from the first failure in an uninterrupted series.
+The same session receives a short instruction to continue. A second
+interruption moves delivery and the pending Watch request to a fresh
+owned session in the same directory. It receives the assignment and
+follow-ups, the previous session ID, bounded tool history and last text,
+and instructions to verify existing work and avoid repeating external
+actions. Owner messages preserve supervision, retry count and any limits
+they leave unchanged. A third stall reports `model provider did not answer`
+with the last silent interval and available error. A normal completion or a user interruption uses
+the normal delivery path. Remote assignments keep the silence notice where
+the server cannot confirm whether commands are still running.
 
 - `runtime.ts` — `createDispatchResultsRuntime(...)`: pending entries,
   persistence, the delivery loop, event handling. `turns.ts` holds the pure
@@ -78,13 +109,11 @@ comes from the agent tool (`contextSessionId`).
 
 ## Invariants
 
-- Raw JSON from the results file, from OpenCode and from hub events is parsed
-  only through the boundary schemas at the top of `runtime.ts`, the status
-  fields of an entry in `status-delivery.ts` and the report in `report.ts`; the
-  rest of the module branches on what those schemas return.
-- Public entry, registration, outcome, message and dependency types belong to
-  `runtime.ts`. Entry types derive from the persistence schema, including its
-  optional and nullable fields. Relative imports retain `.js` specifiers.
+- `dispatch-entry.ts` validates each saved entry and defines the registration
+  and parent message types. It uses the status fields from `status-delivery.ts`
+  and recovery state from `provider-recovery.ts`. `runtime.ts` re-exports the
+  public types and validates the file envelope and OpenCode responses.
+- `events.ts` validates hub events and `report.ts` validates session reports.
 
 ### Why requests receive a response schema
 
@@ -493,10 +522,9 @@ Quiet turns that ended before the answering one stay in `passed`, so each text
 reaches the parent once.
 
 The entry keeps the messages as `asked`. `session.send` hands over the id
-OpenCode gave the prompt, through `register` with `returnResult` and through
-`noteParentMessage` without it. `noteParentMessage` starts no delivery: it
-marks an entry that exists, so a child created with `returnResult: false`
-stays silent. The tick finds the `user` record with that id, and the first idle
+OpenCode gave the prompt, through `register` for owned assignments and
+explicit result requests. `noteParentMessage` starts no delivery: it
+marks an entry that exists. The tick finds the `user` record with that id, and the first idle
 record after it is the turn that answers, also when something else started that
 turn. OpenCode returns no id for a command, so
 `../openchamber-sessions/command-position.ts` reads the newest record and the
@@ -575,10 +603,12 @@ the one it waited for.
 
 ### Why a working subagent is found from what is busy and not from its job
 
-OpenCode removes a subagent's job once its report is delivered, and it reports
-every time the subagent goes idle, also with an interim note while its own
-command runs. The job list then holds only that command, under the subagent's
-session, and nothing at all once the command's end wakes the subagent again.
+OpenCode removes a subagent's job once its report is delivered. Before 2.7,
+which an external OpenCode can still be, it reports every time the subagent
+goes idle, also with an interim note while its own command runs. The job list
+then holds only that command, under the subagent's session, and nothing at all
+once the command's end wakes the subagent again. From 2.7 the report waits for
+that command, unless the command was started as persistent.
 Read from the subagent's job, such a subagent counted as ended: the child was
 told so with the interim note as the result, and its next `waiting` report was
 refused as a wait on nothing. So `own-work.ts` starts from the busy sessions
@@ -640,8 +670,9 @@ runs, so it names the turn whatever the reads see and whatever the clocks say.
 
 ### Why a turn without a status is silent while the wait still runs
 
-Every idle of a subagent wakes its parent in OpenCode, so a waiting child is
-woken by interim notes that change nothing. A reminder after such a turn
+Before OpenCode 2.7 every idle of a subagent wakes its parent, so a waiting
+child is woken by interim notes that change nothing. Later versions still wake
+it for each subagent that ends while others run. A reminder after such a turn
 made it report `waiting` again, which cost a second full turn and a note to
 the parent: 165 turns of one team did nothing else. The wait the child
 reported is still true while what it names runs, so the server keeps it.

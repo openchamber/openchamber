@@ -156,6 +156,16 @@ const leadRecap = async (at?: number) => {
   });
 };
 
+test('Recap wraps the entire lead summary including the last blocker', async () => {
+  summary = `${'Stable/Canary works. '.repeat(30)}Signing is blocked.`;
+  refresh.needed = false;
+  await leadRecap(1);
+  await settle();
+  const paragraph = document.querySelector('p');
+  expect(paragraph?.textContent).toBe(summary);
+  expect(paragraph?.className).toContain('[overflow-wrap:anywhere]');
+});
+
 test('turning lead mode back on rejects the previous summary even if the server returns it again', async () => {
   summary = 'Former team';
   refresh.needed = false;
