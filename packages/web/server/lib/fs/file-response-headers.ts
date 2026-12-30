@@ -17,11 +17,12 @@ export const setRawFileHeaders = (res: Response, mimeType: string, fileName: str
   if (html || mimeType.endsWith('+xml') || mimeType.endsWith('/xml') || mimeType.endsWith('/javascript')) {
     sandboxFileResponse(res, 'sandbox');
   }
-  if (html || download) {
+  if (html || download || mimeType === 'application/pdf') {
     const asciiOnly = fileName.replace(/[^\p{ASCII}]|\p{Cc}|["\\]/gu, '');
     const fallback = asciiOnly || 'file';
     const encoded = encodeURIComponent(fileName);
-    res.setHeader('Content-Disposition', `attachment; filename="${fallback}"; filename*=UTF-8''${encoded}`);
+    const disposition = html || download ? 'attachment' : 'inline';
+    res.setHeader('Content-Disposition', `${disposition}; filename="${fallback}"; filename*=UTF-8''${encoded}`);
   }
   res.setHeader('Cache-Control', 'no-store');
   res.setHeader('Referrer-Policy', 'no-referrer');

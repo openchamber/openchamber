@@ -2718,6 +2718,23 @@ describe('fs raw download Content-Disposition', () => {
     expect(cd).toContain('filename="readme.txt"');
     expect(cd).toContain("filename*=UTF-8''readme.txt");
   });
+
+  it('names inline PDFs so the built-in viewer downloads the real file name', async () => {
+    const fsPromises = {
+      realpath: vi.fn(async (targetPath) => targetPath),
+      stat: vi.fn(async () => ({ isFile: () => true, size: 7 })),
+      open: openBytes(Buffer.from('content')),
+    };
+    const handler = registerRaw(fsPromises);
+
+    const res = await callRaw(handler, { path: '/repo/no-knead-ovennacht-450g.pdf' });
+
+    expect(res.statusCode).toBe(200);
+    const cd = res.res.getHeader('content-disposition');
+    expect(cd).toMatch(/^inline;/);
+    expect(cd).toContain('filename="no-knead-ovennacht-450g.pdf"');
+    expect(cd).toContain("filename*=UTF-8''no-knead-ovennacht-450g.pdf");
+  });
 });
 
 describe('fs list symlink path space (issue 2627)', () => {
