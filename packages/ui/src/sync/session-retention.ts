@@ -124,7 +124,7 @@ const retentionTimestamp = (session: Session, onlyArchived: boolean): number => 
   onlyArchived ? session.time?.archived ?? 0 : session.time?.updated ?? session.time?.created ?? 0
 );
 const isArchived = (session: Session): boolean => Boolean(session.time?.archived);
-const isOnMachine = (session: Session | undefined): boolean => (
+export const isOnMachine = (session: Session | undefined): boolean => (
   !!session && nodeIdOfLocation(resolveGlobalSessionDirectory(session)) !== null
 );
 
