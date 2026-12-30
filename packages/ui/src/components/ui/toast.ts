@@ -134,6 +134,13 @@ const registerToastId = (notificationId: string, toastId: string | number): void
   else toastIdsByNotification.set(notificationId, new Set([key]));
 };
 
+const forgetToastId = (notificationId: string, toastId: string | number): void => {
+  const ids = toastIdsByNotification.get(notificationId);
+  if (!ids) return;
+  ids.delete(String(toastId));
+  if (ids.size === 0) toastIdsByNotification.delete(notificationId);
+};
+
 const showRecordedToast = (
   severity: NotificationSeverity,
   show: (message: string | ReactNode, data?: ExternalToast) => string | number,
@@ -150,9 +157,11 @@ const showRecordedToast = (
     action,
     onAutoClose: (toastItem) => {
       closedByTimeout = true
+      if (notificationId) forgetToastId(notificationId, toastItem.id)
       data?.onAutoClose?.(toastItem)
     },
     onDismiss: (toastItem) => {
+      if (notificationId) forgetToastId(notificationId, toastItem.id)
       closeRecordedToast(notificationId, closedByTimeout)
       data?.onDismiss?.(toastItem)
     },
