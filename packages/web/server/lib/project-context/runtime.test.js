@@ -1083,6 +1083,22 @@ describe('parsePlanMarkdown', () => {
   test('empty input yields the default title', () => {
     expect(parsePlanMarkdown('')).toEqual({ title: 'Plan', body: '' });
   });
+
+  test.each([
+    ['trims blank space around the title', '# Title  \t\n\nBody', { title: 'Title', body: 'Body' }],
+    ['takes the title from the line after a lone hash', '#\nOn the next line\nrest', { title: 'On the next line', body: 'rest' }],
+    ['reads a heading of blank space as the default title', '#  ', { title: 'Plan', body: '' }],
+    ['keeps a hash and one space as the body', '# ', { title: 'Plan', body: '#' }],
+  ])('%s', (_label, raw, expected) => {
+    expect(parsePlanMarkdown(raw)).toEqual(expected);
+  });
+
+  test('a title with a very long run of spaces parses in milliseconds', () => {
+    const startedAt = performance.now();
+    const parsed = parsePlanMarkdown(`# a${' '.repeat(100_000)}b\n\nbody`);
+    expect(performance.now() - startedAt).toBeLessThan(500);
+    expect(parsed).toEqual({ title: `a${' '.repeat(159)}`, body: 'body' });
+  });
 });
 
 describe('plan progress and session', () => {

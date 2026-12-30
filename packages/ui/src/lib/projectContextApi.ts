@@ -98,13 +98,27 @@ export const PROJECT_NOTE_BODY_MAX_LENGTH = 3000;
 export const PROJECT_TODO_TEXT_MAX_LENGTH = 1000;
 export const PROJECT_PLAN_TITLE_MAX_LENGTH = 160;
 
+const PLAN_HEADING = /^\s*#\s+(\S(?:.*\S)?)\s*(?:\n+|$)/;
+const PLAN_HEADING_MARK = /^\s*#(\s*)/;
+
+const readPlanHeading = (text: string): { title: string; end: number } | null => {
+  const heading = PLAN_HEADING.exec(text);
+  if (heading) return { title: heading[1] ?? '', end: heading[0].length };
+  const mark = PLAN_HEADING_MARK.exec(text);
+  if (!mark) return null;
+  const blank = mark[1] ?? '';
+  const used = mark[0].length === text.length ? blank.length : blank.lastIndexOf('\n') + 1;
+  if (!/./.test(blank.slice(1, used))) return null;
+  return { title: '', end: mark[0].length - blank.length + used };
+};
+
 export const parsePlanMarkdown = (raw: string, fallback: string): { title: string; body: string } => {
   const normalized = (typeof raw === 'string' ? raw : '').replace(/\r\n?/g, '\n');
-  const heading = normalized.match(/^\s*#\s+(.+?)\s*(?:\n+|$)/);
+  const heading = readPlanHeading(normalized);
   if (heading) {
     return {
-      title: heading[1].trim() || fallback,
-      body: normalized.slice(heading[0].length).replace(/^\n+/, ''),
+      title: heading.title || fallback,
+      body: normalized.slice(heading.end).replace(/^\n+/, ''),
     };
   }
   const firstLine = normalized.split('\n').map((line) => line.trim()).find(Boolean);

@@ -122,13 +122,27 @@ export const todosInput = z.tuple([z.unknown(), z.number()]).transform(([value, 
 
 export const planTitleInput = z.unknown().transform((value) => clampLength(asNonEmptyString(value) || '', PROJECT_PLAN_TITLE_MAX_LENGTH));
 
+const PLAN_HEADING = /^\s*#\s+(\S(?:.*\S)?)\s*(?:\n+|$)/;
+const PLAN_HEADING_MARK = /^\s*#(\s*)/;
+
+const readPlanHeading = (text: string): { title: string; end: number } | null => {
+  const heading = PLAN_HEADING.exec(text);
+  if (heading) return { title: heading[1] ?? '', end: heading[0].length };
+  const mark = PLAN_HEADING_MARK.exec(text);
+  if (!mark) return null;
+  const blank = mark[1] ?? '';
+  const used = mark[0].length === text.length ? blank.length : blank.lastIndexOf('\n') + 1;
+  if (!/./.test(blank.slice(1, used))) return null;
+  return { title: '', end: mark[0].length - blank.length + used };
+};
+
 export const parsePlanMarkdown = (raw: string) => {
   const normalized = raw.replace(/\r\n?/g, '\n');
-  const match = normalized.match(/^\s*#\s+(.+?)\s*(?:\n+|$)/);
-  if (match) {
+  const heading = readPlanHeading(normalized);
+  if (heading) {
     return {
-      title: planTitleInput.parse(match[1]) || 'Plan',
-      body: normalized.slice(match[0].length).replace(/^\n+/, ''),
+      title: planTitleInput.parse(heading.title) || 'Plan',
+      body: normalized.slice(heading.end).replace(/^\n+/, ''),
     };
   }
   const firstLine = normalized.split('\n').map((line) => line.trim()).find(Boolean) || 'Plan';
