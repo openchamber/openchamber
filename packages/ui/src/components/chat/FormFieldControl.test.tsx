@@ -107,7 +107,7 @@ describe('question options', () => {
         expect(answer()).toBe('none');
         expect(row('API')?.getAttribute('aria-pressed')).toBe('false');
         // The radio mark is a toggle too: pressing it twice picks and clears.
-        const mark = row('Links')?.querySelector<HTMLElement>('button[aria-pressed]');
+        const mark = row('Links')?.querySelector<HTMLElement>('.oc-control-choice');
         await act(() => mark?.click());
         expect(answer()).toBe('"links"');
         await act(() => mark?.click());

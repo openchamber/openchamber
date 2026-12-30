@@ -105,6 +105,25 @@ async function expectBrief(text: string) {
   expect(container.textContent).toContain(text);
 }
 
+test('the open panel reloads the current file only for its own lead', async () => {
+  const { routed, setBrief } = await openBrief('/repo', null);
+  const change = (sessionId: string) => ControlStream.current?.onmessage?.({
+    data: JSON.stringify({ type: 'openchamber:lead-brief-changed', properties: { sessionId } }),
+  });
+  setBrief('Check the phone before shipping.');
+  jest.useFakeTimers();
+  try {
+    await act(async () => { change('ses_other'); jest.advanceTimersByTime(200); });
+    expect(routed).toHaveLength(1);
+    await act(async () => { change(LEAD); jest.advanceTimersByTime(200); });
+    expect(routed).toHaveLength(2);
+  } finally {
+    jest.useRealTimers();
+  }
+  await expectBrief('Check the phone before shipping.');
+  expect(container.textContent).not.toContain('widget');
+});
+
 for (const { owner, directory, id, connect, other } of [
   { owner: 'machine', directory: MACHINE_LEAD, id: MACHINE, connect: 'machineConnected', other: 'spaceConnected' },
   { owner: 'space', directory: SPACE_LEAD, id: SPACE, connect: 'spaceConnected', other: 'machineConnected' },

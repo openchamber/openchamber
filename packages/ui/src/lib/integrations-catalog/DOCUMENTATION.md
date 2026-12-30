@@ -48,7 +48,7 @@ Transparent vendor icons receive a white backing so dark marks remain visible on
 - An entry bundles components: at most one MCP server, plus OpenCode plugins, skills, or an OpenChamber extension. The entry id is also the MCP server name in the user's config.
 - The main part is the MCP server when the entry has one, else its first component. An entry counts as installed once its main part is; a missing bundled skill gets its own Install on the detail page.
 - Uninstall removes only what the catalog put there. Skills are deleted from the user's OpenCode skills folder by `skillDir`, so a same-named skill the user keeps elsewhere survives.
-- Enterprise mode hides the whole page (`SidebarHeader`). Administrator-curated sources do not exist yet; see `enterprise-boundary` before changing that.
+- Enterprise mode hides the whole page (`SidebarHeader`). Administrator-curated sources do not exist yet; see [enterprise policy](../../../../../.agents/skills/security-boundaries/references/enterprise.md) before changing that.
 
 ## What belongs
 
@@ -91,7 +91,7 @@ Done when every candidate has a verdict, and every entry you add matches its ver
 - Place it in `registry.ts` next to entries of the same auth kind, with one or two categories from `CATALOG_CATEGORY_ORDER`. `CATALOG_FEATURED_IDS` is the opening section; change it only when asked.
 - Bundle the vendor's own skills only when they work with the server: the agent uses them alongside its tools (Render deploy and debug, the Exa research orchestrator). Skip skills that teach calling the vendor's REST API by hand, and framework-by-framework families. A skill installs under its folder basename, so the basename must name the skill on its own and stay unique (PostHog's `all` and `api` folders cannot be bundled). Its frontmatter `name` must be a plain kebab-case name OpenCode accepts: Webflow's `webflow-mcp:site-audit` style names are skipped. Skip skills that drive a vendor CLI or their own curl scripts (Tavily, Browserbase, Parallel research, Axiom SRE); the vendor's MCP server is what the entry installs. Set `skillName` when the SKILL.md frontmatter name differs from the folder.
 - Plugins pin a major version in `spec` and carry `license`.
-- Write `integrationsCatalog.entry.<id>.description` (one line: what the agent does with it) and `.details` (two or three sentences, mention bundled skills) in every locale block; `locale-ui-patterns` owns translation.
+- Write `integrationsCatalog.entry.<id>.description` (one line: what the agent does with it) and `.details` (two or three sentences, mention bundled skills) in every locale block; [UI language](../../../../../.agents/skills/openchamber-ui-guidance/references/localization.md) owns translation.
 - Brand: add the simple-icons slug to `BRANDS` in `generate-brand-icons.mjs` and run it. When simple-icons has no glyph, add the vendor's own app icon to `LOGOS` in `generate-vendor-logos.mjs` (its iOS touch icon, a favicon of 120px or more, or its GitHub organization avatar), run it and look at the result: a GitHub placeholder avatar or a 32px favicon is worse than no logo. Without either the entry shows `icon` from the sprite; a new sprite name needs `bun run icons:generate`.
 - Run the catalog tests (`IntegrationsCatalogView.test.tsx`, `registry.test.ts`, `i18n/messages.test.ts`), then `bun run check:changed`.
 

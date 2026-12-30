@@ -26,9 +26,7 @@ const trackSchema = z.object({
   sessionId: z.string().optional().catch(undefined),
 });
 
-export type LeadTrack = z.infer<typeof trackSchema>;
-
-const newsSchema = z.object({ text: z.string(), at: z.number().finite() });
+type LeadTrack = z.infer<typeof trackSchema>;
 
 const questionBeforeCardsSchema = z.union([
   z.string().transform((question) => ({ question, options: new Array<string>(), recommended: undefined })),
@@ -53,13 +51,11 @@ const digestSchema = z.object({
   needsYou: z.array(questionBeforeCardsSchema).optional().catch(undefined),
   tracks: z.array(trackSchema).optional().catch(undefined),
   now: z.array(z.string()).optional().catch(undefined),
-  news: z.array(z.union([z.string().transform((text) => ({ text, at: undefined })), newsSchema])).catch([]),
   suggestions: z.array(z.string()).catch([]),
   updatedAt: z.number().finite(),
-}).transform(({ questions, needsYou, tracks, now, news, suggestions, updatedAt }) => ({
+}).transform(({ questions, needsYou, tracks, now, suggestions, updatedAt }) => ({
   questions: questions ?? (needsYou ?? []).map((item) => questionFromBeforeCards(item, updatedAt)),
   tracks: tracks ?? (now ?? []).map((line, index): LeadTrack => ({ id: `s-${index + 1}`, title: '', line, sessionId: undefined })),
-  news: news.map(({ text, at }) => ({ text, at: at ?? updatedAt })),
   suggestions,
   updatedAt,
 }));
@@ -70,6 +66,7 @@ const leadSchema = z.object({
   openchamber: z.object({
     lead: z.object({
       at: z.number().finite(),
+      summary: z.object({ sessionId: z.string(), text: z.string().trim().min(1), at: z.number().int().nonnegative().max(8640000000000000) }).optional().catch(undefined),
       digest: digestSchema.optional().catch(undefined),
       dismissed: z.array(z.string()).optional().catch(undefined),
       answered: z.array(z.string()).optional().catch(undefined),
@@ -137,6 +134,12 @@ const readSessionLead = (session: Pick<Session, 'metadata' | 'parentID'> | null 
 
 export const isLeadSession = (session: Session | null | undefined): boolean => readSessionLead(session) !== null;
 
+export const getLeadSummary = (session: Session | undefined) => {
+  const lead = readSessionLead(session);
+  const summary = lead?.summary;
+  return summary && summary.sessionId === session?.id && summary.at >= lead.at ? summary : undefined;
+};
+
 export const getLeadMarkAt = (session: Session | null | undefined): number | null => readSessionLead(session)?.at ?? null;
 
 export type SessionLeadAvatar = LeadAvatar & { at: number; directory: string };
@@ -161,7 +164,7 @@ export const getLeadDigest = (session: Pick<Session, 'metadata' | 'parentID'> | 
     questions: digest.questions.filter((item) => !answered.has(answeredQuestionKey(item))),
     suggestions: digest.suggestions.filter((item) => !dismissed.has(sameText(item))),
   };
-  if (visible.questions.length + visible.tracks.length + visible.news.length + visible.suggestions.length === 0) return null;
+  if (visible.questions.length + visible.tracks.length + visible.suggestions.length === 0) return null;
   return visible;
 };
 
@@ -183,7 +186,7 @@ const reportSchema = z.object({
   }),
 });
 
-export type SessionReport = z.infer<typeof reportSchema>['openchamber']['report'];
+type SessionReport = z.infer<typeof reportSchema>['openchamber']['report'];
 
 export const readSessionReport = (session: Session | null | undefined): SessionReport | null => (
   parseMetadata(reportSchema, session?.metadata).data?.openchamber.report ?? null

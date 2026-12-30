@@ -34,7 +34,7 @@ export const isOperatorChildSession = (session: Pick<Session, 'metadata'> | null
 );
 
 export const metadataAfterTakeOver = (metadata: Metadata, now: number): Metadata => {
-  const { kind: _kind, parentID: _parentID, report: _report, remoteOwner: _remoteOwner, ...namespace } = openchamberSchema.safeParse(metadata).data?.openchamber ?? {};
+  const { kind: _kind, parentID: _parentID, report: _report, remoteOwner: _remoteOwner, authority: _authority, ...namespace } = openchamberSchema.safeParse(metadata).data?.openchamber ?? {};
   return withSessionWorkState({ ...metadata, openchamber: namespace }, 'open', now);
 };
 

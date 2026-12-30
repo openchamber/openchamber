@@ -2,6 +2,9 @@ import type { DispatchEntry, DispatchOutcome } from './runtime.js';
 import type { FollowedTurn } from './turns.js';
 
 const ANSWER_CHAR_LIMIT = 50_000;
+const LAST_REPLY_LIMIT = 2000;
+export const lastReplyExcerpt = (text: string) => text.length > LAST_REPLY_LIMIT
+  ? `${text.slice(0, LAST_REPLY_LIMIT - 1).replace(/[\ud800-\udbff]$/u, '').trimEnd()}…` : text;
 export const WAIT_LIMIT_MS = 30 * 60_000;
 export const UNENDED_WAIT_MS = 5 * 60_000;
 const SHOWN_WORK = 5;

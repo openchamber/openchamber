@@ -15,6 +15,18 @@ owner projection without running a scheduler or owning tasks.
 
 ## Invariants
 
+A lead gives each task `outcome` (what must be true and why) and `authority`
+(what the worker decides). This applies to `squad.create`, `squad.enqueue`,
+replacements in `squad.configure` and helpers in `squad.answer`. A patch
+without a new assignment keeps both. Other sessions can still use `brief`.
+The control service maps the requested outcome to the stored `brief`, because
+the queue already uses `outcome` for the worker's verdict. Stored tasks and
+discovery reports without authority keep working. Each admission, including
+a remote follow-up, replaces the session's authority before the prompt so a
+reused worker cannot carry a previous task's grant into the next one. The
+worker can reread it in `squad.result`. Team rules reach workers through
+session instructions. Squad knowledge holds findings for the squad.
+
 The owner supplies approved models. The first is the explicit default for
 discover and execute. Only owner configuration can change a model or target.
 Machine admission, permissions and placement use the workflow agent router.
@@ -80,6 +92,16 @@ new attempt, `cancel` drops the task and the work that depends on it, `finish`
 settles on the final report already accepted. The decision is stored on the
 attempt and applied only when the worker is idle and its commands have ended, so
 it never lets a second writer in. An unreachable machine therefore delays it.
+`close` ends a finished partial or failed result, or a blocked task, as it is:
+the outcome stays, the reason is kept in `closed`, and the task counts as
+accepted. Closing a check also accepts the work it checked, unless that work has
+`requireAcceptance`. When other work waits for the result the call is refused
+with its keys until `dependents` says `start` or `cancel`. `start` covers the
+work that waits at that moment, also a task that asked for a `pass`. A task
+added later with that condition still waits. A blocked task closes with the
+verdict of its last report, or `blocked` when it gave none. A check of closed
+work changes nothing in it and holds nobody else.
+
 Cancelling a check drops that requirement and asks the owner to accept the
 checked work, and a new check may take its place.
 
@@ -91,6 +113,9 @@ For a resource held by another squad it names that squad's id and task key, neve
 its goal.
 
 Times and spend are optional in the stored body, so older squads still load.
+A stored task may keep fields of removed features (`area`, `budget`, `landing`):
+reading drops unknown ones, while a call with one is refused. A stop at a token
+budget, stored as `limit`, reads as a retry.
 `queuedAt` is the latest queueing, `startedAt` the first claim. Spend adds up
 over attempts. A reused session contributes the difference from the previous
 idle reading. If either reading is missing, a delta is unknown. A failed read
@@ -99,7 +124,8 @@ past 15 seconds. Live spend comes from the local session index; a worker on
 another machine shows `missing` until its turn arrives. What `status.ts`
 computes stays out of `projection()`, which is saved as the summary.
 `openStatuses` gives the same view of an owner's unfinished squads to
-`lead.team` (`../session-lead/`).
+`lead.team` (`../session-lead/`), and `squads` adds the finished ones that are
+not closed for the board (`../work-board/`).
 
 ## Decisions
 
@@ -163,12 +189,24 @@ away was rejected: it ends the claim, so the report of a worker that goes on by
 itself is refused and its context is lost. A final report accepted before the
 restart settles without a wake.
 
-### Why silence only alerts the owner
+### Worker waits and silence
 
-Each claim has one deadline. After 15 minutes without observed activity, the
-owner gets a notice naming the worker, machine and reserved resources. A wait
-extends the deadline to twice its first estimate, or one hour without an
-estimate. A progress or final report ends that wait. The owner can investigate
+`waiting` suspends silence alerts until a progress or final report. Of 549
+measured alerts, 69% arrived inside an estimate the worker had renewed.
+The worker's machine already watches its jobs to hold the claim. It gives
+the normal result 30 seconds to start a turn, then sends the worker one
+check-in if the named job ended or nothing is left to wake it. `minutes`
+never triggers a wake. `waitingFor`, `waitingOn`, `waitSince` and the newest
+known `lastOutputAt` describe the wait. The machine sends only the command ID
+and output timestamp through the claim's outbox. The hub checks the machine,
+session, task and fence before updating the board.
+
+Outside a reported wait, 15 minutes without activity can raise a silence
+notice. A running local command or a paused squad defers that check. One
+silence raises one notice. A worker that moves briefly and goes silent again
+is reported after a doubled interval, up to 2 hours, until it has worked
+longer than that interval. For leads, silence and ordinary completion stay
+on the board. Questions and missing results wake them immediately. The owner can investigate
 without interrupting a long command or freeing a resource on a disconnected
 machine. A technical failure blocks even an independent task and asks the
 owner for a decision. A completed negative audit is a result.
@@ -281,20 +319,31 @@ constraints before saving the report. Ordinary questions use no prefix.
 
 Only the owner can use `squad.answer` with `{key,attempt,decision,reason}`.
 `decline` and `approve` without a helper resume the worker with the reason.
-On approval the owner can include `helper:{key,brief,role?,resources?,acceptance?}`.
+On approval the owner can include `helper:{key,outcome,authority,role?,resources?,acceptance?}`.
 The decision, fresh task and `result` dependency commit together. The usual
 role, model and resource checks apply. The requester gets the helper's
 evidence even for a negative finding. A technical failure wakes the owner.
 A repeated or late decision cannot add work after that attempt's question
 closes. Ordinary questions keep `{key,answer}`.
 
+### When a lead hears from a squad
+
+The control service takes `wakeOnDone` from each task on create or enqueue
+before handing it to the queue. Only the lead chooses a wake. The choice
+survives restart in Watch beside any sessions in the same group. A worker
+asking for a decision or stopping without a report wakes the lead immediately.
+Reported failures and silence stay on the board. Watch checks running and
+eligible tasks before declaring the team idle, so the gap between a worker
+finishing and the next claim cannot end the run. Other owners keep the
+squad's direct delivery.
+
 ### Why facts have their own table
 
 The queue snapshot only stages new facts. Saving it also commits them to
 `pool_facts`, unique by squad and trimmed text, keeping the first author's
 task, session and attempt. Opening a pre-table store moves existing inline
-facts in order in one transaction. A new claim includes only complete recent
-entries within its prompt budget. The archive stays searchable by source or
+facts in order in one transaction. A new claim includes up to 20 recent
+entries within 5,000 characters, each cut at 800 with a pointer to the whole. The archive stays searchable by source or
 text. `after` is the last returned id for that query, including when the
 response budget ends the page before the requested limit.
 

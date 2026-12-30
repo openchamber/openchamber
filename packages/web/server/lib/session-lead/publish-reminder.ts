@@ -42,9 +42,9 @@ const reminderId = ({ id, time }: TurnEnd) => {
 };
 export const publishReminderText = (titles: readonly string[], cancelled: boolean) => [
   'What you wrote on a recent background turn stayed in Activity, so the user has not seen it.',
-  cancelled ? 'lead.publish was cancelled: it sends only a final answer written right after it, with no tool call or new message in between.' : '',
+  cancelled ? 'Your earlier call to lead.publish was cancelled because it had no text and the next step was not a completed answer.' : '',
   titles.length ? `These question cards were opened without telling the user in Chat:\n${titles.map((title) => `- ${title}`).join('\n')}` : '',
-  'Call lead.publish as your last tool now, then write what the user must know as a complete reply. If it no longer matters to them, end the turn with one line instead. This reminder comes once.',
+  'Call lead.publish with the complete reply in text. If it no longer matters to the user, end the turn with one line instead. This reminder comes once.',
 ].filter(Boolean).join('\n\n');
 
 export const createPublishReminder = ({ client, readSessionMetadata, readArchiveOverlay }: {
@@ -63,7 +63,7 @@ export const createPublishReminder = ({ client, readSessionMetadata, readArchive
   const session = await client(directory).session.get({ sessionID }, { signal });
   if (session.revert || archivedWithOverlay(sessionID, session.time.archived ?? null, await readArchiveOverlay()) != null) return;
   await client(directory).session.synthetic({
-    sessionID, id: reminderId(end), delivery: 'steer', resume: true,
+    sessionID, id: reminderId(end), delivery: 'queue', resume: true,
     metadata: { source: PUBLISH_REMINDER_SOURCE },
     text: publishReminderText(titles, cancelled),
   }, { signal }).catch((error) => {

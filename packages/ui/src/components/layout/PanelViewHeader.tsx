@@ -26,7 +26,7 @@ export function PanelViewHeader<Id extends string>({ tabs, selected, onSelect, l
   const headerRef = React.useRef<HTMLDivElement | null>(null);
   useToolbarFit(headerRef, HEADER_FIT);
   return (
-    <div ref={headerRef} className="workflows-header @container flex min-w-0 flex-1 flex-nowrap items-center gap-1.5 overflow-hidden ps-1 pe-1">
+    <div ref={headerRef} className={cn('workflows-header @container flex min-w-0 flex-1 flex-nowrap items-center gap-1.5 overflow-hidden ps-1 pe-1', !leading && '-ms-1')}>
       {leading}
       <nav className={cn('flex shrink-0 items-center gap-1', leading && 'ms-1')} aria-label={label}>
         {tabs.map((entry) => (

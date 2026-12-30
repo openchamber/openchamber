@@ -26,6 +26,7 @@ const readWorkerOutput = (output: Buffer) => {
   readString();
   while (output[offset] === 0) offset++;
   for (let i = 0; i < argc; i++) readString();
+  while (output[offset] === 0) offset++;
   const env: Record<string, string> = Object.create(null);
   while (offset < output.length && output[offset] !== 0) {
     const variable = readString();

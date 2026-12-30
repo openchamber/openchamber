@@ -119,9 +119,13 @@ describe('agent tool action allowlist', () => {
 
   it('refuses a misspelled field before dispatch for every agent action', async () => {
     const { runtime, executeAction } = await createRuntime();
-    for (const action of Object.keys(AGENT_TOOL_ACTION_TITLES)) {
+    const takesSquadInput = (action) => /^squad\.(?!list|status|pause|resume|stop|close)/.test(action);
+    for (const action of Object.keys(AGENT_TOOL_ACTION_TITLES).filter((name) => !takesSquadInput(name))) {
       await expect(runtime.execute({ input: { action, typo: true } })).resolves.toMatchObject({
-        action, ok: false, error: { kind: 'usage', message: expect.stringContaining('typo') },
+        action, ok: false, error: {
+          kind: 'usage',
+          message: expect.stringContaining(action === 'lead.brief' ? 'lead.brief takes no parameters' : 'typo'),
+        },
       });
     }
     expect(executeAction).not.toHaveBeenCalled();
@@ -156,6 +160,13 @@ describe('agent tool action allowlist', () => {
     const input = { action, ...parameters };
     await runtime.execute({ input, contextDirectory: '/work/project' });
     expect(executeAction).toHaveBeenCalledWith(action, input, '/work/project', {});
+  });
+
+  it('passes the exact Markdown and calling step to lead.publish', async () => {
+    const { runtime, executeAction } = await createRuntime();
+    const input = { action: 'lead.publish', text: '  **Published**  \n\n    code\n' };
+    await runtime.execute({ input, sessionID: 'ses_1', messageID: 'msg_1' });
+    expect(executeAction).toHaveBeenCalledWith('lead.publish', input, undefined, { contextSessionId: 'ses_1', contextMessageId: 'msg_1' });
   });
 
   it('passes waitingOn of report.send through', async () => {
@@ -509,7 +520,8 @@ describe('managed agent tool runtime', () => {
     expect(controlEnum).not.toContain('create');
     expect(tool.openchamber.input.properties.action.enum).not.toContain('schedule.status');
     expect(tool.openchamber.description).toContain('A dispatch returns at once');
-    expect(tool.openchamber.description).toContain('returnResult brings its final answer back here');
+    expect(tool.openchamber.description).toContain('On send or fork, returnResult registers its answer');
+    expect(tool.openchamber.description).toContain('Leads read routine reports on lead.board and choose wakeOnDone');
     expect(tool.openchamber.description).toContain('A session you start to get work done and collect its answer takes ownWork');
     expect(tool.openchamber.description).toContain('go to the subagent tool');
     expect(tool.openchamber.input.properties.parameters.properties.ownWork).toMatchObject({ type: 'boolean' });
@@ -547,7 +559,8 @@ describe('managed agent tool runtime', () => {
     expect(controlActions).not.toContain('pr.watch');
     const waitDescription = tool.openchamber.input.properties.action.description.split('; ').find((entry) => entry.startsWith('wait.start:'));
     expect(waitDescription).toContain('Start another wait only for something still pending that will not wake you itself.');
-    expect(waitDescription).toContain('A background subagent or an ownWork session that reports back wakes you with its result.');
+    expect(waitDescription).toContain('source:"alarm"');
+    expect(waitDescription).toContain('whichever comes first');
     expect(waitDescription).not.toContain('call wait.start again to keep waiting');
     expect(Object.keys(tool.openchamber.input.properties.parameters.properties)).toContain('sessionId');
     expect(Object.keys(tool.openchamber.input.properties.parameters.properties)).toContain('path');
@@ -2282,17 +2295,17 @@ describe('managed agent tool runtime', () => {
         expect.objectContaining({ contextSessionId: 'ses_1' }),
       );
       const call = (input) => tool.openchamber.execute(input, { sessionID: 'ses_1', progress, codemode: true });
+      const oldDigest = { news: ['A change'], suggestions: ['Check on phones'] };
+      expect(JSON.parse((await call({ action: 'lead.digest', parameters: oldDigest })).content).ok).toBe(true);
+      expect(executeAction).toHaveBeenLastCalledWith('lead.digest', expect.objectContaining(oldDigest), undefined,
+        expect.objectContaining({ contextSessionId: 'ses_1' }));
       for (const action of ['session.create', 'session.send', 'session.fork']) {
-        const parameters = { prompt: 'Check', directionId: 'check', ...(action === 'session.create'
+        const parameters = { prompt: 'Check', ...(action === 'session.create'
           ? { ownWork: true } : { sessionId: 'ses_worker', returnResult: true }) };
         expect(JSON.parse((await call({ action, parameters })).content).ok).toBe(true);
         expect(executeAction).toHaveBeenLastCalledWith(action, expect.objectContaining(parameters), undefined,
           expect.objectContaining({ contextSessionId: 'ses_1' }));
       }
-      const tracks = [{ id: 'check', title: 'Check', line: 'Ready', assignmentIds: ['msg_job'], reportIds: ['msg_report'] }];
-      await call({ action: 'lead.digest', parameters: { tracks } });
-      expect(executeAction).toHaveBeenLastCalledWith('lead.digest', expect.objectContaining({ tracks }), undefined,
-        expect.objectContaining({ contextSessionId: 'ses_1' }));
       executeAction.mockClear();
       for (const [input, field, expected] of [
         [{ action: 'session.list', parameters: { limit: 1, notAThing: false } }, 'notAThing', 'limit'],
@@ -2308,10 +2321,12 @@ describe('managed agent tool runtime', () => {
       await expect(call({ action: 'lead.digest', parameters: { questions: [
         { id: 'decision', options: [{ label: 'Show', efect: 'typo' }] },
       ] } })).rejects.toThrow('questions[0].options[0] has no field "efect". Expected fields: label, effect?.');
-      await expect(call({ action: 'lead.digest', parameters: { tracks: '[{"id":"task","sesionId":"typo"}]' } }))
-        .rejects.toThrow('tracks[0] has no field "sesionId"');
       await expect(call({ action: 'lead.digest', parameters: { strands: [] } }))
-        .rejects.toThrow('strands belongs to lead.brief');
+        .rejects.toThrow('strands');
+      for (const field of ['brief', 'edits', 'strands']) {
+        await expect(call({ action: 'lead.brief', parameters: { [field]: 'obsolete' } }))
+          .rejects.toThrow(/no parameters|no field|unknown field/i);
+      }
       const conflict = await call({ action: 'session.list', parameters: { action: 'session.create' } });
       expect(JSON.parse(conflict.content)).toMatchObject({
         ok: false, error: { kind: 'usage', message: expect.stringContaining('parameters.action conflicts with action') },

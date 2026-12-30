@@ -78,3 +78,26 @@ it('rolls back failed imports, keeps the event cursor and never replays retained
   expect(original.get('SELECT id FROM deliveries').id).toBe('pending');
   original.close();
 });
+
+it.each([9, 10, 13])('opens a version %i file, keeps its records and marks, and creates no table of a removed feature', (version) => {
+  const journal = createLeadJournal(directory, Error);
+  journal.add('owner', { topic: 'Schedule', decision: 'Wait', reason: 'Review' }, 1);
+  journal.close();
+  const old = loadSqliteOpener()(join(directory, 'openchamber.sqlite'));
+  if (version < 11) old.exec('DROP TABLE board_marks');
+  if (version === 13) old.exec("CREATE TABLE area_maps(id TEXT); INSERT INTO area_maps VALUES('left over')");
+  old.exec(`PRAGMA user_version=${version}`);
+  old.close();
+  const upgraded = createLeadJournal(directory, Error);
+  try {
+    const db = upgraded.database();
+    expect(db.get('PRAGMA user_version').user_version).toBe(13);
+    expect(upgraded.page('owner').decisions[0].decision).toBe('Wait');
+    expect(db.all("SELECT name FROM sqlite_master WHERE name GLOB 'budget_*' OR name GLOB 'landing_*' OR name GLOB 'area_*'").length).toBe(version === 13 ? 1 : 0);
+    db.run("INSERT INTO board_marks VALUES('owner','ses_a',1,1)");
+    upgraded.remove('owner');
+    expect(db.all('SELECT * FROM board_marks')).toEqual([]);
+  } finally {
+    upgraded.close();
+  }
+});

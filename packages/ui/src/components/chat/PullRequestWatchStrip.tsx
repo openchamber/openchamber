@@ -1,6 +1,8 @@
 import React, { memo } from 'react';
 
 import { Icon } from '@/components/icon/Icon';
+import { ActivityItem } from './composer/ui/SessionActivity';
+import { useSessionActivity } from './composer/ui/activityDisclosure';
 import { toast } from '@/components/ui';
 import { Button } from '@/components/ui/button';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
@@ -57,6 +59,7 @@ export const PullRequestWatchStrip = memo(({ sessionId }: { sessionId: string | 
   const watches = usePrWatchStore(React.useCallback((state) => (sessionId ? state.bySession.get(sessionId) : undefined) ?? NO_WATCHES, [sessionId]));
   const [expanded, setExpanded] = React.useState(false);
   const listId = React.useId();
+  const activity = useSessionActivity();
 
   if (!sessionId || watches.length === 0) return null;
 
@@ -70,6 +73,14 @@ export const PullRequestWatchStrip = memo(({ sessionId }: { sessionId: string | 
   const terms = watches.map((watch) => changeRequestTermOfUrl(watch.url, urls));
   const countTerm = terms.every((term) => term === terms[0]) ? terms[0] : 'change';
   const row = (watch: PrWatch) => <WatchRow key={watch.url} watch={watch} urls={urls} onStop={stopOne} />;
+  if (activity) return (
+    <ActivityItem kind="watch" icon="git-pull-request" color="var(--status-info)" grouped={watches.length > 1}
+      groupAction={<Button type="button" variant="ghost" size="sm" onClick={() => stop()}>{t('chat.prWatch.actions.stopAll')}</Button>}
+      label={watches.length === 1 ? t(changeRequestCopy('chat.prWatch.title', countTerm), { number: watches[0].number })
+        : t(changeRequestCopy('chat.prWatch.count', countTerm), { count: watches.length })}>
+      {watches.map(row)}
+    </ActivityItem>
+  );
 
   if (watches.length === 1) {
     return <div role="status" className="border-b border-edge">{row(watches[0])}</div>;

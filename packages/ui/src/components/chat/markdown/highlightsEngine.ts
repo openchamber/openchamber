@@ -4,7 +4,8 @@ import { MARKDOWN_HIGHLIGHTS_THEME } from '@/lib/shiki/zedThemeFromAppTheme';
 
 type HighlightsModule = typeof import('@pierre/highlights');
 
-type HighlightsInput = { highlights: HighlightsModule; lang: Lang; code: string };
+type HighlightLanguage = Lang | 'blood';
+type HighlightsInput = { highlights: HighlightsModule; lang: HighlightLanguage; code: string };
 
 export const MAX_HIGHLIGHTED_LINE_LENGTH = 1000;
 
@@ -12,16 +13,27 @@ let loading: Promise<HighlightsModule | null> | undefined;
 let loaded: HighlightsModule | null | undefined;
 
 export const loadHighlights = (): Promise<HighlightsModule | null> => {
-  loading ??= import('@pierre/highlights').catch(() => null).then((module) => {
+  loading ??= Promise.all([
+    import('@pierre/highlights').catch(() => null),
+    import('@/lib/shiki/blood/highlights.json').catch(() => null),
+  ]).then(([module, blood]) => {
+    if (module && blood && !module.isSupportedLanguage('blood') && !module.isRegisteredLanguage('blood')) {
+      try {
+        module.registerLanguages([blood.default]);
+      } catch {
+        // external: https://github.com/pierrecomputer/pierre/tree/main/packages/wat-tools Highlights rejects incompatible lexer formats.
+      }
+    }
     loaded = module;
     return module;
   });
   return loading;
 };
 
-export const highlightsLanguage = (highlights: HighlightsModule, lang: string): Lang => {
+export const highlightsLanguage = (highlights: HighlightsModule, lang: string): HighlightLanguage => {
   if (lang === 'ansi') return 'text';
   if (highlights.isSupportedLanguage(lang)) return lang;
+  if (lang === 'blood' && highlights.isRegisteredLanguage(lang)) return lang;
   const relative = LANGUAGE_RELATIVES.get(lang);
   return relative && highlights.isSupportedLanguage(relative) ? relative : 'text';
 };

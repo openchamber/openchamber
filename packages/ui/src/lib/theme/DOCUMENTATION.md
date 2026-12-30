@@ -66,7 +66,7 @@ retain their exact authored background. Bodies and gutters use the same fill.
 
 `color.ts` owns alpha composition and readable text selection. A solid status foreground is not the text for a tinted alert. `readableColors.ts` computes the palette used by both `cssGenerator.ts` and the extension host snapshot, including the corrected selection foreground. The SDK receives the computed text colors as required fields and applies them directly, without a second color algorithm. Color calculations run when the theme changes, not on each button render or session update.
 
-For authoring and supported fields, see `docs/CUSTOM_THEMES.md`. Surface semantics belong to `.agents/skills/theme-system/references/tokens-and-examples.md`.
+For authoring and supported fields, see `docs/CUSTOM_THEMES.md`. Surface semantics belong to `.agents/skills/openchamber-ui-guidance/references/theme-system/tokens-and-examples.md`.
 
 ### Why native backdrops tint the workspace once
 
@@ -194,13 +194,14 @@ no `markdown.bold`. Catppuccin keeps its official Text.
 An earlier band capped dark body text at 13.6:1 and light near 9:1, with bold a
 step brighter, against after-images on near-black canvases; beside T3 Code it
 read dim and the light themes read grey, so the maintainer chose T3 Code's level.
-Built-in themes tint selected session rows in the left sidebar and active
-session tabs in the header with the surface foreground over the actual
-surface (7% in light themes, 13% in dark themes). Both use the session row's selected title colour. An opaque selection painted
-on the chat canvas can match the desktop showing through the glass. Other
-lists keep their selection pair, as do imported themes, even with the same ID.
+All themes tint the open session row and its header tab with the surface
+foreground over the window (7% in light themes, 13% in dark themes).
+`parts.sessionRow.selectedBackground` and `selectedForeground` override both,
+including in state variants. The edge and activity marks stay on the row.
+Built-in palettes also tint multi-selected rows. Custom themes keep their
+list selection colours for multi-selection.
 
-These authored choices apply to built-ins, not to existing custom theme files.
+The following palette checks apply to built-ins.
 Every built-in text role stays at 4.5:1 or more: body and secondary text on
 the canvas, sidebar and elevated surfaces, and markdown links, link hover and
 quote text on the canvas. `definition.test.ts` checks each palette. A colour

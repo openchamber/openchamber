@@ -75,6 +75,7 @@ import { sidebarSectionsI18n } from './sidebar-sections.i18n';
 import { worktreeArchiveI18n } from './worktree-archive.i18n';
 import { operatorChildrenI18n } from './operator-children.i18n';
 import { leadI18n } from './lead.i18n';
+import { leadBoardI18n } from './leadBoard.i18n';
 import { squadI18n } from './squad.i18n';
 import { syncedItemsI18n } from './synced-items.i18n';
 import { omniSearchI18n } from './omni-search.i18n';
@@ -121,6 +122,13 @@ import { tooltipsPanelI18n } from './tooltips-panel.i18n';
 import { tooltipsChatI18n } from './tooltips-chat.i18n';
 
 export const dict: Record<I18nKey, string> = {
+  'chat.activity.title': 'نشاط الجلسة',
+  'chat.activity.permission': 'إذن',
+  'chat.activity.question': 'سؤال',
+  'chat.activity.queue': 'في الانتظار: {count}',
+  'chat.activity.jobs': 'قيد التشغيل: {count}',
+  'chat.activity.done': 'يبدو أن العمل اكتمل',
+  'chat.activity.review': 'جاهز للمراجعة',
   'agents.builtin.build': 'التطوير',
   'agents.builtin.plan': 'التخطيط',
   'agents.builtin.general': 'عام',
@@ -374,8 +382,6 @@ export const dict: Record<I18nKey, string> = {
   'mobile.menu.instances': 'الأجهزة',
   'mobile.menu.update': 'تحديث',
   'mobile.menu.settings': 'الإعدادات',
-  'mobile.sessions.empty.noProjectsTitle': 'لا توجد مشاريع بعد',
-  'mobile.sessions.empty.noProjectsDescription': 'أضف مشروعًا لبدء المحادثة مع شيفرتك.',
   'mobile.sessions.newChat': 'محادثة جديدة',
   'mobile.sessions.editOrder': 'إعادة ترتيب المشاريع',
   'mobile.sessions.doneEditing': 'تم',
@@ -622,8 +628,7 @@ export const dict: Record<I18nKey, string> = {
   'sessions.sidebar.footer.actions.updateApp': 'تحديث التطبيق',
   'sessions.sidebar.empty.noSessions.title': 'لا توجد جلسات بعد',
   'sessions.sidebar.empty.noSessions.description': 'أنشئ جلستك الأولى لبدء البرمجة.',
-  'sessions.sidebar.empty.noProjects.title': 'لا توجد مشاريع بعد',
-  'sessions.sidebar.empty.noProjects.description': 'أضف مشروعًا لتبدأ البرمجة.',
+  'sessions.sidebar.empty.noProjects.description': 'اختر مجلدًا يحتوي على شيفرتك.',
   'sessions.sidebar.empty.noMatches.title': 'لا توجد جلسات مطابقة',
   'sessions.sidebar.empty.noMatches.description': 'جرّب عنوانًا أو فرعًا مختلفًا.',
   'sessions.sidebar.activity.chatsTitle': 'المحادثات',
@@ -3711,6 +3716,7 @@ export const dict: Record<I18nKey, string> = {
   ...worktreeArchiveI18n.ar,
   ...operatorChildrenI18n.ar,
   ...leadI18n.ar,
+  ...leadBoardI18n.ar,
   ...squadI18n.ar,
   ...syncedItemsI18n.ar,
   ...omniSearchI18n.ar,

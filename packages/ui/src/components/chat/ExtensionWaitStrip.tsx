@@ -1,6 +1,8 @@
 import React, { memo } from 'react';
 
 import { Icon } from '@/components/icon/Icon';
+import { ActivityItem } from './composer/ui/SessionActivity';
+import { useSessionActivity } from './composer/ui/activityDisclosure';
 import { toast } from '@/components/ui';
 import { Button } from '@/components/ui/button';
 import { useI18n } from '@/lib/i18n';
@@ -38,7 +40,8 @@ export const ExtensionWaitStrip = memo(({ sessionId }: { sessionId: string | nul
   const listId = React.useId();
   const shown = waits.find((wait) => wait.status === 'waking') ?? waits[0];
   const others = waits.filter((wait) => wait !== shown);
-  const expanded = sessionId !== null && openFor === sessionId && others.length > 0;
+  const activity = useSessionActivity();
+  const expanded = sessionId !== null && (activity || openFor === sessionId) && others.length > 0;
   if (openFor !== null && !expanded) setOpenFor(null);
   const arrived = heldList === null ? NO_WAITS : waits.filter((wait) => !heldList.some((held) => held.waitId === wait.waitId)).reverse();
   if (heldList !== null && !expanded) setHeldList(null);
@@ -55,9 +58,20 @@ export const ExtensionWaitStrip = memo(({ sessionId }: { sessionId: string | nul
     });
   };
 
+  const stopButton = (
+    <Button key={others.length > 0 ? 'all' : shown.waitId} type="button" variant="ghost" size="sm"
+      onClick={() => stop(others.length > 0 ? undefined : shown.waitId)}
+      onMouseDown={(event) => event.preventDefault()} className={STOP_BUTTON_CLASS}>
+      {t(others.length > 0 ? 'chat.extensionWait.actions.stopAll' : 'chat.extensionWait.actions.stop')}
+    </Button>
+  );
   return (
+    <ActivityItem kind="wait" icon="timer" color="var(--status-info)" groupAction={stopButton}
+      title={waits.length > 1 ? t('sessions.sidebar.session.status.waitingOnExtension') : undefined}
+      label={shown.status === 'waking' ? t('chat.extensionWait.status.waking') : t('chat.extensionWait.title', { title: waitSubject(shown, t) })}
+      count={waits.length}>
     <div role="status" className="border-b border-edge">
-      <div className="flex oc-composer-row min-w-0 items-center gap-2 ps-3 pe-1.5">
+      {(!activity || !others.length) && <div className="flex oc-composer-row min-w-0 items-center gap-2 ps-3 pe-1.5">
         {others.length === 0 ? (
           <>
             <Icon name="timer" className="size-3.5 flex-shrink-0 text-muted-foreground" aria-hidden="true" />
@@ -79,18 +93,8 @@ export const ExtensionWaitStrip = memo(({ sessionId }: { sessionId: string | nul
             <Icon name={expanded ? 'arrow-up-s' : 'arrow-down-s'} className="size-4 shrink-0" aria-hidden="true" />
           </Button>
         )}
-        <Button
-          key={others.length > 0 ? 'all' : shown.waitId}
-          type="button"
-          variant="ghost"
-          size="sm"
-          onClick={() => stop(others.length > 0 ? undefined : shown.waitId)}
-          onMouseDown={(event) => event.preventDefault()}
-          className={STOP_BUTTON_CLASS}
-        >
-          {t(others.length > 0 ? 'chat.extensionWait.actions.stopAll' : 'chat.extensionWait.actions.stop')}
-        </Button>
-      </div>
+        {stopButton}
+      </div>}
       {expanded ? (
         <div
           id={listId}
@@ -124,6 +128,7 @@ export const ExtensionWaitStrip = memo(({ sessionId }: { sessionId: string | nul
         </div>
       ) : null}
     </div>
+    </ActivityItem>
   );
 });
 

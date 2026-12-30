@@ -45,6 +45,7 @@ interface ModelSelectorProps {
     spaceDirectory?: string | null;
     offerAuto?: boolean;
     triggerTooltip?: string;
+    fieldTrigger?: boolean;
     disabled?: boolean;
 }
 
@@ -55,6 +56,7 @@ export const ModelSelector: React.FC<ModelSelectorProps> = ({
     variant,
     onVariantChange,
     className,
+    fieldTrigger = false,
     allowedProviderIds,
     isModelAllowed,
     placeholder,
@@ -337,9 +339,9 @@ export const ModelSelector: React.FC<ModelSelectorProps> = ({
                 disabled={!canOpen}
                 className={cn(
                     className,
-                    INLINE_DROPDOWN_TRIGGER_CLASS,
-                    'gap-1.5 ps-1.5',
-                    showVariantMenu ? 'pe-0.5' : '-ms-1.5 pe-1.5',
+                    fieldTrigger ? dropdownTriggerVariants() : INLINE_DROPDOWN_TRIGGER_CLASS,
+                    fieldTrigger ? 'justify-start [&>svg:last-child]:ms-auto' : 'gap-1.5 ps-1.5',
+                    !fieldTrigger && (showVariantMenu ? 'pe-0.5' : '-ms-1.5 pe-1.5'),
                     canOpen ? 'cursor-pointer' : 'opacity-60 cursor-not-allowed',
                 )}
             >
@@ -357,7 +359,7 @@ export const ModelSelector: React.FC<ModelSelectorProps> = ({
                             : providerId
                                 ? <ProviderLogo providerId={providerId} className="size-[17px] flex-shrink-0" />
                                 : <Icon name="pencil-ai" className="size-4 flex-shrink-0 text-muted-foreground" />}
-                        <span className={cn('typography-meta max-w-[min(48vw,16rem)] truncate text-start font-medium', providerId && modelId ? 'text-foreground' : 'text-muted-foreground')}>
+                        <span className={cn('truncate text-start', !fieldTrigger && 'typography-meta max-w-[min(48vw,16rem)] font-medium', providerId && modelId ? 'text-foreground' : 'text-muted-foreground')}>
                             {triggerLabel}
                         </span>
                     </>

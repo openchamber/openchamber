@@ -25,6 +25,7 @@ export function poolDemand(db: SqliteConnection, owner: string, poolId: string, 
     queued: pool.tasks.filter((task) => task.state === 'queued').length,
     candidates: ready.slice(0, 6).map(({ item, profile }) => ({
       key: item.key, role: profile.name, roleLimit: profile.limit ?? pool.limit,
+      outcome: item.brief.slice(0, 240), authority: item.authority?.slice(0, 200), verifies: item.verifies,
       acceptance: item.acceptance?.slice(0, 200), resources: resourcesFor(item).slice(0, 6),
     })),
   };

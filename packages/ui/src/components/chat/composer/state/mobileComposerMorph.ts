@@ -10,7 +10,8 @@ const BOX_SELECTOR = '[data-composer-box]';
 const PROMPT_SELECTOR = '[data-composer-morph-prompt]';
 const FLOATING_SLOT_SELECTOR = '[data-composer-slot="floating"]';
 const RIDERS_SELECTOR = '[data-composer-riders]';
-const ARRIVING_CONTROLS_SELECTOR = '[data-chat-input-footer] .composer-mobile-actions > :not(:first-child)';
+const CONTROLS_SELECTOR = '.composer-mobile-actions';
+const ARRIVING_CONTROLS_SELECTOR = `[data-chat-input-footer] ${CONTROLS_SELECTOR} > :not(:first-child)`;
 
 const MORPH_STATE_ATTR = 'data-composer-morph';
 
@@ -34,6 +35,11 @@ const composerMorphSupported = (): boolean => {
 
 const dispatchMorph = (detail: ComposerMorphEventDetail) => {
     window.dispatchEvent(new CustomEvent('oc:composer-morph', { detail }));
+};
+
+const heightBelowControls = (box: HTMLElement | null): number | null => {
+    const controls = box?.querySelector<HTMLElement>(CONTROLS_SELECTOR);
+    return box && controls ? box.getBoundingClientRect().bottom - controls.getBoundingClientRect().bottom : null;
 };
 
 export interface ComposerMorphController {
@@ -61,6 +67,7 @@ export function createComposerMorphController(): ComposerMorphController {
         const outgoingPrompt = outgoingBox?.querySelector<HTMLElement>(PROMPT_SELECTOR) ?? null;
         const fromRect = outgoingBox?.getBoundingClientRect() ?? null;
         const fromPromptRect = outgoingPrompt?.getBoundingClientRect() ?? null;
+        const fromHeightBelowControls = heightBelowControls(outgoingBox);
         const slot = outgoingBox?.closest<HTMLElement>(FLOATING_SLOT_SELECTOR) ?? null;
         const fromSlotHeight = slot?.getBoundingClientRect().height ?? null;
         cancel();
@@ -74,6 +81,13 @@ export function createComposerMorphController(): ComposerMorphController {
         const prompt = box.querySelector<HTMLElement>(PROMPT_SELECTOR);
         const arriving = direction === 'expand'
             ? Array.from(box.querySelectorAll<HTMLElement>(ARRIVING_CONTROLS_SELECTOR))
+            : [];
+        const toHeightBelowControls = heightBelowControls(box);
+        const rowsOffset = fromHeightBelowControls !== null && toHeightBelowControls !== null
+            ? toHeightBelowControls - fromHeightBelowControls
+            : 0;
+        const travellingRows = Math.abs(rowsOffset) >= 0.5
+            ? Array.from(box.children).filter((row): row is HTMLElement => row instanceof HTMLElement)
             : [];
 
         const phase = direction === 'expand' ? 'show' : 'hide';
@@ -119,6 +133,7 @@ export function createComposerMorphController(): ComposerMorphController {
         let transcriptDelta = initialSlotHeight !== null ? transcriptDeltaFor(initialSlotHeight) : delta;
         box.setAttribute(MORPH_STATE_ATTR, direction);
         box.style.height = `${fromRect.height}px`;
+        for (const row of travellingRows) row.style.translate = `0 ${rowsOffset}px`;
         void box.offsetHeight;
 
         let promptOffset = 0;
@@ -145,6 +160,7 @@ export function createComposerMorphController(): ComposerMorphController {
             animations.length = 0;
             box.style.height = '';
             box.removeAttribute(MORPH_STATE_ATTR);
+            for (const row of travellingRows) row.style.translate = '';
             if (prompt) {
                 prompt.style.transform = '';
                 prompt.style.clipPath = '';
@@ -192,6 +208,12 @@ export function createComposerMorphController(): ComposerMorphController {
             const options: KeyframeAnimationOptions = { duration: timing.durationMs, easing: timing.easing, fill: 'forwards' };
             const compositorOptions: KeyframeAnimationOptions = { duration: timing.durationMs, easing: 'linear', fill: 'forwards' };
             animations.push(box.animate([{ height: `${fromRect.height}px` }, { height: `${toRect.height}px` }], options));
+            for (const row of travellingRows) {
+                animations.push(row.animate(
+                    keyboardKeyframes((position) => ({ translate: `0 ${rowsOffset * (1 - position)}px` })),
+                    compositorOptions,
+                ));
+            }
             if (prompt) {
                 if (Math.abs(promptOffset) >= 0.5) {
                     animations.push(prompt.animate(

@@ -23,6 +23,7 @@ const { SyncProvider } = await import('@/sync/sync-context');
 const { getSyncChildStores } = await import('@/sync/sync-refs');
 const { ChatColumnSessionContext } = await import('../../chatColumnSession');
 const { SessionDocks } = await import('../../column/SessionDocks');
+const { SessionActivity } = await import('../ui/SessionActivity');
 const { getInlineCommentDraftKey, useInlineCommentDraftStore } = await import('@/stores/useInlineCommentDraftStore');
 const sessionActions = await import('@/sync/session-actions');
 const { useSelectionStore } = await import('@/sync/selection-store');
@@ -58,14 +59,18 @@ const sentReplies: string[][] = [];
 let replyGate: Promise<void> | undefined;
 let host: HTMLDivElement;
 let root: Root;
-const column = (id: string, own: { folderMissing?: boolean; agentStatus?: string; settled?: boolean } = {}) => act(async () => root.render(
+const column = (id: string, own: { folderMissing?: boolean; agentStatus?: string; settled?: boolean; activity?: boolean } = {}) => act(async () => root.render(
   <SyncProvider sdk={sdk} directory="/repo"><I18nProvider><Probe gone={own.folderMissing === true} /><ChatColumnSessionContext.Provider value={{ sessionId: id, directory: '/repo' }}>
     <Transcript id="a" />
+    <SessionActivity enabled={Boolean(own.activity)}>
     <ComposerSessionRows sessionId={id} directory="/repo" draftOpen={false} folderMissing={own.folderMissing === true} busy={false} agentStatus={own.agentStatus} agentSettled={own.settled !== false}
       composerRows={<p>composer of {id}</p>} composerAgentName={undefined} onEditQueued={() => {}} onSendQueued={() => {}} />
-    <ComposerSessionHints sessionId={id} directory="/repo" draftOpen={false} isMobile={false} repliesHidden={false} onSendReply={async (text) => { sentReplies.push([id, text]); await replyGate; }} onAIReview={() => {}} draftKey={null} videoRow={null} />
+    <div data-composer-hints="">
+      <ComposerSessionHints sessionId={id} directory="/repo" draftOpen={false} isMobile={false} repliesHidden={false} onSendReply={async (text) => { sentReplies.push([id, text]); await replyGate; }} onAIReview={() => {}} draftKey={null} videoRow={null} />
+    </div>
     <ComposerSessionContext target={null} className="context" isMobile={false} onOpenAttachment={() => {}} surfaceActive />
     <SessionDocks directory="/repo" hidden={false} />
+    </SessionActivity>
   </ChatColumnSessionContext.Provider></I18nProvider></SyncProvider>,
 ));
 useSessionUIStore.setState({ setCurrentSession: async (id) => { useSessionUIStore.setState({ currentSessionId: id }); } });
@@ -109,6 +114,145 @@ afterEach(async () => {
 afterAll(() => dom.restore());
 
 const OF_A = ['goal of a', 'wait of a', '#71', 'queued in a', 'next goes to plan'];
+
+test('identical done hints keep their pill, label and quick action while switching chats', async () => {
+  const sessions = IDS.map(id => ({
+    ...session(id), metadata: { openchamber: { work: { state: 'open', suggestDoneAt: 9 } } },
+  }));
+  await act(async () => {
+    resetBackgroundShells();
+    useExtensionWaitsStore.setState({ bySession: new Map() });
+    usePrWatchStore.setState({ bySession: new Map() });
+    useMessageQueueStore.setState({ queuedMessages: {} });
+    getSyncChildStores().getChild('/repo')?.setState({ session: sessions });
+  });
+  await column('b', { activity: true });
+  const part = () => host.querySelector<HTMLButtonElement>('[data-activity-part=done]')!;
+  const action = () => host.querySelector<HTMLButtonElement>('.oc-activity-quick button')!;
+  const label = part().querySelector('span');
+  const mark = action();
+  expect(mark.textContent).toContain('Mark done');
+  await act(async () => part().click());
+  await press('a');
+  expect(part().querySelector('span') === label).toBe(true);
+  expect(action() === mark).toBe(true);
+  expect(mark.closest('[inert]')).not.toBeNull();
+  expect(part().getAttribute('aria-expanded')).toBe('false');
+  await open('a');
+  await column('a', { activity: true });
+  expect(part().querySelector('span') === label).toBe(true);
+  expect(action() === mark).toBe(true);
+  expect(mark.closest('[inert]')).toBeNull();
+});
+
+test('a wait needs a collapsible heading only while it has neighbours of the same kind', async () => {
+  await open('a');
+  await column('a', { activity: true });
+  const waits = useExtensionWaitsStore.getState().bySession.get('a')!;
+  const section = () => host.querySelector('[data-section=wait]')!;
+  const heading = () => section().querySelector<HTMLButtonElement>('.oc-activity-heading');
+  await act(async () => host.querySelector<HTMLButtonElement>('[data-activity-part=wait]')!.click());
+  expect(heading()).toBeNull();
+  expect(section().textContent?.split('wait of a')).toHaveLength(2);
+  expect(section().textContent).toContain('Stop waiting');
+  expect(host.querySelector('[data-section=queue] .oc-activity-heading')).toBeNull();
+  await act(async () => useExtensionWaitsStore.setState({ bySession: new Map([['a', [...waits, { ...waits[0], waitId: 'second' }]]]) }));
+  expect(heading()?.textContent).toContain('2');
+  expect(section().querySelector('.oc-activity-header .oc-activity-group-action')?.textContent).toBe('Stop all');
+  expect(section().querySelector('.oc-activity-fold')?.textContent).not.toContain('Stop all');
+  await act(async () => heading()!.click());
+  expect(section().querySelector('.oc-activity-group-action')).toBeNull();
+  expect(heading()?.getAttribute('aria-expanded')).toBe('false');
+  await act(async () => useExtensionWaitsStore.setState({ bySession: new Map([['a', [...waits]]]) }));
+  expect(heading()).toBeNull();
+  expect(section().querySelector('button')?.closest('[inert]')).toBeNull();
+});
+
+test('desktop activity opens the chosen section without folding its neighbours or losing state on close', async () => {
+  await open('a');
+  await column('a', { activity: true });
+  const part = (name: string) => host.querySelector<HTMLButtonElement>(`[data-activity-part="${name}"]`)!;
+  const arrow = () => host.querySelector<HTMLButtonElement>('.oc-activity-pill > button:last-child')!;
+  expect(host.querySelectorAll('.oc-activity-pill')).toHaveLength(1);
+  expect(arrow().getAttribute('aria-expanded')).toBe('false');
+  await act(async () => part('jobs').click());
+  expect(host.querySelector('[data-section=jobs]')?.textContent).toContain('run a1');
+  const jobs = host.querySelector('[data-section=jobs]')!;
+  expect(jobs.querySelector('.oc-activity-header .oc-activity-group-action button')?.textContent).toContain('Stop all');
+  expect(jobs.querySelector('.oc-activity-heading button')).toBeNull();
+  expect(jobs.querySelector('.oc-activity-fold')?.textContent).not.toContain('Stop all');
+  await act(async () => part('queue').click());
+  expect(part('jobs').getAttribute('aria-expanded')).toBe('true');
+  expect(part('queue').getAttribute('aria-expanded')).toBe('true');
+  await act(async () => part('jobs').click());
+  expect(part('jobs').getAttribute('aria-current')).toBe('true');
+  expect(part('queue').getAttribute('aria-expanded')).toBe('true');
+  await act(async () => part('jobs').click());
+  expect(arrow().getAttribute('aria-expanded')).toBe('false');
+  await act(async () => part('queue').click());
+  expect(part('jobs').getAttribute('aria-expanded')).toBe('true');
+  await act(async () => arrow().click());
+  expect(host.querySelector('.oc-activity-card')?.hasAttribute('inert')).toBe(true);
+  await act(async () => arrow().click());
+  expect(part('queue').getAttribute('aria-expanded')).toBe('true');
+  await act(async () => {
+    getSyncChildStores().getChild('/repo')?.setState({ permission: { a: [{ id: 'per_a', sessionID: 'a', action: 'webfetch', resources: ['https://example.com/'] }] } });
+  });
+  expect(part('permission').getAttribute('aria-expanded')).toBe('true');
+  expect(part('jobs').getAttribute('aria-expanded')).toBe('true');
+  await act(async () => arrow().click());
+  const store = getSyncChildStores().getChild('/repo')!;
+  const first = store.getState().permission.a![0];
+  const pending = (id: string) => ({ permission: { a: [first, { ...first, id }] } });
+  await act(async () => store.setState(pending('per_second')));
+  expect(part('permission').getAttribute('aria-expanded')).toBe('true');
+  expect(part('permission').getAttribute('aria-label')).toContain('2');
+  await act(async () => arrow().click());
+  await act(async () => store.setState(pending('per_second')));
+  expect(arrow().getAttribute('aria-expanded')).toBe('false');
+  await act(async () => store.setState(pending('per_third')));
+  expect(part('permission').getAttribute('aria-expanded')).toBe('true');
+  await open('b');
+  await column('b', { activity: true });
+  expect(part('queue')).toBeNull();
+  expect(part('permission')).toBeNull();
+  expect(arrow().getAttribute('aria-expanded')).toBe('false');
+});
+
+test('permission and question coexist, direct choice sends once and a multi-select still waits for submit', async () => {
+  await open('a');
+  await column('a', { activity: true });
+  const store = getSyncChildStores().getChild('/repo')!;
+  const reply = spyOn(sessionActions, 'replyToForm').mockResolvedValue(undefined);
+  const options = [{ label: 'Fake timer', value: 'fake' }, { label: 'Real timer', value: 'real' }];
+  const part = (kind: string) => host.querySelector<HTMLButtonElement>(`[data-activity-part="${kind}"]`)!;
+  try {
+    await act(async () => store.setState({
+      permission: { a: [{ id: 'per_a', sessionID: 'a', action: 'webfetch', resources: ['https://example.com/'] }] },
+      form: { a: [{ id: 'form_a', sessionID: 'a', title: 'Timer?', fields: [{ key: 'timer', type: 'string', options }] }] },
+    }));
+    expect(part('permission').getAttribute('aria-expanded')).toBe('true');
+    expect(part('question').getAttribute('aria-expanded')).toBe('false');
+    await act(async () => part('question').click());
+    expect(part('permission').getAttribute('aria-expanded')).toBe('true');
+    await act(async () => button('Fake timer')!.click());
+    expect(reply.mock.calls).toEqual([['a', 'form_a', { timer: 'fake' }]]);
+    await act(async () => store.setState({
+      permission: {},
+      form: { a: [{ id: 'form_b', sessionID: 'a', title: 'Timers?', fields: [{ key: 'timer', type: 'multiselect', options }] }] },
+    }));
+    await act(async () => button('Real timer')!.click());
+    expect(part('question').getAttribute('aria-expanded')).toBe('true');
+    await act(async () => host.querySelector('p')!.click());
+    expect(part('question').getAttribute('aria-expanded')).toBe('false');
+    await act(async () => part('question').click());
+    expect(reply).toHaveBeenCalledTimes(1);
+    await act(async () => button('Submit')!.click());
+    expect(reply.mock.calls[1]).toEqual(['a', 'form_b', { timer: ['real'] }]);
+  } finally {
+    reply.mockRestore();
+  }
+});
 
 test('every strip shows its last known state with the pressed chat, before the column opens', async () => {
   expect(host.textContent).toContain('goal of b');
@@ -227,6 +371,19 @@ test('a request card leaves and shows with its chat, without motion', async () =
     if (own) Object.defineProperty(prototype, 'animate', own);
     else Reflect.deleteProperty(prototype, 'animate');
   }
+});
+
+test('desktop replies send directly above the editor while activity stays closed', async () => {
+  sentReplies.length = 0;
+  await column('b', { activity: true });
+  expect(host.querySelector('.oc-activity-card')?.hasAttribute('inert')).toBe(true);
+  const reply = button('reply for b')!;
+  expect(reply.closest('[data-composer-hints]')).not.toBeNull();
+  expect(host.querySelectorAll('[data-reply-options] button')).toHaveLength(1);
+  expect(reply.closest('.oc-activity-anchor')).toBeNull();
+  expect(host.querySelector('[data-activity-part=replies]')).toBeNull();
+  await act(async () => reply.click());
+  expect(sentReplies).toEqual([['b', 'reply for b']]);
 });
 
 test('the ready replies change with the pressed chat and send only to its session', async () => {

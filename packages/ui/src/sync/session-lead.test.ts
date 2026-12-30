@@ -1,5 +1,8 @@
 import { expect, spyOn, test } from "bun:test"
 
+import { registerRuntimeAPIs } from "@/contexts/runtimeAPIRegistry"
+import type { RuntimeAPIs } from "@/lib/api/types"
+import { opencodeClient } from "@/lib/opencode/client"
 import { sendLeadReply } from "./session-lead"
 
 const NODE = "a1b2c3d4e5f6"
@@ -98,3 +101,19 @@ async function reconcilesAfterReconnect(
     }
   }
 }
+
+test("VS Code sends the answer without the queue call its server does not have", async () => {
+  // SAFETY: the send reads only `runtime.isVSCode` from the registered runtime.
+  registerRuntimeAPIs({ runtime: { isVSCode: true } } as RuntimeAPIs)
+  const fetchMock = spyOn(globalThis, "fetch").mockRejectedValue(new TypeError("No such route"))
+  const send = spyOn(opencodeClient, "resumeWithSyntheticInput").mockImplementation(async () => {})
+  try {
+    await sendLeadReply("ses_lead", "/repo", { answers: [{ id: "q", at: 1, question: "Layout?", answer: "List" }], suggestions: [] })
+    expect(send).toHaveBeenCalledTimes(1)
+    expect(fetchMock).not.toHaveBeenCalled()
+  } finally {
+    send.mockRestore()
+    fetchMock.mockRestore()
+    registerRuntimeAPIs(null)
+  }
+})

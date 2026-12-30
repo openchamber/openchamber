@@ -14,6 +14,7 @@ export interface WorkItem {
 export interface RunningWorkItem extends WorkItem {
   file?: string | undefined;
   directory?: string | undefined;
+  lastOutputAt?: number | undefined;
 }
 
 export const boundItemSchema = z.object({
@@ -22,13 +23,19 @@ export const boundItemSchema = z.object({
   label: z.string(),
   file: z.string().optional(),
   directory: z.string().optional(),
+  lastOutputAt: z.number().finite().nonnegative().optional(),
 });
 export type BoundItem = z.infer<typeof boundItemSchema>;
 
-export const watchedItemSchema = boundItemSchema.extend({ ended: z.literal(true).optional() });
+export const watchedItemSchema = boundItemSchema.extend({
+  ended: z.literal(true).optional(),
+});
 export type WatchedItem = z.infer<typeof watchedItemSchema>;
 
-export type ShellState = { status: string; exit?: number | undefined } | 'gone';
+export const publicWaitItems = (items: readonly WatchedItem[]) => items.map(({ file: _file, directory: _directory, ...item }) =>
+  ({ ...item, label: item.label.slice(0, LABEL_SHOWN) }));
+
+export type ShellState = { status: string; exit?: number | undefined; lastOutputAt?: number | undefined } | 'gone';
 
 const noticeMetadataSchema = z.object({
   source: z.string().optional(),
@@ -57,17 +64,17 @@ const BIND_HOW = 'a background shell command, a subagent, a session you send wit
 
 export const NOTHING_TO_BIND = `Nothing you started is running now, so nothing would wake this session. Start what you wait for so that it wakes you: ${BIND_HOW}. Then report waiting again; waitingOn takes its id. If nothing is left to wait for, report done, needs-decision or failed.`;
 
-const toBound = ({ kind, id, label, file, directory }: RunningWorkItem): BoundItem => {
+const toBound = ({ kind, id, label, file, directory, lastOutputAt }: RunningWorkItem): BoundItem => {
   const item: BoundItem = { kind, id, label };
   if (file) item.file = file;
   if (directory) item.directory = directory;
+  if (lastOutputAt !== undefined) item.lastOutputAt = lastOutputAt;
   return item;
 };
 
 export const bindWait = (requested: readonly string[] | undefined, running: readonly RunningWorkItem[]): { items: BoundItem[] } | { error: string } => {
   const unique = (items: RunningWorkItem[]) => [...new Map(items.map((item) => [`${item.kind}:${item.id}`, item])).values()];
   if (!requested || requested.length === 0) {
-    if (running.length === 0) return { error: NOTHING_TO_BIND };
     return { items: unique([...running]).map(toBound) };
   }
   const unknown = requested.filter((id) => !running.some((item) => matches(item, id)));

@@ -519,6 +519,7 @@ describe('starting a session on a machine', () => {
 
     const silent = await create({ returnResult: false });
     await send(silent.sessionId, {});
+    await send(silent.sessionId, { teamRules: 'Preserve old files' });
     expect(machine.registered).toHaveLength(2);
     expect(machine.noted).toHaveLength(1);
   });
@@ -531,7 +532,8 @@ describe('starting a session on a machine', () => {
 
     // Archived by the parent itself: the hub closed its record, and the machine still knows the owner.
     await hub.work.route('session.archive', { sessionId: child.sessionId }, hub.context, hub.here);
-    const resumed = await send({});
+    const resumed = await send({ teamRules: 'Use the replacement fixture' });
+    expect(machine.controlCalls.at(-1).input.remoteOwner.teamRules).toBe('Use the replacement fixture');
     expect(resumed.resultDelivery?.status).toBe('pending');
     expect(machine.registered[1]).toMatchObject({ parentSessionId: 'ses_parent', sessionId: child.sessionId, follow: true, afterIdleId: 'msg_idle', prompt: { id: 'msg_sent1' } });
 

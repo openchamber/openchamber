@@ -1,4 +1,5 @@
 import React from 'react';
+import { createPortal } from 'react-dom';
 import { toast } from 'sonner';
 
 import { useMobileAppActions } from '@/apps/mobileAppContext';
@@ -135,6 +136,7 @@ type Props = {
   carriesDraft: boolean;
   canUnpin: boolean;
   onReveal: (messageId: string) => void;
+  countSlot?: HTMLElement | null;
 };
 
 export const PinnedRow: React.FC<Props & { draftOpen: boolean }> = ({ draftOpen, ...props }) => {
@@ -143,7 +145,7 @@ export const PinnedRow: React.FC<Props & { draftOpen: boolean }> = ({ draftOpen,
   return <PinnedRowView key={`${runtimeKey}\u0000${identity}`} {...props} />;
 };
 
-const PinnedRowView: React.FC<Props> = ({ sessionId, directory, carriesDraft, canUnpin, onReveal }) => {
+const PinnedRowView: React.FC<Props> = ({ sessionId, directory, carriesDraft, canUnpin, onReveal, countSlot = null }) => {
   const { t } = useI18n();
   const mobile = useUIStore((state) => state.isMobile);
   const mobileApp = useMobileAppActions();
@@ -208,19 +210,36 @@ const PinnedRowView: React.FC<Props> = ({ sessionId, directory, carriesDraft, ca
   const label = itemLabel(collapsed, labels, t('chat.workStatus.pinned.unavailable'));
   const count = t('chat.pinnedRow.count', { count: items.length });
 
+  const openSheet = () => setSheet((current) => ({ open: true, openings: current.openings + 1 }));
+  const mark = revealing
+    ? <Icon name="loader-4" className="size-3.5 shrink-0 animate-spin" aria-hidden="true" />
+    : <Icon name="pushpin" className="size-3.5 shrink-0" aria-hidden="true" />;
+
   return (
     <>
-      <div data-chat-strip="" data-pinned-row="" className={chatStripClass(mobile)}>
+      {countSlot ? createPortal(
+        <button
+          type="button"
+          data-pinned-row=""
+          aria-haspopup="dialog"
+          aria-expanded={sheet.open}
+          aria-label={count}
+          onClick={openSheet}
+          className={cn(CHAT_STRIP_BUTTON_CLASS, 'flex min-w-9 shrink-0 items-center justify-center gap-1 tabular-nums')}
+        >
+          {mark}
+          <span aria-hidden="true">{items.length}</span>
+        </button>,
+        countSlot,
+      ) : <div data-chat-strip="" data-pinned-row="" className={chatStripClass(mobile)}>
         <button
           type="button"
           aria-haspopup="dialog"
           aria-expanded={sheet.open}
-          onClick={() => setSheet((current) => ({ open: true, openings: current.openings + 1 }))}
+          onClick={openSheet}
           className={cn(CHAT_STRIP_BUTTON_CLASS, 'flex w-full items-center gap-1.5 text-start')}
         >
-          {revealing
-            ? <Icon name="loader-4" className="size-3.5 shrink-0 animate-spin" aria-hidden="true" />
-            : <Icon name="pushpin" className="size-3.5 shrink-0" aria-hidden="true" />}
+          {mark}
           <span className="sr-only">{t('chat.pinnedRow.title')}</span>
           {label === null
             ? <LabelPlaceholder />
@@ -232,7 +251,7 @@ const PinnedRowView: React.FC<Props> = ({ sessionId, directory, carriesDraft, ca
             </span>
           ) : null}
         </button>
-      </div>
+      </div>}
       <MobileOverlayPanel open={sheet.open} title={t('chat.pinnedRow.title')} onClose={close}>
         <PinnedSheetList
           items={items}

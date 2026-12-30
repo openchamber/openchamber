@@ -44,6 +44,20 @@ describe('reconstructOriginalContentFromPatch', () => {
     assert.equal(reconstructOriginalContentFromPatch('', patch), file('first', 'second', ''));
   });
 
+  test('restores a zero-context deletion after the preceding line', () => {
+    const patch = file('--- a/x', '+++ b/x', '@@ -2 +1,0 @@', '-old', '');
+    assert.equal(reconstructOriginalContentFromPatch('one\nthree\n', patch), 'one\nold\nthree\n');
+    assert.equal(reconstructOriginalContentFromPatch('one\r\nthree\r\n', patch), 'one\r\nold\r\nthree\r\n');
+  });
+
+  test('reverses newline-only edits and preserves the missing newline of a deleted file', () => {
+    const marker = '\\ No newline at end of file';
+    assert.equal(reconstructOriginalContentFromPatch('a\nb\n', file('@@ -2 +2 @@', '-b', marker, '+b')), 'a\nb');
+    assert.equal(reconstructOriginalContentFromPatch('a\nb', file('@@ -2 +2 @@', '-b', '+b', marker)), 'a\nb\n');
+    assert.equal(reconstructOriginalContentFromPatch('', file('@@ -1 +0,0 @@', '-a', marker)), 'a');
+    assert.equal(reconstructOriginalContentFromPatch('a\n', file('@@ -0,0 +1 @@', '+a')), '');
+  });
+
   test('tells a deletion from an edit', () => {
     assert.equal(isFileDeletionPatch(file('--- a.txt', '+++ /dev/null', '@@ -1,2 +0,0 @@', '-first', '-second')), true);
     assert.equal(isFileDeletionPatch(file('@@ -1,2 +1,1 @@', '-first', ' second')), false);
@@ -78,6 +92,13 @@ describe('fileSidesFromFullPatch', () => {
     // `git diff` output for a file converted from CRLF to LF with core.autocrlf off.
     const patch = 'diff --git a/f.txt b/f.txt\nindex c30dea8..422c2b7 100644\n--- a/f.txt\n+++ b/f.txt\n@@ -1,2 +1,2 @@\n-a\r\n-b\r\n+a\n+b\n';
     assert.deepEqual(fileSidesFromFullPatch(patch), { original: 'a\r\nb\r\n', modified: 'a\nb\n' });
+    assert.equal(reconstructOriginalContentFromPatch('a\nb\n', patch), 'a\r\nb\r\n');
+  });
+
+  test('restores LF from a CRLF file and accepts a patch transported entirely as CRLF', () => {
+    const patch = '@@ -1,2 +1,2 @@\n-a\n-b\n+a\r\n+b\r\n';
+    assert.equal(reconstructOriginalContentFromPatch('a\r\nb\r\n', patch), 'a\nb\n');
+    assert.equal(reconstructOriginalContentFromPatch('b\n', '@@ -1 +1 @@\r\n-a\r\n+b\r\n'), 'a\n');
   });
 
   test('refuses a patch that does not cover the whole file', () => {

@@ -19,7 +19,7 @@ const role = z.strictObject({
   name: key, model, worker, target, instructions: text.optional(), limit: limit.optional(),
 });
 const task = z.strictObject({
-  key, brief: text, role: key.default('execute'), dependsOn: z.array(key).max(200).default([]),
+  key, brief: text, authority: text.optional(), role: key.default('execute'), dependsOn: z.array(key).max(200).default([]),
   dependencyConditions: z.record(key, z.enum(['result', 'pass', 'accepted'])).optional(),
   title, worker, resources, acceptance: text.optional(), requireAcceptance: z.boolean().optional(),
   phases: z.array(z.strictObject({ name: key, brief: text, resources })).min(1).max(16).optional(),
@@ -27,6 +27,7 @@ const task = z.strictObject({
   followUp: z.strictObject({ squadId: key, key, attempt: z.number().int().positive(), findingId: key }).optional(),
 });
 export const taskDefinition = task.strip();
+const taskPatch = task.omit({ key: true, brief: true }).partial().extend({ key, brief: z.undefined().optional() });
 const tasks = z.array(task).max(200);
 const facts = z.array(text).max(32);
 const roles = z.array(role).max(32);
@@ -38,7 +39,7 @@ export const createInput = config.extend({
   goal: text, roles: roles.default([]), limit: limit.default(2), tasks: tasks.default([]),
 });
 export const changes = config.partial().extend({
-  expectedRevision: z.number().int().optional(), tasks: tasks.optional(), removeRoles: z.array(key).optional(),
+  expectedRevision: z.number().int().optional(), tasks: z.array(z.union([task, taskPatch])).max(200).optional(), removeRoles: z.array(key).optional(),
 });
 export const enqueueInput = z.strictObject({ tasks: tasks.min(1) });
 export const knowledgeInput = z.strictObject({
@@ -53,11 +54,13 @@ export const answerInput = z.union([
   z.strictObject({ key, answer: text }),
   helpDecision.extend({ decision: z.literal('decline') }),
   helpDecision.extend({ decision: z.literal('approve'), helper: task.pick({
-    key: true, title: true, brief: true, role: true, resources: true, acceptance: true,
+    key: true, title: true, brief: true, authority: true, role: true, resources: true, acceptance: true,
   }).optional() }),
 ]);
 export const decisionInput = z.strictObject({ key, reason: text });
-export const resolutionInput = decisionInput.extend({ decision: z.enum(['retry', 'cancel', 'finish']), attempt: z.number().int().positive() });
+const resolutionDecision = z.enum(['retry', 'cancel', 'finish', 'close']);
+export const resolutionInput = decisionInput.extend({ decision: resolutionDecision, attempt: z.number().int().nonnegative().default(0),
+  dependents: z.enum(['start', 'cancel']).optional() });
 export const outcome = z.enum(['pass', 'fail', 'partial', 'blocked', 'ready']);
 const findings = z.array(z.strictObject({ id: key, title: text.max(160), detail: text })).max(64)
   .refine(list => new Set(list.map(f => f.id)).size === list.length, 'Give each finding a unique id');
@@ -78,7 +81,7 @@ export const workerReport = report.extend({
     context.addIssue({ code: 'custom', message: 'Request help with state needs-decision, summary and help:{task,reason}. Only the owner can assign the helper.' });
   }
   if (value.state === 'progress' || value.state === 'waiting') {
-    const allowed = value.state === 'waiting' ? ['state', 'summary', 'evidence', 'minutes'] : ['state', 'summary', 'evidence'];
+    const allowed = value.state === 'waiting' ? ['state', 'summary', 'evidence', 'waitingFor', 'waitingOn', 'minutes', 'waitOver'] : ['state', 'summary', 'evidence'];
     const extra = Object.keys(value).filter(field => !allowed.includes(field));
     if (extra.length) context.addIssue({ code: 'custom', message: `A ${value.state} update accepts only ${allowed.join(', ')}. Remove ${extra.join(', ')}.` });
   }
@@ -116,6 +119,9 @@ export const intervalSchema = z.object({
   machine: z.string().optional(), machineId: z.string().optional(), phase: key.optional(), reason: text.optional(),
   spent: spent.optional(), outcome: outcome.optional(), context: contextLine,
 });
+const savedResolution = z.object({
+  decision: z.preprocess((value) => (value === 'limit' ? 'retry' : value), resolutionDecision), reason: text,
+});
 const attempt = z.object({
   requestedHelp: z.literal(true).optional(),
   fence: key, profile: role, prompt: z.string(), sessionId: z.string().optional(),
@@ -125,10 +131,10 @@ const attempt = z.object({
   admitted: z.boolean().default(false),
   knowledgeAfter: z.number().int().nonnegative().optional(),
   delivered: z.object({ turn: z.string(), outcome: outcomeSchema, usage: usage.nullable().optional() }).optional(),
-  claimedAt: time, progressAt: time, waitUntil: time, stallAt: time,
-  resolution: resolutionInput.pick({ decision: true, reason: true }).optional(),
+  claimedAt: time, progressAt: time, waitSince: time, lastOutputAt: time, stallAt: time, stalls: time,
+  resolution: savedResolution.optional(),
 });
-export const itemSchema = task.extend({
+export const itemSchema = task.strip().extend({
   messageDepth: z.number().int().positive().optional(),
   replyTo: key.optional(), replyAttempt: z.number().int().positive().optional(),
   state: z.enum(['queued', 'running', 'blocked', 'done', 'cancelled']),
@@ -137,9 +143,9 @@ export const itemSchema = task.extend({
   machine: z.object({ nodeId: z.string(), name: z.string() }).nullable().optional(),
   sessionId: z.string().optional(), model: model.optional(), attempts: z.number().int().default(0),
   queuedAt: time, startedAt: time, finishedAt: time, spent: spent.optional(),
-  accepted: z.boolean().optional(), outcome: outcome.optional(), findings: findings.optional(), artifacts: storedArtifacts.optional(),
+  accepted: z.boolean().optional(), closed: text.optional(), outcome: outcome.optional(), findings: findings.optional(), artifacts: storedArtifacts.optional(),
   linkedFinding: findings.element.optional(),
-  history: z.array(intervalSchema.extend({ report: savedReport.optional(), updates: z.array(savedReport).optional() })).optional(),
+  history: z.array(intervalSchema.extend({ report: savedReport.optional(), updates: z.array(savedReport).optional(), lastReply: z.string().optional() })).optional(),
   phaseIndex: z.number().int().nonnegative().optional(), reworks: z.number().int().nonnegative().optional(),
   escalated: z.boolean().optional(), continueAfterQuestion: z.boolean().optional(), legacyVerify: z.boolean().optional(),
   reason: text.optional(), decisions: z.array(z.object({ at: z.number(), by: z.string(), reason: text, attempt: z.number(), action: key })).optional(),

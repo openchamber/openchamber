@@ -23,10 +23,8 @@ the user can want independently:
   another machine is session guidance, given only while one allows agents
   (`../session-knowledge/DOCUMENTATION.md`, *Other machines*).
   `session.create`, `session.send` and `session.fork` share the dispatch
-  allowlist, including `directionId`. The control service validates the
-  calling lead and the open direction before routing the prompt. The nested
-  `lead.digest` track schema accepts `assignmentIds` for earlier work and
-  `reportIds` for citations without importing usage.
+  allowlist. `accepted-input.ts` drops `directionId` and `tracks`, which leads
+  of earlier versions still send.
 - `openchamber_schedule` — the `schedule.*` actions of the same control
   service, for scheduled tasks. Enabled while `agentScheduleToolEnabled` is not
   `false`. It used to be part of `openchamber`; reading settings sets it to
@@ -226,8 +224,9 @@ the user can want independently:
   and the sessions that see it are the ones that need it.
 - `openchamber_report` — `report.send`, how a session another agent runs
   states where it stands as its turn ends: `state` (`done`, `waiting`,
-  `needs-decision`, `failed`) with `summary`, plus `waitingFor`, `minutes`
-  and `waitingOn` (the ids the wait is bound to) for a wait, `question` for
+  `needs-decision`, `failed`) with `summary`, plus `waitingFor` for a wait.
+  `waitingOn` selects the IDs to follow. Optional `minutes` gives the board
+  an estimate without setting any timer. Use `question` for
   a decision and `waitOver` when an earlier wait has ended
   (`../openchamber-control/session-report.ts`). A report that cannot reach
   the server (no connection at all) is sent again every half second for up
@@ -337,6 +336,8 @@ both settings are `false`.
   value. `secret.run` checks field names before requesting shell approval too.
   Stale `wait` or `timeout` on session actions still explain how to get a
   result without waiting inside the call.
+  Older leads can still send `news` to `lead.digest` so the action can
+  explain its retirement and apply the other fields in the same call.
 - A new action input needs both its declaration in the tool's shared schema
   and its name in the action's allowlist. Cover the new field with a valid
   call so it cannot be documented yet refused.

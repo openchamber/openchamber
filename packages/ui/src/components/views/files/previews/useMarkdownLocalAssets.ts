@@ -1,6 +1,6 @@
 import React from 'react';
 import type { MarkdownDocumentAssets } from '@/components/chat/markdown/MarkdownMediaContext';
-import { toAbsoluteFilePath } from '@/lib/path-utils';
+import { isForeignNetworkPath, toAbsoluteFilePath } from '@/lib/path-utils';
 import { holdMarkdownBlocks } from '@/components/chat/markdown/markdownWindow';
 
 export const isMarkdownDocumentReference = (value: string): boolean => (
@@ -41,7 +41,8 @@ export const openMarkdownDocumentLink = (
   if (!isMarkdownDocumentReference(href)) return false;
   event.preventDefault();
   event.stopPropagation();
-  assets.onOpenFile(resolveMarkdownDocumentReference(assets.filePath, href));
+  const path = resolveMarkdownDocumentReference(assets.filePath, href);
+  if (!isForeignNetworkPath(path, assets.filePath)) assets.onOpenFile(path);
   return true;
 };
 
