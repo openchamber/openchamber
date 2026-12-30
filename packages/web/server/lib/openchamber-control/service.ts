@@ -915,13 +915,13 @@ export const createOpenChamberControlService = (dependencies: ControlDependencie
           directory: asNonEmptyString(contextDirectory),
         });
       }
-      if (action === 'render.page') {
+      if (action === 'render.page' || action === 'render.list' || action === 'render.withdraw') {
         return await renderPage(input, {
           sessionId: asNonEmptyString(options.contextSessionId), onAccepted: options.onAccepted,
           callId: asNonEmptyString(options.contextCallId),
           directory: asNonEmptyString(contextDirectory),
           signal: options.signal,
-        });
+        }, action);
       }
       if (action === 'image.generate') {
         return await generateImage(input, { directory: asNonEmptyString(contextDirectory), signal: options.signal });

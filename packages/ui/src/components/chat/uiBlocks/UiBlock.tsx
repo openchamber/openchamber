@@ -30,7 +30,7 @@ import { useExtensionBlocks } from './useExtensionBlocks';
 import { NotDrawn } from './NotDrawn';
 import { NoteField, NoteOnlyButton, NoteToggle, ShortTextarea } from './NoteField';
 import { ProseInput } from '@/components/ui/prose-field';
-import { buttonControl, FormContext, noteControl, useBlockProps, type Chosen, type FormState, type NodeProps, type Notes } from './blockForm';
+import { buttonControl, chosenFrom, fieldNotesFrom, FormContext, noHost, noteControl, notesFrom, useBlockProps, type Chosen, type FormState, type NodeProps, type Notes, type UiBlockHost } from './blockForm';
 import { Choice } from './ChoiceField';
 import { SendButton } from './SendButton';
 import { Slider } from './SliderField';
@@ -44,33 +44,12 @@ import {
   describeUiBlockAnswer,
   pageAnswerNamesButton,
   describeUiBlockReplyAnswer,
-  type UiBlockAnswer,
   type UiBlockAnswerData,
   type UiBlockFieldValue,
   type UiBlockReplyAnswerData,
 } from './answer';
 
-export type UiBlockHost =
-  | { kind: 'page'; submit: ((answer: UiBlockAnswer) => Promise<void>) | null; answered: UiBlockAnswerData | null }
-  | {
-    kind: 'reply';
-    submit: ((answer: UiBlockReplyAnswerData, text: string) => Promise<void>) | null;
-    answered: UiBlockReplyAnswerData | null;
-  };
-
-const noHost: UiBlockHost = { kind: 'reply', submit: null, answered: null };
-
-const chosenFrom = (host: UiBlockHost): Chosen => {
-  if (!host.answered) return new Map();
-  if (host.kind === 'page') return host.answered.button === undefined ? new Map() : new Map([[host.answered.value ?? '', host.answered.button]]);
-  return new Map(host.answered.picks.map((pick) => [pick.value ?? '', pick.button ?? null]));
-};
-
-const notesFrom = (host: UiBlockHost): Notes => (host.kind === 'reply' && host.answered
-  ? new Map(host.answered.picks.flatMap((pick) => (pick.note ? [[pick.value ?? '', pick.note]] : [])))
-  : new Map());
-
-const fieldNotesFrom = (host: UiBlockHost): Notes => new Map(Object.entries(host.answered?.notes ?? {}));
+export type { UiBlockHost } from './blockForm';
 
 type Tone = (typeof tones)[number];
 
@@ -1065,15 +1044,29 @@ const ExtensionBlocksContext = React.createContext<{
   answer: (name: string, text: string) => Promise<void>;
 }>({ blocks: NO_EXTENSION_BLOCKS, complete: false, answered: () => null, answer: () => Promise.reject(new Error('This block cannot take an answer.')) });
 
+const WithdrawnPageContext = React.createContext(false);
+const answerControls = blockName.extract(['Choice', 'Input', 'DateInput', 'Slider', 'Button']);
+const labelledField = z.object({ label: z.string().min(1) });
+
+function WithdrawnField({ props }: NodeProps) {
+  const field = labelledField.safeParse(props);
+  return field.success ? <span dir="auto" className="typography-meta font-medium text-foreground">{field.data.label}</span> : null;
+}
+
 function Node({ value }: { value: BlockValue }) {
   const extensions = React.useContext(ExtensionBlocksContext);
+  const withdrawn = React.useContext(WithdrawnPageContext);
   const node = blockNode.safeParse(value);
   const extension = node.data ? extensions.blocks.get(node.data.typeName) : undefined;
   const nodeProps = node.data?.props;
   const args = React.useMemo(() => (extension && nodeProps ? extensionArgs(extension, nodeProps) : null), [extension, nodeProps]);
+  if (withdrawn && extension?.answers) return null;
   if (extension && args) return <ExtensionBlockFrame block={extension} args={args} complete={extensions.complete} answered={extensions.answered(extension.name)} answer={extensions.answer} />;
   const name = drawn.safeParse(node.data?.typeName);
   if (!node.success || !name.success) return null;
+  if (withdrawn && answerControls.safeParse(name.data).success) {
+    return name.data === 'Button' ? null : <WithdrawnField props={node.data.props} />;
+  }
   const Renderer = renderers[name.data];
   return <Renderer props={node.data.props} />;
 }
@@ -1255,10 +1248,11 @@ export function UiBlock({ source, complete, host = noHost, onNotDrawn, onDrawn, 
   }), [answerValues, disabled, opened, feedback, chosen, titles, notes, fieldNotes, host.kind, decisions, sendReply, sendPage]);
   const savedFrameNote = frameName ? notes.get(frameName) ?? '' : '';
   const shownNote = note || savedFrameNote;
-  const showNote = (host.kind === 'page' || frameName !== null) && Boolean(host.submit || opened || shownNote);
+  const withdrawn = host.kind === 'page' && host.withdrawn === true;
+  const showNote = !withdrawn && (host.kind === 'page' || frameName !== null) && Boolean(host.submit || opened || shownNote);
   const noteShown = noteOpen || savedFrameNote !== '';
   const slotPlace = React.useMemo(() => (root && showNote ? noteSlot(root) : null), [root, showNote]);
-  const sendButton = host.kind === 'page' && complete && decisions.length === 0 && Boolean(host.submit || sent || opened)
+  const sendButton = !withdrawn && host.kind === 'page' && complete && decisions.length === 0 && Boolean(host.submit || sent || opened)
     && (!frameName || (opened ? noteOpen : trimmedNote !== '' && !chosen.has(frameName)))
     ? {
       label: host.answered?.button ?? t('chat.uiBlock.send'),
@@ -1314,7 +1308,9 @@ export function UiBlock({ source, complete, host = noHost, onNotDrawn, onDrawn, 
           <SlotContext.Provider value={slot}>
             <ExtensionBlocksContext.Provider value={extensionContext}>
               <WaitingFormContext.Provider value={waitingForm}>
-                <Node value={parsed.root} />
+                <WithdrawnPageContext.Provider value={withdrawn}>
+                  <Node value={parsed.root} />
+                </WithdrawnPageContext.Provider>
               </WaitingFormContext.Provider>
             </ExtensionBlocksContext.Provider>
           </SlotContext.Provider>

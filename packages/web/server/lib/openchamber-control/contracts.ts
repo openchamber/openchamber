@@ -198,6 +198,7 @@ export interface ControlInput {
   ui?: unknown;
   awaitAnswer?: unknown;
   answerLater?: unknown;
+  pageId?: unknown;
   share?: unknown;
   recipients?: unknown;
   reason?: unknown;

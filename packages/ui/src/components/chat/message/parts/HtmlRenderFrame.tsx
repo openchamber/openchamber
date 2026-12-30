@@ -512,6 +512,7 @@ function HtmlRenderFrame({ part, html, title, ask, onShowPopup }: HtmlRenderFram
     const [scriptErrors, setScriptErrors] = React.useState<string[] | null>(null);
     const [notDrawnReport, setNotDrawnReport] = React.useState<'idle' | 'sending' | 'sent' | 'failed'>('idle');
     const notDrawnSent = notDrawnReport === 'sent';
+    const withdrawn = ask.kind === 'withdrawn';
     const answeredSummary = ask.kind === 'answered' ? ask.summary : sent?.summary;
     const pageOpen = ask.kind === 'waiting' && answeredSummary === undefined && !notDrawnSent;
     const [decline, sendDecline, declineConfirmDialog] = usePageDecline(
@@ -521,6 +522,7 @@ function HtmlRenderFrame({ part, html, title, ask, onShowPopup }: HtmlRenderFram
     );
     const handleDecline = React.useCallback(() => sendDecline(note.trim().length > 0), [note, sendDecline]);
     const answerState = React.useMemo<HtmlRenderAnswerState>(() => {
+        if (ask.kind === 'withdrawn') return { waiting: false, answer: null, withdrawn: true };
         if (ask.kind === 'answered') return { waiting: false, answer: ask.data };
         if (sent) return { waiting: false, answer: sent.data };
         return { waiting: ask.kind === 'waiting' && decline === 'idle', answer: null, declining: decline === 'sending' };
@@ -563,7 +565,7 @@ function HtmlRenderFrame({ part, html, title, ask, onShowPopup }: HtmlRenderFram
     const noteOffered = waiting && !notDrawn && loadedHtml !== null;
     const [controlsShown, setControlsShown] = React.useState(false);
     if ((noteOffered || (waiting && declineInPage === false)) && !controlsShown) setControlsShown(true);
-    const settled = controlsShown && !waiting && !notDrawn;
+    const settled = controlsShown && !waiting && !notDrawn && !withdrawn;
     const status = (inControls: boolean) => (
         <PageAskStatus
             ask={notDrawnSent && ask.kind !== 'not-drawn' ? { kind: 'not-drawn' } : decline === 'declined' && ask.kind === 'waiting' ? { kind: 'declined' } : ask}
@@ -689,7 +691,7 @@ function HtmlRenderFrame({ part, html, title, ask, onShowPopup }: HtmlRenderFram
                                     answerState={answerState}
                                     onSubmit={handleSubmit}
                                     onDecline={handleDecline}
-                                    controls={answerControls}
+                                    controls={withdrawn ? status(false) : answerControls}
                                     isAnnotating={annotation.isAnnotating}
                                 />
                             ) : null}
@@ -700,7 +702,7 @@ function HtmlRenderFrame({ part, html, title, ask, onShowPopup }: HtmlRenderFram
         </PageSelectionScope>
         {notDrawn ? <div className="typography-meta text-[var(--status-error-text)]" data-html-render-not-drawn="">{t('chat.htmlRender.pageNotDrawn')}</div> : null}
         {answerControls}
-        {declineConfirmDialog}
+        {withdrawn ? null : declineConfirmDialog}
         {settled ? null : status(false)}
         </div>
     );

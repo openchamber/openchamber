@@ -218,7 +218,10 @@ const OPENCHAMBER_STATUS = new Map(Object.entries<ToolActionStatus>({
             'actions.stop': 'chat.agentStatus.actions.stop',
         },
     },
-    openchamber_render: { fallback: 'chat.agentStatus.render' },
+    openchamber_render: {
+        fallback: 'chat.agentStatus.render',
+        actions: { 'render.list': 'chat.agentStatus.working', list: 'chat.agentStatus.working', 'render.withdraw': 'chat.agentStatus.working', withdraw: 'chat.agentStatus.working' },
+    },
     openchamber_image: { fallback: 'chat.agentStatus.image' },
     openchamber_secret: {
         fallback: 'chat.agentStatus.secret',

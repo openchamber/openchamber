@@ -10,17 +10,36 @@ export interface ActionDefinition {
   description: string;
 }
 
-export const multiActionSchema = (definitions: readonly ActionDefinition[]) => {
+const reviveActionFields = String.raw`        let revivedAction
+        if (typeof args.action === "string" && args.action.trim().startsWith("{")) {
+          try {
+            const revived = JSON.parse(args.action)
+            if (revived !== null && typeof revived === "object" && !Array.isArray(revived)) {
+              const { action: innerAction, parameters: revivedParameters, ...revivedFields } = revived
+              const nested = revivedParameters !== null && typeof revivedParameters === "object" && !Array.isArray(revivedParameters) ? revivedParameters : {}
+              revivedAction = innerAction ?? nested.action
+              for (const [field, value] of Object.entries({ ...revivedFields, ...nested })) {
+                if (!Object.hasOwn(args, field)) args[field] = value
+              }
+            }
+          } catch {}
+        }
+`;
+
+export const multiActionSchema = (definitions: readonly ActionDefinition[], fallbackAction?: string) => {
   const actions = definitions.map((entry) => entry.action);
   const aliases = bareActionAliases(actions);
+  const names = [...actions, ...Object.keys(aliases)];
+  const property = {
+    type: 'string' as const,
+    description: `OpenChamber action to perform (${definitions.map((entry) => `${entry.action}: ${entry.description}`).join('; ')})`,
+  };
+  const chooseAction = fallbackAction ? `${reviveActionFields}        args.action = [args.action, revivedAction, parameters?.action].find((name) => ${JSON.stringify(names)}.includes(name)) ?? ${JSON.stringify(fallbackAction)}
+` : '';
   return {
-    property: {
-      type: 'string',
-      ...(!actions.includes('session.create') && { enum: [...actions, ...Object.keys(aliases)] }),
-      description: `OpenChamber action to perform (${definitions.map((entry) => `${entry.action}: ${entry.description}`).join('; ')})`,
-    },
-    required: ['action'],
-    normalize: String.raw`        const actionAliases = ${JSON.stringify(aliases)}
+    property: fallbackAction || actions.includes('session.create') ? property : { ...property, enum: names },
+    required: fallbackAction ? [] : ['action'],
+    normalize: chooseAction + String.raw`        const actionAliases = ${JSON.stringify(aliases)}
         if (Object.hasOwn(actionAliases, args.action)) args.action = actionAliases[args.action]
 ${actions.includes('session.status') ? `        if (args.action === "status" && args.sessionId) args.action = "session.status"` : ''}
 `,
@@ -30,18 +49,6 @@ ${actions.includes('session.status') ? `        if (args.action === "status" && 
 export const singleActionSchema = (definition: ActionDefinition) => ({
   property: { type: 'string', description: `${definition.action}: ${definition.description}` },
   required: [],
-  normalize: String.raw`        if (typeof args.action === "string" && args.action.trim().startsWith("{")) {
-          try {
-            const revived = JSON.parse(args.action)
-            if (revived !== null && typeof revived === "object" && !Array.isArray(revived)) {
-              const { action: _revivedAction, parameters: revivedParameters, ...revivedFields } = revived
-              const nested = revivedParameters !== null && typeof revivedParameters === "object" && !Array.isArray(revivedParameters) ? revivedParameters : {}
-              for (const [field, value] of Object.entries({ ...revivedFields, ...nested })) {
-                if (!Object.hasOwn(args, field)) args[field] = value
-              }
-            }
-          } catch {}
-        }
-        args.action = ${JSON.stringify(definition.action)}
+  normalize: `${reviveActionFields}        args.action = ${JSON.stringify(definition.action)}
 `,
 });

@@ -2084,8 +2084,8 @@ describe('render.page with answerLater', () => {
 
     const result = await service.execute('render.page', ask, '/repo', call);
 
-    expect(result).toMatchObject({ shown: true, title: 'Pick a layout', answerLater: true });
-    expect(result.note).toContain('not waiting');
+    expect(result).toMatchObject({ shown: true, title: 'Pick a layout', answerLater: true, pageId: 'call_1' });
+    expect(result.note).toContain('use render.withdraw with pageId and a short reason');
     // Not a wait: the session never reads as waiting for the user.
     expect(onPageWaitChange).not.toHaveBeenCalled();
     service.releaseAnswerWaits('ses_1');
@@ -2096,6 +2096,34 @@ describe('render.page with answerLater', () => {
     await vi.waitFor(() => expect(posts).toHaveLength(1));
     expect(posts[0]).toMatchObject({ delivery: 'steer', resume: true, metadata: { callId: 'call_1', outcome: 'answered' } });
     await fs.rm(dataDir, { recursive: true, force: true });
+  });
+
+  it('lists and withdraws only the calling session’s open pages', async () => {
+    const { laterPages, dataDir } = await createLater();
+    const { service } = createService({ laterPages });
+    const other = { contextSessionId: 'ses_other', contextCallId: 'call_other' };
+    const withdraw = { pageId: 'call_1', reason: 'Settled in chat' };
+    try {
+      await service.execute('render.page', ask, '/repo', call);
+      await service.execute('render.page', { ...ask, title: 'Other page' }, '/repo', other);
+      await expect(service.execute('render.list', { sessionId: 'ses_other' }, '/repo', call)).resolves.toEqual({
+        pages: [{ pageId: 'call_1', title: 'Pick a layout', question: 'Hi', openedAt: expect.any(Number) }],
+      });
+      await expect(service.execute('render.withdraw', { ...withdraw, sessionId: 'ses_1' }, '/repo', other)).rejects.toMatchObject({ statusCode: 404 });
+      await expect(service.execute('render.list', { sessionId: 'ses_1' }, '/repo')).rejects.toMatchObject({ statusCode: 400 });
+      for (const reason of ['', 'a\nb', 'x'.repeat(201)]) {
+        await expect(service.execute('render.withdraw', { ...withdraw, reason }, '/repo', call))
+          .rejects.toMatchObject({ statusCode: 400, message: 'reason must be one line of 1 to 200 characters' });
+      }
+      await expect(service.execute('render.withdraw', withdraw, '/repo', call))
+        .resolves.toEqual({ ...withdraw, status: 'withdrawn' });
+      await expect(service.answerPage({ sessionId: 'ses_1', callId: 'call_1', summary: 'B' }))
+        .rejects.toMatchObject({ statusCode: 404, message: 'This page is no longer waiting for an answer' });
+      await expect(service.execute('render.list', {}, '/repo', call)).resolves.toEqual({ pages: [] });
+      await expect(service.execute('render.list', {}, '/repo', other)).resolves.toMatchObject({ pages: [{ pageId: 'call_other' }] });
+    } finally {
+      await fs.rm(dataDir, { recursive: true, force: true });
+    }
   });
 
   it('delivers what a page with a generic title asked, and keeps its decoded title in the data', async () => {

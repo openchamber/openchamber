@@ -207,7 +207,7 @@ const SHARED_REMOTE_IMAGES_NOTE = "The page names https images: they show here b
 
 const REMOTE_IMAGE_RE = /(?:src\s*=\s*["']?|url\(\s*["']?)https?:\/\//i;
 
-const LATER_NOTE = "Shown to the user, and you are not waiting: they answer it whenever they like, and the page stays open until they do. Their answer reaches you later as a message in this session, with the page's title and what it asked, their summary and data. Go on with work that does not depend on it, or end your turn; don't ask the same question again meanwhile.";
+const LATER_NOTE = "Shown to the user. Keep working or end your turn. Their answer comes as a message in this session. If the question settles first, use render.withdraw with pageId and a short reason.";
 
 const pageKey = (sessionId: string, callId: string) => `${sessionId}\u0000${callId}`;
 
@@ -341,9 +341,17 @@ const isOperatorChild = async (readSession: NonNullable<RenderPageDependencies['
   }
 };
 
-export const createRenderPageAction = ({ isEnabled, pageAnswers, hasUnreadChat, readSession = async () => null, laterPages = null, sharePages = null }: RenderPageDependencies) => async (input: ControlInput, { sessionId, callId, directory, signal, onAccepted }: RenderPageContext = {}) => {
+export const createRenderPageAction = ({ isEnabled, pageAnswers, hasUnreadChat, readSession = async () => null, laterPages = null, sharePages = null }: RenderPageDependencies) => async (input: ControlInput, { sessionId, callId, directory, signal, onAccepted }: RenderPageContext = {}, action: 'render.page' | 'render.list' | 'render.withdraw' = 'render.page') => {
   if (!await isEnabled()) {
     throw new OpenChamberControlError('The render tool is turned off in OpenChamber settings', 403);
+  }
+  if (action !== 'render.page') {
+    if (!sessionId) throw new OpenChamberControlError('This action needs a calling session', 400);
+    if (!laterPages) throw new OpenChamberControlError('This server cannot keep pages open for a later answer', 503);
+    if (action === 'render.list') return { pages: await laterPages.listOpen(sessionId) };
+    const pageId = asNonEmptyString(input.pageId);
+    if (!pageId) throw new OpenChamberControlError('pageId is required', 400);
+    return await laterPages.withdraw({ sessionId, pageId, reason: input.reason });
   }
   if ((input.awaitAnswer === true || input.answerLater === true) && sessionId && await isOperatorChild(readSession, sessionId)) {
     throw new OpenChamberControlError(OPERATOR_CHILD_REFUSAL, 403);
@@ -410,7 +418,7 @@ export const createRenderPageAction = ({ isEnabled, pageAnswers, hasUnreadChat, 
       throw new OpenChamberControlError('This server cannot keep a page open for a later answer; ask in text', 503);
     }
     await laterPages.open({ sessionId, callId, title, field, ...renderPageQuestion(field, content), directory });
-    return withHidden({ shown: true, title, answerLater: true }, LATER_NOTE);
+    return withHidden({ shown: true, title, answerLater: true, pageId: callId }, LATER_NOTE);
   }
   if (input.awaitAnswer !== true) {
     if (field === 'ui') {

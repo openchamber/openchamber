@@ -336,6 +336,8 @@ describe('createParsedStatus', () => {
             const input = { action: 'render.page', parameters: { html: '<p>a</p>', awaitAnswer: true } };
             expect(english(statusOf([call('openchamber_render', input, 'pending')]).status)).toBe('drawing a page');
             expect(english(statusOf([call('openchamber_render', input)]).status)).toBe('waiting for your answer');
+            const withdraw = { action: 'render.withdraw', parameters: { pageId: 'a', reason: 'Done' } };
+            expect(english(statusOf([call('openchamber_render', withdraw)]).status)).toBe('working');
         });
 
         test('read the same from inside a Code Mode script', () => {

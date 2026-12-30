@@ -82,8 +82,11 @@ the user can want independently:
   (`os.tmpdir()/opencode`) so it stays out of the project. How
   to ask on a page is the `awaitAnswer` input's description; `answerLater`,
   a boolean the plugin normalizes like `awaitAnswer`, returns at once and is
-  not a wait here (no call registration, no `timeout: false`), see
-  `../openchamber-control/DOCUMENTATION.md`.
+  not a wait here (no call registration, no `timeout: false`). It returns
+  `pageId`. `render.list` lists the calling session's open later pages.
+  `render.withdraw` closes one once the question settles, using its `pageId`
+  and a short reason shown in chat. Calls without an action still show a page.
+  See `../openchamber-control/DOCUMENTATION.md`.
   With `awaitAnswer` the call waits for the user's answer on the page. The
   plugin sends the call id (`context.id`) with the callback so the server can
   find the waiting call when the chat answers it, and copies the answer into
@@ -415,11 +418,13 @@ default and when to set it. Field names and JSON types carry the rest.
   avoids the gateway collision while preventing OpenAPI 3.0 / Gemini schema
   normalizers from collapsing `oneOf` to its first element. Action descriptions
   are folded into the property description.
-- A tool with a single action (render, notify) declares `action` as a plain,
-  optional string and always runs its one action. A weaker model put the whole
-  render call into `action` as a JSON string, title included, with the html
-  beside it; the strict action list refused that before the tool ran, and every
-  retry sent the whole page again. Such a string is revived, and its fields
+- A tool with a single action (notify) declares `action` as a plain, optional
+  string and always runs its one action. `openchamber_render` declares it the
+  same way and runs `render.page` unless the call names `render.list` or
+  `render.withdraw`. A weaker model put the whole render call into `action` as
+  a JSON string, title included, with the html beside it; the strict action
+  list refused that before the tool ran, and every retry sent the whole page
+  again. Such a string is revived, an action named in it counts, and its fields
   fill only what the call did not already carry.
 - Obvious fields rely on their names and JSON types. Parameter descriptions are
   reserved for formats, dependencies, scope, and behavior that cannot be safely

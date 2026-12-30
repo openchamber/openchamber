@@ -98,6 +98,8 @@ export const ACTION_PARAMETER_NAMES = new Map(Object.entries({
   'knowledge.show': [...project, 'kind', 'id'],
   'notify.send': ['title', 'body', 'showWhenFocused'],
   'render.page': ['ui', 'html', 'title', 'awaitAnswer', 'answerLater', 'share'],
+  'render.list': [],
+  'render.withdraw': ['pageId', 'reason'],
   'image.generate': ['prompt', 'images', 'aspect', 'resolution', 'count', 'path'],
   'secret.run': SECRET_RUN_FIELDS,
   'secret.request': ['label', 'reason', 'placeholder'],

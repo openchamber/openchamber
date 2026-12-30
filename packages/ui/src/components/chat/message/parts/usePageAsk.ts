@@ -12,6 +12,7 @@ export const livePageAsk = (ask: RenderedPageAsk, announced: boolean, sessionIdl
 
 export const laterPageAsk = (page: LaterPage | undefined): RenderedPageAsk => {
     if (page?.status === 'open') return { kind: 'waiting', later: true };
+    if (page?.status === 'declined' && page.withdrawalReason) return { kind: 'withdrawn', reason: page.withdrawalReason };
     const undelivered = page?.undelivered ? { undelivered: true as const } : {};
     if (page?.status === 'answered') return { kind: 'answered', summary: page.summary ?? '', data: page.data ?? null, ...undelivered };
     if (page?.status === 'declined') return { kind: 'declined', ...undelivered };

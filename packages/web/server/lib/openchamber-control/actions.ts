@@ -129,7 +129,9 @@ export const OPENCHAMBER_NOTIFY_ACTIONS = Object.freeze(
 );
 
 export const OPENCHAMBER_RENDER_ACTION_DEFINITIONS = Object.freeze([
-  { action: 'render.page', title: 'Show a page', description: 'ui or html. Title optional.' },
+  { action: 'render.page', title: 'Show a page', description: 'ui or html. Title optional. With answerLater it returns pageId' },
+  { action: 'render.list', title: 'List open later pages', description: 'Open later pages in this session, with pageId, title, question and openedAt (Unix time in milliseconds). No parameters' },
+  { action: 'render.withdraw', title: 'Withdraw a later page', description: 'Close an open later page in this session as soon as its question is settled. Requires pageId and a short reason shown in chat' },
 ]);
 
 export const OPENCHAMBER_RENDER_ACTIONS = Object.freeze(

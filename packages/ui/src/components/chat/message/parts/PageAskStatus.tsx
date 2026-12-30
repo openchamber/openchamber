@@ -10,19 +10,21 @@ function WaitingDot() {
 
 export function PageAskStatus({ ask, answeredSummary, inControls = false }: { ask: RenderedPageAsk; answeredSummary: string | undefined; inControls?: boolean }) {
     const { t } = useI18n();
-    const status = answeredSummary !== undefined
-        ? t('chat.htmlRender.answered', { summary: answeredSummary.trim().replace(/\s*\n\s*/g, ' · ') })
-        : ask.kind === 'waiting'
-            ? t('chat.htmlRender.waiting')
-            : ask.kind === 'answered-in-chat'
-                ? t('chat.htmlRender.answeredInChat')
-                : ask.kind === 'chat-sent-earlier'
-                    ? t('chat.htmlRender.chatSentEarlier')
-                    : ask.kind === 'declined'
-                        ? t('chat.htmlRender.declined')
-                        : ask.kind === 'unanswered'
-                            ? t('chat.htmlRender.unanswered')
-                            : ask.kind === 'not-drawn' ? t('chat.htmlRender.notDrawn') : null;
+    let status: string | undefined;
+    if (ask.kind === 'withdrawn') {
+        status = t('chat.htmlRender.withdrawn', { reason: ask.reason });
+    } else if (answeredSummary !== undefined) {
+        status = t('chat.htmlRender.answered', { summary: answeredSummary.trim().replace(/\s*\n\s*/g, ' · ') });
+    } else {
+        switch (ask.kind) {
+            case 'waiting': status = t('chat.htmlRender.waiting'); break;
+            case 'answered-in-chat': status = t('chat.htmlRender.answeredInChat'); break;
+            case 'chat-sent-earlier': status = t('chat.htmlRender.chatSentEarlier'); break;
+            case 'declined': status = t('chat.htmlRender.declined'); break;
+            case 'unanswered': status = t('chat.htmlRender.unanswered'); break;
+            case 'not-drawn': status = t('chat.htmlRender.notDrawn'); break;
+        }
+    }
     if (!status) return null;
     const undelivered = 'undelivered' in ask && ask.undelivered;
     const waiting = ask.kind === 'waiting' && answeredSummary === undefined;

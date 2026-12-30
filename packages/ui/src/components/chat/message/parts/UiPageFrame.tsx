@@ -55,6 +55,7 @@ export function UiPageFrame({ part, source, ask }: { part: ToolPart; source: str
             kind: 'page',
             submit: waiting && decline === 'idle' ? submit : null,
             answered: answered?.success ? answered.data : null,
+            withdrawn: ask.kind === 'withdrawn',
         };
     }, [ask, waiting, decline, submit]);
 
@@ -105,7 +106,7 @@ export function UiPageFrame({ part, source, ask }: { part: ToolPart; source: str
                     />
                 )
                 : <pre dir="ltr" data-chat-quote-pending="true"><code>{source}</code></pre>}
-            {declineConfirmDialog}
+            {ask.kind === 'withdrawn' ? null : declineConfirmDialog}
             {statusInControls ? null : status(false)}
         </div>
     );

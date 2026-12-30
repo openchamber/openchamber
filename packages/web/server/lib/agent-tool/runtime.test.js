@@ -1028,12 +1028,12 @@ describe('managed agent tool runtime', () => {
     }
   });
 
-  it('runs the one action of a single-action tool, reviving a call stuffed into the action as JSON', async () => {
+  it('defaults legacy render calls to render.page and sends explicit list and withdraw actions', async () => {
     const { runtime, dataDir } = await createRuntime();
     const prepared = await prepareManagedEnv(runtime, { includeControl: true, includeRender: true });
     const tools = await loadTools(dataDir, 'single-action');
 
-    // Nothing to choose: the schema takes any string and does not require one.
+    // Keep accepting render calls that omit the action or put the page fields in it.
     expect(tools.openchamber_render.input.properties.action).toEqual({ type: 'string', description: expect.stringContaining('render.page: ') });
     expect(tools.openchamber_render.input.required).toEqual([]);
     expect(tools.openchamber.input.properties.action.type).toBe('string');
@@ -1045,7 +1045,7 @@ describe('managed agent tool runtime', () => {
     vi.stubEnv('OPENCHAMBER_AGENT_TOOL_TOKEN', prepared.OPENCHAMBER_AGENT_TOOL_TOKEN);
     globalThis.fetch = async (_endpoint, init) => {
       sent.push(JSON.parse(init.body));
-      return new Response(JSON.stringify({ schemaVersion: 1, ok: true, action: 'render.page', data: {} }));
+      return new Response(JSON.stringify({ schemaVersion: 1, ok: true, action: sent.at(-1).input.action, data: {} }));
     };
     const context = { sessionID: 'ses_1', agent: 'build', messageID: 'msg_1', id: 'call_1', signal: new AbortController().signal, progress: async () => {} };
 
@@ -1054,10 +1054,20 @@ describe('managed agent tool runtime', () => {
       await tools.openchamber_render.execute({ action: '{"action": "render.page", "title": "Commits"}', html: '<p>a</p>' }, context);
       // A revived field never replaces one the call carried itself.
       await tools.openchamber_render.execute({ action: '{"parameters": {"title": "Stuffed"}}', parameters: { html: '<p>b</p>', title: 'Real' } }, context);
-      // No action at all still runs the only one.
+      // No action at all still shows a page.
       await tools.openchamber_render.execute({ parameters: { html: '<p>c</p>', title: 'Bare' } }, context);
       const nestedAction = await tools.openchamber_render.execute({ parameters: { action: 'render.page', html: '<p>d</p>' } }, context);
       expect(JSON.parse(nestedAction.content)).toMatchObject({ ok: true, action: 'render.page' });
+      await tools.openchamber_render.execute({ action: 'render.list' }, context);
+      const withdrawn = await tools.openchamber_render.execute({
+        action: 'withdraw', parameters: { pageId: 'earlier_call', reason: 'Settled in chat' },
+      }, context);
+      expect(JSON.parse(withdrawn.content)).toMatchObject({ ok: true, action: 'render.withdraw' });
+      // The action named inside a JSON action counts, bare or in full.
+      await tools.openchamber_render.execute({ action: '{"action": "render.withdraw", "pageId": "a", "reason": "Done"}' }, context);
+      await tools.openchamber_render.execute({ action: '{"parameters": {"action": "list"}}' }, context);
+      // An unknown name still shows a page.
+      await tools.openchamber_render.execute({ action: 'show', html: '<p>e</p>' }, context);
     } finally {
       globalThis.fetch = originalFetch;
     }
@@ -1066,6 +1076,11 @@ describe('managed agent tool runtime', () => {
     expect(sent[1].input).toEqual({ action: 'render.page', html: '<p>b</p>', title: 'Real' });
     expect(sent[2].input).toEqual({ action: 'render.page', html: '<p>c</p>', title: 'Bare' });
     expect(sent[3].input).toEqual({ action: 'render.page', html: '<p>d</p>' });
+    expect(sent[4].input).toEqual({ action: 'render.list' });
+    expect(sent[5].input).toEqual({ action: 'render.withdraw', pageId: 'earlier_call', reason: 'Settled in chat' });
+    expect(sent[6].input).toEqual({ action: 'render.withdraw', pageId: 'a', reason: 'Done' });
+    expect(sent[7].input).toEqual({ action: 'render.list' });
+    expect(sent[8].input).toEqual({ action: 'render.page', html: '<p>e</p>' });
   });
 
   it('normalizes the two string boolean spellings a model sends, and nothing else', async () => {
@@ -1284,7 +1299,7 @@ describe('managed agent tool runtime', () => {
     await prepareManagedEnv(runtime, { includeControl: false, includeWeb: false, includeMemory: false, includeRender: true, includeShare: true });
     const shared = await loadTools(dataDir, 'render-share');
     const parameters = shared.openchamber_render.input.properties.parameters.properties;
-    expect(Object.keys(parameters).sort()).toEqual(['answerLater', 'awaitAnswer', 'html', 'share', 'title', 'ui']);
+    expect(Object.keys(parameters).sort()).toEqual(['answerLater', 'awaitAnswer', 'html', 'pageId', 'reason', 'share', 'title', 'ui']);
     expect(parameters.share.required).toEqual(['recipients']);
     expect(shared.openchamber_render.description).toContain("report each recipient's status");
     expect(shared.openchamber_render.description.length).toBeLessThanOrEqual(2048);
@@ -1321,13 +1336,13 @@ describe('managed agent tool runtime', () => {
     expect(sent[1].input.share).toEqual({ recipients: ['a@example.com'] });
   });
 
-  it('exposes render as its own tool carrying only the page (html or ui) and its title', async () => {
+  it('exposes render as its own tool with page and withdrawal parameters', async () => {
     const { runtime, dataDir } = await createRuntime();
     await prepareManagedEnv(runtime, { includeControl: true, includeWeb: false, includeMemory: false, includeRender: true });
     const tool = await loadTools(dataDir, 'render');
 
     expect(Object.keys(tool)).toEqual(['openchamber', 'openchamber_report', 'openchamber_render']);
-    expect(Object.keys(tool.openchamber_render.input.properties.parameters.properties).sort()).toEqual(['answerLater', 'awaitAnswer', 'html', 'title', 'ui']);
+    expect(Object.keys(tool.openchamber_render.input.properties.parameters.properties).sort()).toEqual(['answerLater', 'awaitAnswer', 'html', 'pageId', 'reason', 'title', 'ui']);
     expect(tool.openchamber_render.input.properties.parameters.properties.answerLater.type).toBe('boolean');
     // It names the clients that cannot answer such a page, and where the question must be.
     const later = tool.openchamber_render.input.properties.parameters.properties.answerLater.description;
