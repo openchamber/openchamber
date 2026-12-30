@@ -1023,6 +1023,7 @@ before applying defaults again.
 
 The runtime/session-keyed `sessionPickedModels` map in `selection-store.ts`
 tracks explicit model picks until a matching successful send, manual compaction,
+a queued `/compact` being accepted (which settles the model pick it captured),
 or a session-record model update to the picked model settles them (enqueueing a
 message leaves the pick pending so a later direct send or queued delivery still
 carries it). Each operation captures settlement before waiting, including
