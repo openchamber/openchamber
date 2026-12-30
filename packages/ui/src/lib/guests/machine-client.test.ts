@@ -1,11 +1,13 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { Window } from 'happy-dom';
 
+import { GUEST_ASSET_CHANNEL } from './frame-assets';
 import { MACHINE_FRAME_PRESS_CHECK, machineFrameDocument } from './machine-client';
 
 type PressCheck = { type: string; requestId: number; since: number; until: number };
 type Passed = string | PressCheck | { type: string; clicked: boolean }
-  | { requestId: number; pressed: boolean } | { message: Passed; clicked: boolean };
+  | { requestId: number; pressed: boolean } | { message: Passed; clicked: boolean }
+  | { channel: string; type: string; id: number; path?: string; status?: number };
 
 let dom: Window;
 beforeEach(() => { dom = new Window(); });
@@ -91,4 +93,27 @@ test('the bridge counts only a trusted press from the current focus transfer', (
     { to: 'host', data: { message: MACHINE_FRAME_PRESS_CHECK, clicked: true } },
     { to: 'page', data: 'answer' },
   ]);
+});
+
+test('the machine shell forwards raw package asset requests and replies before SDK hello', () => {
+  const document = new dom.DOMParser().parseFromString(machineFrameDocument('<p>Page</p>'), 'text/html');
+  const script = document.querySelector('script')?.textContent ?? '';
+  const heard: { to: string; data: Passed }[] = [];
+  const windowOf = (to: string) => ({ postMessage: (data: Passed) => { heard.push({ to, data }); } });
+  const page = windowOf('page');
+  const host = windowOf('host');
+  const other = windowOf('other');
+  let receive: (event: { source: ReturnType<typeof windowOf>; data: Passed; ports: never[] }) => void = () => {};
+  new Function('addEventListener', 'document', 'parent', script)(
+    (_type: string, listener: typeof receive) => { receive = listener; },
+    { querySelector: () => ({ contentWindow: page }) }, host,
+  );
+  const request = { channel: GUEST_ASSET_CHANNEL, type: 'request', id: 1, path: 'editor/webview.js' };
+  const cancel = { channel: GUEST_ASSET_CHANNEL, type: 'cancel', id: 1 };
+  const reply = { channel: GUEST_ASSET_CHANNEL, type: 'response', id: 1, status: 404 };
+  receive({ source: other, data: request, ports: [] });
+  receive({ source: page, data: request, ports: [] });
+  receive({ source: page, data: cancel, ports: [] });
+  receive({ source: host, data: reply, ports: [] });
+  expect(heard).toEqual([{ to: 'host', data: request }, { to: 'host', data: cancel }, { to: 'page', data: reply }]);
 });

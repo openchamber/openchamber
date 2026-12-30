@@ -75,7 +75,7 @@ describe('web frame documents behind a sign-in proxy', () => {
     await withServer({ inline: true }, async (requested) => {
       const frame = await resolveGuestFrameUrl('demo', 'panel/index.html', undefined, [], nextKey());
       if (frame.kind !== 'document') throw new Error('Expected an inline document');
-      const src = new DOMParser().parseFromString(frame.html, 'text/html').querySelector('script')?.getAttribute('src') ?? '';
+      const src = new DOMParser().parseFromString(frame.html, 'text/html').querySelector('script[src]')?.getAttribute('src') ?? '';
       expect(src.startsWith('data:')).toBe(true);
       expect(atob(src.slice(src.indexOf(',') + 1))).toBe(script);
       expect(requested.map((url) => url.pathname)).toEqual([

@@ -13,6 +13,7 @@ This folder is the client half of the OpenChamber private relay. The host half, 
 - `request-heads.ts` encodes request heads and numbers the header sets of one channel.
 - `runtime-tunnel.ts` holds the active tunnel for the running page; `runtime-socket.ts` is the one entry every runtime WebSocket consumer uses, and `native-websocket.ts` is the Capacitor bridge behind it.
 - `transport-error.ts` owns the ambiguous-versus-definite transport failure tag.
+- `inline-document.ts` rewrites guest and HTML-preview documents from authenticated reads. Its optional runtime asset bridge is enabled only by guests; HTML preview keeps its own static rewrite and network policy.
 - The tunnel is transport only. The server authenticates every tunneled request exactly as it authenticates a direct one; nothing here grants access.
 
 ## Invariants

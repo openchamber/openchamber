@@ -6,6 +6,7 @@ import { useI18nStore } from '@/lib/i18n';
 import { inlineRelayHtmlDocument } from '@/lib/relay/inline-document';
 import { runtimeFetch } from '@/lib/runtime-fetch';
 
+import { GUEST_ASSET_CHANNEL, guestAssetBridgeScript } from './frame-assets';
 import { readKeptGuestDocument } from './frame-url.ts';
 import { parseGuestCatalogJson } from './parse.ts';
 import type { GuestInstallation, InstalledGuest } from './types.ts';
@@ -47,6 +48,10 @@ export const machineFrameDocument = (page: string): string => `<!doctype html><h
     const page = document.querySelector("iframe")?.contentWindow;
     if (!page) return;
     if (event.source === page) {
+      if (event.data?.channel === ${JSON.stringify(GUEST_ASSET_CHANNEL)} && (event.data.type === "request" || event.data.type === "cancel")) {
+        parent.postMessage(event.data, "*");
+        return;
+      }
       if (event.data === "press-port" && event.ports.length === 1) {
         if (!pressPort) {
           pressPort = event.ports[0];
@@ -150,6 +155,7 @@ const loadDocument = async (nodeId: string, guestId: string, entry: string, sign
     prefix,
     entry,
     load: (path) => loadFile(nodeId, guestId, { path: decodeURIComponent(new URL(path, DOCUMENT_ORIGIN).pathname.slice(prefix.length)) }, signal),
+    guestAssetBridge: guestAssetBridgeScript(prefix),
     strictSubresources: true,
     signal,
   });
@@ -172,8 +178,8 @@ export const loadMachineGuestLogo = (nodeId: string, guestId: string, path: stri
   loadFile(nodeId, guestId, { path, logo })
 );
 
-export const loadMachineGuestAsset = (nodeId: string, guestId: string, path: string): Promise<Response> => (
-  loadFile(nodeId, guestId, { path })
+export const loadMachineGuestAsset = (nodeId: string, guestId: string, path: string, signal?: AbortSignal): Promise<Response> => (
+  loadFile(nodeId, guestId, { path }, signal)
 );
 
 type MachineCall =

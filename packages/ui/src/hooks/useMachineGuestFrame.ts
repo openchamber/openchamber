@@ -16,9 +16,10 @@ import { machineDraftOf, type MachineInvocation } from '@/lib/guests/machine-inv
 import { guestMay, isGuestActive } from '@/lib/guests/capabilities';
 import { guardKeyboard } from '@/lib/guests/frame-keyboard';
 import { createGuestFrameSubscriptions } from '@/lib/guests/frame-subscriptions';
+import { createGuestAssetHandler, guestAssetControlSchema } from '@/lib/guests/frame-assets';
 import { buildSessionMessage, errorResult, okResult, pushGuestHostState } from '@/lib/guests/host-bridge';
 import { answerMachineGuest } from '@/lib/guests/machine-bridge';
-import { allowMachineGuestChat, MACHINE_FRAME_PRESS_CHECK, machineFrameMessageSchema, machineFramePressReplySchema, machineGuestChatRequest } from '@/lib/guests/machine-client';
+import { allowMachineGuestChat, loadMachineGuestAsset, MACHINE_FRAME_PRESS_CHECK, machineFrameMessageSchema, machineFramePressReplySchema, machineGuestChatRequest } from '@/lib/guests/machine-client';
 import { machineGuestOfMode } from '@/lib/guests/machine-store';
 import { machinePathOf, nodeDirectoryKey } from '@/lib/locations/location';
 import { subscribeOpenchamberEvents } from '@/lib/openchamberEvents';
@@ -92,12 +93,14 @@ export const useMachineGuestFrame = ({ nodeId, guestId, invocation, page, isolat
     if (!frame || page === null) return;
     const subscriptions = createGuestFrameSubscriptions();
     let open = true;
+    const assetAbort = new AbortController();
     let lastWriteGesture = -Infinity;
     const post: PostMessage = (message, transfer) => {
       if (open) frame.contentWindow?.postMessage(message, '*', transfer);
     };
     const close = () => {
       open = false;
+      assetAbort.abort();
       listening.current = false;
       pushed.current = null;
       postRef.current = null;
@@ -119,8 +122,22 @@ export const useMachineGuestFrame = ({ nodeId, guestId, invocation, page, isolat
       return copied;
     };
     const guest = () => machineGuestOfMode(machinePluginMode(nodeId, guestId));
+    const handleAsset = createGuestAssetHandler(
+      (path, signal) => loadMachineGuestAsset(nodeId, guestId, path, signal),
+      (response, transfer) => {
+        const current = guest();
+        if (current && isGuestActive(current)) frame.contentWindow?.postMessage(response, '*', transfer);
+      },
+      assetAbort.signal,
+    );
     const onMessage = (event: MessageEvent) => {
       if (!open || event.source !== frame.contentWindow) return;
+      const asset = guestAssetControlSchema.safeParse(event.data);
+      if (asset.success) {
+        const installation = guest();
+        if (installation && isGuestActive(installation)) handleAsset(asset.data);
+        return;
+      }
       const answered = machineFramePressReplySchema.safeParse(event.data);
       if (answered.success) {
         keyboard.answer(answered.data.requestId, answered.data.pressed);

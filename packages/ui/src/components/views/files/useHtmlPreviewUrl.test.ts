@@ -133,6 +133,23 @@ describe('loadHtmlPreviewDocument', () => {
     expect(requests.map((r) => r.path)).not.toContain('/favicon.ico');
   });
 
+  test('leaves guest worker and runtime asset attributes alone', async () => {
+    const prefix = '/api/fs/preview/grant-13/';
+    const requests: Array<{ path: string; query: unknown }> = [];
+    const assets = new Map<string, Asset>([
+      [`${prefix}repo/index.html`, {
+        type: 'text/html',
+        body: '<body data-highlighting-worker-uri="worker.js" data-script-url="runtime.js"></body>',
+      }],
+    ]);
+    const html = await loadHtmlPreviewDocument('grant-13', '/repo/index.html', new AbortController().signal, undefined, makeFetcher(assets, requests));
+    const doc = new DOMParser().parseFromString(html, 'text/html');
+    expect(doc.querySelector('[data-openchamber-guest-assets]')).toBeNull();
+    expect(doc.body.getAttribute('data-highlighting-worker-uri')).toBe('worker.js');
+    expect(doc.body.getAttribute('data-script-url')).toBe('runtime.js');
+    expect(requests.map(({ path }) => path)).toEqual([`${prefix}repo/index.html`]);
+  });
+
   test('rejects an aborted body stream instead of returning partial HTML', async () => {
     const controller = new AbortController();
     const stream = new ReadableStream<Uint8Array<ArrayBuffer>>({

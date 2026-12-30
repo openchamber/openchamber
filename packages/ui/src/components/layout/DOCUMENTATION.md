@@ -368,7 +368,9 @@ so it survives the sidebar closing and reopening. A folder change remounts the t
   servers remain selectable; opening a sole candidate ends collection.
 - The host talks to a sandboxed shell that confines its child with `frame-src`
   to the entry URL or, for relay documents, no network frame at all. The shell
-  accepts one hello and stops forwarding on a second child load. A sandboxed
+  accepts one hello and stops forwarding on a second child load. It forwards raw
+  package asset requests, cancellations and replies before hello for inlined
+  guests; only the owning host frame reads that guest's package. A sandboxed
   frame's origin and contentWindow alone cannot distinguish a remote successor.
   Payloads cannot choose another guest, overlay entry or directory;
   overlay children inherit their owner's actual directory. Paused or unapproved

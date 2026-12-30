@@ -55,6 +55,22 @@ describe('relay guest documents', () => {
     expect(policy).toContain('connect-src https://fonts.example.com');
   });
 
+  test('provides runtime package assets without opening the frame to the network', async () => {
+    const requests: string[] = [];
+    const assets = new Map<string, Asset>([
+      [`${prefix}editor/index.html`, { type: 'text/html', body: '<body data-highlighting-worker-uri="highlighting-worker.js" data-script-url="webview.js"><script src="shim.js"></script></body>' }],
+      [`${prefix}editor/shim.js`, { type: 'text/javascript', body: 'const script = document.createElement("script"); script.src = "webview.js"; document.body.append(script);' }],
+      [`${prefix}editor/highlighting-worker.js`, { type: 'text/javascript', body: 'self.onmessage = () => {};' }],
+    ]);
+    const html = await loadRelayGuestDocument('demo', 'editor/index.html', loader(assets, requests));
+    const document = new DOMParser().parseFromString(html, 'text/html');
+    expect(document.head.firstElementChild?.getAttribute('content')).toBe(guestFramePolicy(null));
+    expect(document.querySelector('script[data-openchamber-guest-assets]')).not.toBeNull();
+    expect(document.body.getAttribute('data-highlighting-worker-uri')).toBe('highlighting-worker.js');
+    expect(document.body.getAttribute('data-script-url')).toBe('webview.js');
+    expect(requests).toEqual([`${prefix}editor/index.html`, `${prefix}editor/shim.js`]);
+  });
+
   test('embeds scripts, nested CSS, images and fonts without requesting host UI paths', async () => {
     const assets = new Map<string, Asset>([
       [`${prefix}panel/index.html`, { type: 'text/html', body: '<script src="main.js"></script><link rel="stylesheet" href="css/main.css"><img src="../icon.svg"><div style="background:url(../icon.svg)"></div>' }],
@@ -67,7 +83,7 @@ describe('relay guest documents', () => {
     const requests: string[] = [];
     const html = await loadRelayGuestDocument('demo', 'panel/index.html', loader(assets, requests));
     const document = new DOMParser().parseFromString(html, 'text/html');
-    expect(decode(document.querySelector('script')?.getAttribute('src') ?? '')).toBe('document.body.dataset.ready = "yes";');
+    expect(decode(document.querySelector('script[src]')?.getAttribute('src') ?? '')).toBe('document.body.dataset.ready = "yes";');
     const css = decode(document.querySelector('link')?.getAttribute('href') ?? '');
     expect(css).toContain('data:text/css');
     expect(css).toContain('data:image/svg+xml;base64,');

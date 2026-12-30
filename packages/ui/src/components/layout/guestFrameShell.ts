@@ -1,6 +1,8 @@
 import * as React from 'react';
 import type { GuestMessage, HostMessage } from '@openchamber/sdk';
 
+import { GUEST_ASSET_CHANNEL } from '@/lib/guests/frame-assets';
+
 const attribute = (text: string) => text.replaceAll('&', '&amp;').replaceAll('"', '&quot;').replaceAll('<', '&lt;');
 
 const guestFrameShell = (src: string, srcDoc?: string) => {
@@ -30,12 +32,16 @@ guest.addEventListener('load', () => {
 window.addEventListener('message', event => {
   if (retired) return;
   if (event.source === guest.contentWindow) {
+    if (event.data?.channel === ${JSON.stringify(GUEST_ASSET_CHANNEL)} && (event.data.type === 'request' || event.data.type === 'cancel')) {
+      parent.postMessage(event.data, '*');
+      return;
+    }
     if (event.data?.channel === 'openchamber.sdk' && event.data.type === 'hello') {
       if (connected) return;
       connected = true;
     }
     if (connected) parent.postMessage(event.data, '*', event.ports);
-  } else if (connected && event.source === parent) {
+  } else if (event.source === parent && (connected || (event.data?.channel === ${JSON.stringify(GUEST_ASSET_CHANNEL)} && event.data.type === 'response'))) {
     guest.contentWindow.postMessage(event.data, '*', event.ports);
   }
 });
