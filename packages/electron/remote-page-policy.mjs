@@ -19,8 +19,6 @@ export const COMMANDS_SAFE_FOR_REMOTE = new Set([
   'desktop_host_probe',
   'desktop_switch_to_local',
   'desktop_new_window',
-  'desktop_set_menu_shortcuts',
-  'desktop_new_window_at_url',
   'desktop_new_window_for_host',
   'desktop_open_context_window',
   'desktop_reveal_context_window',
