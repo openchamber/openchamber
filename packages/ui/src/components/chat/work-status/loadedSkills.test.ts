@@ -61,7 +61,7 @@ describe('selectLoadedSkills', () => {
       .toEqual({ kind: 'file', path: '/installed.md' });
     expect(resolveLoadedSkillTarget(skill, [{ id: 'demo', name: 'Demo', path: '<built-in>' }]))
       .toEqual({ kind: 'settings', name: 'Demo' });
-    for (const path of ['skill://demo', '<built-in>', ' ', 42]) {
+    for (const path of ['skill://demo', '<built-in>', ' ', 42, '~', '~/.agents/skills/demo', '~\\skills\\demo']) {
       expect(resolveLoadedSkillTarget(load(path), [])).toEqual({ kind: 'settings', name: 'demo' });
     }
   });
@@ -120,6 +120,14 @@ describe('resolveLoadedSkillTarget', () => {
 
   test('an installed skill file opens by its path', () => {
     expect(resolveLoadedSkillTarget({ id: 'demo', name: 'demo' }, installed)).toEqual({ kind: 'file', path: '/p/.opencode/skills/demo/SKILL.md' });
+  });
+
+  test('a skill of a session on another machine opens on that machine', () => {
+    const root = '/nodes/a1b2c3d4e5f6';
+    const file = `${root}/home/u/skills/demo/SKILL.md`;
+    for (const inputPath of ['/home/u/skills/demo', 'skills/demo', file]) {
+      expect(resolveLoadedSkillTarget({ id: 'demo', name: 'demo', inputPath }, [], `${root}/home/u`)).toEqual({ kind: 'file', path: file });
+    }
   });
 
   test('a built-in skill opens in Settings under its installed name', () => {

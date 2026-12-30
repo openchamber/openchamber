@@ -38,6 +38,11 @@ export const nodeDirectoryKey = (nodeId: string, machinePath: string): string =>
 export const directoryKeyOn = (location: WorkLocation, machinePath: string): string =>
   location.kind === 'node' ? nodeDirectoryKey(location.nodeId, machinePath) : machinePath;
 
+export const pathOnUpstreamOf = (directory: string | null | undefined, path: string): string => {
+  const place = locationOf(directory);
+  return place.kind === 'node' && locationOf(path).kind === 'local' ? directoryKeyOn(place, path) : path;
+};
+
 export const machineProjectOf = (projectId: string, directory: string | null): { id: string; path: string } | null => {
   const path = projectPathFromId(projectId);
   const nodeId = nodeIdOfLocation(path);

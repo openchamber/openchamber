@@ -1338,7 +1338,8 @@ elsewhere. The file comes from the skills of the session's own directory, so
 a worktree session opens its own copy. Without a catalog entry or metadata
 directory, the row uses `path`, `filePath` or `file_path` from the skill input.
 Relative paths start in the session directory. Folders resolve to `SKILL.md`
-and Markdown paths open directly.
+and Markdown paths open directly. A path under `~` is ignored, since the home
+folder is the session machine's, and an absolute path belongs to that machine.
 A built-in skill has no file, so it
 opens in Settings > Skills on that skill, which shows OpenCode's text
 read-only; in VS Code the Settings tab gets the skill in its navigation

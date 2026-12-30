@@ -945,6 +945,8 @@ native, unusable-patch and long-diagnostic cases.
   When the catalog has no path, Load Skill uses the metadata directory, then
   `path`, `filePath` or `file_path` from the input. A folder implies `SKILL.md`;
   a Markdown file opens directly. With no target, the skill stays plain text.
+  An input path under `~` gives no target: the home folder is the session
+  machine's. Files of a session on another machine open on that machine.
   Reading `skills/<name>/SKILL.md` shows the book, “Read Skill” and the short
   name. A custom tool title still wins. Opening the file preserves the read
   offset. Work Status counts only loads, never reads.

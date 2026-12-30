@@ -2,6 +2,7 @@ import { z } from 'zod';
 import type { MobileAppActions } from '@/apps/mobileAppContext';
 import type { RuntimeAPIs } from '@/lib/api/types';
 import type { useI18n } from '@/lib/i18n';
+import { pathOnUpstreamOf } from '@/lib/locations/location';
 import { getDirectoryForFilePath, isFilePathWithinDirectory, toAbsoluteFilePath } from '@/lib/path-utils';
 import { getToolMetadata } from '@/lib/toolHelpers';
 import { isSkillTool, normalizeToolName, toolDescription } from '@/lib/opencode/tools';
@@ -103,7 +104,7 @@ export const openStaticToolFile = (
     filePath: string,
     offset?: number,
 ): void => {
-    const absolutePath = toAbsoluteFilePath(currentDirectory, filePath);
+    const absolutePath = pathOnUpstreamOf(currentDirectory, toAbsoluteFilePath(currentDirectory, filePath));
     if (!absolutePath) return;
     if (runtime?.editor) {
         void runtime.editor.openFile(absolutePath, offset);
@@ -123,7 +124,7 @@ export const openStaticToolFile = (
 };
 
 export const openStaticToolImage = (currentDirectory: string, filePath: string): void => {
-    const absolutePath = toAbsoluteFilePath(currentDirectory, filePath);
+    const absolutePath = pathOnUpstreamOf(currentDirectory, toAbsoluteFilePath(currentDirectory, filePath));
     if (!absolutePath) return;
     const contextDirectory = isFilePathWithinDirectory(absolutePath, currentDirectory)
         ? getDirectoryForFilePath(currentDirectory, absolutePath)

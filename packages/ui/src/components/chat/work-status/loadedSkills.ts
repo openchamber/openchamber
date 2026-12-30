@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import type { Message, Metadata, Part, ToolInput } from '@/lib/opencode/model';
 import { isSkillTool } from '@/lib/opencode/tools';
+import { pathOnUpstreamOf } from '@/lib/locations/location';
 import { normalizeFilePath, toAbsoluteFilePath } from '@/lib/path-utils';
 
 export type LoadedSkill = {
@@ -16,6 +17,8 @@ const skillCallInput = z.object({
 }).catch({});
 const skillCallMetadata = z.object({ name: optionalText, directory: optionalText, dir: optionalText }).catch({});
 
+const HOME_PATH = /^~(?:[\\/]|$)/;
+
 export const parseSkillCall = (input: ToolInput, metadata?: Metadata) => {
   const args = skillCallInput.parse(input);
   const info = skillCallMetadata.parse(metadata ?? {});
@@ -23,7 +26,7 @@ export const parseSkillCall = (input: ToolInput, metadata?: Metadata) => {
     id: args.id,
     name: info.name ?? args.name,
     directory: info.directory ?? info.dir,
-    inputPath: [args.path, args.filePath, args.file_path].find(isSkillFilePath),
+    inputPath: [args.path, args.filePath, args.file_path].find((path) => isSkillFilePath(path) && !HOME_PATH.test(path)),
   };
 };
 
@@ -77,7 +80,7 @@ export const resolveLoadedSkillTarget = (
 ): { kind: 'file'; path: string } | { kind: 'settings'; name: string } => {
   const match = installed.find((entry) => entry.id === skill.id) ?? installed.find((entry) => entry.name === skill.name);
   const path = resolveSkillFilePath(match?.path?.trim() || skill.directory || skill.inputPath);
-  if (path) return { kind: 'file', path: toAbsoluteFilePath(directory, path) };
+  if (path) return { kind: 'file', path: pathOnUpstreamOf(directory, toAbsoluteFilePath(directory, path)) };
   return { kind: 'settings', name: match?.name ?? skill.name };
 };
 
