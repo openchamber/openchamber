@@ -22,7 +22,14 @@ import { ComposerEditorView } from './ComposerEditorView';
 import { composerEditorTheme, composerSelectionExtension, isCodeMirrorIOSNavigator } from './theme';
 import { handleComposerHostMouseDown } from './hostMouseDown';
 import { scriptAwareWordGestures } from './wordBoundaries';
-import { getComposerHeightLimit, getPinnedComposerHeightLimit, isComposerContentCapped } from './heightLimit';
+import {
+    getComposerBoundHeight,
+    getComposerCaretRoom,
+    getComposerHeightLimit,
+    getPinnedComposerHeightLimit,
+    isComposerContentCapped,
+    observeComposerBoundStrips,
+} from './heightLimit';
 import { imeNewlineCleanup } from './imeNewline';
 import { linkEndSeparator, markLinkEnd } from './linkEnd';
 import { restoreDeferredEnterModifiers } from '../keyboardPolicy';
@@ -503,11 +510,12 @@ export const ComposerEditor = React.memo(React.forwardRef<ComposerEditorHandle, 
                     ? getPinnedComposerHeightLimit(lineHeight * maxLines, heightBound, lineHeight)
                     : getComposerHeightLimit({
                         maxLinesHeight: lineHeight * maxLines,
-                        boundHeight: boundEl?.clientHeight,
+                        boundHeight: getComposerBoundHeight(boundEl),
                         surroundingHeight: branch
                             ? branch.offsetHeight - view.scrollDOM.offsetHeight
                             : undefined,
                         boundGapPx,
+                        minHeight: getComposerCaretRoom(lineHeight),
                     });
                 const next = `${cap}px`;
                 if (view.scrollDOM.style.maxHeight !== next) {
@@ -525,7 +533,11 @@ export const ComposerEditor = React.memo(React.forwardRef<ComposerEditorHandle, 
 
             applyLimit();
             applyHeightLimitRef.current = applyLimit;
-            const stopApplying = () => { applyHeightLimitRef.current = null; };
+            const stopWatchingStrips = observeComposerBoundStrips(boundEl, applyLimit);
+            const stopApplying = () => {
+                applyHeightLimitRef.current = null;
+                stopWatchingStrips();
+            };
             if (typeof ResizeObserver === 'undefined') return stopApplying;
             const observer = new ResizeObserver(applyLimit);
             observer.observe(host);

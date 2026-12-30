@@ -1,6 +1,6 @@
 import React from 'react';
 
-import { getComposerHostHeightLimit } from './heightLimit';
+import { getComposerBoundHeight, getComposerCaretRoom, getComposerHostHeightLimit, observeComposerBoundStrips } from './heightLimit';
 
 interface UseComposerHeightLimitOptions {
     active: boolean;
@@ -50,23 +50,28 @@ export function useComposerHeightLimit(options: UseComposerHeightLimitOptions): 
                 maxLinesHeight: lineHeight * maxLines,
                 editorHeight: editor.offsetHeight,
                 renderedScrollHeight: scroller.offsetHeight,
-                boundHeight: bound?.clientHeight,
+                boundHeight: getComposerBoundHeight(bound),
                 branchHeight: bound && branch ? branch.offsetHeight : undefined,
                 hostHeight: bound && branch ? host.offsetHeight : undefined,
                 boundGapPx,
+                minHeight: getComposerCaretRoom(lineHeight),
             });
             setHeightLimit((previous) => (previous === next ? previous : next));
         };
 
         applyLimit();
-        if (!window.ResizeObserver) return;
+        const stopWatchingStrips = observeComposerBoundStrips(bound, applyLimit);
+        if (!window.ResizeObserver) return stopWatchingStrips;
         const observer = new window.ResizeObserver(applyLimit);
         observer.observe(content);
         observer.observe(editor);
         observer.observe(scroller);
         if (branch) observer.observe(branch);
         if (bound) observer.observe(bound);
-        return () => observer.disconnect();
+        return () => {
+            stopWatchingStrips();
+            observer.disconnect();
+        };
     }, [active, boundGapPx, boundSelector, disabled, hostRef, maxLines]);
 
     return heightLimit;
