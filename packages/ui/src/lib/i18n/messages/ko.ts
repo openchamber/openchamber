@@ -123,6 +123,8 @@ import { tooltipsChatI18n } from './tooltips-chat.i18n';
 
 export const dict: Record<I18nKey, string> = {
   'chat.activity.title': '세션 활동',
+  'chat.activity.titleMore': '세션 활동, {count}개 더 있음',
+  'chat.activity.status': '상태 세부 정보',
   'chat.activity.permission': '권한',
   'chat.activity.question': '질문',
   'chat.activity.queue': '대기 중 {count}개',

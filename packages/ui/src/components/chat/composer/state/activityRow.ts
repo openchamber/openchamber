@@ -4,7 +4,7 @@ import { afterDelay } from '@/lib/timing/afterDelay';
 import { planActivityRow, type ActivityRowPlan, type ActivityRowSizes } from './activityRowPlan';
 
 const SETTLE_MS = 1000;
-const IDLE_PLAN: ActivityRowPlan = { model: true, words: true, kept: Infinity, pillWidth: 0 };
+const IDLE_PLAN: ActivityRowPlan = { model: true, named: Infinity, quick: true, kept: Infinity, pillWidth: 0 };
 
 interface ActivityRowStatus {
     session: string | null;
@@ -36,6 +36,7 @@ export const createActivityRow = () => {
     let ruler: HTMLElement | null = null;
     let pill: ActivityPill | null = null;
     let returnShown = false;
+    let phone = false;
     let modelCutAtPx = 0;
     let cancelSettling: (() => void) | undefined;
 
@@ -45,14 +46,25 @@ export const createActivityRow = () => {
         const gap = ruler ? parseFloat(getComputedStyle(ruler).columnGap) || 0 : 0;
         const [phrase = 0, model = 0] = ruler ? Array.from(ruler.children, (child) => child.getBoundingClientRect().width) : [];
         const working = ruler !== null && view.getState().status !== null;
-        const plan = working ? planActivityRow({ width, gap, status: { phrase, model }, pill: pill?.measure() ?? null }) : IDLE_PLAN;
+        const plan = working ? planActivityRow({ width, gap, phone, status: { phrase, model }, pill: pill?.measure() ?? null }) : IDLE_PLAN;
         const roundReturnButtonWidth = pill?.node.clientHeight ?? 0;
-        const left = working ? (plan.words ? model : 0) : (returnShown ? roundReturnButtonWidth : 0);
+        const left = working ? (plan.named ? (plan.model ? model : phrase) : 0) : (returnShown ? roundReturnButtonWidth : 0);
         pill?.node.toggleAttribute('data-beside-status', working);
         const taken = pill ? pill.draw(plan, left ? width - gap - left : width).widthPx + gap : 0;
         const statusRoomPx = width - taken;
         ruler?.closest<HTMLElement>('[data-composer-riders]')?.style.setProperty('--oc-status-room', `${statusRoomPx}px`);
         view.setState({ namesModel: plan.model && statusRoomPx > modelCutAtPx, statusRoomPx });
+    };
+
+    const keepFocus = () => {
+        const arrow = pill?.node.querySelector<HTMLElement>('[data-activity-arrow]:not([hidden])');
+        arrow?.focus({ preventScroll: true });
+        if (arrow && document.activeElement === arrow) return;
+        const slot = (ruler ?? pill?.node)?.closest<HTMLElement>('[data-composer-slot]');
+        if (!slot) return;
+        slot.tabIndex = -1;
+        slot.addEventListener('blur', () => slot.removeAttribute('tabindex'), { once: true });
+        slot.focus({ preventScroll: true });
     };
 
     const observer = globalThis.ResizeObserver && new ResizeObserver(fit);
@@ -70,6 +82,17 @@ export const createActivityRow = () => {
     return {
         view,
         fit,
+        fitTo: (next: boolean) => {
+            phone = next;
+            fit();
+        },
+        keepFocus,
+        keepFocusOf: (node: HTMLElement | null) => () => {
+            if (node?.contains(document.activeElement)) queueMicrotask(keepFocus);
+        },
+        leaveStatus: () => {
+            if (ruler?.parentElement?.contains(document.activeElement)) keepFocus();
+        },
         setStatus: (session: string | null, next: { model: string | null; retrying: boolean } | null) => {
             if (!next?.retrying) retries.delete(session);
             const before = view.getState().status;

@@ -45,6 +45,9 @@
   width: 100%;
 }
 
+/* The slot takes the focus itself when the status that had it leaves. */
+[data-composer-slot]:focus { outline: none; }
+
 .oc-composer-riders .chat-input-column > div {
   max-width: var(--oc-status-room, 100%);
 }

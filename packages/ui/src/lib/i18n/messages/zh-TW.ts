@@ -123,6 +123,8 @@ import { tooltipsChatI18n } from './tooltips-chat.i18n';
 
 export const dict: Record<I18nKey, string> = {
   'chat.activity.title': '工作階段動態',
+  'chat.activity.titleMore': '工作階段動態，還有 {count} 項',
+  'chat.activity.status': '狀態詳情',
   'chat.activity.permission': '權限',
   'chat.activity.question': '問題',
   'chat.activity.queue': '{count} 則排隊中',

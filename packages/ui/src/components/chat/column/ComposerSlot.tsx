@@ -21,7 +21,7 @@ import { BackgroundConversation, VoiceDestination } from './BackgroundConversati
 import { SessionDocks } from './SessionDocks';
 import { SessionActivity } from '../composer/ui/SessionActivity';
 import { createActivityRow } from '../composer/state/activityRow';
-import { ActivityRowContext, useActivityRow, useActivityRowView, useFitActivityRowTo } from '@/hooks/useActivityRow';
+import { ActivityRowContext, useActivityRow, useActivityRowView, useFitActivityRowTo, useKeepFocusOfHiddenStatus } from '@/hooks/useActivityRow';
 import { ShownSessionProvider } from './ShownSessionProvider';
 import { composerRadius } from '../composer/input/useComposerPreferences';
 import { MessageSelectionBar } from '../messageSelection/MessageSelectionBar';
@@ -38,12 +38,13 @@ import { buttonVariants } from '@/components/ui/button-variants';
 import { PauseClock } from '@/components/ui/pause-clock';
 import { ComposerPromptReadOnlyContext, ComposerRecordingSlotContext, useSlotComposerRecording, useSlotHasComposerRecording } from '@/lib/dictation/composerRecording';
 
-const StatusRuler: React.FC = () => {
+const StatusRuler: React.FC<{ statusHidden: boolean }> = ({ statusHidden }) => {
     const { t } = useI18n();
     const row = useActivityRow();
     const model = useActivityRowView((view) => view.status?.model);
     const prefix = model ? `${t('chat.statusRow.modelStatus', { model, status: '' }).trim()} ` : '';
     useFitActivityRowTo(prefix);
+    useKeepFocusOfHiddenStatus(statusHidden);
     return <span ref={row.attachRuler} className="oc-status-ruler" aria-hidden="true"><span /><span data-prefix={prefix} /></span>;
 };
 
@@ -69,7 +70,7 @@ const ComposerRiders: React.FC<{
             style={{ transform: 'translateY(calc(-1 * var(--chat-floating-panel-clearance, 0px)))' }}
         >
             <div className="chat-input-column">
-                <StatusRuler />
+                <StatusRuler statusHidden={userOwnsScroll} />
                 <div
                     ref={onStatusOverlayNode}
                     className={cn(

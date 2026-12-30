@@ -268,12 +268,14 @@ test('the card holds only the entries after the status drops the model', async (
   expect(activity.sections()).toEqual(['wait']);
 });
 
-for (const entries of ['wait', 'none'] as const) test(`the phone names no model in the status or the return button, with ${entries === 'wait' ? 'a' : 'no'} pill`, async () => {
+for (const entries of ['wait', 'none'] as const) test(`the phone names the model in the status and the return button until it is cut, with ${entries === 'wait' ? 'a' : 'no'} pill`, async () => {
   useUIStore.setState({ isMobile: true });
   try {
     await work(entries, 'return');
-    expect(activity.status()).toBe('Running a command');
-    expect(host.querySelector('[data-scroll-return]')?.textContent).toBe('Running a command');
+    const lines = () => [activity.status(), host.querySelector('[data-scroll-return]')?.textContent];
+    expect(lines()).toEqual(['Opus is running a command', 'Opus is running a command']);
+    await act(async () => activityRow.dropModel());
+    expect(lines()).toEqual(['Running a command', 'Running a command']);
     expect(host.querySelectorAll('.oc-activity-pill')).toHaveLength(entries === 'wait' ? 1 : 0);
   } finally {
     useUIStore.setState({ isMobile: false });
@@ -284,9 +286,39 @@ test('a retry reads the same in the status and the return button', async () => {
   await work('wait', 'return');
   await act(async () => getSyncChildStores().getChild('/repo')!.setState({ session_status: { a: { type: 'retry', attempt: 3, next: 0, message: '' } } }));
   expect(activity.status()).toBe('Retrying (attempt 3)');
-  expect(host.querySelector('[role=status][aria-label]')?.textContent).toBe('Retrying');
-  expect(host.querySelector('[data-scroll-return]')?.textContent).toBe('Retrying');
+  expect(host.querySelector('[role=status][aria-label]')?.textContent).toBe('Retrying (attempt 3)');
+  expect(host.querySelector('[data-scroll-return]')?.textContent).toBe('Retrying (attempt 3)');
   expect(activity.sections()).toEqual(['wait']);
+});
+
+const idle = () => act(async () => {
+  const store = getSyncChildStores().getChild('/repo')!;
+  store.setState({ session_status: { a: { type: 'idle' } }, part: {}, message: {} });
+});
+
+test('the focus of a status that leaves goes to the arrow, or to the slot without a pill', async () => {
+  host.dataset.composerSlot = '';
+  await work('wait');
+  const arrow = host.querySelector('[data-activity-arrow]');
+  expect(activity.toggle().getAttribute('aria-label')).not.toBe(arrow?.getAttribute('aria-label'));
+  activity.toggle().focus();
+  await idle();
+  expect(activity.toggle()).toBeNull();
+  expect(document.activeElement).toBe(arrow);
+
+  await work('wait');
+  activity.toggle().focus();
+  await act(async () => useExtensionWaitsStore.setState({ bySession: new Map() }));
+  expect(activity.toggle()).toBeNull();
+  expect(document.activeElement).toBe(host);
+  await act(async () => host.blur());
+  expect(host.hasAttribute('tabindex')).toBe(false);
+});
+
+test('a status that leaves without the focus does not take it', async () => {
+  await work('wait');
+  await idle();
+  expect(document.activeElement).toBe(document.body);
 });
 
 test('the status opens the card at the first entry and closes it again', async () => {
@@ -355,7 +387,7 @@ test('the status and the return button count a relative retry down to one deadli
     await column('a', { activity: true, riders: 'return' });
     expect(lines()).toEqual(['Retrying in 20s', 'Retrying in 20s']);
     await retry(2);
-    expect(lines()).toEqual(['Retrying in 30s', 'Retrying in 30s']);
+    expect(lines()).toEqual(['Retrying in 30s (attempt 2)', 'Retrying in 30s (attempt 2)']);
   } finally {
     jest.useRealTimers();
   }

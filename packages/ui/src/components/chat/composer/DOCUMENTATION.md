@@ -98,15 +98,27 @@ read through `hooks/useActivityRow.ts`) for both, and
    12em for the phrase, both show whole. A status without a model reserves
    20em and the "Move to background" button instead, so a long phrase fits
    beside the words too.
-2. Otherwise every entry is an icon, requests and blockers included, with its
-   count from 2 up, and quick actions stay in the card.
-3. Entries fold from the end of the order into "+N" on the arrow until 10.5em
-   and the "Move to background" button fit beside the pill. One entry stays.
-4. The status names the model only if it fits with the 12em beside that pill.
-   A longer phrase that is cut takes the model out until the status gets more
-   room, as when a phone turns, or has been gone for a second. A wait for a
-   permission or an answer hides the status too.
-5. Only then does the phrase end in an ellipsis.
+2. Outside the phone layout the model goes next: the pill keeps all its words
+   while 10.5em and the "Move to background" button fit beside it. After that
+   its entries turn to icons from the last to the second, and the quick actions
+   leave. So a wide chat keeps words from before a turn until after it.
+3. Otherwise, and on phones right after step 1, every entry is an icon, requests
+   and blockers included, with its count from 2 up, and quick actions stay in
+   the card.
+4. Entries fold from the end of the order into "+N" on the arrow until the same
+   10.5em and button fit beside the pill. One entry stays. The arrow's
+   accessible name says how many are folded.
+5. The status names the model wherever it fits with the 12em beside that pill,
+   on phones too. A longer phrase that is cut takes the model out until the
+   status gets more room, as when a phone turns, or has been gone for a second.
+   A wait for a permission or an answer hides the status too.
+6. Only then does the phrase end in an ellipsis.
+
+The phone layout (`hooks/usePhoneLayout.ts`) is the mobile interface on a screen
+under 600px on its short side. The iPad app has the mobile interface with the room of a
+desktop chat, so it follows the wider rules. The same check decides a retry's
+text (`hooks/useRetryText.ts`): a phone shows one clause, wider layouts the
+attempt, the countdown and the limit's reset together.
 
 The current phrase is no input, since it changes every second or two and must
 not move the pill. `StatusRuler` in the riders lays out the two widths the
@@ -117,12 +129,8 @@ the live pill and showing it again would replay its entrance. Beside a status
 the pill changes its width without a transition, because the status takes the
 room it leaves at once.
 
-The mobile composer's status never names the model (`useStatusModelName`).
-Subagents can work with other models, the model line shows the one the next
-message goes to, and the reply's footer names the one that answered. Elsewhere
-nothing replaces a name that doesn't fit. A compaction reports no model, since
-another one can do it; the ruler keeps the last width then, so the pill stays
-as it is.
+A compaction reports no model, since another one can do it; the ruler keeps the
+last width then, so the pill stays as it is.
 
 The plan keeps the status for a second after it leaves, so the words do not
 flash between steps or queued turns. Another session takes its own state at
@@ -130,7 +138,9 @@ once. While the chat idles the pill shortens its lower-priority entries first
 and leaves room for the return arrow only while that shows.
 
 The status opens the card while there is one and is no button with nothing
-pending. A composer kept mounted behind the
+pending. When it leaves or hides while it has the focus, the focus goes to the
+pill's arrow, or to the composer slot itself without one: Tab goes on from there
+and no on-screen keyboard opens. A composer kept mounted behind the
 read-only banner draws no pill or card, since the banner's rows own the row.
 
 ### Request panels

@@ -1,5 +1,6 @@
 import React from 'react';
 import { useStore } from 'zustand';
+import { usePhoneLayout } from './usePhoneLayout';
 import type { ActivityRow, ActivityRowView } from '@/components/chat/composer/state/activityRow';
 
 export const ActivityRowContext: React.Context<ActivityRow | null> = React.createContext<ActivityRow | null>(null);
@@ -14,7 +15,8 @@ export const useActivityRowView = <T,>(select: (view: ActivityRowView) => T): T 
 
 export const useFitActivityRowTo = (prefix: string) => {
     const row = useActivityRow();
-    React.useLayoutEffect(() => row.fit(), [row, prefix]);
+    const phone = usePhoneLayout();
+    React.useLayoutEffect(() => row.fitTo(phone), [row, phone, prefix]);
 };
 
 export const useReportActivityStatus = ({ session, working, model, retrying }: {
@@ -36,6 +38,13 @@ export const useReportReturnShown = (shown: boolean) => {
         row.setReturnShown(shown);
         return () => row.setReturnShown(false);
     }, [row, shown]);
+};
+
+export const useKeepFocusOfHiddenStatus = (hidden: boolean) => {
+    const row = useActivityRow();
+    React.useLayoutEffect(() => {
+        if (hidden) row.leaveStatus();
+    }, [row, hidden]);
 };
 
 export const useReportActivityCard = ({ id, present, open, toggle }: {

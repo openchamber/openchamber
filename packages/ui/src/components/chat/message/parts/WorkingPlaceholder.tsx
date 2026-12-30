@@ -148,7 +148,7 @@ export function WorkingPlaceholder({
         aria-label={retry.sentence}
       >
         {providerLogo}
-        <span className="min-w-0 truncate text-[0.8125rem] leading-5 tabular-nums">{retry.clause}</span>
+        <span className="min-w-0 truncate text-[0.8125rem] leading-5 tabular-nums">{retry.text}</span>
       </div>
     );
   }

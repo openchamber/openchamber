@@ -53,6 +53,17 @@ describe('WorkingPlaceholder retry line', () => {
     }
   };
 
+  const onPhone = async (check: () => Promise<void>) => {
+    useUIStore.setState({ isMobile: true });
+    browser.happyDOM.setViewport({ width: 390, height: 844 });
+    try {
+      await check();
+    } finally {
+      useUIStore.setState({ isMobile: false });
+      browser.happyDOM.setViewport({ width: 1024, height: 768 });
+    }
+  };
+
   const cases: [name: string, retryInfo: RetryInfo, clause: string, sentence: string][] = [
     ['the next try', { attempt: 1, next: 30_000 }, 'Retrying in 30s', 'Retrying in 30s'],
     ['the attempt only in the full sentence', { attempt: 3, next: 30_000 }, 'Retrying in 30s', 'Retrying in 30s (attempt 3)'],
@@ -64,17 +75,32 @@ describe('WorkingPlaceholder retry line', () => {
     ['no limit that is over', { resetsAt: at(9) }, 'Retrying', 'Retrying'],
   ];
   for (const [name, retryInfo, clause, sentence] of cases) {
-    test(`shows ${name}`, () => withRetry(retryInfo, (line) => {
+    test(`a phone shows ${name}`, () => onPhone(() => withRetry(retryInfo, (line) => {
       expect(line()).toEqual([clause, sentence]);
+    })));
+    test(`a wider layout says all of it: ${sentence}`, () => withRetry(retryInfo, (line) => {
+      expect(line()).toEqual([sentence, sentence]);
     }));
   }
 
   test('counts down to the try and then drops the time', () => withRetry({ attempt: 2, next: 30_000 }, async (line) => {
     await act(async () => { jest.advanceTimersByTime(10_000); });
-    expect(line()).toEqual(['Retrying in 20s', 'Retrying in 20s (attempt 2)']);
+    expect(line()).toEqual(['Retrying in 20s (attempt 2)', 'Retrying in 20s (attempt 2)']);
     await act(async () => { jest.advanceTimersByTime(21_000); });
-    expect(line()).toEqual(['Retrying', 'Retrying (attempt 2)']);
+    expect(line()).toEqual(['Retrying (attempt 2)', 'Retrying (attempt 2)']);
   }));
+});
+
+test('a tablet in the mobile app keeps the full retry text', async () => {
+  useUIStore.setState({ isMobile: true });
+  const container = document.createElement('div');
+  document.body.append(container);
+  const root = createRoot(container);
+  await act(async () => root.render(<I18nProvider><WorkingPlaceholder isWorking status={null} retryInfo={{ attempt: 2 }} /></I18nProvider>));
+  expect(container.querySelector('[role="status"]')?.textContent).toBe('Retrying (attempt 2)');
+  await act(async () => { root.unmount(); });
+  container.remove();
+  useUIStore.setState({ isMobile: false });
 });
 
 describe('WorkingPlaceholder provider mark', () => {

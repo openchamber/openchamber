@@ -14,7 +14,7 @@ const box = (tag: string, width: number, height = 0) => {
     return node;
 };
 
-const setUp = ({ width = 416, words = 300, icon = 30 } = {}) => {
+const setUp = ({ width = 416, words = 300, icon = 30, phone = true } = {}) => {
     const row = createActivityRow();
     const drawn: { plan: ActivityRowPlan; room: number }[] = [];
     const ruler = box('span', width);
@@ -24,17 +24,17 @@ const setUp = ({ width = 416, words = 300, icon = 30 } = {}) => {
     row.attachRuler(ruler);
     const detachPill = row.attachPill({
         node: box('div', width, 38),
-        measure: () => ({ words, icons: [icon, icon], end: 26, more: 16 }),
+        measure: () => ({ named: [(words - 26) / 2, (words - 26) / 2], icons: [icon, icon], quick: 0, end: 26, more: 16 }),
         draw: (plan, room) => {
             drawn.push({ plan, room });
             return { widthPx: plan.pillWidth };
         },
     });
-    row.fit();
+    row.fitTo(phone);
     return {
         row, detachPill,
         view: () => row.view.getState(),
-        words: () => drawn.at(-1)?.plan.words,
+        words: () => (drawn.at(-1)?.plan.named ?? 0) > 0,
         pillRoom: () => drawn.at(-1)?.room,
     };
 };
@@ -81,6 +81,14 @@ describe('the words of the pill', () => {
         row.clearStatus();
         expect(words()).toBe(true);
     });
+});
+
+test('a chat outside the phone layout keeps words from before a turn until after it', () => {
+    const { row, words } = setUp({ phone: false });
+    row.setStatus('a', OPUS);
+    expect(words()).toBe(true);
+    row.fitTo(true);
+    expect(words()).toBe(false);
 });
 
 describe('a model the status dropped', () => {
@@ -138,7 +146,7 @@ test('a panel that leaves late takes only its own pill and card', () => {
     const { row, view, detachPill } = setUp();
     row.setStatus('a', OPUS);
     const leaveCard = row.attachCard({ id: 'old', open: false, toggle: () => {} });
-    row.attachPill({ node: box('div', 416, 38), measure: () => ({ words: 300, icons: [30], end: 26, more: 16 }), draw: () => ({ widthPx: 56 }) });
+    row.attachPill({ node: box('div', 416, 38), measure: () => ({ named: [274], icons: [30], quick: 0, end: 26, more: 16 }), draw: () => ({ widthPx: 56 }) });
     row.attachCard({ id: 'new', open: false, toggle: () => {} });
     leaveCard();
     detachPill();

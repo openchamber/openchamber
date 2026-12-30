@@ -3,6 +3,7 @@ import { useI18n, type Locale } from '@/lib/i18n';
 import { formatRetryCountdown } from '@/lib/retryCountdown';
 import { useChatSessionSelection } from '@/components/chat/chatColumnSession';
 import { useActivityRow } from './useActivityRow';
+import { usePhoneLayout } from './usePhoneLayout';
 import { useDurationTickerNow } from './useDurationTicker';
 
 export type RetryInfo = { attempt?: number; next?: number; resetsAt?: number };
@@ -14,11 +15,12 @@ const formatLimitReset = (t: ReturnType<typeof useI18n>['t'], locale: Locale, at
   return t('chat.agentStatus.limit.later', { date: date.toLocaleDateString(locale, { month: 'short', day: 'numeric' }), time });
 };
 
-export function useRetryText(retryInfo: RetryInfo | null | undefined): { clause: string; sentence: string } | null {
+export function useRetryText(retryInfo: RetryInfo | null | undefined): { text: string; sentence: string } | null {
   const { t, locale } = useI18n();
   const next = retryInfo?.next;
   const attempt = retryInfo?.attempt;
   const row = useActivityRow();
+  const phone = usePhoneLayout();
   const { sessionId } = useChatSessionSelection();
   const tick = useDurationTickerNow(Boolean(next && next > 0));
   const { target, seenAt } = React.useMemo(() => ({
@@ -38,7 +40,9 @@ export function useRetryText(retryInfo: RetryInfo | null | undefined): { clause:
   const resetsAt = retryInfo.resetsAt;
   if (resetsAt !== undefined && resetsAt > (target ?? Date.now())) {
     const limit = formatLimitReset(t, locale, resetsAt);
-    return { clause: limit, sentence: `${limit} · ${retrying}` };
+    const sentence = `${limit} · ${retrying}`;
+    return { text: phone ? limit : sentence, sentence };
   }
-  return { clause: time ? t('chat.agentStatus.retry.in', { time }) : t('chat.agentStatus.retry'), sentence: retrying };
+  const clause = time ? t('chat.agentStatus.retry.in', { time }) : t('chat.agentStatus.retry');
+  return { text: phone ? clause : retrying, sentence: retrying };
 }

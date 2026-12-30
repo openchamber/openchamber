@@ -122,6 +122,8 @@ import { tooltipsChatI18n } from './tooltips-chat.i18n';
 
 export const dict = {
   'chat.activity.title': 'פעילות בשיחה',
+  'chat.activity.titleMore': 'פעילות בשיחה, עוד {count}',
+  'chat.activity.status': 'פרטי הסטטוס',
   'chat.activity.permission': 'הרשאה',
   'chat.activity.question': 'שאלה',
   'chat.activity.queue': 'בתור: {count}',

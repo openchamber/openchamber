@@ -83,6 +83,7 @@ function ActivityPanel({ items, segments, early }: { items: Entry[]; segments: E
     const first = segments[0];
     const onlyDone = segments.length === 1 && first.kind === 'done';
     const [doneFits, setDoneFits] = React.useState(false);
+    const [folded, setFolded] = React.useState(0);
     const quickOnly = onlyDone && doneFits;
     const urgent = items.find(item => item.attention);
     const [open, setOpen] = React.useState(Boolean(urgent));
@@ -121,8 +122,9 @@ function ActivityPanel({ items, segments, early }: { items: Entry[]; segments: E
     }, [attention, urgentKind, requestKeys, reveal, expanded, target, switching, items]);
 
     const layoutKey = JSON.stringify(segments.map(item => [item.kind, item.label, item.count, Boolean(item.quick)]));
-    const onFit = React.useCallback((fits: boolean) => {
+    const onFit = React.useCallback((fits: boolean, foldedCount: number) => {
         setDoneFits(fits);
+        setFolded(foldedCount);
         if (fits) setOpen(false);
     }, []);
     useActivityPillLayout({ rail, layoutKey, onFit });
@@ -167,7 +169,7 @@ function ActivityPanel({ items, segments, early }: { items: Entry[]; segments: E
                             </button>
                         ))}
                         {quick && <div className="oc-activity-quick" inert={early}>{quick.quick}</div>}
-                        <button type="button" ref={arrow} data-activity-arrow="" aria-label={t('chat.activity.title')} aria-controls={id} aria-expanded={open}
+                        <button type="button" ref={arrow} data-activity-arrow="" aria-label={folded ? t('chat.activity.titleMore', { count: folded }) : t('chat.activity.title')} aria-controls={id} aria-expanded={open}
                             className="oc-control-focus" onClick={toggleCard}>
                             <small dir="ltr" className="oc-activity-more" hidden />
                             <Icon name="arrow-up-s" className="size-3.5" />

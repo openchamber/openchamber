@@ -4,7 +4,7 @@ import { useActivityRow } from './useActivityRow';
 interface ActivityPillLayout {
     rail: React.RefObject<HTMLElement | null>;
     layoutKey: string;
-    onFit: (doneFits: boolean) => void;
+    onFit: (doneFits: boolean, folded: number) => void;
 }
 
 const EDGES_PX = 6;
@@ -35,7 +35,7 @@ const measurePill = (pill: HTMLElement) => {
     if (arrow) arrow.hidden = false;
     if (more) more.hidden = true;
     pill.after(copy);
-    const words = contentWidth(copy);
+    const named = entries.map(widthOf);
     for (const entry of entries) entry.setAttribute('data-short', '');
     const icons = entries.map(widthOf);
     const bare = arrow ? widthOf(arrow) : 0;
@@ -43,7 +43,7 @@ const measurePill = (pill: HTMLElement) => {
         more.textContent = `+${entries.length - 1}`;
         more.hidden = false;
     }
-    const sizes = { words, icons, end: bare + EDGES_PX, more: (arrow ? widthOf(arrow) : 0) - bare };
+    const sizes = { named, icons, quick: quick ? widthOf(quick) : 0, end: bare + EDGES_PX, more: (arrow ? widthOf(arrow) : 0) - bare };
     copy.remove();
     return sizes;
 };
@@ -60,28 +60,29 @@ export function useActivityPillLayout({ rail, layoutKey, onFit }: ActivityPillLa
             draw: (plan, room) => {
                 const { entries, quick, arrow, more, onlyDone } = partsOf(pill);
                 const focused = pill.contains(document.activeElement) ? document.activeElement : null;
-                const folded = entries.length - plan.kept;
+                const folded = Math.max(0, entries.length - plan.kept);
+                const worded = plan.named > 0;
                 pill.removeAttribute('data-compact');
                 entries.forEach((entry, index) => {
                     entry.hidden = index >= plan.kept;
-                    entry.toggleAttribute('data-short', !plan.words);
+                    entry.toggleAttribute('data-short', index >= plan.named);
                 });
-                if (quick) quick.hidden = !plan.words;
+                if (quick) quick.hidden = !plan.quick;
                 if (more) {
-                    more.hidden = folded <= 0;
+                    more.hidden = !folded;
                     more.textContent = `+${folded}`;
                 }
-                if (arrow) arrow.hidden = plan.words && onlyDone;
-                const doneFits = plan.words && onlyDone && !!quick && contentWidth(pill) <= room;
+                if (arrow) arrow.hidden = worded && onlyDone;
+                const doneFits = plan.quick && onlyDone && !!quick && contentWidth(pill) <= room;
                 if (arrow) arrow.hidden = doneFits;
-                onFit(doneFits);
-                if (plan.words) {
-                    for (let i = entries.length - 1; i > 0 && contentWidth(pill) > room; i--) entries[i].setAttribute('data-short', '');
+                onFit(doneFits, folded);
+                if (worded) {
+                    for (let i = Math.min(plan.named, entries.length) - 1; i > 0 && contentWidth(pill) > room; i--) entries[i].setAttribute('data-short', '');
                     if (quick && contentWidth(pill) > room) quick.hidden = true;
                     if (contentWidth(pill) > room) pill.setAttribute('data-compact', '');
                 }
-                if (focused?.closest('[hidden]')) arrow?.focus({ preventScroll: true });
-                const widthPx = Math.min(room, Math.ceil(plan.words ? contentWidth(pill) : plan.pillWidth));
+                if (focused?.closest('[hidden]')) row.keepFocus();
+                const widthPx = Math.min(room, Math.ceil(worded ? contentWidth(pill) : plan.pillWidth));
                 pill.style.width = `${widthPx}px`;
                 return { widthPx };
             },

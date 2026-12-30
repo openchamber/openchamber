@@ -48,7 +48,7 @@ const WorkingPillBody: React.FC<{ onClick: () => void }> = ({ onClick }) => {
     const retry = useRetryText(working.retryInfo);
     const labelRef = React.useRef<HTMLSpanElement>(null);
     useDropModelWhenCut(labelRef, shownModel && !retry ? statusLabel : null);
-    const label = retry?.clause ?? statusLabel;
+    const label = retry?.text ?? statusLabel;
     if (!label) return <ScrollAction onClick={onClick} />;
 
     return (
