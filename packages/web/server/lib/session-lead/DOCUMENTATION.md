@@ -283,6 +283,11 @@ The hub records the prompt message ID a dispatch returned (`assignmentId`)
 against the calling lead, machine and worker. Reading `lead.digest` also lists
 recent report references.
 
+The server accepts up to 200 assignment IDs and 200 report IDs per
+track update from older clients.
+The journal keeps all distinct links in first-seen order across updates,
+including when the lead closes and resumes a direction.
+
 A message from another worker of the same lead can arrive during an active
 local assignment. Keep that assignment visible only for the uninterrupted
 live interval. The durable supersession still excludes later runs and mixed
