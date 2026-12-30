@@ -131,7 +131,7 @@ const createMockPluginContext = (initialTools = []) => {
     runAgentTransform,
     getRetryHook: () => retryHook,
     getPromptHook: () => promptHook,
-    getRequestHook: (name) => async (draft) => { for (const hook of requestHooks[name] ?? []) await hook(draft); },
+    getRequestHook: (name) => async (draft) => { draft.system ??= []; for (const hook of requestHooks[name] ?? []) await hook(draft); },
     runTitleHook: async (system, model = { providerID: 'opencode', id: 'big-pickle' }) => {
       const draft = {
         sessionID: 'ses_1',

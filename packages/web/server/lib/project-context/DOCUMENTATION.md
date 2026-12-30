@@ -381,7 +381,9 @@ Clients re-read authoritative context for the visible owner. This is a commit no
   or "clear completed" sends the whole list.
 - **Agents write conditionally; the panel does not.** `updateNote` and
   `updatePlan` take an optional `expectedBody` / `expectedRaw` and answer `409`
-  without writing or announcing when the stored text differs. Only the agent
+  without writing or announcing when the stored text differs; `updatePlan`
+  takes the stored text as unchanged when it equals `expectedRaw` or the form
+  `createPlan` stores for it, trailing whitespace aside. Only the agent
   tool passes them (`../openchamber-control/project-knowledge.js`): what the
   user types in the panel is saved over an agent's change, and an agent that
   read before the user's save is refused and reads again.
@@ -389,6 +391,26 @@ Clients re-read authoritative context for the visible owner. This is a commit no
   instead of silently evicting the oldest entry.
 - **Per-entry sanitization never fails the whole read.** A malformed todo or
   plan link is dropped; the rest of the context still loads.
+
+### Why the plan comparison accepts the text a plan was created from
+
+`createPlan` stores a plan as `# Title`, a blank line and the trimmed body, with
+LF line endings and no trailing newline. An agent that saved a plan and revises
+it passes back the text it sent. That text usually ends in a newline, and it may
+put its first heading or list straight under the title line. Exact equality
+answered it `409 Plan changed; reload before saving` on its first revision,
+though nothing had changed. So `writePlanFile` takes the file as unchanged when
+it equals `expectedRaw`, or the form `createPlan` stores for `expectedRaw`
+(`parsePlanMarkdown`, then `formatPlanMarkdown`), with trailing whitespace
+ignored on both sides. The comparison reuses the code that stores a plan, so it
+follows that code when it changes. A plan the user edited since, or an
+`expectedRaw` that went stale, equals neither form and still counts as a
+change. Comparing with `trimEnd` alone left the missing blank line after the
+title as a `409`. Storing the agent's text as sent would have left the
+comparison alone and changed the stored text of every plan an agent saves.
+Trailing whitespace goes through `trimEnd` because a regular expression such as
+`/\n+$/` takes quadratic time on a run of newlines: 0.3 s for 20,000 of them
+and 7.6 s for 100,000, on text that arrives in a request.
 
 ## Legacy migration
 
