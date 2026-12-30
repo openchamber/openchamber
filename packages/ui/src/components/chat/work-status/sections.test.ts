@@ -175,6 +175,16 @@ describe('extension sections', () => {
     expect(sanitizeWorkStatusHiddenSections(['ext:git-graph', 'ext:../x', 'mcp'])).toEqual(['ext:git-graph', 'mcp']);
   });
 
+  test('machine extension ids survive sanitizing, distinct from the same local extension', () => {
+    const machineId = 'ext:node:a1b2c3d4e5f6:quota-display';
+    const order = sanitizeWorkStatusSectionOrder([machineId, 'ext:quota-display', 'ext:node:bad:quota', 'ext:node:a1b2c3d4e5f6:Bad', 'session']);
+    expect(order.slice(0, 3)).toEqual([machineId, 'ext:quota-display', 'session']);
+    expect(sanitizeWorkStatusHiddenSections([machineId, 'ext:node:a1b2c3d4e5f6:', 'mcp'])).toEqual([machineId, 'mcp']);
+    expect(resolveWorkStatusSectionOrder([machineId, 'mcp'], [machineId])).toContain(machineId);
+    expect(areAllWorkStatusSectionsHidden([...WORK_STATUS_SECTION_IDS, machineId], [machineId])).toBe(true);
+    expect(isWorkStatusSectionVisible([machineId], machineId)).toBe(false);
+  });
+
   test('the shown order skips unavailable extensions and appends new ones', () => {
     const shown = resolveWorkStatusSectionOrder(['ext:gone', 'ext:git-graph', 'mcp', 'session'], ['ext:git-graph', 'ext:fresh']);
     expect(shown.slice(0, 3)).toEqual(['ext:git-graph', 'mcp', 'session']);

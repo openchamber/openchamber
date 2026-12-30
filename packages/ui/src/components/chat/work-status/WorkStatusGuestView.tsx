@@ -25,15 +25,19 @@ import { toast } from '@/components/ui/toast';
 import { useShowTrackerItem } from '@/components/sourceBoard/openTrackerItem';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { isGuestIconName } from '@/lib/guests/icon';
-import { openGuestLink } from '@/lib/guests/open-url';
+import { machineGuestService } from '@/lib/guests/machine-client';
+import { openGuestLink, openMachineUrl } from '@/lib/guests/open-url';
+import { proxyGuestServiceRequest } from '@/lib/guests/service';
 import {
   createGuestStatusViewReader,
   postGuestStatusAction,
   startStatusViewPolling,
+  type GuestStatusServiceCall,
   type GuestStatusViewFailure,
   type StatusViewPoller,
 } from '@/lib/guests/status-view';
 import type { GuestStatusControlBinding } from '@/lib/guests/status-controls';
+import { machinePathOf, nodeIdOfLocation } from '@/lib/locations/location';
 import { getCurrentIntlLocale, useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 import { WorkStatusPill } from './WorkStatusPrimitives';
@@ -95,13 +99,14 @@ const useGuestStatusView = (
   directory: string | null,
   sessionId: string | null,
   locale: string,
+  send: GuestStatusServiceCall,
   onSummary?: SummaryListener,
 ) => {
   const [state, setState] = React.useState<ViewState>(EMPTY_STATE);
   const pollerRef = React.useRef<StatusViewPoller | null>(null);
   React.useEffect(() => {
     const poller = startStatusViewPolling({
-      read: createGuestStatusViewReader(guestId, path, { directory, sessionId, locale }),
+      read: createGuestStatusViewReader(guestId, path, { directory, sessionId, locale }, send),
       interval,
       onRead: (result) => {
         if (result.ok) onSummary?.(result.view.summary);
@@ -116,7 +121,7 @@ const useGuestStatusView = (
       poller.stop();
       pollerRef.current = null;
     };
-  }, [directory, guestId, interval, locale, onSummary, path, sessionId]);
+  }, [directory, guestId, interval, locale, onSummary, path, send, sessionId]);
   const refresh = React.useCallback(() => pollerRef.current?.refresh() ?? Promise.resolve(), []);
   return { ...state, refresh };
 };
@@ -433,15 +438,24 @@ const EMPTY_CHOICES: ReadonlyMap<string, string> = new Map();
 
 export const GuestStatusViewBody: React.FC<{
   guestId: string;
+  machineNodeId?: string | null;
   source: { path: string; interval: number };
   directory: string | null;
   sessionId: string | null;
   onStatusControls: (binding: GuestStatusControlBinding | null) => void;
   onSummary?: SummaryListener;
-}> = ({ guestId, source, directory, sessionId, onStatusControls, onSummary }) => {
+}> = ({ guestId, machineNodeId = null, source, directory, sessionId, onStatusControls, onSummary }) => {
   const { t, locale } = useI18n();
   const showTrackerItem = useShowTrackerItem();
-  const { view, failure, refresh } = useGuestStatusView(guestId, source.path, source.interval, directory, sessionId, locale, onSummary);
+  const serviceDirectory = machineNodeId
+    ? directory && nodeIdOfLocation(directory) === machineNodeId ? machinePathOf(directory) : null
+    : directory;
+  const sendRequest = React.useMemo<GuestStatusServiceCall>(() => (
+    machineNodeId
+      ? (id, request) => machineGuestService(machineNodeId, id, request)
+      : proxyGuestServiceRequest
+  ), [machineNodeId]);
+  const { view, failure, refresh } = useGuestStatusView(guestId, source.path, source.interval, serviceDirectory, sessionId, locale, sendRequest, onSummary);
   const [busy, setBusy] = React.useState<ReadonlySet<string>>(EMPTY_SET);
   const [chosen, setChosen] = React.useState<ReadonlyMap<string, string>>(EMPTY_CHOICES);
 
@@ -457,7 +471,7 @@ export const GuestStatusViewBody: React.FC<{
       next.delete(event.id);
       return next;
     });
-    void postGuestStatusAction(guestId, source.path, { directory, sessionId, locale }, event).then(async (result) => {
+    void postGuestStatusAction(guestId, source.path, { directory: serviceDirectory, sessionId, locale }, event, sendRequest).then(async (result) => {
       setBusy((current) => {
         const next = new Set(current);
         next.delete(event.id);
@@ -472,11 +486,15 @@ export const GuestStatusViewBody: React.FC<{
       await refresh();
       forget();
     });
-  }, [directory, guestId, locale, refresh, sessionId, source.path, t]);
+  }, [guestId, locale, refresh, sendRequest, serviceDirectory, sessionId, source.path, t]);
 
   const openUrl = React.useCallback((url: string) => {
+    if (machineNodeId) {
+      void openMachineUrl(url, directory);
+      return;
+    }
     void openGuestLink(url, directory, true, showTrackerItem);
-  }, [directory, showTrackerItem]);
+  }, [directory, machineNodeId, showTrackerItem]);
 
   const viewControls = view?.controls;
   const controls = React.useMemo(() => viewControls?.map((control) => {

@@ -4,6 +4,8 @@ import { hasGuestPage, resolveAttachMode, type AttachMode } from '@openchamber/s
 import type { IconName } from '@/components/icon/icons';
 import { isVSCodeRuntime } from '@/lib/desktop';
 import { isMobileSurfaceRuntime } from '@/lib/runtimeSurface';
+import { formatMessage, useI18nStore } from '@/lib/i18n';
+import { useNodeMark } from '@/lib/locations/nodes-store';
 import { guestActionEntries, type GuestActionEntry } from '@/lib/guests/actions';
 import { isGuestActive } from '@/lib/guests/capabilities';
 import { useIsGuestPageDirty } from '@/lib/guests/page-dirty';
@@ -12,7 +14,7 @@ import { guestPackageIconSrc, resolveGuestIconName } from '@/lib/guests/icon';
 import { enabledGuestSurfaces } from '@/lib/guests/surfaces';
 import { guestPanelOpensHere, mayGuestShowOnPhone, phoneGuestPanelModes } from '@/lib/guests/phone';
 import { guestsInScope, isGuestInFolders, isGuestTabHidden, toGuestScopePaths, useGuestScopeStore } from '@/lib/guests/folders';
-import { machineIconSrc, useMachineGuestShown, useMachineGuestsInScope, useMachineGuestSurfaces } from '@/lib/guests/machine-store';
+import { machineIconSrc, useMachineGuestShown, useMachineGuestsInScope, useMachineGuestSurfaces, type MachineGuest } from '@/lib/guests/machine-store';
 import { useChatGuestScope } from '@/lib/guests/machine-scope-context';
 import { loadGuestCatalog } from '@/lib/guests/load-catalog';
 import { useGuestsStore } from '@/lib/guests/store';
@@ -110,15 +112,34 @@ export const usePhoneGuestPanelModes = (): PluginContextPanelMode[] => {
   return React.useMemo(() => (key ? key.split('\n').filter(isPluginContextPanelMode) : NO_PHONE_PANELS), [key]);
 };
 
-const EMPTY_STATUS_SECTIONS: InstalledGuest[] = [];
+const EMPTY_STATUS_SECTIONS: MachineGuest[] = [];
 
-export const useGuestStatusSections = (): InstalledGuest[] => {
+const withMachineName = (name: string, machine: string | undefined): string => (machine ? `${name} · ${machine}` : name);
+
+export const useGuestStatusSections = (): MachineGuest[] => {
   const guests = useScopedGuests();
-  return React.useMemo(() => {
+  const { nodeId, guests: machineGuests } = useMachineGuestsInScope(undefined, false);
+  const machine = useNodeMark(nodeId)?.name;
+  const dictionary = useI18nStore((state) => state.dictionary);
+  const localSections = React.useMemo(() => {
     if (isVSCodeRuntime()) return EMPTY_STATUS_SECTIONS;
     const sections = guests.filter((guest) => (guest.statusEntry || guest.statusSource) && isGuestActive(guest));
     return sections.length > 0 ? sections : EMPTY_STATUS_SECTIONS;
   }, [guests]);
+  const machineSections = React.useMemo(() => {
+    if (!nodeId || isVSCodeRuntime()) return EMPTY_STATUS_SECTIONS;
+    const machineLabel = machine || formatMessage(dictionary, 'sessions.sidebar.grouping.machineUnnamed');
+    const sections = machineGuests.flatMap((guest): MachineGuest[] => {
+      if (!guest.statusEntry && !guest.statusSource) return [];
+      return [{
+        ...guest,
+        id: pluginIdFromMode(machinePluginMode(nodeId, guest.id)),
+        statusTitle: withMachineName(guest.statusTitle ?? guest.name, machineLabel),
+      }];
+    });
+    return sections.length > 0 ? sections : EMPTY_STATUS_SECTIONS;
+  }, [dictionary, machine, machineGuests, nodeId]);
+  return React.useMemo(() => (localSections.length === 0 ? machineSections : machineSections.length === 0 ? localSections : [...localSections, ...machineSections]), [localSections, machineSections]);
 };
 
 export const useGuestActions = (scope?: GuestScope): GuestActionEntry[] => {

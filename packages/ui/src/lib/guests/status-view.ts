@@ -10,6 +10,8 @@ export type GuestStatusViewRead =
   | { ok: true; view: GuestStatusView }
   | { ok: false; failure: GuestStatusViewFailure };
 
+export type GuestStatusServiceCall = typeof proxyGuestServiceRequest;
+
 type GuestStatusActionResult =
   | { ok: true }
   | { ok: false; message: string | null };
@@ -61,8 +63,9 @@ export const postGuestStatusAction = async (
   path: string,
   context: GuestStatusContext,
   event: GuestStatusActionEvent,
+  send: GuestStatusServiceCall = proxyGuestServiceRequest,
 ): Promise<GuestStatusActionResult> => {
-  const answer = await proxyGuestServiceRequest(guestId, sourceRequest(path, context, {
+  const answer = await send(guestId, sourceRequest(path, context, {
     method: 'POST',
     body: JSON.stringify(event),
   }));
@@ -80,7 +83,7 @@ export const createGuestStatusViewReader = (
   guestId: string,
   path: string,
   context: GuestStatusContext,
-  read: typeof proxyGuestServiceRequest = proxyGuestServiceRequest,
+  read: GuestStatusServiceCall = proxyGuestServiceRequest,
 ): (() => Promise<GuestStatusViewRead>) => {
   let lastBody: string | null = null;
   let lastView: GuestStatusView | null = null;

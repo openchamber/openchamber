@@ -15,7 +15,15 @@ class EventSourceFixture {
 }
 
 const NODE = 'a1b2c3d4e5f6';
-const row = (id: string, enabled: boolean, rules: Partial<ReturnType<typeof rulesOf>> & { folders?: string[] } = {}) => ({
+const row = (id: string, enabled: boolean, rules: Partial<ReturnType<typeof rulesOf>> & {
+  folders?: string[];
+  statusEntry?: string;
+  statusSource?: { path: string; interval: number };
+  statusTitle?: string;
+  statusHeight?: number;
+  statusDefaultExpanded?: boolean;
+  statusRequiresProject?: boolean;
+} = {}) => ({
   id, name: id, icon: 'apps', entry: 'panel/index.html', enabled, capabilities: { requested: ['links'], granted: ['links'] }, ...rules,
 });
 const rulesOf = (key: string) => ({
@@ -64,6 +72,7 @@ const { useGuestScopeOf } = await import('@/hooks/useGuestScopeSync');
 const { useGlobalSessionsStore } = await import('@/stores/useGlobalSessionsStore');
 const { setGuestScopePaths } = await import('./folders');
 const { useGuestLinkRules } = await import('./links');
+const { useGuestStatusSections } = await import('@/hooks/useGuestSurfaces');
 const { useGuestToolPresentation } = await import('./tool-presentation');
 const { GuestMachine } = await import('./GuestMachine');
 const { guestInWindow, machineGuestOfMode, useMachineGuestsSync, useMachineGuestSurfaces } = await import('./machine-store');
@@ -145,6 +154,64 @@ test('a machine shows its extensions on its own sessions, and one it may have pa
   await act(async () => root.render(<Probe directory="/Users/me/app" />));
   expect(shown).toEqual([]);
   await act(async () => root.unmount());
+});
+
+test('a machine lists its Work Status extensions on its own sessions and the hub lists its own again on a hub session', async () => {
+  const machineDirectory = `/nodes/${NODE}/home/shop/app`;
+  const localCatalog = parseGuestCatalogJson(JSON.stringify({ guests: [
+    { ...row('monitor', true, { statusSource: { path: '/status', interval: 30_000 }, statusTitle: 'Resources' }), capabilities: { requested: [], granted: [] } },
+  ] }));
+  useGuestsStore.setState({ guests: localCatalog?.guests ?? [], status: 'ready', runtimeKey: getRuntimeKey() });
+  served = [
+    row('quota-display', true, { statusEntry: 'status/index.html', statusTitle: 'Quotas', statusHeight: 140, statusDefaultExpanded: false }),
+    row('monitor', true, { statusSource: { path: '/monitor', interval: 60_000 }, statusTitle: 'Monitor', statusRequiresProject: true }),
+  ];
+  let sections: Array<{ id: string; title?: string; entry?: string; source?: { path: string; interval: number }; height?: number; expanded?: boolean; requiresProject?: boolean }> = [];
+  function Probe({ directory }: { directory: string }) {
+    const paths = useGuestScopeOf(directory, null);
+    React.useLayoutEffect(() => setGuestScopePaths(paths), [paths]);
+    useMachineGuestsSync();
+    sections = useGuestStatusSections().map((guest) => ({
+      id: guest.id,
+      title: guest.statusTitle,
+      entry: guest.statusEntry,
+      source: guest.statusSource,
+      height: guest.statusHeight,
+      expanded: guest.statusDefaultExpanded,
+      requiresProject: guest.statusRequiresProject,
+    }));
+    return null;
+  }
+  await act(async () => applyNodeMarks(parseNodeMarks([{
+    id: NODE, name: 'Shop', state: 'complete', conflicts: 0, reach: 'online',
+    projects: [{ directory: machineDirectory, path: '/home/shop/app', name: 'app', worktrees: [] }],
+  }])));
+  const root = createRoot(document.body.appendChild(document.createElement('div')));
+  try {
+    await act(async () => root.render(<Probe directory={machineDirectory} />));
+    for (let round = 0; round < 50 && !sections.some((section) => section.id === `node:${NODE}:quota-display`); round += 1) await act(async () => {});
+    expect(sections).toEqual([
+      {
+        id: `node:${NODE}:quota-display`, title: 'Quotas · Shop', entry: 'status/index.html', source: undefined,
+        height: 140, expanded: false, requiresProject: undefined,
+      },
+      {
+        id: `node:${NODE}:monitor`, title: 'Monitor · Shop', entry: undefined, source: { path: '/monitor', interval: 60_000 },
+        height: undefined, expanded: undefined, requiresProject: true,
+      },
+    ]);
+    expect(sections.some((section) => section.id === 'monitor')).toBe(false);
+
+    await act(async () => root.render(<Probe directory="/Users/me/app" />));
+    expect(sections).toEqual([
+      {
+        id: 'monitor', title: 'Resources', entry: undefined, source: { path: '/status', interval: 30_000 },
+        height: undefined, expanded: undefined, requiresProject: undefined,
+      },
+    ]);
+  } finally {
+    await act(async () => root.unmount());
+  }
 });
 
 test('a chat reads links, tool cards and logos from the extensions of its own computer', async () => {

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
-import type { HostMessage } from '@openchamber/sdk';
+import type { GuestStatusControl, HostMessage } from '@openchamber/sdk';
 import { guestMessageSchema } from '@openchamber/sdk/schemas';
 import { toast } from 'sonner';
 
@@ -18,8 +18,9 @@ const session = (id: string, directory: string, parentID?: string) => ({
   id, title: id, directory, parentID, projectID: 'p', time: { created: 1, updated: 1 },
 });
 
-type BlockOfChat = Pick<Parameters<typeof answerMachineGuest>[1], 'answerBlock' | 'resize' | 'popoverBlock' | 'closePopoverBlock'>;
-type Asked = { type: string; payload: Record<string, string | number | { kind: string }> };
+type BlockOfChat = Pick<Parameters<typeof answerMachineGuest>[1], 'answerBlock' | 'resize' | 'popoverBlock' | 'closePopoverBlock' | 'setStatusControls' | 'setStatusSummary'>;
+type AskedValue = string | number | boolean | null | { kind: string } | GuestStatusControl[];
+type Asked = { type: string; payload: Record<string, AskedValue> };
 
 const shown = (kind: 'success' | 'error') => spyOn(toast, kind).mockImplementation(() => 'shown');
 
@@ -177,6 +178,23 @@ describe('what a page of another machine may ask', () => {
     expect([answers, closed]).toEqual([[], ['escape']]);
     block = {};
     expect(await ask({ type: 'popover-close', payload: { id: 'PrCard' } })).toMatchObject({ ok: false, code: 'UNSUPPORTED' });
+  });
+
+  test('a status frame sends its header controls and summary to its host', async () => {
+    const controls: GuestStatusControl[] = [{ kind: 'button', id: 'refresh', label: 'Refresh' }];
+    let seenControls: GuestStatusControl[] | undefined;
+    const summaries: Array<{ summary: string | null; scope: number }> = [];
+    block = {
+      setStatusControls: (value) => { seenControls = value; },
+      setStatusSummary: (summary, scope) => { summaries.push({ summary, scope }); },
+    };
+    expect(await ask({ type: 'status-controls', payload: { controls } })).toMatchObject({ ok: true });
+    expect(seenControls).toEqual(controls);
+    expect(await ask({ type: 'status-summary', payload: { summary: '1% CPU', scope: 2 } })).toMatchObject({ ok: true });
+    expect(summaries).toEqual([{ summary: '1% CPU', scope: 2 }]);
+    block = {};
+    expect(await refusal({ type: 'status-controls', payload: { controls } })).toBe('UNSUPPORTED');
+    expect(await refusal({ type: 'status-summary', payload: { summary: null, scope: 2 } })).toBe('UNSUPPORTED');
   });
 
   test('a service request names the language this window shows', async () => {

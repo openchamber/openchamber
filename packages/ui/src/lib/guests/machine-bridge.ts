@@ -1,4 +1,4 @@
-import { HostRequestError, OPENCHAMBER_SDK_API_VERSION, OPENCHAMBER_SDK_CHANNEL, type GuestMessage, type HostMessage, type ToastRequest } from '@openchamber/sdk';
+import { HostRequestError, OPENCHAMBER_SDK_API_VERSION, OPENCHAMBER_SDK_CHANNEL, type GuestMessage, type GuestStatusControl, type HostMessage, type ToastRequest } from '@openchamber/sdk';
 
 import type { copyTextToClipboard } from '@/lib/clipboard';
 import { formatMessage, useI18nStore } from '@/lib/i18n';
@@ -27,6 +27,8 @@ type MachineFrame = {
   popoverBlock?: string | null;
   closePopoverBlock?: (reason: 'closed' | 'escape') => void;
   resize?: (height: number) => void;
+  setStatusControls?: (controls: GuestStatusControl[]) => void;
+  setStatusSummary?: (summary: string | null, scope: number) => void;
   subscriptions: ReturnType<typeof createGuestFrameSubscriptions>;
   post: (message: HostMessage) => void;
 };
@@ -123,6 +125,14 @@ export const answerMachineGuest = async (message: GuestMessage, frame: MachineFr
       case 'resize':
         if (!resize) break;
         resize(message.payload.height);
+        return okResult(message.id);
+      case 'status-controls':
+        if (!frame.setStatusControls) break;
+        frame.setStatusControls(message.payload.controls);
+        return okResult(message.id);
+      case 'status-summary':
+        if (!frame.setStatusSummary) break;
+        frame.setStatusSummary(message.payload.summary, message.payload.scope);
         return okResult(message.id);
       default:
         break;
