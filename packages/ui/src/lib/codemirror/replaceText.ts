@@ -1,4 +1,5 @@
-import { ChangeSet, type Text } from '@codemirror/state';
+import { history } from '@codemirror/commands';
+import { ChangeSet, EditorSelection, StateField, Transaction, type EditorState, type Text } from '@codemirror/state';
 import { changedLineBlocks } from './changedLines';
 
 type Replacement = { from: number; to: number; insert: string };
@@ -25,12 +26,52 @@ const lineReplacements = (current: string, next: string): Replacement[] => {
   });
 };
 
-export const changesToText = (doc: Text, next: string): ChangeSet => {
+export const changesToText = (doc: Text, text: string): ChangeSet => {
   const current = doc.toString();
+  const next = text.replace(/\r\n?/g, '\n');
   const replacements = lineReplacements(current, next);
   if (replacements.every(({ from }) => from >= 0)) {
     const byLine = ChangeSet.of(replacements, doc.length);
     if (byLine.apply(doc).toString() === next) return byLine;
   }
   return ChangeSet.of(trimmed(current, next), doc.length);
+};
+
+export const selectionAfter = (state: EditorState, changes: ChangeSet): EditorSelection | undefined => {
+  let moved = false;
+  const ranges = state.selection.ranges.map((range) => {
+    const mapped = range.map(changes);
+    if (range.empty && state.doc.lineAt(range.head).from === range.head) {
+      const head = changes.mapPos(range.head, 1);
+      if (head === mapped.head) return mapped;
+      moved = true;
+      return EditorSelection.cursor(head);
+    }
+    if (mapped.from <= mapped.to) return mapped;
+    moved = true;
+    return EditorSelection.cursor(mapped.from);
+  });
+  return moved ? EditorSelection.create(ranges, state.selection.mainIndex) : undefined;
+};
+
+const ownEdits = StateField.define<{ from: number; to: number } | null>({
+  create: () => null,
+  update(range, tr) {
+    if (!tr.docChanged) return range;
+    const mapped = range && { from: tr.changes.mapPos(range.from, -1), to: tr.changes.mapPos(range.to, 1) };
+    if (tr.annotation(Transaction.addToHistory) === false) return mapped;
+    let next = mapped;
+    tr.changes.iterChangedRanges((_fromA, _toA, from, to) => {
+      next = next ? { from: Math.min(next.from, from), to: Math.max(next.to, to) } : { from, to };
+    });
+    return next;
+  },
+});
+
+export const undoHistory = () => [history(), ownEdits];
+
+export const touchesOwnEdits = (state: EditorState, changes: ChangeSet): boolean => {
+  const range = state.field(ownEdits, false);
+  if (!range) return false;
+  return changes.touchesRange(range.from, range.to) !== false;
 };
