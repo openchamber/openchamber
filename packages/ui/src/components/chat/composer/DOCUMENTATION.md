@@ -2939,7 +2939,13 @@ and the composer sits under the keyboard for a few frames. The transcript rides 
 morph announces `oc:composer-morph` (`hold` with how far the transcript's end
 moves, `glide` and `release` when it runs without a keyboard), the glide holds every
 automatic end write while a transition runs, lets the geometry land in one
-step, and drives scrollTop on the same curve. Mobile browsers, Android and
+step, and drives scrollTop on the same curve. A glide in either direction
+follows the end while the content grows under it: a sent message mounts and
+gains its reply rows while the keyboard closes, and a downward glide aimed
+only once left it behind the composer until the settled event snapped it up.
+The announced distance includes the working reserve (`workingTailInset`), or
+closing the keyboard during a turn dropped the transcript once more after the
+glide. Mobile browsers, Android and
 reduced motion keep the instant swap.
 
 ### WebKit rules for the keyboard choreography
