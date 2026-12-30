@@ -45,6 +45,8 @@ describe('source-control provider descriptors', () => {
       // Every server older than the field served review submission.
       reviews: true,
       issueAssignees: false, issueCloseReasonWrite: false, issueEdit: false, baseChange: false, updateBranch: false, rebase: false, changeRequestEdit: false,
+      // Every server older than the field listed issues.
+      issues: true,
       // Every server older than the field served change-request diffs.
       changeRequestTemplates: [], changeRequestPatch: true, reviewModel: 'verdict', revisions: false,
       submitRequirements: false, createByPush: false, branchHeads: true, discussions: false, advancedSearch: false, commentEdit: false,
@@ -61,6 +63,15 @@ describe('source-control provider descriptors', () => {
     const [older] = sourceControlProviderListSchema.parse([{ ...githubLikeDescriptor(), urls: olderUrls, features: olderFeatures }]);
     expect(older?.features.discussions).toBe(false);
     expect(older?.urls.discussion).toEqual([]);
+  });
+
+  test('reads a host as keeping issues unless the server says it has none', () => {
+    const descriptor = acmeDescriptor();
+    const { issues: _issues, ...older } = descriptor.features;
+    // A server from before the field names nothing; a value this version does not know keeps the provider.
+    const read = [{ ...older, issues: false }, older, { ...older, issues: 'none' }]
+      .map((features) => sourceControlProviderListSchema.parse([{ ...descriptor, features }])[0]?.features.issues);
+    expect(read).toEqual([false, true, true]);
   });
 
   test('reads a change host: its term, review model, revisions, submit, push-created changes and credential fields', () => {
@@ -145,10 +156,11 @@ describe('source-control provider descriptors', () => {
     expect(fallback.icon.sprite).toBe('git-branch');
     expect(fallback.auth.methods).toEqual([]);
     expect(fallback.urls).toEqual({ changeRequest: [], issue: [], discussion: [], commit: [], user: [] });
-    // `branchHeads` is how every host has behaved, not a feature turned on.
-    const { branchHeads, reviewModel, ...features } = fallback.features;
+    // `branchHeads` and `issues` are how every host has behaved, not features turned on.
+    const { branchHeads, issues, reviewModel, ...features } = fallback.features;
     expect(Object.values(features).filter((value) => value === true)).toEqual([]);
     expect(branchHeads).toBe(true);
+    expect(issues).toBe(true);
     expect(reviewModel).toBe('verdict');
   });
 });

@@ -149,12 +149,22 @@ caller that keys a selection (New Worktree, attach), while marking every change
 request `!` and every issue `#` keeps keys unique on any provider: where both
 share one number space only one of them can exist.
 
+## Hosts without issues
+
+A provider whose descriptor has `features.issues: false` (Gerrit, or an
+extension that declares `issues: false`) gets no Issues tab in the picker, the
+board's switch or New Worktree. A remembered or default Issues choice reads as
+change requests there without being overwritten, so the next repository with
+issues still opens on them, and neither the list nor the background read asks
+the host for issues.
+
 ## Discussions
 
 A provider whose descriptor has `features.discussions` (GitHub) gets a third
 repository tab, Discussions, in the picker, the board's switch and New
 Worktree; elsewhere the tab is absent, and a remembered Discussions tab reads
-as Issues (`useReferenceBrowser`) once the host is known; until the provider
+as Issues (`useReferenceBrowser`), or as change requests on a host without
+issues, once the host is known; until the provider
 list and the project's host are known it waits on Discussions instead of
 listing issues and switching. Discussions come only from the provider's
 own search (`referenceSearch`, `referenceDetail` with `kind: 'discussion'`);

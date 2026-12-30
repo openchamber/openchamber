@@ -49,6 +49,12 @@ const isDeeplyFrozen = (value) => {
 afterEach(() => detachExtensionDescriptors());
 
 describe('extension source-control descriptors', () => {
+  it('tells the client when the declared host keeps no issues', () => {
+    const issuesRead = (descriptor) => sourceControlProviderListSchema.parse([publicProviderDescriptor(descriptor, 5)])[0].features.issues;
+    expect(issuesRead(build({ capabilities: { ...contribution().capabilities, issues: false } }))).toBe(false);
+    expect(issuesRead(build())).toBe(true);
+  });
+
   it('publishes the optional service URL path without adding a capability', () => {
     const presentation = contribution().presentation;
     const descriptor = build({ presentation: { ...presentation, urls: { ...presentation.urls, resolve: '/handle-url' } } });

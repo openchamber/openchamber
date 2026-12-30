@@ -149,6 +149,7 @@ export interface PublicProviderDescriptor {
     reviewModel?: ReviewModel;
     revisions?: boolean;
     createByPush?: boolean;
+    issues?: false;
     discussions?: boolean;
   };
   capabilities: {

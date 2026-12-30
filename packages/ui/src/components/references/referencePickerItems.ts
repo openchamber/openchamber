@@ -112,13 +112,12 @@ const CHANGE_REQUEST_TAB_KEYS = {
 export const repositoryKindTabs = (
     t: (key: I18nKey) => string,
     term: ChangeRequestTerm,
-    discussions: boolean,
+    offered: { issues: boolean; discussions: boolean },
 ): Array<{ id: RepositoryReferenceKind; label: string; icon: IconName }> => {
-    const tabs: Array<{ id: RepositoryReferenceKind; label: string; icon: IconName }> = [
-        { id: 'issue', label: t('references.picker.tab.issues'), icon: REPOSITORY_KIND_ICONS.issue },
-        { id: 'pull', label: t(CHANGE_REQUEST_TAB_KEYS[term]), icon: REPOSITORY_KIND_ICONS.pull },
-    ];
-    if (discussions) tabs.push({ id: 'discussion', label: t('references.picker.tab.discussions'), icon: REPOSITORY_KIND_ICONS.discussion });
+    const tabs: Array<{ id: RepositoryReferenceKind; label: string; icon: IconName }> = [];
+    if (offered.issues) tabs.push({ id: 'issue', label: t('references.picker.tab.issues'), icon: REPOSITORY_KIND_ICONS.issue });
+    tabs.push({ id: 'pull', label: t(CHANGE_REQUEST_TAB_KEYS[term]), icon: REPOSITORY_KIND_ICONS.pull });
+    if (offered.discussions) tabs.push({ id: 'discussion', label: t('references.picker.tab.discussions'), icon: REPOSITORY_KIND_ICONS.discussion });
     return tabs;
 };
 

@@ -156,6 +156,12 @@ describe('source control provider descriptors', () => {
     expect(BUILT_IN_SOURCE_CONTROL_PROVIDERS.map((descriptor) => descriptor.id)).toEqual(['github', 'gitlab']);
   });
 
+  it('publishes that a host keeps no issues, and leaves the field out for one that does', () => {
+    expect(publicProviderDescriptor(github, 0).features).not.toHaveProperty('issues');
+    const without = { ...gitea, capabilities: { ...gitea.capabilities, issues: false } };
+    expect(publicProviderDescriptor(without, 2).features.issues).toBe(false);
+  });
+
   it('refuses a descriptor list with an invalid, reserved or duplicate id', () => {
     expect(() => createProviderDescriptors([{ id: 'Bad' }])).toThrow();
     expect(() => createProviderDescriptors([{ id: 'link' }])).toThrow();

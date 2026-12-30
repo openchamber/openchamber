@@ -489,7 +489,7 @@ const SourceBoardBody: React.FC<{
     const previewDescriptor = useSourceControlProvider(previewItem?.source === 'repository' ? previewItem.reference.provider : null);
     const kindDescriptor = useSourceControlProvider(kinds.repository?.provider);
     const repositoryTerm = kinds.repository?.provider ? kindDescriptor.terminology.changeRequest : browser.term;
-    const repositoryDiscussions = kinds.repository?.provider ? kindDescriptor.features.discussions : browser.discussions;
+    const repositoryKindsOffered = kinds.repository?.provider ? kindDescriptor.features : browser;
 
     const startIn = tracker && actionProjectEntry ? (
         <span className="flex min-w-0 items-center gap-1 typography-meta text-muted-foreground">
@@ -782,7 +782,7 @@ const SourceBoardBody: React.FC<{
 
     const kindItems = [
         ...(kinds.repository
-            ? repositoryKindTabs(t, repositoryTerm, repositoryDiscussions).map((tab) => ({ ...tab, icon: <Icon name={tab.icon} className="size-3.5" /> }))
+            ? repositoryKindTabs(t, repositoryTerm, repositoryKindsOffered).map((tab) => ({ ...tab, icon: <Icon name={tab.icon} className="size-3.5" /> }))
             : []),
         ...kinds.trackers.map((descriptor) => ({
             id: trackerReferenceSource(descriptor.id),

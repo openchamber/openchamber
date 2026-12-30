@@ -123,7 +123,9 @@ export function useReferenceBrowser({
     const providersHeld = useSourceControlProviderRegistry((state) => state.holdsList);
     const hostKnown = providersHeld && (across ? acrossProvider : projectProvider) !== null;
     const awaitingHost = chosenRepositoryKind === 'discussion' && !hostKnown;
-    const repositoryKind: RepositoryReferenceKind = chosenRepositoryKind === 'discussion' && hostKnown && !descriptor.features.discussions ? 'issue' : chosenRepositoryKind;
+    const { issues, discussions } = descriptor.features;
+    const listedKind: RepositoryReferenceKind = chosenRepositoryKind === 'discussion' && hostKnown && !discussions ? 'issue' : chosenRepositoryKind;
+    const repositoryKind: RepositoryReferenceKind = listedKind === 'issue' && !issues ? 'pull' : listedKind;
     const effectiveRepositoryFilter = repositoryKind === chosenRepositoryKind
         ? chosenRepositoryFilter
         : lastRepositoryFilter.get(repositoryKind) ?? DEFAULT_REPOSITORY_FILTER;
@@ -182,15 +184,16 @@ export function useReferenceBrowser({
         containerId: trackerContainerId,
     });
     const otherRepositoryKind: RepositoryReferenceKind = repositoryKind === 'issue' ? 'pull' : 'issue';
+    const otherKindListed = otherRepositoryKind === 'pull' || issues;
     useRepositoryReferenceList({
-        enabled: source === 'repository' && repositoryStatus === 'ready' && !across,
+        enabled: source === 'repository' && repositoryStatus === 'ready' && !across && otherKindListed,
         directory,
         kind: otherRepositoryKind,
         filter: lastRepositoryFilter.get(otherRepositoryKind) ?? DEFAULT_REPOSITORY_FILTER,
         query: '',
     });
     useRepositoryAcrossReferenceList({
-        enabled: source === 'repository' && repositoryStatus === 'ready' && across,
+        enabled: source === 'repository' && repositoryStatus === 'ready' && across && otherKindListed,
         directories: directories ?? NO_DIRECTORIES,
         kind: otherRepositoryKind,
         filter: lastRepositoryFilter.get(otherRepositoryKind) ?? DEFAULT_REPOSITORY_FILTER,
@@ -326,7 +329,8 @@ export function useReferenceBrowser({
         directory,
         across,
         acrossProvider: across ? acrossList.contexts.provider : null,
-        discussions: descriptor.features.discussions,
+        issues,
+        discussions,
         leftOut,
         isMobile,
         descriptor,
