@@ -734,6 +734,7 @@ export const dict: LocaleDictionary = {
   'sessions.sidebar.header.displayMode.showPinned': 'Sectie Vastgezet tonen',
   'sessions.sidebar.header.displayMode.showSubagents': 'Subagent-sessies tonen',
   'sessions.sidebar.header.displayMode.detailedZoneRows': 'Gedetailleerde rijen',
+  'sessions.sidebar.header.displayMode.showSessionTime': 'Sessietijd',
   'sessions.sidebar.header.displayMode.worktreeNameByBranch': 'Worktrees naar branch benoemen',
   'sessions.sidebar.activity.pinnedTitle': 'Vastgezet',
   'sessions.sidebar.header.displayMode.showArchived': 'Gearchiveerde sessies tonen',

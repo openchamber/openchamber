@@ -48,6 +48,8 @@ type SessionDisplayStore = {
   showWorkSection: boolean;
   showPinnedSection: boolean;
   detailedZoneRows: boolean;
+  showSessionTime: boolean;
+  setShowSessionTime: (show: boolean) => void;
   showSubagentSessions: boolean;
   showOtherMachines: boolean;
   showOtherMachinesOwner: string | null;
@@ -156,6 +158,8 @@ export const useSessionDisplayStore = create<SessionDisplayStore>()(
       showWorkSection: true,
       showPinnedSection: true,
       detailedZoneRows: getSettingsSurface() === 'mobile',
+      showSessionTime: false,
+      setShowSessionTime: (showSessionTime) => set({ showSessionTime }),
       showSubagentSessions: true,
       showOtherMachines: true,
       showOtherMachinesOwner: null,

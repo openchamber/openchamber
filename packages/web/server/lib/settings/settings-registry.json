@@ -431,6 +431,10 @@
       "scope": "profile",
       "perSurface": true
     },
+    "sidebarShowSessionTime": {
+      "scope": "profile",
+      "perSurface": true
+    },
     "sidebarShowSubagentSessions": {
       "scope": "profile",
       "perSurface": true

@@ -32,6 +32,7 @@ export const createSidebarFields = (field: <T>(spec: SettingsFieldSpec<T>) => Se
   sidebarShowWorkSection: field({ scope: 'profile', perSurface: true, parse: parseBoolean, ui: sessionDisplayField('showWorkSection') }),
   sidebarShowPinnedSection: field({ scope: 'profile', perSurface: true, parse: parseBoolean, ui: sessionDisplayField('showPinnedSection') }),
   sidebarDetailedZoneRows: field({ scope: 'profile', perSurface: true, parse: parseBoolean, ui: sessionDisplayField('detailedZoneRows') }),
+  sidebarShowSessionTime: field({ scope: 'profile', perSurface: true, parse: parseBoolean, ui: sessionDisplayField('showSessionTime') }),
   sidebarShowSubagentSessions: field({ scope: 'profile', perSurface: true, parse: parseBoolean, ui: sessionDisplayField('showSubagentSessions') }),
   sidebarShowOtherMachines: field({ scope: 'profile', perSurface: true, parse: parseBoolean, ui: {
     ...sessionDisplayField('showOtherMachines'),
