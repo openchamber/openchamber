@@ -1733,6 +1733,21 @@ process.report.getReport = () => ({ header: { glibcVersionRuntime: '2.39' } });`
       expect(host.started).toEqual([]);
     });
 
+    test('rejects a malformed server password hash before starting the remote server', async () => {
+      const { host, manager } = createRemoteHost();
+      const instance = {
+        ...managed(),
+        auth: {
+          openchamberPassword: { enabled: true, value: 'remote-secret', store: 'settings' },
+          openchamberServerPassword: { enabled: true, value: '$scrypt$ln=14,r=8,p=1$truncated', store: 'settings' },
+        },
+      };
+
+      await expect(manager.ensureRemoteServer(instance, parsed, '/unused.sock')).rejects.toThrow(/Invalid UI password hash/);
+      expect(host.started).toEqual([]);
+      expect(host.stopped).toEqual([]);
+    });
+
     test('neither reuses nor stops a server that rejects the instance password', async () => {
       const { host, manager } = createRemoteHost([
         { port: 30001, version: '1.2.3', password: 'old-secret' },

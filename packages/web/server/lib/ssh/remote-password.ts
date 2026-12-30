@@ -1,4 +1,4 @@
-import { isUiPasswordHash } from '../ui-auth/ui-password-hash.js';
+import { isUiPasswordHash, parseUiPasswordHash } from '../ui-auth/ui-password-hash.js';
 
 interface StoredRemoteSecret {
   enabled?: boolean;
@@ -18,10 +18,17 @@ const storedSecretValue = (secret: StoredRemoteSecret | undefined): string | nul
   return trimmed || null;
 };
 
+const parseConfiguredHash = (value: string | null): string | null => {
+  if (value && isUiPasswordHash(value)) {
+    parseUiPasswordHash(value);
+  }
+  return value;
+};
+
 export const configuredOpenChamberClientPassword = (instance: RemoteOpenChamberPasswordConfig): string | null => {
-  const client = storedSecretValue(instance.auth?.openchamberPassword);
+  const client = parseConfiguredHash(storedSecretValue(instance.auth?.openchamberPassword));
+  const server = parseConfiguredHash(storedSecretValue(instance.auth?.openchamberServerPassword));
   if (client && !isUiPasswordHash(client)) return client;
-  const server = storedSecretValue(instance.auth?.openchamberServerPassword);
   if (server && !isUiPasswordHash(server)) return server;
   if (isUiPasswordHash(client ?? '') || isUiPasswordHash(server ?? '')) {
     throw new Error('A hashed remote UI password cannot sign in. Enter the plaintext UI password; a salted hash configures the server.');
@@ -30,8 +37,8 @@ export const configuredOpenChamberClientPassword = (instance: RemoteOpenChamberP
 };
 
 export const configuredOpenChamberServerPassword = (instance: RemoteOpenChamberPasswordConfig): string | null => {
-  const server = storedSecretValue(instance.auth?.openchamberServerPassword);
-  const configured = server ?? storedSecretValue(instance.auth?.openchamberPassword);
+  const server = parseConfiguredHash(storedSecretValue(instance.auth?.openchamberServerPassword));
+  const configured = server ?? parseConfiguredHash(storedSecretValue(instance.auth?.openchamberPassword));
   if (configured && isUiPasswordHash(configured)) {
     configuredOpenChamberClientPassword(instance);
   }

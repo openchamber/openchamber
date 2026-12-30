@@ -39,4 +39,16 @@ describe('remote OpenChamber password resolution', () => {
     expect(() => configuredOpenChamberServerPassword({ auth: { openchamberServerPassword: secret(hash) } }))
       .toThrow(/plaintext UI password/i);
   });
+
+  it('rejects malformed server password hashes before they reach a remote server', () => {
+    const instance = {
+      auth: {
+        openchamberPassword: secret('remote-secret'),
+        openchamberServerPassword: secret('$scrypt$ln=14,r=8,p=1$truncated'),
+      },
+    };
+
+    expect(() => configuredOpenChamberClientPassword(instance)).toThrow(/Invalid UI password hash/);
+    expect(() => configuredOpenChamberServerPassword(instance)).toThrow(/Invalid UI password hash/);
+  });
 });
