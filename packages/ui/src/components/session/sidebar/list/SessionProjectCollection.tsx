@@ -88,8 +88,7 @@ import { useRevealMachineCheckoutInTree } from '@/hooks/useMachineCheckoutNaviga
 import { useOpenSidebarTargets } from './useOpenSidebarTargets';
 import { useSidebarWorkSettings } from '../sections/useSidebarWorkSettings';
 import { useClosePinnedWork } from '../works/useClosePinnedWork';
-import { isSessionPinned } from '@/lib/sessionPins';
-import { collectWorkstreamSessionRefs } from '../workstreams/workstreamSessions';
+import { isSessionPinned } from '@/lib/sessionPins'; import { useWorkstreamSidebarBlocks } from '../workstreams/useWorkstreamSidebarBlocks';
 import { buildMultiRunIndex } from '@/lib/multirun/runs';
 import { useI18n } from '@/lib/i18n';
 import type { ContentSearchStatus } from '@/hooks/useConversationSearch';
@@ -468,7 +467,6 @@ const VisibleSessionProjects: React.FC<SessionProjectCollectionProps> = ({ topol
   const pinnedInWork = useSessionDisplayStore((state) => state.pinnedInWork);
   const detailedZoneRows = useSessionDisplayStore((state) => state.detailedZoneRows);
   const savedSections = useSessionDisplayStore((state) => state.sections);
-  const workstreams = useSessionDisplayStore((state) => state.workstreams);
   const hiddenSections = useSessionDisplayStore((state) => state.hiddenSections);
   const listsPages = !topology.isVSCode && !view.mobileVariant;
   const sidebarPages = useSidebarPages(listsPages);
@@ -674,24 +672,7 @@ const VisibleSessionProjects: React.FC<SessionProjectCollectionProps> = ({ topol
   const latestWorkEntries = React.useMemo(() => toWorkEntries(zoneWorks.work), [toWorkEntries, zoneWorks.work]);
   const latestCustomEntries = React.useMemo(() => new Map(
     [...placed.membership.custom].map(([id, refs]) => [id, toWorkEntries(refs)] as const),
-  ), [placed.membership.custom, toWorkEntries]);
-  const workstreamIds = React.useMemo(() => new Set(workstreams.map((workstream) => workstream.id)), [workstreams]);
-  const latestWorkstreamEntries = React.useMemo(() => {
-    const refsByWorkstream = collectWorkstreamSessionRefs({
-      sessions: placed.collection.orderedSessions,
-      workstreamIds,
-      projectIdOf: (sessionId) => placed.ownership.bySessionId.get(sessionId)?.projectId ?? null,
-      isChat: isChatDirectoryPath,
-      goneArchivedIds: placed.collection.goneArchivedIds,
-    });
-    return new Map([...refsByWorkstream].map(([id, refs]) => [id, toWorkEntries(refs)] as const));
-  }, [placed.collection.goneArchivedIds, placed.collection.orderedSessions, placed.ownership.bySessionId, toWorkEntries, workstreamIds]);
-  const latestWorkstreamBlocks = React.useMemo(() => workstreams.map((workstream) => ({
-    id: workstream.id,
-    name: workstream.name,
-    ...(workstream.archivedAt !== undefined ? { archivedAt: workstream.archivedAt } : {}),
-    entries: latestWorkstreamEntries.get(workstream.id) ?? EMPTY_WORK_ENTRIES,
-  })), [latestWorkstreamEntries, workstreams]);
+  ), [placed.membership.custom, toWorkEntries]); const latestWorkstreamBlocks = useWorkstreamSidebarBlocks({ sessions: placed.collection.orderedSessions, ownershipBySessionId: placed.ownership.bySessionId, goneArchivedIds: placed.collection.goneArchivedIds, toWorkEntries });
   const latestTimeEntries = React.useMemo((): readonly SessionSidebarTimelineEntry[] | null => {
     if (!timeGrouping) return null;
     const listedKeys = new Set([...placed.membership.claimedKeys, ...zoneWorks.work.flatMap((ref) => (placed.isPinnedWork(ref) ? [] : [ref.key]))]);
@@ -730,8 +711,7 @@ const VisibleSessionProjects: React.FC<SessionProjectCollectionProps> = ({ topol
   const { collapsedGroups, workSessions, pinnedItems, pinnedWorktreeEntries, workEntries, customEntries, timeEntries, movedSessionIds, movedGroupKeys } = rowSource;
   const pageStates = React.useMemo(() => sidebarPages.map((page) => ({ id: page.id, open: page.open })), [sidebarPages]);
   const sidebarBlocks = React.useMemo(() => buildSidebarBlocks({
-    sections: visibleSections, computers, membership, chatGroups: shownMachineChats, entriesById: customEntries, workstreams: latestWorkstreamBlocks,
-    pages: pageStates, focusPending,
+    sections: visibleSections, computers, membership, chatGroups: shownMachineChats, entriesById: customEntries, workstreams: latestWorkstreamBlocks, pages: pageStates, focusPending,
     names: {
       hub: machineSidebars[0]?.hubName || t('chat.chatInput.machines.thisComputer'),
       machine: t('sessions.sidebar.grouping.machineUnnamed'),

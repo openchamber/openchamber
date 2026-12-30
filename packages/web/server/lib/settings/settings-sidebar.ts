@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { sidebarSectionFilterSchema } from './sidebar-section-filter.js';
 import { sidebarSectionIdSchema, sidebarStringList } from './sidebar-schemas.js';
+import { sanitizeWorkstreams } from './settings-workstreams.js';
 import type { JsonValue } from '../shared/json-values.js';
 import { isBoolean } from '../shared/object-guards.js';
 import type { SanitizedSettings, SettingsDocument } from './settings-helpers.js';
@@ -67,6 +68,9 @@ export const sanitizeSidebarSettings = (candidate: SettingsDocument, result: San
   }
   if (Array.isArray(candidate.sidebarPinLists)) {
     result.sidebarPinLists = sanitizeSidebarPinLists(candidate.sidebarPinLists);
+  }
+  if (Array.isArray(candidate.workstreams)) {
+    result.workstreams = sanitizeWorkstreams(candidate.workstreams);
   }
   if (Array.isArray(candidate.sidebarHiddenSections)) {
     result.sidebarHiddenSections = [...new Set(candidate.sidebarHiddenSections.flatMap((entry) => {

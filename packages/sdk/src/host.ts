@@ -104,8 +104,7 @@ export type HostClientOptions = {
 };
 
 export type HostClient = {
-  onProjects: (listener: (snapshot: GuestProjectsSnapshot) => void) => Promise<() => void>;
-  onWorkstreams: (listener: (snapshot: GuestWorkstreamsSnapshot) => void) => Promise<() => void>;
+  onProjects: (listener: (snapshot: GuestProjectsSnapshot) => void) => Promise<() => void>; onWorkstreams: (listener: (snapshot: GuestWorkstreamsSnapshot) => void) => Promise<() => void>;
   onWorktrees: (projectId: string, listener: (snapshot: GuestWorktreesSnapshot) => void) => Promise<() => void>;
   onSessions: (projectId: string, listener: (snapshot: GuestSessionsSnapshot) => void) => Promise<() => void>;
   onRunningShells: (scope: GuestShellsScope, listener: (snapshot: GuestRunningShellsSnapshot) => void) => Promise<() => void>;
@@ -636,8 +635,7 @@ export const connectHost = (options: HostClientOptions = {}): HostClient => {
       return () => { if (actionHandler === handler) actionHandler = null; };
     },
     ...guestWorkspaceCalls(send, () => nextId(ids), requireIdentity, (message) => Promise.reject(new HostRequestError('HOST_REJECTED', message))),
-    onProjects: (listener) => subscribeWorkspace({ kind: 'projects' }, (snapshot) => { if (snapshot.kind === 'projects') listener(snapshot); }),
-    onWorkstreams: (listener) => subscribeWorkspace({ kind: 'workstreams' }, (snapshot) => { if (snapshot.kind === 'workstreams') listener(snapshot); }),
+    onProjects: (listener) => subscribeWorkspace({ kind: 'projects' }, (snapshot) => { if (snapshot.kind === 'projects') listener(snapshot); }), onWorkstreams: (listener) => subscribeWorkspace({ kind: 'workstreams' }, (snapshot) => { if (snapshot.kind === 'workstreams') listener(snapshot); }),
     onWorktrees: (projectId, listener) => subscribeWorkspace({ kind: 'worktrees', projectId }, (snapshot) => { if (snapshot.kind === 'worktrees') listener(snapshot); }),
     onSessions: (projectId, listener) => subscribeWorkspace({ kind: 'sessions', projectId }, (snapshot) => { if (snapshot.kind === 'sessions') listener(snapshot); }),
     onRunningShells: (scope, listener) => subscribeShells(scope, listener),

@@ -11,7 +11,6 @@ import { archiveWorkstream, closeManageWorkstreams, createWorkstream, deleteWork
 const WorkstreamRow: React.FC<{ workstream: Workstream }> = ({ workstream }) => {
   const { t } = useI18n();
   const [name, setName] = React.useState(workstream.name);
-  React.useEffect(() => setName(workstream.name), [workstream.name]);
   const trimmed = name.trim();
   const changed = trimmed.length > 0 && trimmed !== workstream.name;
   const save = (): void => {
@@ -80,11 +79,11 @@ export const ManageWorkstreamsDialog: React.FC = () => {
           {workstreams.length === 0 ? (
             <p className="typography-meta text-muted-foreground">{t('sessions.sidebar.workstream.empty')}</p>
           ) : null}
-          {active.map((workstream) => <WorkstreamRow key={workstream.id} workstream={workstream} />)}
+          {active.map((workstream) => <WorkstreamRow key={`${workstream.id}:${workstream.name}`} workstream={workstream} />)}
           {archived.length > 0 ? (
             <div className="flex flex-col gap-2 border-t border-border pt-2">
               <span className="typography-micro text-muted-foreground">{t('sessions.sidebar.workstream.archived')}</span>
-              {archived.map((workstream) => <WorkstreamRow key={workstream.id} workstream={workstream} />)}
+              {archived.map((workstream) => <WorkstreamRow key={`${workstream.id}:${workstream.name}`} workstream={workstream} />)}
             </div>
           ) : null}
         </div>

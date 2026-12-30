@@ -30,7 +30,7 @@ import { getSessionPinList } from '@/lib/sessionPins';
 import { isOperatorChildSession } from '@/lib/sessionOperatorChild';
 import { getLeadAvatar } from '@/lib/sessionLead';
 import { setSessionLead } from '@/sync/session-lead';
-import { setSessionWorkstream } from '@/sync/session-actions';
+import { setSessionWorkstream } from '@/sync/session-workstream-actions';
 import { takeOverSession } from '@/sync/session-take-over';
 import { getSessionWorkstreamId, resolveWorkstreamId } from '@/lib/workstreams';
 import { openManageWorkstreams, requestNewWorkstream } from '../workstreams/workstreamActions';

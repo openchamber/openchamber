@@ -34,7 +34,6 @@ import { findLiveSession as findLiveSessionInStates } from "./live-aggregate"
 import { isSessionAdmitted } from "./session-admission"
 import type { State } from "./types"
 import { withUserWorkTitle } from "@/lib/sessionWorkTitle"
-import { withSessionWorkstream } from "@/lib/workstreams"
 import { opencodeClient, type SyntheticContextInput } from "@/lib/opencode/client"
 import { findMessagePageItem } from "@/lib/opencode/messagePaging"
 import { toJsonRecord } from "@/lib/opencode/json"
@@ -989,21 +988,6 @@ export async function setSessionPinned(
     if (isStaleRuntime(runtimeKeyAtClick)) return null
     return await patchSessionMetadata(sessionId, directory, (metadata) =>
       withSessionPinChange(metadata, { pinned, list, closesWork, now: Date.now() }), runtimeKeyAtClick)
-  } catch (error) {
-    if (isStaleRuntime(runtimeKeyAtClick)) return null
-    throw error
-  }
-}
-
-export async function setSessionWorkstream(
-  sessionId: string,
-  directory: string | null | undefined,
-  workstreamId: string | null,
-): Promise<Session | null> {
-  const runtimeKeyAtClick = getRuntimeKey()
-  try {
-    return await patchSessionMetadata(sessionId, directory, (metadata) =>
-      withSessionWorkstream(metadata, workstreamId), runtimeKeyAtClick)
   } catch (error) {
     if (isStaleRuntime(runtimeKeyAtClick)) return null
     throw error

@@ -1,8 +1,10 @@
 import { expect, test } from 'bun:test';
+import type { Session } from '@/lib/opencode/model';
 import { parseNodeMarks } from '@/lib/locations/nodes-store';
 import { createProjectIdFromPath } from '@/lib/projectId';
 import { EMPTY_SIDEBAR_SECTION_FILTER, type SidebarWorkFacts } from '@/lib/sidebarSections';
 import { machineSidebarsOf } from '../list/machineProjects';
+import type { SessionSidebarWorkEntry } from '../sessionSidebarRowModel';
 import type { SidebarWorkRef } from '../works/sidebarWorks';
 import { buildSidebarBlocks, resolveComputersMembership, resolveSidebarComputer } from './sidebarComputers';
 
@@ -55,18 +57,29 @@ test("each machine's projects and pinned sessions are listed under its own headi
 });
 
 test('workstreams section follows saved sidebar order and stays visible when empty', () => {
-  const entry = { kind: 'session' as const, item: { node: { session: { id: 'work-session' } } as never, projectId: 'app', groupDirectory: '/app', secondaryMeta: null } };
+  const session: Session = {
+    id: 'work-session', title: 'work-session', directory: '/app', projectID: 'app', cost: 0,
+    tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+    time: { created: 1, updated: 1 },
+  };
+  const entry: SessionSidebarWorkEntry = {
+    kind: 'session',
+    item: { node: { session, children: [], worktree: null }, projectId: 'app', groupDirectory: '/app', secondaryMeta: null },
+  };
   type TestSection = { kind: 'pinned'; claims: boolean } | { kind: 'workstreams'; claims: boolean } | { kind: 'projects' };
   const membership = (sections: TestSection[]) => resolveComputersMembership({
     sections, computers: [], projectIds: new Set(['app']), candidates: { pinned: [], work: [], all: [] },
     isPinned: () => false, computerOf: () => null, factsOf, now: 0,
   });
-  const build = (sections: TestSection[], workstreams?: { id: string; name: string; entries: typeof entry[] }[]) => buildSidebarBlocks({
-    sections, computers: [], membership: membership(sections), chatGroups: new Map(), entriesById: new Map(),
-    ...(workstreams !== undefined ? { workstreams } : {}),
-    pages: [], focusPending: undefined,
-    names: { hub: 'desk', machine: 'unnamed', chats: 'Chats', pinned: 'Pinned', work: 'In work', projects: 'Projects' },
-  }).map((block) => block.kind === 'workstreams' ? `workstreams:${block.workstreams.map((workstream) => `${workstream.name}:${workstream.entries.length}`).join(',')}` : block.kind);
+  const build = (sections: TestSection[], workstreams?: { id: string; name: string; entries: SessionSidebarWorkEntry[] }[]) => {
+    const props: Parameters<typeof buildSidebarBlocks>[0] = {
+      sections, computers: [], membership: membership(sections), chatGroups: new Map(), entriesById: new Map(),
+      pages: [], focusPending: undefined,
+      names: { hub: 'desk', machine: 'unnamed', chats: 'Chats', pinned: 'Pinned', work: 'In work', projects: 'Projects' },
+    };
+    if (workstreams !== undefined) props.workstreams = workstreams;
+    return buildSidebarBlocks(props).map((block) => block.kind === 'workstreams' ? `workstreams:${block.workstreams.map((workstream) => `${workstream.name}:${workstream.entries.length}`).join(',')}` : block.kind);
+  };
   const beforeProjects: TestSection[] = [{ kind: 'pinned', claims: false }, { kind: 'workstreams', claims: false }, { kind: 'projects' }];
   expect(build(beforeProjects, [{ id: 'w1', name: 'Release', entries: [entry] }])).toEqual(['pinned', 'workstreams:Release:1', 'projects']);
   expect(build(beforeProjects, [])).toEqual(['pinned', 'workstreams:', 'projects']);

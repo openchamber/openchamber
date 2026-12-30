@@ -5,21 +5,16 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from '@/components/ui/input';
 import { useI18n } from '@/lib/i18n';
 import { WORKSTREAM_NAME_MAX } from '@/lib/workstreams';
-import { setSessionWorkstream } from '@/sync/session-actions';
-import { closeNewWorkstream, createWorkstream, deleteWorkstream, useWorkstreamsUiStore } from './workstreamActions';
+import { setSessionWorkstream } from '@/sync/session-workstream-actions';
+import { closeNewWorkstream, createWorkstream, deleteWorkstream, useWorkstreamsUiStore, type WorkstreamSessionTarget } from './workstreamActions';
 
-export const NewWorkstreamDialog: React.FC = () => {
+type CreateRequest = { target: WorkstreamSessionTarget | null };
+
+const NewWorkstreamDialogBody: React.FC<{ request: CreateRequest | null }> = ({ request }) => {
   const { t } = useI18n();
-  const request = useWorkstreamsUiStore((state) => state.createRequest);
   const [name, setName] = React.useState('');
   const [saving, setSaving] = React.useState(false);
   const inputId = React.useId();
-  React.useEffect(() => {
-    if (request) {
-      setName('');
-      setSaving(false);
-    }
-  }, [request]);
   const trimmed = name.trim();
   const submit = async (): Promise<void> => {
     if (!request || !trimmed || saving) return;
@@ -64,4 +59,10 @@ export const NewWorkstreamDialog: React.FC = () => {
       </DialogContent>
     </Dialog>
   );
+};
+
+export const NewWorkstreamDialog: React.FC = () => {
+  const request = useWorkstreamsUiStore((state) => state.createRequest);
+  const key = request === null ? 'closed' : request.target ? `target:${request.target.sessionId}:${request.target.directory}` : 'new';
+  return <NewWorkstreamDialogBody key={key} request={request} />;
 };

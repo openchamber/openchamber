@@ -3,21 +3,16 @@ import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { useI18n } from '@/lib/i18n';
-import { WORKSTREAM_NAME_MAX } from '@/lib/workstreams';
-import { useSessionDisplayStore } from '@/stores/useSessionDisplayStore';
+import { WORKSTREAM_NAME_MAX, type Workstream } from '@/lib/workstreams';
 import { closeRenameWorkstream, renameWorkstream, useWorkstreamsUiStore } from './workstreamActions';
+import { useSessionDisplayStore } from '@/stores/useSessionDisplayStore';
 
-export const RenameWorkstreamDialog: React.FC = () => {
+type RenameRequest = { id: string };
+
+const RenameWorkstreamDialogBody: React.FC<{ request: RenameRequest | null; workstream: Workstream | null }> = ({ request, workstream }) => {
   const { t } = useI18n();
-  const request = useWorkstreamsUiStore((state) => state.renameRequest);
-  const workstream = useSessionDisplayStore((state) => (
-    request ? state.workstreams.find((entry) => entry.id === request.id) ?? null : null
-  ));
-  const [name, setName] = React.useState('');
+  const [name, setName] = React.useState(workstream?.name ?? '');
   const inputId = React.useId();
-  React.useEffect(() => {
-    if (request) setName(workstream?.name ?? '');
-  }, [request, workstream?.name]);
   const trimmed = name.trim();
   const changed = Boolean(workstream && trimmed && trimmed !== workstream.name);
   const submit = (): void => {
@@ -48,4 +43,13 @@ export const RenameWorkstreamDialog: React.FC = () => {
       </DialogContent>
     </Dialog>
   );
+};
+
+export const RenameWorkstreamDialog: React.FC = () => {
+  const request = useWorkstreamsUiStore((state) => state.renameRequest);
+  const workstream = useSessionDisplayStore((state) => (
+    request ? state.workstreams.find((entry) => entry.id === request.id) ?? null : null
+  ));
+  const key = request === null ? 'closed' : `${request.id}:${workstream?.name ?? ''}`;
+  return <RenameWorkstreamDialogBody key={key} request={request} workstream={workstream} />;
 };

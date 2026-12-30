@@ -28,7 +28,7 @@ import { SIDEBAR_SESSION_BATCH_DEFAULT } from '@/lib/sidebarSections';
 import { splitTimelineDays, type TimelineActivity, type TimelineDay } from './timelineDates';
 import { gatherRunMembers } from './sessionSidebarZoneRuns';
 import { collapseRunEntries, isRunEntry, isWorktreeEntry, mergeWorktreeEntries, type ListedEntry, type RunEntry, type WorktreeInFolder } from './sessionSidebarEntries';
-import { collectGroupActivityNodes, collectWorkEntryActivityNodes } from './sessions/collapsedActivityState';
+import { collectGroupActivityNodes, collectWorkEntryActivityNodes } from './sessions/collapsedActivityState'; import { appendWorkstreamRows } from './workstreams/workstreamRows'; import { SECTION_HEADER_ESTIMATE, STATUS_ESTIMATE } from './sessionSidebarRowSizes';
 import { createRunSubtreeSecondaryMeta, resolveGroupSecondaryMetaOptions } from './sessionRowSecondaryMeta';
 
 export type SessionSidebarActivityItem = {
@@ -219,8 +219,6 @@ export const ACTIVE_SEARCH_INITIAL = 50;
 export type SearchResultSection = 'active' | 'archived';
 
 const HEADER_ESTIMATE = 32;
-const SECTION_HEADER_ESTIMATE = 34;
-const STATUS_ESTIMATE = 28;
 const DATE_HEADER_ESTIMATE = 24;
 
 type FolderProjection = {
@@ -930,51 +928,6 @@ export const buildSessionSidebarRowModel = (args: SessionSidebarRowModelArgs): S
     appendWorkEntries(entries, `activity:${activityKey}`, `activity:${activityKey}`, true);
   };
 
-  const appendWorkstreams = (block: Extract<SessionSidebarBlock, { kind: 'workstreams' }>): void => {
-    const activeWorkstreams = block.workstreams.filter((workstream) => workstream.archivedAt === undefined);
-    const archivedWorkstreams = block.workstreams.filter((workstream) => workstream.archivedAt !== undefined);
-    const allNodes = (): readonly SessionNode[] => activeWorkstreams.flatMap((workstream) => collectWorkEntryActivityNodes(workstream.entries));
-    if (appendActivityHeader('workstreams', undefined, undefined, allNodes)) return;
-    if (activeWorkstreams.length === 0) {
-      push({ kind: 'empty', key: 'activity:workstreams:empty', estimateSize: STATUS_ESTIMATE, emptyKind: 'workstreams', depth: 1 });
-    }
-    const appendWorkstream = (workstream: Extract<SessionSidebarBlock, { kind: 'workstreams' }>['workstreams'][number]): void => {
-      const caption = `workstream:${workstream.id}` as const;
-      const collapsed = args.collapsedActivities.has(caption);
-      const nodes = collectWorkEntryActivityNodes(workstream.entries);
-      push({
-        kind: 'caption',
-        key: keyFor(`caption:${caption}`),
-        estimateSize: SECTION_HEADER_ESTIMATE,
-        caption,
-        collapsed,
-        label: workstream.name,
-        nested: true,
-        collapsedNodes: collapsed ? nodes : undefined,
-      });
-      if (collapsed || workstream.entries.length === 0) return;
-      const containerKey = `workstream:${workstream.id}`;
-      appendWorkEntries(workstream.entries, containerKey, containerKey, true);
-    };
-    for (const workstream of activeWorkstreams) appendWorkstream(workstream);
-    if (archivedWorkstreams.length === 0) return;
-    const archivedCaption = 'workstreams-archived' as const;
-    const archivedCollapsed = args.collapsedActivities.has(archivedCaption);
-    push({
-      kind: 'caption',
-      key: keyFor(`caption:${archivedCaption}`),
-      estimateSize: SECTION_HEADER_ESTIMATE,
-      caption: archivedCaption,
-      collapsed: archivedCollapsed,
-      nested: true,
-      collapsedNodes: archivedCollapsed
-        ? archivedWorkstreams.flatMap((workstream) => collectWorkEntryActivityNodes(workstream.entries))
-        : undefined,
-    });
-    if (archivedCollapsed) return;
-    for (const workstream of archivedWorkstreams) appendWorkstream(workstream);
-  };
-
   const selectedSection = args.singleProjectMode
     ? args.sections.find((section) => section.project.id === args.singleProjectId)
       ?? args.authoritativeSections.find((section) => section.project.id === args.singleProjectId)
@@ -1135,7 +1088,7 @@ export const buildSessionSidebarRowModel = (args: SessionSidebarRowModelArgs): S
       case 'pinned': appendPinned(block); break;
       case 'work': appendWork(); break;
       case 'custom': appendCustom(block); break;
-      case 'workstreams': appendWorkstreams(block); break;
+      case 'workstreams': appendWorkstreamRows(block, { collapsedActivities: args.collapsedActivities, push, keyFor, appendActivityHeader, appendWorkEntries }); break;
       case 'project-group': appendProjectGroup(block); break;
       case 'projects': appendProjects(block); break;
     }
