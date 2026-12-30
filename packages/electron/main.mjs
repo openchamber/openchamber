@@ -2985,6 +2985,7 @@ const idleUpdateController = createDesktopIdleUpdate({
   confirmInstall: confirmUnsavedPages,
   install: installDownloadedUpdate,
   locale: () => appMenuLocale, hasUnsavedChanges: () => unsavedPageGuard.hasAny(),
+  readUpdateChannel,
 });
 
 const parseRelevantChangelogNotes = (fromVersion, toVersion) => fetchUpdateNotes(fromVersion, toVersion, compareVersions);
@@ -4061,12 +4062,9 @@ const handleInvoke = async (browserWindow, command, args = {}, senderWebContents
     case 'desktop_get_idle_update':
       return idleUpdateController.snapshot();
 
-    case 'desktop_queue_idle_update': {
+    case 'desktop_queue_idle_update':
       assertDownloadedUpdateReady();
-      const version = typeof state.pendingUpdate.version === 'string' ? state.pendingUpdate.version : '';
-      const channel = state.updaterChannel || readUpdateChannel();
-      return await idleUpdateController.queue({ version, channel });
-    }
+      return await idleUpdateController.queuePending();
 
     case 'desktop_cancel_idle_update':
       return await idleUpdateController.cancel();
@@ -4076,7 +4074,7 @@ const handleInvoke = async (browserWindow, command, args = {}, senderWebContents
       log.info(`[electron] desktop_restart applyUpdate=${applyUpdate} packaged=${app.isPackaged}`);
       if (state.updateInstallPending || state.installingUpdate) return null;
       if (!(await confirmUnsavedPages())) return null;
-      if (applyUpdate) return await idleUpdateController.beginInstall();
+      if (applyUpdate) return await idleUpdateController.beginInstallOrQueue();
       setImmediate(() => {
         void performConfirmedQuit({ relaunch: true });
       });

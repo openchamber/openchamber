@@ -1,6 +1,6 @@
 import { BrowserWindow } from 'electron';
 
-import { createIdleUpdateQueue } from './idle-update.mjs';
+import { createIdleUpdateQueue, DesktopUpdateBusyError } from './idle-update.mjs';
 import { countdownText, idleUpdateWindowHtml } from './idle-update-locales.mjs';
 
 export const createDesktopIdleUpdate = ({
@@ -11,6 +11,7 @@ export const createDesktopIdleUpdate = ({
   install,
   locale,
   hasUnsavedChanges,
+  readUpdateChannel,
 }) => {
   let idleUpdateWindow = null;
   let idleUpdateWindowSuppressClose = false;
@@ -112,5 +113,23 @@ export const createDesktopIdleUpdate = ({
     confirmInstall,
     install,
   });
-  return { ...controller, isClosingCountdown: () => idleUpdateWindowSuppressClose };
+  const pendingRelease = () => ({
+    version: state.pendingUpdate?.version ?? '',
+    channel: state.updaterChannel || readUpdateChannel(),
+  });
+  const queuePending = () => controller.queue(pendingRelease());
+  const beginInstallOrQueue = async () => {
+    try {
+      return await controller.beginInstall();
+    } catch (error) {
+      if (!(error instanceof DesktopUpdateBusyError)) throw error;
+      return queuePending();
+    }
+  };
+  return {
+    ...controller,
+    queuePending,
+    beginInstallOrQueue,
+    isClosingCountdown: () => idleUpdateWindowSuppressClose,
+  };
 };

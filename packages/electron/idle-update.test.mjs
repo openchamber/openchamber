@@ -179,6 +179,30 @@ test('confirmed quit during the final idle read prevents any installer handoff',
   assert.equal(queue.snapshot().phase, 'idle');
 });
 
+test('an explicit restart while busy never hands off to the installer', async () => {
+  const { queue, events, setStatus } = harness();
+  setStatus({ state: 'busy', reason: 'session' });
+  await assert.rejects(queue.beginInstall(), /busy/i);
+  assert.equal(events.includes('install'), false);
+  assert.equal(queue.snapshot().reason, 'busy');
+  assert.equal(queue.snapshot().phase, 'idle');
+});
+
+test('update now while busy waits instead of installing and installs once idle', async () => {
+  const { queue, events, setStatus, fire } = harness();
+  await queue.queue({ version: '2.0.0', channel: 'stable' });
+  setStatus({ state: 'busy', reason: 'session' });
+  await assert.rejects(queue.installNow(), /busy/i);
+  assert.equal(events.includes('install'), false);
+  assert.equal(queue.snapshot().phase, 'waiting');
+
+  setStatus({ state: 'idle', reason: null });
+  await fire(5_000);
+  assert.equal(queue.snapshot().phase, 'counting');
+  await fire(1_000);
+  assert.equal(events.includes('install'), true);
+});
+
 test('concurrent explicit restarts use a single installer handoff', async () => {
   const handoff = Promise.withResolvers();
   let attempts = 0;
