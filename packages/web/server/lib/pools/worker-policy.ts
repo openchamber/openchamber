@@ -12,17 +12,18 @@ export function workerLink(metadata?: SessionMetadata) {
   return isRecord(link) && link.kind === 'workflow-agent' && asNonEmptyString(link.poolId) ? link : null;
 }
 
-const restrictedTools = [
+const earlierRestrictedTools = [
   'subagent', 'question', 'opencode_session_*', 'opencode_worktree_*',
   'opencode_automation_*', 'openchamber_schedule', 'openchamber_notify', 'openchamber_workflow',
   'openchamber_workflow_answer', 'openchamber_render', 'openchamber_secret',
 ];
+const restrictedTools = [...earlierRestrictedTools, 'opencode_api'];
 const rulesFor = (denied: string[]) => [
   ...denied.map((action): PermissionRule => ({ action, resource: '*', effect: 'deny' })),
   ...workerTools.map((action): PermissionRule => ({ action, resource: '*', effect: 'allow' })),
 ];
 const restrictions = rulesFor(restrictedTools);
-const restrictionsWithoutCodeMode = rulesFor(['execute', ...restrictedTools]);
+const earlierRestrictions = [rulesFor(['execute', ...earlierRestrictedTools]), rulesFor(earlierRestrictedTools)];
 
 function withoutBlock(rules: PermissionRule[], block: PermissionRule[]) {
   const start = rules.findIndex((_, index) => isDeepStrictEqual(rules.slice(index, index + block.length), block));
@@ -30,6 +31,6 @@ function withoutBlock(rules: PermissionRule[], block: PermissionRule[]) {
 }
 
 export function workerPermissions(current: PermissionRule[]) {
-  const rules = withoutBlock(current, restrictionsWithoutCodeMode);
+  const rules = earlierRestrictions.reduce(withoutBlock, current);
   return isDeepStrictEqual(rules.slice(-restrictions.length), restrictions) ? rules : [...rules, ...restrictions];
 }

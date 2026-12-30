@@ -603,10 +603,12 @@ the one it waited for.
 
 ### Why a working subagent is found from what is busy and not from its job
 
-OpenCode removes a subagent's job once its report is delivered, and it reports
-every time the subagent goes idle, also with an interim note while its own
-command runs. The job list then holds only that command, under the subagent's
-session, and nothing at all once the command's end wakes the subagent again.
+OpenCode removes a subagent's job once its report is delivered. Before 2.7,
+which an external OpenCode can still be, it reports every time the subagent
+goes idle, also with an interim note while its own command runs. The job list
+then holds only that command, under the subagent's session, and nothing at all
+once the command's end wakes the subagent again. From 2.7 the report waits for
+that command, unless the command was started as persistent.
 Read from the subagent's job, such a subagent counted as ended: the child was
 told so with the interim note as the result, and its next `waiting` report was
 refused as a wait on nothing. So `own-work.ts` starts from the busy sessions
@@ -668,8 +670,9 @@ runs, so it names the turn whatever the reads see and whatever the clocks say.
 
 ### Why a turn without a status is silent while the wait still runs
 
-Every idle of a subagent wakes its parent in OpenCode, so a waiting child is
-woken by interim notes that change nothing. A reminder after such a turn
+Before OpenCode 2.7 every idle of a subagent wakes its parent, so a waiting
+child is woken by interim notes that change nothing. Later versions still wake
+it for each subagent that ends while others run. A reminder after such a turn
 made it report `waiting` again, which cost a second full turn and a note to
 the parent: 165 turns of one team did nothing else. The wait the child
 reported is still true while what it names runs, so the server keeps it.

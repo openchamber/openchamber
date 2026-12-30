@@ -760,7 +760,7 @@ export function translateWireEvent(event: OpenCodeEvent): SyncEvent[] {
     case "tui.toast.show":
       return []
     default:
-      void (event.type satisfies `rpc.${string}` | `experimental.space.${string}` | "experimental.push.updated" | "env_secret.updated" | "session.tool.durable")
+      void (event.type satisfies `rpc.${string}` | `experimental.space.${string}` | "experimental.push.updated" | "session.tool.durable")
       return []
   }
 }

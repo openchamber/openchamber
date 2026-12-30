@@ -23,6 +23,13 @@ it('gives a worker started by an earlier version Code Mode back on its next clai
   }
 });
 
+it('closes the OpenCode API to a worker started before OpenCode offered it', () => {
+  const inherited = [rule('*', 'allow')];
+  const upgraded = workerPermissions([...inherited, ...stored.slice(1)]);
+  expect(isActionDenied(upgraded, 'opencode_api')).toBe(true);
+  expect(upgraded).toEqual(workerPermissions(inherited));
+});
+
 it("keeps the owner session's own denial of Code Mode", () => {
   const owner = [rule('*', 'allow'), rule('execute', 'deny')];
   expect(isActionDenied(workerPermissions(owner), 'execute')).toBe(true);
