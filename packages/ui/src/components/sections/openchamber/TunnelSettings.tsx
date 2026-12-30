@@ -132,7 +132,7 @@ interface TunnelInfo {
 }
 
 interface TunnelSessionRecord {
-  sessionId: string;
+  id: string;
   mode: TunnelMode | null;
   status: 'active' | 'inactive';
   inactiveReason?: string | null;
@@ -1804,7 +1804,7 @@ export const TunnelSettings: React.FC = () => {
 
             return (
               <div
-                key={record.sessionId}
+                key={record.id}
                 className="flex flex-wrap items-center gap-x-2 gap-y-1 oc-tile rounded-md px-3 py-2"
               >
                 <Icon name="checkbox-blank-circle-fill" className={cn('size-2.5 shrink-0', statusDotClass)} />
