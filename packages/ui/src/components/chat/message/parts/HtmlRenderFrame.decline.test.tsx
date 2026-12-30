@@ -434,7 +434,7 @@ describe('later pages withdrawn while open', () => {
     const callID = 'withdraw-ui';
     const closedMessage = 'This page is no longer waiting for an answer';
     await setStatus(callID, false);
-    const view = await mount(<ShownPage part={laterPart(callID, { ui: 'root = Stack([question, scope])\nquestion = Text("Which fix?")\nscope = Input("scope", "Scope")' })} />);
+    const view = await mount(<ShownPage part={laterPart(callID, { ui: 'root = Stack([scope, note])\nscope = Choice("scope", ["Minimal", "Full"], "Which fix?")\nnote = Input("why")' })} />);
     try {
       await renderUntil(() => view.container.textContent.includes('Which fix?'));
       await clickButton('Add a note');
@@ -452,6 +452,7 @@ describe('later pages withdrawn while open', () => {
       expect(buttonByText('Send')).toBeUndefined();
       expect(buttonByText('Decline')).toBeUndefined();
       expect(view.container.textContent).toContain('Which fix?');
+      expect(view.container.textContent).not.toContain('Minimal');
       expect(view.container.querySelector('[data-html-render-status="withdrawn"]')?.textContent).toBe(`The agent withdrew this question: ${reason}`);
     } finally {
       await view.unmount();

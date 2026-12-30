@@ -437,7 +437,7 @@ const createToolEntry = ({ name, description, definitions, parameters, codeMode,
   const [definition] = definitions;
   const actionSchema = definitions.length === 1 && definition
     ? singleActionSchema(definition)
-    : multiActionSchema(definitions, name === 'openchamber_render' ? { action: 'render.page', aliases: ['share'] } : undefined);
+    : multiActionSchema(definitions, name === 'openchamber_render' ? 'render.page' : undefined);
   return String.raw`    tools.add({
       name: ${JSON.stringify(name)},
       description: ${JSON.stringify(description)},

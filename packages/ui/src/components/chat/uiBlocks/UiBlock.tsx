@@ -1046,6 +1046,12 @@ const ExtensionBlocksContext = React.createContext<{
 
 const WithdrawnPageContext = React.createContext(false);
 const answerControls = blockName.extract(['Choice', 'Input', 'DateInput', 'Slider', 'Button']);
+const labelledField = z.object({ label: z.string().min(1) });
+
+function WithdrawnField({ props }: NodeProps) {
+  const field = labelledField.safeParse(props);
+  return field.success ? <span dir="auto" className="typography-meta font-medium text-foreground">{field.data.label}</span> : null;
+}
 
 function Node({ value }: { value: BlockValue }) {
   const extensions = React.useContext(ExtensionBlocksContext);
@@ -1058,7 +1064,9 @@ function Node({ value }: { value: BlockValue }) {
   if (extension && args) return <ExtensionBlockFrame block={extension} args={args} complete={extensions.complete} answered={extensions.answered(extension.name)} answer={extensions.answer} />;
   const name = drawn.safeParse(node.data?.typeName);
   if (!node.success || !name.success) return null;
-  if (withdrawn && answerControls.safeParse(name.data).success) return null;
+  if (withdrawn && answerControls.safeParse(name.data).success) {
+    return name.data === 'Button' ? null : <WithdrawnField props={node.data.props} />;
+  }
   const Renderer = renderers[name.data];
   return <Renderer props={node.data.props} />;
 }

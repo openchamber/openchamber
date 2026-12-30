@@ -1006,6 +1006,11 @@ describe('managed agent tool runtime', () => {
         action: 'withdraw', parameters: { pageId: 'earlier_call', reason: 'Settled in chat' },
       }, context);
       expect(JSON.parse(withdrawn.content)).toMatchObject({ ok: true, action: 'render.withdraw' });
+      // The action named inside a JSON action counts, bare or in full.
+      await tools.openchamber_render.execute({ action: '{"action": "render.withdraw", "pageId": "a", "reason": "Done"}' }, context);
+      await tools.openchamber_render.execute({ action: '{"parameters": {"action": "list"}}' }, context);
+      // An unknown name still shows a page.
+      await tools.openchamber_render.execute({ action: 'show', html: '<p>e</p>' }, context);
     } finally {
       globalThis.fetch = originalFetch;
     }
@@ -1016,6 +1021,9 @@ describe('managed agent tool runtime', () => {
     expect(sent[3].input).toEqual({ action: 'render.page', html: '<p>d</p>' });
     expect(sent[4].input).toEqual({ action: 'render.list' });
     expect(sent[5].input).toEqual({ action: 'render.withdraw', pageId: 'earlier_call', reason: 'Settled in chat' });
+    expect(sent[6].input).toEqual({ action: 'render.withdraw', pageId: 'a', reason: 'Done' });
+    expect(sent[7].input).toEqual({ action: 'render.list' });
+    expect(sent[8].input).toEqual({ action: 'render.page', html: '<p>e</p>' });
   });
 
   it('normalizes the two string boolean spellings a model sends, and nothing else', async () => {

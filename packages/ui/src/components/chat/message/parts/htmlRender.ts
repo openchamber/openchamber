@@ -44,7 +44,8 @@ const IMAGE_DATA_URL_MAX_LENGTH = 36 * 1024 * 1024;
 const IMAGE_GALLERY_MAX_TOTAL_LENGTH = 48 * 1024 * 1024;
 const IMAGE_INTERACTIVE_SELECTOR = 'a[href],button,[role="button"],[role="link"],[role="option"],[role="radio"],[role="checkbox"],[role="tab"],[role="menuitem"],[role="switch"],[tabindex]:not([tabindex="-1"]),[onclick],label,summary,.oc-option,.oc-button';
 const SAFE_RENDER_IMAGE_SRC = /^data:image\/(?:png|jpe?g|gif|webp|avif);base64,[A-Za-z0-9+/=\s]+$/i;
-const ANSWER_CONTROLS = 'button:not([data-oc-decline],[data-oc-quote-capsule]),input:not([type=hidden]),select,textarea,a[href],label,summary,.oc-option,.oc-button,[onclick],[role=button],[tabindex]:not([tabindex="-1"]),[contenteditable]:not([contenteditable=false])';
+const ANSWER_FIELDS = 'button:not([data-oc-decline],[data-oc-quote-capsule]),input:not([type=hidden]),select,textarea,.oc-option,.oc-button,[onclick],[role=button],[contenteditable]:not([contenteditable=false])';
+const ANSWER_CONTROLS = `${ANSWER_FIELDS},a[href],label,summary,[tabindex]:not([tabindex="-1"])`;
 const HTML_RENDER_FLASH_DURATION_MS = 1600;
 
 export interface HtmlRenderTheme {
@@ -363,7 +364,7 @@ export function buildHtmlRenderDocument(
 ): string {
     return insertHeadMarkup(html, [
         `<style id="oc-html-render-theme">${themeCss(theme)}</style>`,
-        `<style>html[data-oc-withdrawn] :is(${ANSWER_CONTROLS}){visibility:hidden!important}</style>`,
+        `<style>html[data-oc-withdrawn] :is(${ANSWER_FIELDS}){visibility:hidden!important}</style>`,
         contained ? '<style>html{overscroll-behavior:none}</style>' : '',
         `<script>${SANDBOX_STORAGE_SCRIPT}${BOOTSTRAP_SCRIPT}</script>`,
         `<script type="application/json" id="oc-html-render-answer">${scriptJson({ ...answerState, declineLabel })}</script>`,
