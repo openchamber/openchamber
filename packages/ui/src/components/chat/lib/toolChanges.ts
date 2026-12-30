@@ -130,8 +130,17 @@ export function toolChangeMetadata(part: ToolPart): Metadata | undefined {
 }
 
 const restoreBlankContext = (patch: string): string => {
-    const end = patch.search(/(?:\r?\n)*$/);
-    return patch.slice(0, end).replace(/\n(?=\r?\n)/g, '\n ') + patch.slice(end);
+    let oldRemaining = 0;
+    return patch.split('\n').map((line) => {
+        const hunk = /^@@ -\d+(?:,(\d+))? /.exec(line);
+        if (hunk) {
+            oldRemaining = Number(hunk[1] ?? 1);
+            return line;
+        }
+        if (oldRemaining <= 0 || line.startsWith('+') || line.startsWith('\\')) return line;
+        oldRemaining--;
+        return line === '' || line === '\r' ? ` ${line}` : line;
+    }).join('\n');
 };
 
 export function toolEditorPatch(part: ToolPart, preview: string): string {

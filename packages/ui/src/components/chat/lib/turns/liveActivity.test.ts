@@ -296,6 +296,8 @@ describe('live activity report', () => {
         }
         const part = tool('call', 'edit', { input: { path: 'x' }, output: `${stripped}\n` });
         expect(toolEditorPatch(part, 'preview')).toBe('--- a/x\n+++ b/x\n@@ -1,3 +1,3 @@\n-a\n+b\n \n c\n\n');
+        const lastBlank = tool('call', 'edit', { input: { path: 'x' }, output: '--- a/x\n+++ b/x\n@@ -1,2 +1 @@\n-a\n\n' });
+        expect(toolEditorPatch(lastBlank, 'preview')).toBe('--- a/x\n+++ b/x\n@@ -1,2 +1 @@\n-a\n \n');
         for (const text of [
             stripped.replace(' c\n', ''), `${patch}\n@@ -18 +19 @@\n-before\n+after\n`, created.replace('new file mode 100644', 'unknown header'),
             patch.slice(0, -8), `example:\n${patch}`, `${patch}more`, `${patch}+extra`, `${patch}${patch}`,
