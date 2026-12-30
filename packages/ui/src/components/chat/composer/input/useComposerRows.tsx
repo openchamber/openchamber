@@ -46,7 +46,7 @@ type Dependencies = {
     selection: Pick<ReturnType<typeof useComposerSelection>, 'currentAgentName' | 'effectiveBtwSelection' | 'agentStatus' | 'currentProviderId' | 'currentModelId'>;
     queueActions: Pick<ReturnType<typeof useComposerQueueActions>, 'handleQueuedMessageEdit' | 'handleQueuedMessageSend'> & Pick<ComposerSendHandlers, 'handleSubmitRef'>;
     sessionLifecycle: Pick<ReturnType<typeof useComposerSessionLifecycle>, 'sessionPhase' | 'currentSessionPhase' | 'autoReviewRunning' | 'handleOpenMobilePanel'>;
-    editorActions: Pick<ReturnType<typeof useComposerEditorActions>, 'handleCycleThinking' | 'handleOpenThinkingPanel' | 'handleCycleAgent'>;
+    editorActions: Pick<ReturnType<typeof useComposerEditorActions>, 'handleOpenThinkingPanel' | 'handleCycleAgent'>;
     referencePicker: Pick<ReturnType<typeof useComposerReferencePicker>, 'handleOpenAgentPanel'>;
 };
 
@@ -71,7 +71,7 @@ export function useComposerRows({
     const { currentAgentName, effectiveBtwSelection, agentStatus, currentProviderId, currentModelId } = selection;
     const { handleQueuedMessageEdit, handleQueuedMessageSend, handleSubmitRef } = queueActions;
     const { sessionPhase, currentSessionPhase, autoReviewRunning, handleOpenMobilePanel } = sessionLifecycle;
-    const { handleCycleThinking, handleOpenThinkingPanel, handleCycleAgent } = editorActions;
+    const { handleOpenThinkingPanel, handleCycleAgent } = editorActions;
     const { handleOpenAgentPanel } = referencePicker;
 
     const draftKey = sessionScope.chatDraftIdentity ? getChatDraftIdentityKey(sessionScope.chatDraftIdentity) : null;
@@ -167,7 +167,7 @@ export function useComposerRows({
                 <>
                     <div className="flex min-w-0 items-center gap-0.5">
                         <MemoMobileModelButton onOpenModel={() => handleOpenMobilePanel('model')} className="min-w-0 px-0" />
-                        <MemoMobileEffortButton onCycleThinking={handleCycleThinking} onOpenThinking={handleOpenThinkingPanel} />
+                        <MemoMobileEffortButton onOpenThinking={handleOpenThinkingPanel} />
                     </div>
                     <MemoMobileAgentButton
                         onOpenAgentPanel={handleOpenAgentPanel}
