@@ -197,6 +197,10 @@ const captureDomSelection = (): string | null => {
   if (isInsideChatComposer(range.commonAncestorContainer)) {
     return null;
   }
+  const kept = document.querySelector('[data-selection-kept-from-chat]');
+  if (kept && range.intersectsNode(kept)) {
+    return null;
+  }
 
   const selectionText = selection.toString();
   const plainText = trimSelectionValue(selectionText);

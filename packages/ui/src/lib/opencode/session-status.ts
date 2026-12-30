@@ -44,7 +44,9 @@ const formFieldSchema: z.ZodType<FormField> = z.discriminatedUnion("type", [
   }),
   z.object({ ...shownField, type: z.literal("boolean"), default: z.boolean().optional() }),
 ])
-const formMetadataSchema: z.ZodType<NonNullable<FormRequest["metadata"]>> = z.object({ kind: z.string() })
+const formToolSchema = z.object({ messageID: z.string().min(1), id: z.string().min(1) }).optional().catch(undefined)
+export const formToolOf = (metadata: FormRequest["metadata"]) => formToolSchema.parse(metadata?.tool)
+const formMetadataSchema: z.ZodType<NonNullable<FormRequest["metadata"]>> = z.object({ kind: z.string(), tool: formToolSchema })
 const formAnswerableProperties = {
   fields: z.array(formFieldSchema).min(1).optional().catch(undefined),
   metadata: formMetadataSchema.optional().catch(undefined),
