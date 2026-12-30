@@ -22,7 +22,9 @@ let selectionApplyGate: (() => Promise<void>) | null = null
 let formReplyGate: (() => void) | null = null
 let agentUnavailableForSelection = false
 let formCancelError: unknown | null = null
+let formCancelGate: Promise<void> | null = null
 let permissionReplyError: unknown | null = null
+let permissionReplyGate: Promise<void> | null = null
 const sessionMessageRecords = new Map<string, Array<{ info: Message; parts: Part[] }>>()
 // The single-message read; null answers not-found.
 let sessionMessageRead: ((sessionID: string, messageID: string) => { info: Message; parts: Part[] } | Promise<{ info: Message; parts: Part[] }>) | null = null
@@ -229,6 +231,7 @@ mock.module("@/lib/opencode/client", () => ({
         method: "permission.reply",
         params: { sessionID: sessionId, requestID: requestId, reply, directory: options?.directory, message: options?.message },
       })
+      if (permissionReplyGate) await permissionReplyGate
       if (permissionReplyError) throw permissionReplyError
       return true
     }),
@@ -261,6 +264,7 @@ mock.module("@/lib/opencode/client", () => ({
     cancelForm: mock(async (sessionId: string, formId: string, directory?: string | null, message?: string) => {
       replyCalls.push({ method: "form.cancel", params: { sessionID: sessionId, formID: formId, directory, message } })
       formReplyGate?.()
+      if (formCancelGate) await formCancelGate
       if (formCancelError) throw formCancelError
       return true
     }),
@@ -6183,6 +6187,7 @@ describe("form dismissal clears pending state without the SSE echo (issues #2911
     setActionRefs(childStores, () => "/test/project")
 
     const { dismissed } = await dismissOpenFormsForSession("session-a")
+    await flushBackgroundDismissals()
 
     expect(dismissed).toBe(true)
     // The optimistic clear already removed it before the round-trip; the
@@ -6420,11 +6425,16 @@ function messageWithParts(sessionId: string, messageID: string, parts: Part[]) {
   return { info: { id: messageID, sessionID: sessionId, role: "assistant" } as Message, parts }
 }
 
+const flushBackgroundDismissals = async () => {
+  for (let i = 0; i < 12; i += 1) await Promise.resolve()
+}
+
 describe("dismissOpenFormsForSession", () => {
   beforeEach(() => {
     replyCalls.length = 0
     formReplyError = null
     formCancelError = null
+    formCancelGate = null
     sessionMessageRead = null
     resetRecoverableQuestions()
   })
@@ -6465,14 +6475,15 @@ describe("dismissOpenFormsForSession", () => {
     const { dismissed } = await dismissOpenFormsForSession("session-a")
 
     expect(dismissed).toBe(true)
-    const rejectCalls = replyCalls.filter((call) => call.method === "form.cancel")
-    expect(rejectCalls).toHaveLength(2)
-    const rejectedIds = rejectCalls.map((call) => call.params.formID).sort()
-    expect(rejectedIds).toEqual(["q-child", "q-root"])
     // Optimistic clear: the forms are removed from the local store so the
     // prompt disappears instantly, without waiting for the reject round-trip.
     expect(store.getState().form["session-a"]).toBe(undefined)
     expect(store.getState().form["session-child"]).toBe(undefined)
+    await flushBackgroundDismissals()
+    const rejectCalls = replyCalls.filter((call) => call.method === "form.cancel")
+    expect(rejectCalls).toHaveLength(2)
+    const rejectedIds = rejectCalls.map((call) => call.params.formID).sort()
+    expect(rejectedIds).toEqual(["q-child", "q-root"])
   })
 
   test("swallows FormNotFoundError so a stranded form never blocks the send", async () => {
@@ -6488,6 +6499,7 @@ describe("dismissOpenFormsForSession", () => {
     setActionRefs(childStores, () => "/test/project")
 
     const { dismissed } = await dismissOpenFormsForSession("session-a")
+    await flushBackgroundDismissals()
 
     expect(dismissed).toBe(true)
     const cancelCalls = replyCalls.filter((call) => call.method === "form.cancel")
@@ -6516,6 +6528,7 @@ describe("dismissOpenFormsForSession", () => {
     setActionRefs(childStores, () => "/test/project")
 
     const { dismissed } = await dismissOpenFormsForSession("session-a")
+    await flushBackgroundDismissals()
 
     expect(dismissed).toBe(true)
     // The agent is still waiting on both forms, so each goes back to the store it came from.
@@ -6558,6 +6571,7 @@ describe("dismissOpenFormsForSession", () => {
       setActionRefs(createChildStores([["/test/project", store]]), () => "/test/project")
 
       expect((await dismissOpenFormsForSession("session-a")).dismissed).toBe(true)
+      await flushBackgroundDismissals()
       expect(replyCalls.filter((call) => call.method === "form.cancel").map((call) => call.params.formID)).toEqual(["q-wait"])
       expect(store.getState().form["session-a"]).toBe(undefined)
     }
@@ -6576,6 +6590,7 @@ describe("dismissOpenFormsForSession", () => {
     setActionRefs(createChildStores([["/test/project", store]]), () => "/test/project")
 
     expect((await dismissOpenFormsForSession("session-a")).dismissed).toBe(true)
+    await flushBackgroundDismissals()
     expect(replyCalls.filter((call) => call.method === "form.cancel").map((call) => call.params.formID)).toEqual(["q-wait"])
     expect(store.getState().form["session-a"]).toEqual([released])
   })
@@ -6592,6 +6607,7 @@ describe("dismissOpenFormsForSession", () => {
     setActionRefs(createChildStores([["/test/project", store]]), () => "/test/project")
 
     expect((await dismissOpenFormsForSession("session-a")).dismissed).toBe(true)
+    await flushBackgroundDismissals()
     expect(replyCalls.filter((call) => call.method === "form.cancel").map((call) => call.params.formID)).toEqual(["q-bad"])
     expect(replyCalls.filter((call) => call.method === "session.message")).toHaveLength(0)
   })
@@ -6654,6 +6670,7 @@ describe("dismissOpenFormsForSession", () => {
       setActionRefs(createChildStores([["/test/project", store]]), () => "/test/project")
 
       expect((await dismissOpenFormsForSession("session-a")).dismissed).toBe(true)
+      await flushBackgroundDismissals()
       expect(replyCalls.filter((call) => call.method === "form.cancel").map((call) => call.params.formID)).toEqual(["q-old"])
       expect(store.getState().form["session-a"]).toBe(undefined)
       expect(useRecoverableQuestionsStore.getState().releasedForms.size).toBe(0)
@@ -6843,6 +6860,7 @@ describe("dismissOpenFormsForSession", () => {
       setActionRefs(createChildStores([["/test/project", parentStore], ["/test/project/child", childStore]]), () => "/test/project")
 
       expect((await dismissOpenFormsForSession(parent.id)).dismissed).toBe(true)
+      await flushBackgroundDismissals()
       const cancelled = replyCalls.filter((call) => call.method === "form.cancel").map((call) => call.params.sessionID)
       expect(parentStore.getState().form[parent.id]).toBeUndefined()
       if (childStatus === "running") {
@@ -6896,6 +6914,7 @@ describe("dismissOpenFormsForSession", () => {
 
     // Without the option (a shell command) the same question is cancelled as before.
     expect(await dismissOpenFormsForSession("session-a")).toEqual({ dismissed: true, deferred: [] })
+    await flushBackgroundDismissals()
     expect(replyCalls.filter((call) => call.method === "form.cancel").map((call) => call.params.formID)).toEqual(["q-ask"])
   })
 
@@ -6915,6 +6934,7 @@ describe("dismissOpenFormsForSession", () => {
     // A running call of another tool is no question to defer: cancelled as before.
     sessionMessageRead = (sessionID, messageID) => messageWithParts(sessionID, messageID, [buildToolPart("q-ask", sessionID, "running")])
     expect(await dismissOpenFormsForSession("session-a", { deferQuestions: true })).toEqual({ dismissed: true, deferred: [] })
+    await flushBackgroundDismissals()
   })
 
   test("with deferQuestions, a subagent's question and a form without a question call are cancelled as before", async () => {
@@ -6934,6 +6954,7 @@ describe("dismissOpenFormsForSession", () => {
     setActionRefs(createChildStores([["/test/project", store]]), () => "/test/project")
 
     expect(await dismissOpenFormsForSession("session-a", { deferQuestions: true })).toEqual({ dismissed: true, deferred: [question] })
+    await flushBackgroundDismissals()
     expect(replyCalls.filter((call) => call.method === "form.cancel").map((call) => call.params.formID).sort()).toEqual(["q-child", "q-consent"])
     expect(store.getState().form["session-a"]).toEqual([question])
     expect(store.getState().form["session-child"]).toBe(undefined)
@@ -6973,6 +6994,44 @@ describe("dismissOpenFormsForSession", () => {
     expect(store.getState().form["session-worker"]).toEqual([workerForm])
     expect(store.getState().form["session-worker-sub"]).toEqual([grandchildForm])
     expect(store.getState().form["session-workflow"]).toEqual([workflowForm])
+  })
+
+  test("resolves immediately while form.cancel is still pending, and restores the form if that cancel later fails with 500", async () => {
+    const form = buildForm("q-slow", "session-a")
+    const store = createStore({}, {
+      session: [sessionFixture("session-a")],
+      form: { "session-a": [form] },
+    })
+    sessionRecords.set("session-a", sessionFixture("session-a"))
+    let releaseCancel!: () => void
+    formCancelGate = new Promise<void>((resolve) => { releaseCancel = resolve })
+    formCancelError = Object.assign(new Error("session.form.cancel failed (500): unexpected status"), { status: 500 })
+
+    const { setActionRefs, dismissOpenFormsForSession } = await import("./session-actions")
+    setActionRefs(createChildStores([["/test/project", store]]), () => "/test/project")
+
+    const originalError = console.error
+    console.error = () => {}
+    let resolved: { dismissed: boolean; deferred: readonly FormRequest[] } | undefined
+    const pending = dismissOpenFormsForSession("session-a").then((value) => { resolved = value })
+    try {
+      await flushBackgroundDismissals()
+
+      expect(resolved).toEqual({ dismissed: true, deferred: [] })
+      expect(store.getState().form["session-a"]).toBe(undefined)
+      expect(replyCalls.filter((call) => call.method === "form.cancel").map((call) => call.params.formID)).toEqual(["q-slow"])
+
+      releaseCancel()
+      await flushBackgroundDismissals()
+
+      expect(store.getState().form["session-a"]).toEqual([form])
+    } finally {
+      releaseCancel()
+      formCancelGate = null
+      await pending
+      await flushBackgroundDismissals()
+      console.error = originalError
+    }
   })
 })
 
@@ -7133,6 +7192,7 @@ describe("dismissOpenPermissionsForSession", () => {
   beforeEach(() => {
     replyCalls.length = 0
     permissionReplyError = null
+    permissionReplyGate = null
   })
 
   test("sending dismisses recovered requests behind a cold ancestor in another directory", async () => {
@@ -7162,7 +7222,9 @@ describe("dismissOpenPermissionsForSession", () => {
     useProjectsStore.setState({ projects: [{ id: "cold-child-project", path: child.directory, addedAt: 1 }] })
     try {
       expect(await dismissOpenFormsForSession(parent.id)).toEqual({ dismissed: true, deferred: [] })
+      await flushBackgroundDismissals()
       expect(await dismissOpenPermissionsForSession(parent.id)).toBe(true)
+      await flushBackgroundDismissals()
       expect(replyCalls.map((call) => [call.method, call.params.sessionID, call.params.directory])).toEqual([
         ["form.cancel", child.id, child.directory],
         ["permission.reply", child.id, child.directory],
@@ -7190,6 +7252,7 @@ describe("dismissOpenPermissionsForSession", () => {
       expect(await dismissOpenPermissionsForSession(first.id)).toBe(true)
       expect(firstStore.getState().permission[first.id]).toBeUndefined()
       expect(secondStore.getState().permission[second.id]).toEqual([secondPermission])
+      await flushBackgroundDismissals()
       await respondToPermission(second.id, secondPermission.id, "once")
       expect(replyCalls.map((call) => [call.params.sessionID, call.params.requestID, call.params.reply])).toEqual([
         [first.id, "same", "reject"],
@@ -7236,15 +7299,16 @@ describe("dismissOpenPermissionsForSession", () => {
     const dismissed = await dismissOpenPermissionsForSession("session-a")
 
     expect(dismissed).toBe(true)
+    // Optimistic clear: the permissions are removed from the local store so the
+    // prompt disappears instantly, without waiting for the reject round-trip.
+    expect(store.getState().permission["session-a"]).toBe(undefined)
+    expect(store.getState().permission["session-child"]).toBe(undefined)
+    await flushBackgroundDismissals()
     const replyCallsForPermissions = replyCalls.filter((call) => call.method === "permission.reply")
     expect(replyCallsForPermissions).toHaveLength(2)
     const rejectedIds = replyCallsForPermissions.map((call) => call.params.requestID).sort()
     expect(rejectedIds).toEqual(["perm-child", "perm-root"])
     expect(replyCallsForPermissions.every((call) => call.params.reply === "reject")).toBe(true)
-    // Optimistic clear: the permissions are removed from the local store so the
-    // prompt disappears instantly, without waiting for the reject round-trip.
-    expect(store.getState().permission["session-a"]).toBe(undefined)
-    expect(store.getState().permission["session-child"]).toBe(undefined)
   })
 
   test("swallows PermissionNotFoundError so a stranded permission never blocks the send", async () => {
@@ -7259,6 +7323,7 @@ describe("dismissOpenPermissionsForSession", () => {
     setActionRefs(childStores, () => "/test/project")
 
     const dismissed = await dismissOpenPermissionsForSession("session-a")
+    await flushBackgroundDismissals()
 
     expect(dismissed).toBe(true)
     const replyCallsForPermissions = replyCalls.filter((call) => call.method === "permission.reply")
@@ -7284,6 +7349,7 @@ describe("dismissOpenPermissionsForSession", () => {
     console.error = (...args: unknown[]) => { errors.push(args) }
     try {
       const dismissed = await dismissOpenPermissionsForSession("session-a")
+      await flushBackgroundDismissals()
 
       expect(dismissed).toBe(true)
       const replyCallsForPermissions = replyCalls.filter((call) => call.method === "permission.reply")
@@ -7317,6 +7383,7 @@ describe("dismissOpenPermissionsForSession", () => {
     let dismissed: boolean
     try {
       dismissed = await dismissOpenPermissionsForSession("session-a")
+      await flushBackgroundDismissals()
     } finally {
       console.error = originalError
     }
@@ -7404,6 +7471,7 @@ describe("dismissOpenPermissionsForSession", () => {
     setActionRefs(createChildStores([["/test/project", store]]), () => "/test/project")
 
     const dismissed = await dismissOpenPermissionsForSession("session-a")
+    await flushBackgroundDismissals()
 
     expect(dismissed).toBe(true)
     const rejectedIds = replyCalls
@@ -7414,6 +7482,43 @@ describe("dismissOpenPermissionsForSession", () => {
     expect(store.getState().permission["session-a"]).toBe(undefined)
     expect(store.getState().permission["session-subagent"]).toBe(undefined)
     expect(store.getState().permission["session-worker"]).toEqual([workerPerm])
+  })
+
+  test("resolves immediately while permission.reply is still pending, and restores the permission if that reject later fails with 500", async () => {
+    const permission = buildPermission("perm-slow", "session-a")
+    const store = createStore({ "session-a": [permission] }, {
+      session: [sessionFixture("session-a")],
+    })
+    sessionRecords.set("session-a", sessionFixture("session-a"))
+    let releaseReply!: () => void
+    permissionReplyGate = new Promise<void>((resolve) => { releaseReply = resolve })
+    permissionReplyError = Object.assign(new Error("permission.reply failed (500): unexpected status"), { status: 500 })
+
+    const { setActionRefs, dismissOpenPermissionsForSession } = await import("./session-actions")
+    setActionRefs(createChildStores([["/test/project", store]]), () => "/test/project")
+
+    const originalError = console.error
+    console.error = () => {}
+    let resolved: boolean | undefined
+    const pending = dismissOpenPermissionsForSession("session-a").then((value) => { resolved = value })
+    try {
+      await flushBackgroundDismissals()
+
+      expect(resolved).toBe(true)
+      expect(store.getState().permission["session-a"]).toBe(undefined)
+      expect(replyCalls.filter((call) => call.method === "permission.reply").map((call) => call.params.requestID)).toEqual(["perm-slow"])
+
+      releaseReply()
+      await flushBackgroundDismissals()
+
+      expect(store.getState().permission["session-a"]).toEqual([permission])
+    } finally {
+      releaseReply()
+      permissionReplyGate = null
+      await pending
+      await flushBackgroundDismissals()
+      console.error = originalError
+    }
   })
 })
 
@@ -7808,6 +7913,7 @@ describe("replies and the cross-directory request index", () => {
     formCancelError = taggedError("FormAlreadySettledError", 409)
 
     await dismissOpenFormsForSession("session-a")
+    await flushBackgroundDismissals()
 
     expect(replyCalls.filter((call) => call.method === "form.cancel")).toHaveLength(1)
     expect(store.getState().form["session-a"]).toBe(undefined)

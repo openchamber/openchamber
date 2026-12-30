@@ -46,9 +46,11 @@ preferences are inputs to these owners.
   cancel the queue. Moving one draft to another folder keeps it, by the same
   rule `useComposerDraft` uses to move attachments. See `lib/video/DOCUMENTATION.md` for the limits.
 - A send or queue that resumes through a handler ref after a wait (files still
-  being read, held files being saved, a space starting, open permissions or
-  forms being dismissed before a send turns into a queue) passes the draft key
-  it started in (`startedInDraft`). The ref then holds the handler of the draft
+  being read, held files being saved, a space starting, or an unloaded form's
+  tool call being read before a send turns into a queue) passes the draft key
+  it started in (`startedInDraft`). Form cancel and permission reject requests
+  run in the background after removing cards from the store, so they do not hold
+  the draft (#9789). The ref then holds the handler of the draft
   on screen, and a handler for another draft drops the call, so opening another
   session during the wait never sends that session's unfinished draft. The
   first draft keeps its text; nothing is sent until the user presses Enter
