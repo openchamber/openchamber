@@ -17,7 +17,7 @@ import { createGitRedactor, redactGitText } from './redaction.js';
 import { createGitlinksStream, SUBMODULE_DISCOVERY_LIMITS } from './submodule-discovery.js';
 import { scanLfsPublication } from './lfs-publication-scan.js';
 import { createAuxiliaryTransfers, type AuxiliaryPlan } from './auxiliary-transfer.js';
-import { createLfsFileScanner, discoverLfs, resolveLfsPushConfig, LFS_CLIENT_MISSING_ERROR, LFS_DISCOVERY_LIMITS, SAFE_FILTERS } from './lfs-discovery.js';
+import { createLfsFileScanner, discoverLfs, resolveLfsPushConfig, LFS_CHECKOUT_LIMITS, LFS_CLIENT_MISSING_ERROR, LFS_DISCOVERY_LIMITS, SAFE_FILTERS } from './lfs-discovery.js';
 import { checkoutAuxiliaryOf, hydrationError, hydrationFailure, parseHydrationSubmodules, resolveHydrationSubmodule, withDerivedFromRemote, withHydrationCleanup } from './hydration-results.js';
 import { fingerprintRemoteUrl, redactRemoteUrl } from '../source-control/url-redaction.js';
 import { birthtimeHoldsStill } from './directory-birthtime.js';
@@ -178,7 +178,7 @@ const createIndexFilesStream = (scanner: ReturnType<typeof createLfsFileScanner>
     if (bytes > LFS_DISCOVERY_LIMITS.maxBatchBytes) {
       throw operationError('LFS_DISCOVERY_LIMIT_EXCEEDED', 'Tracked path exceeds its byte limit', 409);
     }
-    if (batch.length >= LFS_DISCOVERY_LIMITS.fileBatchSize || batchBytes + bytes > LFS_DISCOVERY_LIMITS.maxBatchBytes) {
+    if (batch.length >= LFS_CHECKOUT_LIMITS.fileBatchSize || batchBytes + bytes > LFS_CHECKOUT_LIMITS.maxBatchBytes) {
       await flush();
     }
     batch.push(file);
@@ -1111,7 +1111,7 @@ export function createNetworkOperations({
   type SubmoduleManifest = Awaited<ReturnType<typeof readSubmoduleManifest>>;
   const scanLfsFiles = async (directory: string, manifest: SubmoduleManifest, controls: ExecutionControls | undefined, deadline: number) => {
     const scanner = createLfsFileScanner((args, input) => localGit(directory, args, controls, deadline,
-      { input, maxOutputBytes: LFS_DISCOVERY_LIMITS.maxBatchBytes, rawOutput: true }), manifest.modules.map((module) => module.path));
+      { input, maxOutputBytes: LFS_CHECKOUT_LIMITS.maxBatchBytes, rawOutput: true }), manifest.modules.map((module) => module.path));
     const files = createIndexFilesStream(scanner);
     await localGit(directory, ['ls-files', '-z', '--stage'], controls, deadline, { onStdout: (chunk) => files.write(chunk) });
     return files.complete();
@@ -1174,6 +1174,7 @@ export function createNetworkOperations({
     const transfers: HydrationTransfer[] = [];
     let requirementCount = 0;
     let sourceRequired = false;
+    let hasSubmodules = false;
     const controls = input.controls;
     const deadline = input.deadline ?? Date.now() + timeoutMs;
     const visit = async (directory: string, parentEndpoint: string | undefined, parentRemoteName: string | undefined, prefix: string, depth: number): Promise<string> => {
@@ -1184,6 +1185,7 @@ export function createNetworkOperations({
         ...input, directory, parentEndpoint, parentRemoteName, prefix, deadline,
       });
       sourceRequired ||= inspection.sourceRequired;
+      hasSubmodules ||= inspection.children.length > 0;
       for (const requirement of inspection.requirements) {
         requirementCount += 1;
         if (requirementCount > SUBMODULE_DISCOVERY_LIMITS.maxPublicRecords) {
@@ -1236,7 +1238,7 @@ export function createNetworkOperations({
       return inspection.headSha;
     };
     const headSha = await visit(input.directory, input.parentEndpoint, input.parentRemoteName, '', 0);
-    return Object.freeze({ headSha, requirements, transfers, sourceRequired });
+    return Object.freeze({ headSha, requirements, transfers, sourceRequired, nothingToHydrate: !hasSubmodules && !sourceRequired && !requirements.length });
   };
 
   const hydrateCheckout = async (hydrationPlan: HydrationPlan, controls: ExecutionControls, deadline: number): Promise<{ hydration: CheckoutHydration; deadline: number }> => {
@@ -2140,16 +2142,11 @@ export function createNetworkOperations({
       const error = occupied([...hydration.submodules, ...hydration.lfs][0]).error;
       return { state: hydration.status === 'cancelled' ? 'cancelled' : 'failed', error, hydration };
     }
+    let nothingToHydrate = false;
     if (plannedHydration) {
       try {
         if (plan.target.repositoryId) await revalidate(hydrationExistingPlan(plan), controls, deadline);
-        const inspection = await inspectCheckoutHydration({
-          directory: plan.directory,
-          parentEndpoint: plan.parentEndpoint,
-          parentRemoteName: plan.parentRemoteName,
-          controls,
-          deadline,
-        });
+        const inspection = await inspectCheckoutHydration({ ...plan, controls, deadline });
         if (inspection.headSha !== plan.expectedHeadSha
           || inspection.sourceRequired !== plan.plannedSourceRequired
           || JSON.stringify(inspection.requirements) !== JSON.stringify(plan.plannedRequirements)
@@ -2157,6 +2154,7 @@ export function createNetworkOperations({
           return terminal('conflicted', 'STALE_CONFIG', 'Checkout hydration requirements changed; plan again');
         }
         await controls.markStepCompleted('validated');
+        nothingToHydrate = inspection.nothingToHydrate;
       } catch (cause) {
         const error = errorFields(cause);
         if (error?.cancelled || error?.timedOut || controls.isCancellationRequested()) {
@@ -2169,7 +2167,11 @@ export function createNetworkOperations({
           : terminal('conflicted', code, 'Checkout hydration authority changed; plan again');
       }
     }
-    const { hydration, deadline: extendedDeadline } = await hydrateCheckout(plan, controls, deadline); if (phase) phase.deadline = extendedDeadline;
+    if (nothingToHydrate && controls.isCancellationRequested()) return cancellationResult(plan, controls, undefined);
+    const { hydration, deadline: extendedDeadline } = nothingToHydrate
+      ? { hydration: { status: 'not-needed', submodules: [], lfs: [{ path: '.', status: 'not-needed' }] }, deadline }
+      : await hydrateCheckout(plan, controls, deadline);
+    if (phase) phase.deadline = extendedDeadline;
     if (['succeeded', 'not-needed'].includes(hydration.status)) {
       if (plan.target.operation === 'checkout-hydration') {
         await controls.markStepCompleted('checked-out');
@@ -2643,10 +2645,8 @@ export function createNetworkOperations({
       return runHydrationOperation({ directory, parentRemoteName, parentEndpoint: endpoint, repositoryAuthority });
     },
     inspectCheckoutHydration: async ({ directory, parentEndpoint, parentRemoteName }: HydrationInput) => {
-      const { transfers: _transfers, sourceRequired: _sourceRequired, ...inspection } = await inspectCheckoutHydration({
-        directory, parentEndpoint, parentRemoteName,
-      });
-      return inspection;
+      const { headSha, requirements } = await inspectCheckoutHydration({ directory, parentEndpoint, parentRemoteName });
+      return { headSha, requirements };
     },
     inspectCheckoutAuxiliary: async ({ kind, path, ...input }: HydrationInput & Pick<HydrationTransfer, 'kind' | 'path'>) => checkoutAuxiliaryOf(await inspectCheckoutHydration(input), kind, path),
     get: (operationId: string) => operationRegistry.get(operationId),
