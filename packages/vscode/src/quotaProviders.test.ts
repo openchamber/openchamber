@@ -3855,7 +3855,7 @@ describe('Kimi for Coding credential lookup (VS Code parity)', () => {
       },
     });
     assert.equal(result.usage?.windows['5h']?.usedPercent, 25);
-    assert.deepEqual(urls, ['https://api.kimi.com/coding/v1/usages', 'https://api.moonshot.ai/v1/users/me/balance', 'https://api.kimi.ai/coding/v1/usages']);
+    assert.deepEqual(urls, ['https://api.kimi.com/coding/v1/usages', 'https://api.moonshot.cn/v1/users/me/balance', 'https://api.kimi.ai/coding/v1/usages']);
   });
 
   test('stays configured when only a later alias holds a usable key', async () => {
@@ -4037,6 +4037,125 @@ describe('Kimi for Coding credential lookup (VS Code parity)', () => {
     });
     assert.equal(result.ok, true);
     assert.equal(result.usage?.windows.credits_balance?.valueLabel, '$5.00');
+  });
+
+  type KimiTestProviderConfig = {
+    providers?: Record<string, { settings?: { baseURL?: string } }>;
+    provider?: Record<string, { options?: { baseURL?: string } }>;
+  };
+
+  const withCustomKimiConfig = async (config: KimiTestProviderConfig, run: () => Promise<void>): Promise<void> => {
+    const previous = process.env.OPENCODE_CONFIG;
+    const filePath = path.join(temporaryQuotaDataDirectory, `kimi-config-${Math.random().toString(16).slice(2)}.json`);
+    fs.writeFileSync(filePath, JSON.stringify(config));
+    process.env.OPENCODE_CONFIG = filePath;
+    try {
+      await run();
+    } finally {
+      if (previous === undefined) delete process.env.OPENCODE_CONFIG;
+      else process.env.OPENCODE_CONFIG = previous;
+      fs.rmSync(filePath, { force: true });
+    }
+  };
+
+  test('uses the Moonshot China balance endpoint and CNY formatting for kimi-code-plan-cn', async () => {
+    const urls: string[] = [];
+    const result = await fetchKimiQuota({
+      readAuth: () => ({ 'kimi-code-plan-cn': { key: 'cn-platform-key' } }),
+      fetchImpl: async (url) => {
+        urls.push(url);
+        return url === 'https://api.moonshot.cn/v1/users/me/balance'
+          ? Response.json({ code: 0, data: { available_balance: 88.5 }, status: true })
+          : new Response('{}', { status: 401 });
+      },
+    });
+    assert.deepEqual(urls, ['https://api.kimi.com/coding/v1/usages', 'https://api.moonshot.cn/v1/users/me/balance']);
+    assert.equal(result.ok, true);
+    assert.equal(result.usage?.windows.credits_balance?.valueLabel, '¥88.50');
+  });
+
+  test('selects the Moonshot China balance endpoint from a v2 configured baseURL', async () => {
+    await withCustomKimiConfig(
+      { providers: { 'kimi-for-coding': { settings: { baseURL: 'https://api.moonshot.cn/v1' } } } },
+      async () => {
+        const urls: string[] = [];
+        const result = await fetchKimiQuota({
+          readAuth: () => ({ 'kimi-for-coding': { key: 'cn-platform-key' } }),
+          fetchImpl: async (url) => {
+            urls.push(url);
+            return url === 'https://api.moonshot.cn/v1/users/me/balance'
+              ? Response.json({ data: { available_balance: 42 } })
+              : new Response('{}', { status: 401 });
+          },
+        });
+        assert.deepEqual(urls, ['https://api.kimi.com/coding/v1/usages', 'https://api.moonshot.cn/v1/users/me/balance']);
+        assert.equal(result.ok, true);
+        assert.equal(result.usage?.windows.credits_balance?.valueLabel, '¥42.00');
+      },
+    );
+  });
+
+  test('selects the Moonshot China balance endpoint from a legacy provider options baseURL', async () => {
+    await withCustomKimiConfig(
+      { provider: { kimi: { options: { baseURL: 'https://api.moonshot.cn/v1/' } } } },
+      async () => {
+        const urls: string[] = [];
+        const result = await fetchKimiQuota({
+          readAuth: () => ({ kimi: { key: 'cn-legacy-key' } }),
+          fetchImpl: async (url) => {
+            urls.push(url);
+            return url === 'https://api.moonshot.cn/v1/users/me/balance'
+              ? Response.json({ data: { available_balance: 19.25 } })
+              : new Response('{}', { status: 403 });
+          },
+        });
+        assert.deepEqual(urls, ['https://api.kimi.com/coding/v1/usages', 'https://api.moonshot.cn/v1/users/me/balance']);
+        assert.equal(result.ok, true);
+        assert.equal(result.usage?.windows.credits_balance?.valueLabel, '¥19.25');
+      },
+    );
+  });
+
+  test('selects the global Moonshot balance endpoint when kimi-code-plan-cn configures api.moonshot.ai', async () => {
+    await withCustomKimiConfig(
+      { providers: { 'kimi-code-plan-cn': { settings: { baseURL: 'https://api.moonshot.ai/v1' } } } },
+      async () => {
+        const urls: string[] = [];
+        const result = await fetchKimiQuota({
+          readAuth: () => ({ 'kimi-code-plan-cn': { key: 'global-key' } }),
+          fetchImpl: async (url) => {
+            urls.push(url);
+            return url === 'https://api.moonshot.ai/v1/users/me/balance'
+              ? Response.json({ data: { available_balance: 15 } })
+              : new Response('{}', { status: 401 });
+          },
+        });
+        assert.deepEqual(urls, ['https://api.kimi.com/coding/v1/usages', 'https://api.moonshot.ai/v1/users/me/balance']);
+        assert.equal(result.ok, true);
+        assert.equal(result.usage?.windows.credits_balance?.valueLabel, '$15.00');
+      },
+    );
+  });
+
+  test('ignores non-Moonshot custom baseURLs and uses the official regional balance endpoint', async () => {
+    await withCustomKimiConfig(
+      { providers: { 'kimi-code-plan-cn': { settings: { baseURL: 'https://proxy.example.com/v1' } } } },
+      async () => {
+        const urls: string[] = [];
+        const result = await fetchKimiQuota({
+          readAuth: () => ({ 'kimi-code-plan-cn': { key: 'cn-key' } }),
+          fetchImpl: async (url) => {
+            urls.push(url);
+            return url === 'https://api.moonshot.cn/v1/users/me/balance'
+              ? Response.json({ data: { available_balance: 30 } })
+              : new Response('{}', { status: 401 });
+          },
+        });
+        assert.deepEqual(urls, ['https://api.kimi.com/coding/v1/usages', 'https://api.moonshot.cn/v1/users/me/balance']);
+        assert.equal(result.ok, true);
+        assert.equal(result.usage?.windows.credits_balance?.valueLabel, '¥30.00');
+      },
+    );
   });
 });
 

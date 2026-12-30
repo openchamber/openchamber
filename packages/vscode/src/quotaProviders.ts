@@ -5,6 +5,7 @@ import path from 'node:path';
 import { fetchOpenCodeGoUsage, isOpenCodeGoKeyRefusal, isOpenCodeGoUnsubscribed, OPENCODE_GO_KEY_EXPIRED, type OpenCodeGoApiKeyCredential, type OpenCodeGoConsoleCredential } from './opencodeGoQuota';
 import { fetchOpenCodeZenUsage, type OpenCodeZenCredential } from '../../web/server/lib/quota/providers/opencode-zen.js';
 import { asKimiPayload, kimiUsageWindows } from '../../web/server/lib/quota/providers/kimi-windows.js';
+import { fetchMoonshotBalanceLabel } from './kimiBalance';
 import { fetchMistralUsage } from '../../web/server/lib/quota/providers/mistral-billing.js';
 import { deleteLegacyOllamaCloudCredential, deleteLegacyOpenCodeGoCredential, readCredential } from './quotaCredentials';
 import { readOpenCodeCredentials } from './opencodeAuth';
@@ -671,8 +672,8 @@ const formatMoney = (value: number | null) => {
 
 const KIMI_AUTH_ALIASES = ['kimi-code-plan-cn', 'kimi-for-coding', 'kimi', 'kimi-code-plan-global'];
 
-const collectKimiApiKeys = (auth: AuthFile): { apiKey: string; endpoint: string }[] => {
-  const keys: { apiKey: string; endpoint: string }[] = [];
+const collectKimiApiKeys = (auth: AuthFile): { alias: string; apiKey: string; endpoint: string }[] => {
+  const keys: { alias: string; apiKey: string; endpoint: string }[] = [];
   const seen = new Set<string>();
   for (const alias of KIMI_AUTH_ALIASES) {
     const entry = normalizeAuthEntry(auth[alias] ?? null);
@@ -683,7 +684,7 @@ const collectKimiApiKeys = (auth: AuthFile): { apiKey: string; endpoint: string 
     const identity = JSON.stringify([endpoint, apiKey]);
     if (apiKey && !seen.has(identity)) {
       seen.add(identity);
-      keys.push({ apiKey, endpoint });
+      keys.push({ alias, apiKey, endpoint });
     }
   }
   return keys;
@@ -1291,8 +1292,6 @@ const fetchCopilotAddonQuota = async (): Promise<ProviderResult> => {
   }
 };
 
-const MOONSHOT_BALANCE_URL = 'https://api.moonshot.ai/v1/users/me/balance';
-
 const kimiRequestSignal = (refreshSignal: AbortSignal): AbortSignal => {
   const controller = new AbortController();
   for (const signal of [refreshSignal, AbortSignal.timeout(5_000)]) {
@@ -1306,37 +1305,6 @@ const kimiRequestSignal = (refreshSignal: AbortSignal): AbortSignal => {
     });
   }
   return controller.signal;
-};
-
-type MoonshotBalancePayload = {
-  data?: { available_balance?: number };
-};
-
-const fetchMoonshotBalanceWindows = async (
-  apiKey: string,
-  fetchImpl: (url: string, options: RequestInit) => Promise<Response>,
-  refreshSignal: AbortSignal,
-): Promise<Record<string, UsageWindow> | null> => {
-  try {
-    const response = await fetchImpl(MOONSHOT_BALANCE_URL, {
-      method: 'GET',
-      headers: { Authorization: `Bearer ${apiKey}` },
-      signal: kimiRequestSignal(refreshSignal),
-    });
-    if (!response.ok) return null;
-    const balance = (await response.json() as MoonshotBalancePayload)?.data?.available_balance;
-    if (typeof balance !== 'number' || !Number.isFinite(balance)) return null;
-    return {
-      credits_balance: toUsageWindow({
-        usedPercent: null,
-        windowSeconds: null,
-        resetAt: null,
-        valueLabel: `$${formatMoney(balance)}`,
-      }),
-    };
-  } catch {
-    return null;
-  }
 };
 
 export const fetchKimiQuota = async ({ readAuth = readOpenCodeCredentials, fetchImpl = fetch }: QuotaDependencies = {}): Promise<ProviderResult> => {
@@ -1355,7 +1323,7 @@ export const fetchKimiQuota = async ({ readAuth = readOpenCodeCredentials, fetch
   try {
     const refreshSignal = AbortSignal.timeout(25_000);
     let firstError: string | null = null;
-    for (const { apiKey, endpoint } of apiKeys) {
+    for (const { alias, apiKey, endpoint } of apiKeys) {
       refreshSignal.throwIfAborted();
       const response = await fetchImpl(endpoint, {
         method: 'GET',
@@ -1379,14 +1347,23 @@ export const fetchKimiQuota = async ({ readAuth = readOpenCodeCredentials, fetch
       }
 
       if (response.status === 401 || response.status === 403) {
-        const balanceWindows = await fetchMoonshotBalanceWindows(apiKey, fetchImpl, refreshSignal);
-        if (balanceWindows) {
+        const valueLabel = await fetchMoonshotBalanceLabel(alias, apiKey, fetchImpl, kimiRequestSignal(refreshSignal));
+        if (valueLabel) {
           return buildResult({
             providerId: 'kimi-for-coding',
             providerName: 'Kimi for Coding',
             ok: true,
             configured: true,
-            usage: { windows: balanceWindows },
+            usage: {
+              windows: {
+                credits_balance: toUsageWindow({
+                  usedPercent: null,
+                  windowSeconds: null,
+                  resetAt: null,
+                  valueLabel,
+                }),
+              },
+            },
           });
         }
         firstError ??= `API error: ${response.status}`;
