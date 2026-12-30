@@ -1,3 +1,5 @@
+import { OpencodeApiError } from '@/lib/opencode/client';
+
 export type DiagnosticEvent = {
   at: number;
   source: string;
@@ -17,7 +19,7 @@ const CONSOLE_TAGS = new Set([
   'sync', 'startup-trace', 'mobile-connect', 'mobile-storage', 'relay',
   'opencode', 'session', 'runtime', 'desktop', 'websocket', 'notification',
 ]);
-const ERROR_NAMES = new Set(['Error', 'TypeError', 'ReferenceError', 'RangeError', 'SyntaxError', 'URIError', 'EvalError', 'AggregateError']);
+const ERROR_NAMES = new Set(['Error', 'TypeError', 'ReferenceError', 'RangeError', 'SyntaxError', 'URIError', 'EvalError', 'AggregateError', 'OpencodeApiError']);
 const SAFE_ERROR_MESSAGES = new Set([
   'Script error.', 'Failed to fetch', 'Load failed',
   'NetworkError when attempting to fetch resource.', 'The operation was aborted.',
@@ -25,6 +27,10 @@ const SAFE_ERROR_MESSAGES = new Set([
 
 const rendererErrorMessage = (error?: Error | null, fallback?: string): string | undefined => {
   try {
+    if (error instanceof OpencodeApiError) {
+      const reason = /^(unexpected status|transport failure)$/.test(error.detail) ? `: ${error.detail}` : '';
+      return `${error.operation} failed${error.status ? ` (${error.status})` : ''}${reason}`;
+    }
     const message = error instanceof Error ? error.message : fallback;
     if (!message || message.length > 256) return undefined;
     if (SAFE_ERROR_MESSAGES.has(message)) return message;
