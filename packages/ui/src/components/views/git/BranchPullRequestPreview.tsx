@@ -169,6 +169,7 @@ export const BranchPullRequestPreview: React.FC<{
                         context={context}
                         onRefresh={refresh}
                         voteLabels={latestPull?.voteLabels}
+                        canRequestChanges={latestPull?.canRequestChanges}
                         latestRevision={latestPull?.revisions?.at(-1)?.sha}
                         onLatestRevision={shownRevision === null}
                     />

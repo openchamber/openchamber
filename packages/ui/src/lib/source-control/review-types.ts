@@ -46,6 +46,8 @@ export interface ReviewThread {
 export interface ChangeRequestReviewState {
   viewerIsAuthor: boolean;
   headSha: string;
+  canDraft?: boolean;
+  canRequestChanges?: boolean;
   draft: { id: string; body: string; comments: ReviewDraftComment[] } | null;
   threads: ReviewThread[];
   truncated: boolean;

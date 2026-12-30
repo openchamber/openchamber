@@ -107,16 +107,18 @@ export const ReviewSubmitForm: React.FC<{
                 ) : null}
                 {labels.model === 'verdict' && canJudge && canSubmit ? (
                     <>
-                        <Tooltip>
-                            <TooltipTrigger asChild>
-                                <span className="inline-flex min-w-0">
-                                    <Button size="sm" variant="outline" className={buttonClass} disabled={busy !== null || !body} onClick={() => void send('request-changes')}>
-                                        <ButtonFeedback state={feedback('request-changes')}>{t('sourceBoard.reply.requestChanges')}</ButtonFeedback>
-                                    </Button>
-                                </span>
-                            </TooltipTrigger>
-                            <TooltipContent sideOffset={6}>{t('sourceBoard.reply.requestChangesHint')}</TooltipContent>
-                        </Tooltip>
+                        {review.state?.canRequestChanges !== false ? (
+                            <Tooltip>
+                                <TooltipTrigger asChild>
+                                    <span className="inline-flex min-w-0">
+                                        <Button size="sm" variant="outline" className={buttonClass} disabled={busy !== null || !body} onClick={() => void send('request-changes')}>
+                                            <ButtonFeedback state={feedback('request-changes')}>{t('sourceBoard.reply.requestChanges')}</ButtonFeedback>
+                                        </Button>
+                                    </span>
+                                </TooltipTrigger>
+                                <TooltipContent sideOffset={6}>{t('sourceBoard.reply.requestChangesHint')}</TooltipContent>
+                            </Tooltip>
+                        ) : null}
                         <Button size="sm" variant="outline" className={buttonClass} disabled={busy !== null} onClick={() => void send('approve')}>
                             <ButtonFeedback state={feedback('approve')}>{t('sourceBoard.reply.approve')}</ButtonFeedback>
                         </Button>

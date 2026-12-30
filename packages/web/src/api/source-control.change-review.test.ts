@@ -79,6 +79,14 @@ describe('a change-based review host through the web adapter', () => {
     await expect(api.changeRequestContext(readContext, 4321)).rejects.toThrow('invalid branch write access');
   });
 
+  it('carries that the host cannot request changes, and leaves the field out otherwise', async () => {
+    const api = createWebSourceControlAPI({ fetch: runtimeFetchMock });
+    runtimeFetchMock.mockResolvedValueOnce(Response.json({ ...contextPayload(), canRequestChanges: false }));
+    expect((await api.changeRequestContext(readContext, 4321)).canRequestChanges).toBe(false);
+    runtimeFetchMock.mockResolvedValueOnce(Response.json(contextPayload()));
+    expect('canRequestChanges' in await api.changeRequestContext(readContext, 4321)).toBe(false);
+  });
+
   it('keeps a review thread outdated after a push moved the head, and refuses a marker that is not a boolean', async () => {
     const api = createWebSourceControlAPI({ fetch: runtimeFetchMock });
     const withThread = (thread: Record<string, unknown>) => ({

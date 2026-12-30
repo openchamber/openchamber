@@ -27,6 +27,7 @@ export type RepositoryReferenceDetail = {
     reviewerStates?: RepositoryReferenceReviewerState[];
     reviews?: RepositoryReferenceReview[];
     canDismissReviews?: boolean;
+    canRequestChanges?: boolean;
     additions: number;
     deletions: number;
     changedFiles: number;

@@ -285,4 +285,9 @@ describe('reading a change request review', () => {
     if (!result.connected) throw new Error('Expected a connected review');
     expect(result.threads).toHaveLength(1);
   });
+
+  it('carries what the server cannot do in a review', async () => {
+    const answer = { ...reviewStatePayload(), canDraft: false, canRequestChanges: false };
+    await expect(fetchChangeRequestReviewState(answerWith(answer), context, pullItem)).resolves.toMatchObject({ canDraft: false, canRequestChanges: false });
+  });
 });

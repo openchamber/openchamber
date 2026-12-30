@@ -120,6 +120,15 @@ describe('sending a review', () => {
         expect(button('Review')).toBeFalsy();
     });
 
+    test('a host that cannot request changes still approves', async () => {
+        const base = review(mock(async () => true));
+        const approveOnly = { ...base, state: { ...base.state!, canRequestChanges: false } };
+        await act(async () => root.render(<I18nProvider><ReviewSubmitForm review={approveOnly} provider="github" onDone={() => undefined} /></I18nProvider>));
+
+        expect(button('Request changes')).toBeFalsy();
+        expect(button('Approve')).toBeTruthy();
+    });
+
     test('a host with reviews keeps sending and the verdicts', async () => {
         const submit = mock(async () => true);
         await act(async () => root.render(<I18nProvider><ReviewSubmitForm review={review(submit)} provider="github" onDone={() => undefined} /></I18nProvider>));

@@ -146,6 +146,13 @@ describe('reviewing a change request', () => {
     expect('votes' in reviews[0]).toBe(false);
   });
 
+  test('a host that cannot request changes offers approval only', async () => {
+    const { apis } = await setUp();
+    const { SourceBoardReply } = await import('./SourceBoardReply');
+    await render(apis(), <SourceBoardReply reference={pullOn('github')} context={context} onRefresh={() => undefined} canRequestChanges={false} />);
+    expect(buttons().map((button) => button.textContent?.trim())).toEqual(['Approve', 'Comment']);
+  });
+
   test('a votes host offers the values this account may cast and sends votes, never a verdict', async () => {
     const { apis, reviews } = await setUp();
     const { SourceBoardReply } = await import('./SourceBoardReply');

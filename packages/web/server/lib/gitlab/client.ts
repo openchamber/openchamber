@@ -85,17 +85,20 @@ async function parseBody(response: Response, asStream: boolean): Promise<JsonVal
 async function requestError(request: Request, response: Response) {
   const content = await response.text().catch(() => '');
   let description: string | undefined = content;
+  let missingEndpoint = false;
   if ((response.headers.get('content-type') || '').includes('application/json')) {
     try {
       const payload: SourceControlJson = JSON.parse(content);
       const detail = (hasErrorFields(payload) && (payload.error || payload.message)) || '';
       description = isString(detail) ? detail : JSON.stringify(detail);
+      // external: https://gitlab.com/gitlab-org/gitlab/-/blob/v14.10.5-ee/lib/api/api.rb#L326 GitLab answers a route it does not have with `error`, and a record it cannot find with `message`.
+      missingEndpoint = response.status === 404 && hasErrorFields(payload) && Boolean(payload.error) && !payload.message;
     } catch {
       description = content;
     }
   }
   return new Error(description || `GitLab request failed with status ${response.status}`, {
-    cause: { description, request, response },
+    cause: { description, request, response, missingEndpoint },
   });
 }
 

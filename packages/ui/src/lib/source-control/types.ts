@@ -528,6 +528,7 @@ export interface ChangeRequestContext {
   verdicts?: ChangeRequestVerdict[];
   reviews?: RepositoryReferenceReview[];
   canDismissReviews?: boolean;
+  canRequestChanges?: boolean;
   reviewers?: SourceControlUser[];
   reviewerStates?: ChangeRequestReviewerState[];
   references?: SourceControlReferenceLink[];
