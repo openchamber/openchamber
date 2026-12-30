@@ -288,6 +288,43 @@
 }
 .oc-activity-card :is([data-section=wait],[data-section=watch]) .oc-composer-row > svg:first-child { color: var(--status-info); }
 .oc-activity-card [data-section=done] .oc-composer-row > svg:first-child { color: var(--status-success); }
+/* mobile.css fixes the height of composer rows on these screens. In the card they
+   grow with their text there, and actions go below a text they do not fit beside. */
+@media (max-width: 1024px) {
+  :root.mobile-pointer:not(.desktop-runtime) .oc-activity-fold .oc-composer-row {
+    height: auto;
+    min-height: 2.5rem;
+    row-gap: 0;
+    padding-block: .125rem;
+  }
+  :root.mobile-pointer:not(.desktop-runtime) .oc-activity-card [data-section]:not([data-section=queue]) .oc-composer-row {
+    justify-content: flex-end;
+  }
+  /* The text asks for the width of its one line, so an action that does not fit
+     beside it wraps below. The cap keeps the leading icon and its gap on the
+     text's first line. */
+  :root.mobile-pointer:not(.desktop-runtime) .oc-activity-card :not([data-section=queue]) > .oc-activity-fold .oc-composer-row > .flex-1:nth-child(2):is(span,[data-section=review] button) {
+    flex: 1 1 auto;
+    min-width: 0;
+    max-width: calc(100% - 1.375rem);
+  }
+  :root.mobile-pointer:not(.desktop-runtime) .oc-activity-card .oc-row-actions {
+    display: flex;
+    flex-shrink: 0;
+    align-items: center;
+    gap: .5rem;
+  }
+  :root.mobile-pointer:not(.desktop-runtime) .oc-activity-card [data-section=review] .oc-composer-row > .flex-1 {
+    height: auto;
+  }
+  :root.mobile-pointer:not(.desktop-runtime) .oc-activity-card [data-section=review] .oc-composer-row > .flex-1 > .truncate {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  :root.mobile-pointer:not(.desktop-runtime) .oc-activity-card [data-section=folder] .oc-composer-row button {
+    margin-block: 0;
+  }
+}
 @media (prefers-reduced-motion: reduce) {
   .oc-activity-anchor { --oc-activity-open-duration: 0ms; --oc-motion-layout-duration: 0ms; }
   .oc-activity-anchor :is(.oc-activity-card,.oc-activity-fold,.oc-activity-pill,button,svg) { transition: none; }
