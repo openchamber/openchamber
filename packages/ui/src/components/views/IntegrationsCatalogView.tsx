@@ -614,7 +614,7 @@ export function IntegrationsCatalogView(): React.ReactNode {
   };
 
   const renderBrowse = (): React.ReactNode => (
-    <div className="mx-auto w-full max-w-[920px] px-8 pb-12">
+    <div className="mx-auto w-full max-w-[920px] px-8 pb-12 pt-8">
       <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3">
         <h1 className="min-w-0 text-2xl font-semibold text-foreground">{t('integrationsCatalog.page.title')}</h1>
         <div className="relative w-full max-w-xs">
