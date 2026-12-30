@@ -104,7 +104,7 @@ The column binds one shown session to its transcript, composer, navigation, load
 - The click that decides the last open question (a pick or a note-only answer) and the last open suggestion sends the reply, the same rule a chat UI block follows. A note typed before the pick goes with it; a note wanted after a pick is added through Change.
 - `lib/sessionLead.ts` ignores historical `news` because Overview summarizes the board, decisions, published replies and open questions automatically. Each legacy `needsYou` question becomes a card titled with its text and the id `q-` plus the FNV-1a hash of that text in base 36. Each `now` line becomes track `s-<n>` counted from 1. The server derives the same ids, so `lead.answered` matches on both sides.
 
-- Transcript edge fades track the scroller. Dragging its overlay scrollbar transfers ownership from automatic follow to the reader.
+- Only the bottom of the transcript fades under the composer. Dragging the overlay scrollbar transfers ownership from automatic follow to the reader.
 - `ChatTranscriptContext` marks the main transcript as eligible for settled assistant table expansion. Each table finds its own nearest chat scroller in the DOM, so retained timelines never measure against the currently selected session's scroller. Pinned columns mount the same viewport with the context off, so their tables keep the message-width layout and controls; the context is also absent from Btw transcripts and other Markdown surfaces.
 
 ## Decisions

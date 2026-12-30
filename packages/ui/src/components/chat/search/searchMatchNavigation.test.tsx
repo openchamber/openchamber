@@ -384,7 +384,7 @@ describe('search navigation over a virtualized reply', () => {
         expect(Math.abs(rowTop(chat.querySelector('[data-at="5"]')) + 270 - (12 + VIEWPORT - 12) / 2)).toBeLessThanOrEqual(1);
     });
 
-    test('the match lands between the top fade and a floating composer', () => {
+    test('the match lands between the top margin and a floating composer', () => {
         rows = reply(12, [6]);
         const composer = document.createElement('div');
         composer.setAttribute('data-composer-slot', 'floating');
