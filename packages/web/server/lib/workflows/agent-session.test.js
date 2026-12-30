@@ -130,7 +130,7 @@ describe('workflow agent sessions', () => {
       createClient: () => ({ session: { create: async (request) => { created.push(request); return { id: 'ses_home' }; } } }),
     });
     expect(await sessions.createSession({ directory: '/repo', title: 'nightly' })).toBe('ses_home');
-    expect(created).toEqual([{ title: 'nightly', location: { directory: '/repo' } }]);
+    expect(created).toEqual([{ title: 'nightly', location: { directory: '/repo' }, metadata: { openchamber: {} } }]);
   });
 
   it('starts an agent of a run without a session as a plain session with the folder defaults, the call model winning', async () => {

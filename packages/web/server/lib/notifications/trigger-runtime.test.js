@@ -987,6 +987,25 @@ describe('phone text for permissions and questions', () => {
       body: 'Question: Should logout also forget the remembered device?',
     });
   });
+
+  it('keeps hook arguments and guard reasons off the lock screen and desktop', async () => {
+    vi.useFakeTimers();
+    const { runtime, sendApnsToAllUiSessions, emitDesktopNotification } = makeAskRuntime();
+    try {
+      await runtime.maybeSendPushForTrigger({
+        type: 'form.created',
+        properties: {
+          sessionID: 'ses_1',
+          form: { id: 'frm_1', title: 'Approval required',
+            metadata: { kind: 'openchamber.hook-consent', tool: 'shell', purpose: 'Read reviews' },
+            fields: [{ key: 'approval', title: 'Allow shell?', description: 'Read reviews\n\ngh api graphql · /work\n\nGuard reason' }] },
+        },
+      });
+      await vi.advanceTimersByTimeAsync(600);
+      expect(sendApnsToAllUiSessions.mock.calls[0][0].sealed.body).toBe('Question: Allow shell?');
+      expect(emitDesktopNotification.mock.calls[0][0].body).toBe('Allow shell?');
+    } finally { vi.useRealTimers(); }
+  });
 });
 
 describe('subagent finish with subagent notifications off', () => {

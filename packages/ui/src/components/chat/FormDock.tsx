@@ -23,6 +23,7 @@ import { useMobileAutocompleteMaxHeight } from './useMobileAutocompleteMaxHeight
 import { FormDockModeContext, formWaitingBlockId } from './formsInChat';
 import { FormCopyButtons } from './FormCopyButtons';
 import { FormFieldControl } from './FormFieldControl';
+import { presentHookConsent } from '@/lib/opencode/hook-consent';
 import { WebSearchConsentDock } from './WebSearchConsent';
 import { FormMarkdown } from './FormMarkdown';
 import { serializeFormAnswerAsMarkdown } from './formSerializers';
@@ -110,7 +111,7 @@ const FormDockPointer: React.FC<{
         if (target) revealCard(target);
     }, [revealCard, waitingForms]);
     useRequestReveal(waitingForms.map((item) => item.id), revealRequested);
-    const title = form.title?.trim() || t('chat.formCard.inputNeeded');
+    const title = presentHookConsent(form, t)?.title || form.title?.trim() || t('chat.formCard.inputNeeded');
     const waiting = waitingForms.length - 1;
     return (
         <ComposerFloatingPanel
@@ -150,13 +151,20 @@ const FormDockPanel: React.FC<{
     runtimeKey: string;
     readingHistory: boolean;
     recovered?: RecoveredQuestion;
-}> = ({ form, forms, directory, runtimeKey, readingHistory, recovered }) => {
+}> = ({ form: sourceForm, forms, directory, runtimeKey, readingHistory, recovered }) => {
     const { t } = useI18n();
     const isMobile = useUIStore((state) => state.isMobile);
     const bodyRef = React.useRef<HTMLDivElement | null>(null);
 
+    const { form, commandDetails } = React.useMemo(() => {
+        const consent = presentHookConsent(sourceForm, t);
+        return {
+            form: consent ? { ...sourceForm, title: consent.title, fields: consent.fields } : sourceForm,
+            commandDetails: consent?.commandDetails,
+        };
+    }, [sourceForm, t]);
     const fields = form.fields;
-    const fieldsSignature = formSignatureOf(form);
+    const fieldsSignature = formSignatureOf(sourceForm);
     const draftScope = React.useMemo(
         () => formDraftScope({ id: form.id, sessionID: form.sessionID }, recovered?.directory ?? directory, runtimeKey),
         [directory, form.id, form.sessionID, recovered?.directory, runtimeKey],
@@ -413,7 +421,7 @@ const FormDockPanel: React.FC<{
                         {t('chat.formDock.waiting', { count: String(waiting) })}
                     </span>
                 ) : null}
-                <FormCopyButtons form={form} />
+                <FormCopyButtons form={sourceForm} />
             </>}
         >
             {!collapsed ? (
@@ -452,6 +460,7 @@ const FormDockPanel: React.FC<{
                                 <FormFieldControl
                                     key={currentField.key}
                                     field={currentField}
+                                    commandDetails={commandDetails}
                                     values={values}
                                     missing={missing}
                                     showErrors={showErrors}

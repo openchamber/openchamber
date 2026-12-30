@@ -39,6 +39,7 @@ import { PermissionCard } from '../PermissionCard';
 import { FormCard } from '../FormCard';
 import { useDropSettledFormDrafts } from '@/hooks/useDropSettledFormDrafts';
 import { SessionErrorNotice } from '../SessionErrorNotice';
+import { SessionStopNotice } from '../SessionStopNotice';
 
 const IDLE_SESSION_STATUS = { type: 'idle' as const };
 
@@ -414,6 +415,7 @@ const BtwMessages: React.FC<{
                     ))}
                 </div>
             ) : null}
+            <SessionStopNotice sessionId={sessionRef.btwSessionId} directory={sessionRef.directory} />
             <SessionErrorNotice sessionId={sessionRef.btwSessionId} directory={sessionRef.directory} />
             <div
                 className={cn(

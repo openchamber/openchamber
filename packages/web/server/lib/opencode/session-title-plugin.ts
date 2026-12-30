@@ -1,3 +1,4 @@
+import { isHookNoticeMessage } from '../hooks/plugin-contract.js';
 import { reviewSetup } from './review-plugin.js';
 const PLUGIN_ID = 'openchamber-session-title';
 
@@ -31,6 +32,8 @@ const TITLE_SYSTEM_PROMPT = ${JSON.stringify(TITLE_SYSTEM_PROMPT)}
 const SHORT_MESSAGE_LENGTH = ${SHORT_MESSAGE_LENGTH}
 const MAX_ATTACHED_CONTEXT_LENGTH = ${MAX_ATTACHED_CONTEXT_LENGTH}
 
+const isTitleHookNotice = ${isHookNoticeMessage.toString()}
+
 /** Text of the synthetic messages admitted with the first user message, when that message is too short to name. */
 const attachedContextOfShortFirstMessage = (messages) => {
   const firstUser = messages.findIndex((message) => message.type === "user")
@@ -38,7 +41,7 @@ const attachedContextOfShortFirstMessage = (messages) => {
   if ((messages[firstUser].text ?? "").trim().length >= SHORT_MESSAGE_LENGTH) return ""
   return messages
     .slice(0, firstUser)
-    .filter((message) => message.type === "synthetic")
+    .filter((message) => message.type === "synthetic" && !isTitleHookNotice(message))
     .map((message) => (message.text ?? "").trim())
     .filter(Boolean)
     .join("\\n\\n")

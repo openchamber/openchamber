@@ -14,6 +14,7 @@ import {
 } from '@/components/chat/composer/state/composerTailInset';
 import { registerComposerInsetReader } from '@/components/chat/composer/state/composerInsetReaders';
 import { SessionErrorNotice } from '@/components/chat/SessionErrorNotice';
+import { SessionStopNotice } from '@/components/chat/SessionStopNotice';
 import { PromptNavigatorRail } from '../components/PromptNavigatorRail';
 import type { TimelineListHandle } from '@/hooks/useChatTimelineScroll';
 import { OverlayScrollbar } from '@/components/ui/OverlayScrollbar';
@@ -169,6 +170,7 @@ export const ChatViewport = React.memo(({
 
     const listFooter = React.useMemo(() => (
         <>
+            <SessionStopNotice sessionId={currentSessionId} directory={directory} />
             <SessionErrorNotice sessionId={currentSessionId} directory={directory} />
             {formsInChat && currentSessionId ? <TranscriptForms sessionId={currentSessionId} directory={directory} /> : null}
 

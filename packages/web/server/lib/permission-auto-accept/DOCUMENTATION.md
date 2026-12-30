@@ -8,7 +8,9 @@ VS Code keeps its own on/off policy in the extension host (see *UI ownership*); 
 
 ## Modes
 
-- `ask`: every request OpenCode's rules ask about waits for the user.
+These modes apply before approved `PermissionRequest` commands. A command can change the result within the administrator's limits.
+
+- `ask`: every request OpenCode's rules ask about waits for the user unless a command decides it.
 - `safety`: what OpenCode's rules ask about goes to the safety net; its "do not ask" runs the action, anything else shows the request with the reason. What the rules allow, a saved "Always allow" included, runs without the safety net.
 - `auto`: nothing asks except a configured deny, which stays a deny in every mode.
 
@@ -80,7 +82,11 @@ The plugin forwards the event as OpenCode gave it, `source` included, to `POST /
 
 ### Administrator's limits
 
-The policy file (`../enterprise-mode.ts`) can set `permissionModes`, the modes a session may use (Ask always among them), and `permissionDefaultMode`. A session whose mode is outside the set runs as Ask: the stored mode stays, and acts again once the policy allows it. Every reader applies the limits where it reads (`withAgentPolicy`): the default on `session.created`, the settings clients get, the default written into each isolated space. The plugin reads `permissionModes` itself, from the policy file paths baked into its source, on every evaluation: a missing file limits nothing, a file it cannot read or parse, or a `permissionModes` that is no list of modes, allows Ask only. Several files (inside a space the host's `permission-default.json` as well) allow what all of them allow. The plugin checks only `permissionModes` itself; for a file broken elsewhere, the server writes `broken-policy.json` next to the plugin with Ask only whenever it writes the plugin (start, and each policy change while it owns the managed config file), and the plugin counts it as one more limits file. The agent can delete that file, which only matters while the administrator's file is broken. Inside an isolated space the host's `permission-default.json` is writable by the agent like everything there (`../spaces/DOCUMENTATION.md`, *Default permission mode*), so the limit in a space holds against the user's clicks, not against the agent. The UI offers only the allowed modes and shows a stored other mode as Ask.
+The policy file (`../enterprise-mode.ts`) can set `permissionModes`, the modes a session may use (Ask always among them), and `permissionDefaultMode`. A session whose mode is outside the set runs as Ask: the stored mode stays, and acts again once the policy allows it. Every reader applies the limits where it reads (`withAgentPolicy`): the default on `session.created`, the settings clients get, the default written into each isolated space. The plugin reads `permissionModes` itself, from the policy file paths baked into its source, on every evaluation: a missing file limits nothing, a file it cannot read or parse, or a `permissionModes` that is no list of modes, allows Ask only. Several files (inside a space the host's `permission-default.json` as well) allow what all of them allow. The plugin checks only `permissionModes` itself. For a file broken elsewhere, the server writes `broken-policy.json` with Ask only beside each plugin. It refreshes this file when it writes the managed plugin or syncs the active external bridge. Both plugins count it as one more limits file. The agent can delete that file, which only matters while the administrator's file is broken. Inside an isolated space the host's `permission-default.json` is writable by the agent like everything there (`../spaces/DOCUMENTATION.md`, *Default permission mode*), so the limit in a space holds against the user's clicks, not against the agent. The UI offers only the allowed modes and shows a stored other mode as Ask.
+
+When a rule asks and the administrator allows only Ask or excludes the stored mode, a command can still deny the action. It cannot approve it. An explicit rule allow stays eligible for normal hook evaluation.
+
+OpenCode passes the same event to both evaluators. The mode evaluator records the original Ask in a shared `WeakMap` keyed by that event, along with a check that reads the current limits. The command evaluator sends `rule_effect: "ask"` to the callback if the mode already changed the result to allow. It checks limits again after the last asynchronous operation, so a new restriction also applies to a pending decision.
 
 ### Why the plugin reads the policy file and not a copy the server keeps
 

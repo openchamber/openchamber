@@ -381,6 +381,18 @@ describe('what the index keeps of a waiting request', () => {
     return bySession().get('s1')?.forms[0];
   };
 
+  test('hook approval summaries keep only the display fields across live and restored requests', async () => {
+    const metadata = { kind: 'openchamber.hook-consent', tool: 'shell', target: 'echo **name** · /repo', reason: 'Check output' };
+    const form: FormRequest = {
+      id: 'guard', sessionID: 's1', title: 'Approval required', metadata: { ...metadata, privateField: 'omit me' },
+      fields: [{ key: 'approval', type: 'string', custom: false, required: true,
+        options: [{ value: 'no', label: 'Reject' }, { value: 'onaylıyorum', label: 'Once' }, { value: 'session', label: 'Session' }] }],
+    };
+    const expected = { ...form, metadata };
+    expect(fromLive(form)).toEqual(expected);
+    expect(await fromSnapshot(form)).toEqual(expected);
+  });
+
   const answerable: FormRequest[] = [
     questionForm('one', [choice('q0')]),
     questionForm('three', [

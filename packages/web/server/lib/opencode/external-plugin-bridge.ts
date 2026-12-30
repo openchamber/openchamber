@@ -5,7 +5,9 @@ import { z } from 'zod';
 import { createDynamicAgentToolPluginFragment } from '../agent-tool/external-plugin-fragment.js';
 import { isLimitFailoverConfigured } from '../limit-failover/policy.js';
 import { LIMIT_FAILOVER_PLUGIN_HELPERS, createLimitFailoverSetupCode } from '../limit-failover/runtime.js';
-import { createPermissionHookPluginHelpers, createPermissionHookSetupCode } from '../permission-auto-accept/hook.js';
+import { policyFilePaths } from '../enterprise-mode.js';
+import { brokenPolicyLimit, createPermissionHookPluginHelpers, createPermissionHookSetupCode, type PermissionHookPluginDependencies } from '../permission-auto-accept/hook.js';
+import { HOOKS_PLUGIN_HELPERS, createHooksSetupCode } from '../hooks/plugin.js';
 import { AGENT_SHELL_PLUGIN_HELPERS, createAgentShellSetupCode } from '../environment/agent-shell.js';
 import { createShellDescriptionHookCode, SHELL_DESCRIPTION_PLUGIN_HELPERS } from './shell-description-plugin.js';
 import { isSharingAvailable } from '../share-pages/relay-client.js';
@@ -107,7 +109,8 @@ export interface ExternalBridgePayload {
   commands: ExternalBridgeCommandEntry[];
 }
 
-export interface ExternalPluginBridgeDependencies {
+export interface ExternalPluginBridgeDependencies extends Pick<PermissionHookPluginDependencies, 'readPolicy'> {
+  permissionLimitFiles?: readonly string[];
   fsPromises: Pick<typeof import('node:fs/promises'), 'mkdir' | 'writeFile' | 'rename' | 'rm' | 'readFile'> & Partial<Pick<typeof import('node:fs/promises'), 'readdir'>>;
   path: Pick<typeof import('node:path'), 'join' | 'basename'>;
   dataDir: string;
@@ -146,7 +149,7 @@ const resolveToolFlags = (settings: ManagedConfigSettings | null): ExternalBridg
   };
 };
 
-export const createExternalBridgePluginSource = (bridgeFilePath: string) => {
+export const createExternalBridgePluginSource = (bridgeFilePath: string, permissionLimitFiles?: readonly string[]) => {
   const agentTool = createDynamicAgentToolPluginFragment();
 
   return `import { execFile } from "node:child_process"
@@ -239,6 +242,12 @@ const permissionCallback = () => {
   return { url: new URL(PERMISSION_EVALUATE_ROUTE, connection.url).href, token: connection.token }
 }
 
+const hooksCallback = () => {
+  const connection = resolveConnection()
+  if (!connection) return null
+  return { url: connection.url, token: connection.token }
+}
+
 const agentShellCallback = () => {
   const connection = resolveConnection()
   if (!connection) return null
@@ -262,7 +271,8 @@ const commandsFingerprint = (connection) => {
 
 ${agentTool.helpers}
 ${LIMIT_FAILOVER_PLUGIN_HELPERS}
-${createPermissionHookPluginHelpers()}
+${createPermissionHookPluginHelpers(permissionLimitFiles)}
+${HOOKS_PLUGIN_HELPERS}
 ${AGENT_SHELL_PLUGIN_HELPERS}
 ${SHELL_DESCRIPTION_PLUGIN_HELPERS}
 ${SESSION_TITLE_PLUGIN_HELPERS}
@@ -380,6 +390,7 @@ ${agentTool.transformBody}
 ${agentTool.hooksSetup}
 ${createLimitFailoverSetupCode({ callbackExpr: 'failoverCallback()' })}
 ${createPermissionHookSetupCode({ callbackExpr: 'permissionCallback()', isActiveExpr: '!process.env.OPENCHAMBER_AGENT_TOOL_URL' })}
+${createHooksSetupCode({ callbackExpr: 'hooksCallback()', isActiveExpr: '!process.env.OPENCHAMBER_AGENT_TOOL_URL' })}
 ${createSessionTitleSetupCode({ isActiveExpr: 'Boolean(resolveConnection())' })}
 ${reviewSetup('resolveConnection()', 'Boolean(resolveConnection())')}
 ${createAgentShellSetupCode({ callbackExpr: 'agentShellCallback()' })}
@@ -503,8 +514,15 @@ export const createExternalPluginBridgeRuntime = ({
   ensureCredentials,
   isExternalLocal,
   collectSkillsAndCommands,
+  permissionLimitFiles = policyFilePaths(),
+  readPolicy,
 }: ExternalPluginBridgeDependencies) => {
   const pluginDirectory = path.join(dataDir, 'plugins', EXTERNAL_PLUGIN_ID);
+  const brokenPolicyFile = path.join(pluginDirectory, 'broken-policy.json');
+  const updatePluginFile = async (target: string, content: string) => {
+    const current = await fsPromises.readFile(target, 'utf8').catch(() => null);
+    if (current !== content) await writeFileAtomic(fsPromises, target, content);
+  };
   const bridgeFilePath = path.join(dataDir, EXTERNAL_BRIDGE_FILE_NAME);
   let materialized = false;
   let active = false;
@@ -514,12 +532,10 @@ export const createExternalPluginBridgeRuntime = ({
 
   const materializePlugin = async () => {
     await fsPromises.mkdir(pluginDirectory, { recursive: true });
-    const files = { 'package.json': PLUGIN_PACKAGE_JSON, 'index.js': createExternalBridgePluginSource(bridgeFilePath) };
-    for (const [name, content] of Object.entries(files)) {
-      const target = path.join(pluginDirectory, name);
-      const current = await fsPromises.readFile(target, 'utf8').catch(() => null);
-      if (current !== content) await writeFileAtomic(fsPromises, target, content);
-    }
+    await updatePluginFile(brokenPolicyFile, brokenPolicyLimit(readPolicy));
+    await updatePluginFile(path.join(pluginDirectory, 'package.json'), PLUGIN_PACKAGE_JSON);
+    const source = createExternalBridgePluginSource(bridgeFilePath, [...permissionLimitFiles, brokenPolicyFile]);
+    await updatePluginFile(path.join(pluginDirectory, 'index.js'), source);
     materialized = true;
     return pluginDirectory;
   };
@@ -575,9 +591,8 @@ export const createExternalPluginBridgeRuntime = ({
     if (!credentials) {
       return { active: false };
     }
-    if (!materialized) {
-      await materializePlugin();
-    }
+    if (materialized) await updatePluginFile(brokenPolicyFile, brokenPolicyLimit(readPolicy));
+    else await materializePlugin();
     const settings = await Promise.resolve(readSettings()).catch(() => null);
     if (stopped) {
       return { active: false };

@@ -7,6 +7,7 @@ This module owns server-side session creation, dispatch, forking, archive and me
 ## Invariants
 
 - The OpenCode session record is authoritative for metadata and archive state after migration. A pending legacy metadata entry overrides that record in reads and proxy responses until a metadata write to its session pushes it; a pending legacy archive entry, until migration succeeds. Archive entries distinguish a timestamp, an explicit unarchive represented by `null`, and an absent entry represented by `undefined`.
+- Every session OpenChamber creates or forks carries the `openchamber` metadata namespace from creation or fork repair, empty when no other mark applies. Consumers that identify OpenChamber sessions, such as hook runtimes and the agent-memory adapter, can run before asynchronous work state lands; an initially absent namespace would make them skip the session's first events.
 - Archive-file mutations, persistence, and rollback form one serialized transaction. Serializing only disk writes lets an older rollback erase a later committed batch from memory and from the next snapshot. Temporary files share the destination directory so rename exposes a complete snapshot atomically.
 - Archive writes remain disabled until the file is known. A missing file permits writes; a failed read preserves memory and permits a later retry. Loading merges into memory so changes made during loading survive. Malformed archive and metadata files are moved aside for recovery.
 - The session index and lead inventory need a complete archive overlay. They use

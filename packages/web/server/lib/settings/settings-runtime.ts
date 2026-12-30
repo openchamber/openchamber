@@ -59,7 +59,7 @@ export type SettingsRuntimeDependencies = Pick<Normalization,
   chatRoots?: string[];
 };
 
-export interface SettingsReadOptions { surface?: SettingsSurface | null; client?: string | null }
+export interface SettingsReadOptions { surface?: SettingsSurface | null; client?: string | null; requireInstance?: boolean }
 
 export interface SettingsWriteOptions extends SettingsReadOptions {
   profileUnreadable?: boolean;
@@ -566,8 +566,8 @@ export { readPersistedLocale } from './locale.js'; export const createSettingsRu
     return { status: 'ok', fields: result.document, revision: result.revision, missing: result.missing };
   };
 
-  const readSettingsWithStatus = async ({ surface = null }: SettingsReadOptions = {}, seeding = false): Promise<{ settings: SettingsDocument; profileUnreadable: boolean }> => {
-    const instance = await readInstanceSettingsFromDisk();
+  const readSettingsWithStatus = async ({ surface = null, requireInstance = false }: SettingsReadOptions = {}, seeding = false): Promise<{ settings: SettingsDocument; profileUnreadable: boolean }> => {
+    const instance = requireInstance ? await settingsFileState.readAuthoritativeSettings() : await readInstanceSettingsFromDisk();
     const preferences = await readPreferenceFields();
     if (preferences.status === 'failed') {
       preferencesUnavailable = true;
@@ -577,7 +577,7 @@ export { readPersistedLocale } from './locale.js'; export const createSettingsRu
     if (preferences.status === 'missing') {
       try {
         if (settingsFileState.isUnreadable('settings')) return { profileUnreadable: false, settings: instance };
-        if (!seeding) return await withSettingsRecoveryLock(SETTINGS_FILE_PATH, () => readSettingsWithStatus({ surface }, true));
+        if (!seeding) return await withSettingsRecoveryLock(SETTINGS_FILE_PATH, () => readSettingsWithStatus({ surface, requireInstance }, true));
         const seeded = seedPreferencesFrom(instance, Date.now());
         await writeJsonFileAtomic(PREFERENCES_FILE_PATH, serializePreferencesDocument(seeded), { expectedRevision: preferences.revision ?? 0 });
       } catch (error) {
@@ -910,9 +910,9 @@ export { readPersistedLocale } from './locale.js'; export const createSettingsRu
     return { settings: changed ? next : settings, changed };
   };
 
-  const readMigratedSettings = async ({ surface = null }: SettingsReadOptions = {}) => {
-    await refreshCanonicalPaths(await readSettingsFromDisk({ surface }));
-    const current = await readSettingsFromDisk({ surface });
+  const readMigratedSettings = async (options: SettingsReadOptions = {}) => {
+    await refreshCanonicalPaths(await readSettingsFromDisk(options));
+    const current = await readSettingsFromDisk(options);
     const migration1 = await migrateSettingsFromLegacyLastDirectory(current);
     const migration2 = await migrateSettingsFromLegacyThemePreferences(migration1.settings);
     const migration3 = await migrateSettingsFromLegacyCollapsedProjects(migration2.settings);

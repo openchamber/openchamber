@@ -218,7 +218,7 @@ Each canonical project ID starts at version zero. Removing a project advances th
 - `createSettingsRuntime(dependencies)`: creates settings lifecycle runtime for read/migrate/persist concerns.
 - Returned API:
   - `readSettingsFromDisk()`
-  - `readSettingsFromDiskMigrated()`
+  - `readSettingsFromDiskMigrated()` keeps the last readable instance for ordinary clients. Hook dispatch passes `{ requireInstance: true }` so a failed settings read cannot substitute a cached or empty project registry. A first read with no file remains a valid empty instance.
   - `writeSettingsToDisk(settings)`
   - `persistSettings(changes)`
   - `updateSettingsFromDisk(mutate)`: read-modify-write for a server-side feature

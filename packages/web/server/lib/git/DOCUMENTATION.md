@@ -7,7 +7,7 @@ This module provides Git repository operations for the web server runtime, inclu
 - `packages/web/server/lib/git/`: Git module directory containing all Git-related functionality.
   - `index.js`: Public API entry point imported by `packages/web/server/index.js`.
   - `routes.js`: Express route registration for `/api/git/*` endpoints.
-  - `service.js`: Core Git operations (repository, branch, worktree, commit, merge/rebase, status/diff, log).
+  - `service.js`: Core Git operations (repository, branch, worktree, commit, merge/rebase, status/diff, log). `probeRepository(directory, { strict: true })` supplies the Git directory and checkout root together. Hook dispatch uses this result to distinguish an ordinary folder from an inaccessible repository.
   - `credentials.js`: Git credentials management.
   - `task-title-session.js`: a worktree task title copied from a session, and following that session's renames.
   - `identity-storage.js`: Git identity profile storage — signature (user.name, user.email, signing) plus the optional provider account and transport the identity authenticates with.

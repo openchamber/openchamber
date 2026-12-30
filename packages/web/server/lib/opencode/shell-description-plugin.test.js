@@ -90,6 +90,7 @@ describe('shell description plugin', () => {
     expect(others).toEqual(before.properties);
     expect(description).toMatchObject({ type: 'string' });
     expect(description.description).toContain('language the user writes in');
+    expect(description.description).toContain('why');
     expect(Schema.toJsonSchemaDocument(tool.input).schema.required).toEqual(['command']);
     expect(tool.execute).toBe(execute);
     expect(tool.options).toBe(options);

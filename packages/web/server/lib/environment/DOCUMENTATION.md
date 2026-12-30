@@ -100,7 +100,10 @@ worktree setup commands and `/api/fs/exec`. There are two layers:
   call. `forAgentShell(dir)` answers command output and project variables
   only, for a project whose `agents` flag is on and never in enterprise mode;
   an agent's command counts as a user action, so it may run the command. `projectIdFor(dir)` answers the same project lookup alone, for the
-  saved secrets.
+  saved secrets. Before offering a session grant, `agentShellVariableNames`
+  returns the names of the project variables the shell would receive. A dynamic
+  environment returns `null` because the approval check cannot run a command to
+  discover its output.
 - `agent-shell.ts`: the project layer for agents' shell commands. OpenCode's
   `shell` `create.before` hook (since 2.2.4) runs before every shell command
   an agent or the user starts in OpenCode and may edit its environment. A

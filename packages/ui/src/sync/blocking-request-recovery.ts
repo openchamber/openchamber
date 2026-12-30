@@ -13,7 +13,7 @@ import { captureRuntimeInstance } from "@/lib/runtime-switch"
 import { isViewedInCurrentSession } from "./viewed-sessions"
 import { detachedChildDirectory } from "./detached-child"
 import { sessionReadDirectory } from "./session-read-directory"
-import { getFormToastKey, pendingFormToastIds, FORM_TOAST_DESCRIPTION, formToastAction, pendingPermissionToastIds, openRequestFromToast } from "./sync-request-notifications"
+import { notifyFormCreated, pendingPermissionToastIds, openRequestFromToast } from "./sync-request-notifications"
 
 const candidateGroups = <T>(groups: Record<string, T[]>, candidateIds: ReadonlySet<string>) => (
   Object.fromEntries(Object.entries(groups).filter(([sessionId]) => candidateIds.has(sessionId)))
@@ -104,18 +104,9 @@ async function resyncListedRequests(
 
       for (const [sessionId, sessionForms] of Object.entries(grouped)) {
         const knownIds = new Set((before.form[sessionId] ?? []).map((item) => item.id))
-        const isViewed = options?.quiet || isViewedInCurrentSession(directory, sessionId)
-        if (isViewed) continue
+        if (options?.quiet) continue
         for (const form of sessionForms) {
-          if (knownIds.has(form.id)) continue
-          const toastKey = getFormToastKey(sessionId, form.id)
-          if (!toastKey || pendingFormToastIds.has(toastKey)) continue
-          pendingFormToastIds.add(toastKey)
-          toast.info(form.title, {
-            id: `form-${toastKey}`,
-            description: FORM_TOAST_DESCRIPTION,
-            action: formToastAction(sessionId, directory, form.id),
-          })
+          if (!knownIds.has(form.id)) notifyFormCreated(form, directory)
         }
       }
 

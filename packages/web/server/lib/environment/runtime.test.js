@@ -110,6 +110,18 @@ describe('environment runtime', () => {
     expect(await runtime.forDirectory(path.join(root, 'elsewhere'))).toEqual({ A: '1' });
   });
 
+  it('describes project overrides for consent without exposing values or executing commands', async () => {
+    const spawn = vi.fn();
+    const runtime = createRuntime({ spawn });
+    await store.updateProject('path_project', { variables: { GH_HOST: 'example.test' } });
+    expect(await runtime.agentShellVariableNames(projectPath)).toEqual(['GH_HOST']);
+    await store.updateProject('path_project', { command: 'direnv export json' });
+    expect(await runtime.agentShellVariableNames(projectPath)).toBeNull();
+    await store.updateProject('path_project', { agents: false });
+    expect(await runtime.agentShellVariableNames(projectPath)).toEqual([]);
+    expect(spawn).not.toHaveBeenCalled();
+  });
+
   it('answers null when nothing is configured', async () => {
     const runtime = createRuntime();
     expect(await runtime.forDirectory(projectPath, USER_ACTION)).toBeNull();

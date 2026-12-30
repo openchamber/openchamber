@@ -302,6 +302,19 @@ describe('session title plugin', () => {
       expect(draft.messages[0].content[1].text).toContain('The reconnect backoff never resets');
     });
 
+    it('keeps diagnostics from a rejected prompt out of the title of a short retry', async () => {
+      const source = 'openchamber-hooks';
+      const draft = await runHook([
+        { type: 'synthetic', text: 'Hook blocked: UserPromptSubmit', metadata: { source, hookNotice: { status: 'blocked' } } },
+        { type: 'synthetic', text: 'private diagnostic', metadata: { source } },
+        { type: 'synthetic', text: 'startup policy', metadata: { source, hook_event: 'SessionStart' } },
+        comment, { type: 'user', text: 'retry' },
+      ], 'retry');
+      expect(JSON.stringify(draft.messages)).not.toMatch(/Hook blocked|private diagnostic/);
+      expect(draft.messages[0].content[1].text).toContain('startup policy');
+      expect(draft.messages[0].content[1].text).toContain('The reconnect backoff never resets');
+    });
+
     it('leaves a first message that names the topic alone', async () => {
       const text = 'Why does the relay reconnect so slowly after sleep?';
       const draft = await runHook([comment, { type: 'user', text }], text);

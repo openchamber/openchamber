@@ -243,6 +243,12 @@ OpenCode access.
   and cannot save old answers under a newly selected runtime.
 - Form exports omit local routing IDs, while a recovered question's new-turn
   context includes only answered fields and preserves their typed values.
+- Hook approval forms show the agent's purpose separately from the guard's
+  reason. Shell commands and known working directories appear as literal text in a
+  closed disclosure. Older JSON prompts keep command line breaks and use the
+  request directory when the command has no working directory of its own.
+  The dock, transcript and overview translate only the decisions offered by
+  the plugin. An older `session` answer is always exact.
 - Status-label width uses horizontal clipping so subpixel overflow cannot create
   a scrollbar and vertical clipping cannot cut descenders. Working-status
   presentation stays separate from the composer's own status bar.
@@ -257,8 +263,8 @@ check. The check takes the copy icon's place and a live region announces it;
 only a failure opens a toast. In the model picker the wrapper of
 `CopyModelIdButton` hides together with its button, because an empty slot would
 keep a gap in the row. In `FormFieldControl` and the workflow question the whole
-row is the button, so its checkbox or radio is `inert`: it takes no focus or
-click of its own.
+row is the button. A form's radio mark is a decorative span. Embedded controls
+are `inert` so the row has one focus stop and handles the click once.
 
 `PermissionActions` and `WebSearchConsent` get the answer that is on its way,
 not only a busy flag, so the button that gave it shows the progress.

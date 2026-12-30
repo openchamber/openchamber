@@ -60,7 +60,7 @@ export interface NotificationTriggerEvent extends NotificationTemplateEvent {
     turnStartedAt?: JsonField;
     turnEnded?: JsonField;
     turnEndedAt?: number;
-    form?: { id?: JsonField; title?: JsonField; fields?: JsonField } | null;
+    form?: { id?: JsonField; title?: JsonField; fields?: JsonField; metadata?: JsonField } | null;
     page?: { id?: JsonField; title?: JsonField } | null;
     formID?: JsonField;
     pageID?: JsonField;
@@ -361,7 +361,7 @@ export const createNotificationTriggerRuntime = (deps: NotificationTriggerDepend
     const header = isString(form?.title) ? form.title.trim() : '';
     const firstField = isJsonArray(form?.fields) ? form.fields[0] : null;
     const title = jsonField(firstField, 'title');
-    const description = jsonField(firstField, 'description');
+    const description = jsonField(form?.metadata, 'kind') === 'openchamber.hook-consent' ? null : jsonField(firstField, 'description');
     const fieldTitle = isString(title) ? title.trim() : '';
     const fieldDescription = isString(description) ? description.trim() : '';
     const id = form?.id || null;

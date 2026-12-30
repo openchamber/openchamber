@@ -2,6 +2,7 @@ import { z } from 'zod';
 import type { JsonValue, Metadata, PermissionRuleset, Session } from '@/lib/opencode/model';
 import { isOperatorChildSession, permissionsAfterTakeOver } from '@/lib/sessionOperatorChild';
 import { getSessionGoal } from '@/lib/sessionGoalMetadata';
+import { withOpenChamberNamespace } from '@/lib/sessionWorkTitle';
 
 
 const MetadataRecordSchema = z.record(z.string(), z.json());
@@ -142,6 +143,8 @@ function hasInheritedPin(fork: Session, sourceSessionId: string): boolean {
 const hasSourceOwnedLinks = (fork: Session): boolean =>
   fork.metadata !== undefined && withoutSourceOwnedLinks(fork.metadata) !== fork.metadata;
 
+const hasOpenChamberNamespace = (fork: Session): boolean => asRecord(fork.metadata?.openchamber) !== null;
+
 export async function applyForkInheritance(
   sourceSessionId: string,
   fork: Session,
@@ -169,10 +172,11 @@ export async function applyForkInheritance(
   }
 
   try {
-    if (hasSourceOwnedLinks(fork) || inlineObjective !== null) {
+    if (hasSourceOwnedLinks(fork) || inlineObjective !== null || !hasOpenChamberNamespace(fork)) {
       await deps.patchMetadata(fork.id, (metadata) => {
         const cleaned = withoutSourceOwnedLinks(metadata);
-        return goal && inlineObjective !== null ? withInlineGoalObjective(cleaned, goal.id, inlineObjective) : cleaned;
+        const updated = goal && inlineObjective !== null ? withInlineGoalObjective(cleaned, goal.id, inlineObjective) : cleaned;
+        return withOpenChamberNamespace(updated);
       });
     }
   } catch (error) {

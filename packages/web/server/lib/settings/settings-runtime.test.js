@@ -65,6 +65,22 @@ const createRuntime = async ({
 };
 
 describe('settings runtime', () => {
+  it('distinguishes an unreadable instance from a genuinely empty project registry for hook decisions', async () => {
+    const { runtime, settingsFilePath, cleanup } = await createRuntime({ mergePersistedSettings: (current, changes) => ({ ...current, ...changes }) });
+    const read = () => runtime.readSettingsFromDiskMigrated({ requireInstance: true });
+    try {
+      await fsPromises.writeFile(settingsFilePath, '{bad');
+      await expect(read()).rejects.toThrow('Cannot read settings.json');
+      await fsPromises.writeFile(settingsFilePath, JSON.stringify({ projects: [] }));
+      expect((await read()).projects).toEqual([]);
+      await fsPromises.writeFile(settingsFilePath, '{bad');
+      await expect(read()).rejects.toThrow('Cannot read settings.json');
+      expect((await runtime.readSettingsFromDiskMigrated()).projects).toEqual([]);
+    } finally {
+      await cleanup();
+    }
+  });
+
   it('reads the persisted locale from preferences when the legacy settings mirror omits it', async () => {
     const { runtime, settingsFilePath, tempRoot, cleanup } = await createRuntime({
       mergePersistedSettings: (current, changes) => ({ ...current, ...changes }),

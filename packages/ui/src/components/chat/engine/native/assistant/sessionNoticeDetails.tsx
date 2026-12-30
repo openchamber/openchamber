@@ -1,22 +1,26 @@
 import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
 import { MarkdownRenderer } from '../../../MarkdownRenderer';
-import type { VideoNotice } from '@/lib/opencode/session-notices';
+import { HookResults } from '../../../message/HookResults';
+import type { SessionNoticeLine } from '../../../message/sessionNoticePresentation';
 import { GeneratedVideo } from '../../../message/SessionVideo';
 import type { IslandSink } from '../islandHub';
 
-export function mountSessionNoticeDetails(host: HTMLElement, islands: IslandSink, text: string, blockId: string, video: VideoNotice | undefined, directory: string | undefined, onMount: () => void) {
+type FoldedNotice = Extract<SessionNoticeLine, { mode: 'folded' }>;
+
+export function mountSessionNoticeDetails(host: HTMLElement, islands: IslandSink, notice: FoldedNotice, blockId: string, directory: string | undefined, onMount: () => void) {
     const ref = (node: HTMLDivElement | null) => { if (node) onMount(); };
-    const body = (value: string, clip: VideoNotice | undefined, folder: string | undefined) => (
+    const body = ({ text, video, hook }: FoldedNotice, folder: string | undefined) => (
         <ScrollableOverlay as="div" outerClassName="max-h-[60vh]" className="p-0"
             useScrollShadow scrollShadowSize={36} userIntentOnly data-scrollable="true">
             <div ref={ref}>
                 <div data-message-text-export-source="true">
-                    {clip ? <GeneratedVideo notice={clip} directory={folder ?? ''} />
-                        : <MarkdownRenderer content={value} messageId={blockId} isAnimated={false} isStreaming={false} variant="assistant" />}
+                    {hook ? <HookResults hook={hook} />
+                        : video ? <GeneratedVideo notice={video} directory={folder ?? ''} />
+                            : <MarkdownRenderer content={text} messageId={blockId} isAnimated={false} isStreaming={false} variant="assistant" />}
                 </div>
             </div>
         </ScrollableOverlay>
     );
-    const handle = islands.mount(host, body(text, video, directory));
+    const handle = islands.mount(host, body(notice, directory));
     return { update: (...args: Parameters<typeof body>) => handle.update(body(...args)), dispose: () => handle.dispose() };
 }

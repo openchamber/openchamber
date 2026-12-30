@@ -8,6 +8,7 @@ import { formatModelSelection } from './config-v2.js';
 import { MANAGED_CONFIG_FILE_NAME } from './instance-dir.js';
 import { titleModelOf, type TitleModelSettings } from '../small-model/title-model.js';
 import { materializePermissionHookPlugin } from '../permission-auto-accept/hook.js';
+import { materializeHooksPlugin } from '../hooks/plugin.js';
 import { policyFilePaths } from '../enterprise-mode.js';
 import { materializeAgentShellPlugin } from '../environment/agent-shell.js';
 import { materializeShellDescriptionPlugin } from './shell-description-plugin.js';
@@ -173,6 +174,7 @@ export const createManagedConfigRuntime = ({
       directories.push(await limitFailoverRuntime.materializePlugin(targetDir));
     }
     directories.push(await materializePermissionHookPlugin({ fsPromises, path, instanceDir: targetDir, limitFiles: permissionLimitFiles }));
+    directories.push(await materializeHooksPlugin({ fsPromises, path, instanceDir: targetDir }));
     directories.push(await materializeSessionTitlePlugin({ fsPromises, path, instanceDir: targetDir }));
     directories.push(await materializeAgentShellPlugin({ fsPromises, path, instanceDir: targetDir }));
     directories.push(await materializeShellDescriptionPlugin({ fsPromises, path, instanceDir: targetDir }));

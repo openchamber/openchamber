@@ -1,6 +1,7 @@
 import React from 'react';
 import { usePlayMessageTTS } from '@/hooks/useMessageTTS';
 import { useI18n } from '@/lib/i18n';
+import { hookConsentPreview } from '@/lib/opencode/hook-consent';
 import type { Session } from '@/lib/opencode/model';
 import { getLeadDigest } from '@/lib/sessionLead';
 import type { Conversation } from '@/lib/voice/conversation';
@@ -25,6 +26,12 @@ export function useConversationRequests(conversation: Conversation, sessionId: s
                 lines.push(t('chat.permissionCard.title'), summary.tool ? t(summary.titleKey, { tool: summary.tool }) : t(summary.titleKey));
             }
             for (const form of forms) {
+                const consent = hookConsentPreview(form, t);
+                if (consent) {
+                    lines.push(consent.title);
+                    if (consent.action) lines.push(consent.action);
+                    continue;
+                }
                 lines.push(form.title);
                 for (const field of form.fields) {
                     if (field.title && field.title !== form.title) lines.push(field.title);

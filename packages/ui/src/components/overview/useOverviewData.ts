@@ -1,4 +1,5 @@
 import React from 'react';
+import { hookConsentPreview, isUnsupportedHookConsent } from '@/lib/opencode/hook-consent';
 import { isAnswerableField, type AnswerableField } from '@/components/chat/formCardState';
 import { formSignatureOf } from '@/components/chat/formDrafts';
 import { safetyKindLabelKey, summarizePermission } from '@/components/chat/permissionSummary';
@@ -475,7 +476,7 @@ export function useOverviewData(): OverviewData {
 }
 
 export const answerableFields = (form: BlockingFormRequest): AnswerableField[] | null => (
-  form.metadata?.kind === 'websearch.provider' ? null : form.fields?.filter(isAnswerableField) ?? null
+  form.metadata?.kind === 'websearch.provider' || isUnsupportedHookConsent(form) ? null : form.fields?.filter(isAnswerableField) ?? null
 );
 
 export function useAskedText(): (ask: OverviewAsk) => string | null {
@@ -484,6 +485,8 @@ export function useAskedText(): (ask: OverviewAsk) => string | null {
   return (ask) => {
     if (ask.kind === 'page') return ask.request.title || null;
     if (ask.kind === 'form') {
+      const consent = hookConsentPreview(ask.request, t);
+      if (consent) return consent.action ?? consent.title;
       const { fields, title } = ask.request;
       const asked = fields?.[0]?.description?.trim() || fields?.[0]?.title?.trim() || title;
       if (!fields || fields.length < 2) return asked || null;

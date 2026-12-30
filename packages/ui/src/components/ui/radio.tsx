@@ -13,6 +13,27 @@ interface RadioProps {
   deselectable?: boolean;
 }
 
+const radioStyle = (checked: boolean, className?: string) => cn(
+  'oc-choice-radio oc-control-choice oc-control-ink oc-control-focus oc-control-focus-outside oc-control-touch group/radio relative flex size-3.5 min-h-3.5 min-w-3.5 shrink-0 self-center items-center justify-center rounded-full outline-none',
+  '[--choice-border:color-mix(in_srgb,var(--foreground)_40%,var(--interactive-border))]',
+  'transition-[background-color,box-shadow] duration-150 ease-out motion-reduce:transition-none',
+  checked
+    ? 'bg-[var(--oc-control-solid)] enabled:hover:bg-[color-mix(in_srgb,var(--oc-control-solid)_90%,var(--oc-control-ink))]'
+    : 'bg-transparent shadow-[inset_0_0_0_1px_var(--choice-border)] enabled:hover:shadow-[inset_0_0_0_1px_color-mix(in_srgb,var(--foreground)_65%,var(--interactive-border))]',
+  'disabled:cursor-not-allowed disabled:opacity-50',
+  className,
+);
+
+const RadioDot = ({ checked }: { checked: boolean }) => (
+  <span aria-hidden className={cn('oc-control-knob block size-1.5 rounded-full bg-[var(--oc-control-ink)]', !checked && 'opacity-0')} />
+);
+
+export const RadioMark = ({ checked }: { checked: boolean }) => (
+  <span aria-hidden data-checked={checked || undefined} className={radioStyle(checked)}>
+    <RadioDot checked={checked} />
+  </span>
+);
+
 export const Radio = React.memo<RadioProps>(function Radio({
   checked,
   onChange,
@@ -55,24 +76,9 @@ export const Radio = React.memo<RadioProps>(function Radio({
       aria-label={ariaLabel}
       aria-labelledby={ariaLabelledBy}
       aria-describedby={ariaDescribedBy}
-      className={cn(
-        'oc-choice-radio oc-control-choice oc-control-ink oc-control-focus oc-control-focus-outside oc-control-touch group/radio relative flex size-3.5 min-h-3.5 min-w-3.5 shrink-0 self-center items-center justify-center rounded-full outline-none',
-        '[--choice-border:color-mix(in_srgb,var(--foreground)_40%,var(--interactive-border))]',
-        'transition-[background-color,box-shadow] duration-150 ease-out motion-reduce:transition-none',
-        checked
-          ? 'bg-[var(--oc-control-solid)] enabled:hover:bg-[color-mix(in_srgb,var(--oc-control-solid)_90%,var(--oc-control-ink))]'
-          : 'bg-transparent shadow-[inset_0_0_0_1px_var(--choice-border)] enabled:hover:shadow-[inset_0_0_0_1px_color-mix(in_srgb,var(--foreground)_65%,var(--interactive-border))]',
-        'disabled:cursor-not-allowed disabled:opacity-50',
-        className,
-      )}
+      className={radioStyle(checked, className)}
     >
-      <span
-        aria-hidden
-        className={cn(
-          'oc-control-knob block size-1.5 rounded-full bg-[var(--oc-control-ink)]',
-          !checked && 'opacity-0',
-        )}
-      />
+      <RadioDot checked={checked} />
     </button>
   );
 });

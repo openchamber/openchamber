@@ -92,6 +92,7 @@ The repository credential helper is compared with `originalUrl` without its quer
 - `shutdown-runtime.ts`: graceful teardown. It stops [chat-directory cleanup](../chat-directories/DOCUMENTATION.md) before the watcher and OpenCode so pending checks cannot start a removal during teardown, and stops `laterPagesRuntime` alongside the other session and wait runtimes.
 
 ## Public exports (bootstrap-runtime.js)
+- `agentToolRoutes(...callbacks)` registers agent tools first and passes the same request authorization function to each callback in order.
 - `createBootstrapRuntime(dependencies)`: creates runtime for base app route bootstrap and UI auth controller initialization.
 - Returned API:
   - `setupBaseRoutes(app, options)`

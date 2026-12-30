@@ -12,6 +12,7 @@ import { isChatActionUnavailable, useChatActionUnavailable } from '@/components/
 import { toast } from '@/components/ui';
 import { Button, ButtonFeedback } from '@/components/ui/button';
 import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
+import { presentHookConsent } from '@/lib/opencode/hook-consent';
 import { useI18n } from '@/lib/i18n';
 import { isIMECompositionEvent } from '@/lib/ime';
 import { nodeIdOfLocation } from '@/lib/locations/location';
@@ -109,10 +110,12 @@ export const OverviewAnswer: React.FC<{
     void submit();
   };
 
-  const questions = fields.map((field) => (
+  const consent = presentHookConsent(form, t);
+  const questions = (consent?.fields ?? fields).map((field) => (
     <FormFieldControl
       key={field.key}
       field={field}
+      commandDetails={consent?.commandDetails}
       values={values}
       missing={[]}
       showErrors={false}
@@ -127,7 +130,7 @@ export const OverviewAnswer: React.FC<{
       ref={focusArea}
       id={id}
       role="region"
-      aria-label={form.title || t('chat.formCard.inputNeeded')}
+      aria-label={consent?.title || form.title || t('chat.formCard.inputNeeded')}
       tabIndex={-1}
       className="flex min-w-0 flex-col gap-1 pe-2 ps-8 pb-2 [overflow-wrap:anywhere] focus-visible:outline-none"
     >

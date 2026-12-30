@@ -97,8 +97,9 @@ The server projects those persisted parts into model context without importing
 the UI runtime: code comments, file/chat quotes, browser annotations, PR comments,
 checks, terminal selections, and linked repository and tracker items remain attached to
 the user turn even when their transport part is synthetic. The OpenCode
-`opencodeComment` mirror is also accepted. Unrecognized synthetic prompts and
-ignored parts are excluded. Malformed attached text fails the generation.
+`opencodeComment` mirror is also accepted. Hook diagnostics stay out of recaps
+and suggested replies. Only a `SessionStart` message without a notice supplies
+context from the hooks plugin. Malformed attached text fails the generation.
 Older messages still carry the legacy kinds `github-issue`, `github-pr`, and
 `linear-issue`, which are accepted alongside the current `repository-issue`,
 `repository-discussion`, `change-request`, and `tracker-item`. A legacy

@@ -114,7 +114,7 @@ function readMessage(message: AssistRecord): AssistMessage {
       if (part?.type === 'text' && isString(part.text)) blocks.push(part.text);
     }
     activity = readActivity(content);
-  } else if (role === 'synthetic') {
+  } else if (role === 'synthetic' && !isHookNoticeMessage(message)) {
     const attached = attachedText(message);
     if (attached) {
       blocks.push(attached.text);
@@ -222,6 +222,7 @@ export async function loadAssistContext({ readPage, signal }: PageReader): Promi
   return null;
 }
 import type { JsonValue, SessionMessageAssistant, SessionMessagesResponse } from '@opencode/client';
+import { isHookNoticeMessage } from '../hooks/plugin-contract.js';
 import { isRecord, isString } from '../shared/guards.js';
 import { readActivity, readBackgroundResult, STARTED } from './activity.js';
 import type { AssistContentPart } from './activity.js';

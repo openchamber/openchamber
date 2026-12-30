@@ -106,7 +106,7 @@ describe('agent session destinations', () => {
       metadata: { openchamber: { startedByExtension: 'desk' } },
     }));
     await sessionService.create({ directory: projectPath, startedByExtension: 'forged' });
-    expect(client.session.create.mock.lastCall[0].metadata).toBeUndefined();
+    expect(client.session.create.mock.lastCall[0].metadata).toEqual({ openchamber: {} });
   });
 
   it('creates a chat when there are no registered projects or caller directory', async () => {

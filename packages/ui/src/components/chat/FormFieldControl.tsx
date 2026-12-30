@@ -2,8 +2,9 @@ import React from 'react';
 import type { FormField } from '@/lib/opencode/model';
 import { useEmojiPicker } from '@/components/emoji/useEmojiPicker';
 import { Checkbox } from '@/components/ui/checkbox';
+import { DisclosureSummary } from '@/components/ui/disclosure-summary';
 import { Input } from '@/components/ui/input';
-import { Radio } from '@/components/ui/radio';
+import { RadioMark } from '@/components/ui/radio';
 import { Icon } from '@/components/icon/Icon';
 import { cn } from '@/lib/utils';
 import { useI18n } from '@/lib/i18n';
@@ -84,6 +85,7 @@ const AutoGrowTextarea = React.memo(function AutoGrowTextarea({
 
 export interface FormFieldControlProps {
     field: FormField;
+    commandDetails?: string;
     values: FormValues;
     missing: string[];
     showErrors: boolean;
@@ -92,7 +94,7 @@ export interface FormFieldControlProps {
     onTextKeyDown: (event: React.KeyboardEvent<HTMLTextAreaElement>) => void;
 }
 
-export function FormFieldControl({ field, values, missing, showErrors, isResponding, updateValue, onTextKeyDown }: FormFieldControlProps) {
+export function FormFieldControl({ field, commandDetails, values, missing, showErrors, isResponding, updateValue, onTextKeyDown }: FormFieldControlProps) {
 const { t } = useI18n();
 const value = valueOf(values, field.key);
 const isMissing = showErrors && missing.includes(field.key);
@@ -113,7 +115,17 @@ return (
                     <span className="typography-micro text-muted-foreground">{t('chat.formCard.required')}</span>
                 ) : null}
             </div>
-            {field.description ? (
+            {commandDetails ? (
+                <div className="typography-meta mb-1 min-w-0 [overflow-wrap:anywhere]">
+                    {field.description ? <div className="whitespace-pre-wrap">{field.description}</div> : null}
+                    <details key={commandDetails} className="typography-micro mt-1 text-muted-foreground">
+                        <DisclosureSummary className="w-fit rounded-sm hover:text-foreground focus-visible:outline">
+                            {t('chat.sharedPage.draft.technical')}
+                        </DisclosureSummary>
+                        <pre dir="ltr" className="oc-raised mt-1 max-h-40 overflow-auto whitespace-pre-wrap rounded-md p-2 text-start text-foreground">{commandDetails}</pre>
+                    </details>
+                </div>
+            ) : field.description ? (
                 <FormMarkdown content={field.description} size="micro" className="text-muted-foreground mb-1" />
             ) : null}
 
@@ -186,13 +198,11 @@ return (
                                 )}
                             >
                                 <div className="flex items-center gap-2">
-                                    <span inert className="contents">
-                                        {multiple ? (
+                                    {multiple ? (
+                                        <span inert className="contents">
                                             <Checkbox checked={selected} onChange={toggle} disabled={isResponding} />
-                                        ) : (
-                                            <Radio checked={selected} onChange={toggle} disabled={isResponding} deselectable />
-                                        )}
-                                    </span>
+                                        </span>
+                                    ) : <RadioMark checked={selected} />}
                                     <span
                                         className={cn(
                                             'typography-meta min-w-0 [overflow-wrap:anywhere]',

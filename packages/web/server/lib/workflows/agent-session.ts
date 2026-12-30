@@ -626,7 +626,7 @@ export const createWorkflowAgentSessions = ({
   const createSession: AgentSessions['createSession'] = async ({ directory, title }) => {
     const client = await getClient(directory);
     const location = { directory: await canonicalizeWith(getSessionDirectoryCanonicalizer?.(), directory) };
-    return sessionSchema.parse(await client.session.create({ title, location })).id;
+    return sessionSchema.parse(await client.session.create({ title, location, metadata: { openchamber: {} } })).id;
   };
 
   const followUp: AgentSessions['followUp'] = async ({ runId, requestId, directory, sessionId, text, signal, onPrompt, admission }) => {

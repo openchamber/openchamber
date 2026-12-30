@@ -14,6 +14,7 @@ import { useRepositoryUrlMatcher } from '@/lib/source-control/repositoryUrlMatch
 import { cn } from '@/lib/utils';
 import { readWorkflowReport } from '@/lib/workflows/report';
 import { ReasoningTimelineBlock } from './parts/ReasoningPart';
+import { HookResults } from './HookResults';
 import { GeneratedVideo } from './SessionVideo';
 import { SESSION_NOTICE_ROW_TEXT_CLASS as ROW_TEXT_CLASS, sessionNoticeLine } from './sessionNoticePresentation';
 import { NAME_SLOT, readWake, WORKFLOW_REPORT_ICONS } from './wake';
@@ -102,14 +103,15 @@ export const SessionNoticeBlock: React.FC<{ notice: SessionNotice; blockId: stri
         <ReasoningTimelineBlock
             text={line.text}
             blockId={blockId}
-            body={line.video && <GeneratedVideo notice={line.video} directory={directory} />}
+            body={line.hook ? <HookResults hook={line.hook} /> : line.video && <GeneratedVideo notice={line.video} directory={directory} />}
             presentation={{
                 icon: line.icon,
                 iconClassName: line.iconClass,
                 title: line.title,
-                truncateTitle: line.group === 'page',
-                expandLabel: t('chat.sessionNotice.showDetails'),
-                collapseLabel: t('chat.sessionNotice.hideDetails'),
+                truncateTitle: line.group === 'page' || line.group === 'hook',
+                tone: line.tone,
+                expandLabel: line.hook?.expandLabel ?? t('chat.sessionNotice.showDetails'),
+                collapseLabel: line.hook?.collapseLabel ?? t('chat.sessionNotice.hideDetails'),
                 markdownVariant: 'assistant',
                 maxHeightClassName: 'max-h-[60vh]',
             }}

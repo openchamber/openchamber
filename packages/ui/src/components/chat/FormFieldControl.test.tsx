@@ -81,11 +81,12 @@ async function mountField(custom: boolean) {
 }
 
 describe('question options', () => {
-    async function mountChoice(field: AnswerableField) {
+    async function mountChoice(field: AnswerableField, commandDetails?: string) {
         function Form() {
             const [values, setValues] = React.useState(() => initialFormValues([field]));
             const answer = fieldAnswer(field, values);
             return <I18nProvider><FormFieldControl
+                commandDetails={commandDetails}
                 field={field} values={values} missing={[]} showErrors={false} isResponding={false}
                 updateValue={(key, patch) => setValues((previous) => ({ ...previous, [key]: { ...valueOf(previous, key), ...patch } }))}
                 onTextKeyDown={() => {}}
@@ -95,6 +96,20 @@ describe('question options', () => {
     }
     const row = (label: string) => [...container.querySelectorAll('button')].find((button) => button.textContent === label);
     const answer = () => container.querySelector('output')?.textContent;
+
+    test('the command stays collapsed and literal, and opening it does not answer the question', async () => {
+        const command = 'gh api graphql <img src=x> ' + 'a'.repeat(1200);
+        await mountChoice({ type: 'string', key: 'approval', title: 'Read PR', description: 'Check reviews',
+            options: [{ value: 'session-read', label: 'Read PRs this session' }] }, command);
+        expect(container.querySelector('details')?.open).toBe(false);
+        expect(container.querySelector('details pre')?.textContent).toBe(command);
+        expect(container.querySelector('img')).toBeNull();
+        expect(container.querySelector('summary')?.textContent).toBe('Technical details');
+        await act(() => container.querySelector('summary')?.click());
+        expect(answer()).toBe('none');
+        await act(() => row('Read PRs this session')?.click());
+        expect(answer()).toBe('"session-read"');
+    });
 
     test('a second press clears a single choice, a default one too, and leaves "Other" for a typed answer', async () => {
         await mountChoice({
@@ -106,8 +121,8 @@ describe('question options', () => {
         await act(() => row('API')?.click());
         expect(answer()).toBe('none');
         expect(row('API')?.getAttribute('aria-pressed')).toBe('false');
-        // The radio mark is a toggle too: pressing it twice picks and clears.
-        const mark = row('Links')?.querySelector<HTMLElement>('button[aria-pressed]');
+        expect(container.querySelector('button button')).toBeNull();
+        const mark = row('Links')?.querySelector<HTMLElement>('.oc-choice-radio');
         await act(() => mark?.click());
         expect(answer()).toBe('"links"');
         await act(() => mark?.click());

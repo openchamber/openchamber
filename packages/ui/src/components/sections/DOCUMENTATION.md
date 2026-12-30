@@ -999,6 +999,27 @@ own `dir="ltr"` element so an RTL sentence never reorders them.
 
 The page is hidden in VS Code (`metadata.ts`).
 
+## Hooks
+
+`hooks/` edits OpenChamber-owned hook definitions, not OpenCode files that
+watch themselves. Approved hooks run through the server callback route on the
+next OpenCode event, so the page writes toggles and approvals immediately and
+edits one hook in a dialog with explicit validation (including the matcher
+regex and timeout range). Unapproved hooks stay visible with a warning pill.
+Single and bulk approvals show the scope and every command in full. A hook
+changed outside Settings loses approval until the user approves it again.
+
+`HooksPage` keeps the User or Project choice above `SettingsMachineTarget`.
+Switching projects on the same machine keeps that choice while the checkout
+change clears the list and dialogs. Switching machines or leaving the project
+resets the choice to User. Each write sends the revision of the displayed
+scope. The editor locks its fields during the save. A failed save reloads the
+list because the server may have saved definitions before approval failed.
+A changed revision leaves the draft available to copy but blocks resubmission.
+The user must review the new list before approving again. The page is hidden
+in VS Code. Storage, approval, event mappings and limits belong to
+`packages/web/server/lib/hooks/DOCUMENTATION.md`.
+
 ## Plugin duplicate sources
 
 `plugins/PluginsGrid.tsx` keeps every configuration entry and its editing target.
