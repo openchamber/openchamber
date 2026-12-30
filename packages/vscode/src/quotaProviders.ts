@@ -240,12 +240,7 @@ type NanCreditsPayload = {
   pack_expires_at?: string | null;
   frozen?: boolean;
   period_end?: string;
-  model_limits?: Array<{
-    model?: string;
-    used_credits?: number | string;
-    limit_credits?: number | string | null;
-    limit_reached?: boolean;
-  }>;
+  model_limits?: unknown;
 };
 
 type NanPayload = {
@@ -2693,7 +2688,7 @@ const formatNanCredits = (value: number) => {
 const fetchNanQuota = async (): Promise<ProviderResult> => {
   const auth = await readOpenCodeCredentials();
   const entry = normalizeAuthEntry(getAuthEntry(auth, NAN_AUTH_ALIASES)) as Record<string, unknown> | null;
-  const apiKey = (entry?.key as string | undefined) ?? (entry?.token as string | undefined);
+  const apiKey = asNonEmptyString(entry?.key) ?? asNonEmptyString(entry?.token);
 
   if (!apiKey) {
     return buildResult({
@@ -2769,8 +2764,10 @@ const fetchNanQuota = async (): Promise<ProviderResult> => {
         });
       }
 
-      for (const limitEntry of credits.model_limits ?? []) {
-        const model = typeof limitEntry?.model === 'string' ? limitEntry.model.trim() : '';
+      const modelLimits: unknown[] = Array.isArray(credits.model_limits) ? credits.model_limits : [];
+      for (const rawLimit of modelLimits) {
+        const limitEntry = asObject(rawLimit);
+        const model = asNonEmptyString(limitEntry?.model) ?? '';
         const limit = toNumber(limitEntry?.limit_credits);
         const usedCredits = toNumber(limitEntry?.used_credits) ?? 0;
         if (!model || limit === null || limit <= 0) continue;
