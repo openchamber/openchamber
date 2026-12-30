@@ -318,6 +318,10 @@ export const useSessionDraftsStore = create<SessionDraftsState & SessionDraftsAc
 
     discard: (draftId, options) => enqueue(draftId, async () => {
       const key = uploadKey(draftId);
+      const wasFinished = finishedDraftKeys.has(key);
+      const previousUnsynced = unsyncedDrafts.get(key);
+      const previousUploaded = uploadedAttachmentIds.get(key);
+      const previousComposer = composerAttachmentIds.get(key);
       if (options?.final) finishedDraftKeys.add(key);
       forgetUnsynced(key);
       uploadedAttachmentIds.delete(key);
@@ -330,7 +334,19 @@ export const useSessionDraftsStore = create<SessionDraftsState & SessionDraftsAc
       const onServer = serverDraftKeys.has(key);
       if (response?.ok) serverDraftKeys.delete(key);
       if (response?.ok || !onServer) heldNoteIds.delete(key);
-      if (response?.ok || !onServer || runtimeKey !== getRuntimeKey()) return;
+      if (response?.ok || !onServer) return;
+      if (options?.final && !wasFinished) finishedDraftKeys.delete(key);
+      if (previousUnsynced && !unsyncedDrafts.has(key)) {
+        unsyncedDrafts.set(key, previousUnsynced);
+        persistUnsynced(key);
+      }
+      if (previousUploaded && !uploadedAttachmentIds.has(key)) uploadedAttachmentIds.set(key, previousUploaded);
+      if (previousComposer) {
+        const current = composerAttachmentIds.get(key) ?? new Set<string>();
+        for (const id of previousComposer) current.add(id);
+        composerAttachmentIds.set(key, current);
+      }
+      if (runtimeKey !== getRuntimeKey()) return;
       const removed = previous.find((draft) => draft.id === draftId);
       if (removed && get().runtimeKey === runtimeKey) {
         set((state) => ({ drafts: state.drafts.some((draft) => draft.id === draftId) ? state.drafts : [...state.drafts, removed] }));
