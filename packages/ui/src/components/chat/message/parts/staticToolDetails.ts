@@ -1,11 +1,14 @@
 import { z } from 'zod';
 import type { MobileAppActions } from '@/apps/mobileAppContext';
 import type { RuntimeAPIs } from '@/lib/api/types';
-import { getDirectoryForFilePath, isFilePathWithinDirectory, normalizeFilePath, toAbsoluteFilePath } from '@/lib/path-utils';
+import type { useI18n } from '@/lib/i18n';
+import { pathOnUpstreamOf } from '@/lib/locations/location';
+import { getDirectoryForFilePath, isFilePathWithinDirectory, toAbsoluteFilePath } from '@/lib/path-utils';
+import { getToolMetadata } from '@/lib/toolHelpers';
 import { isSkillTool, normalizeToolName, toolDescription } from '@/lib/opencode/tools';
 import { useUIStore } from '@/stores/useUIStore';
 import type { TurnActivityRecord } from '../../lib/turns/types';
-import { isSkillFilePath } from '../../work-status/loadedSkills';
+import { isSkillFilePath, parseSkillCall, resolveSkillFilePath } from '../../work-status/loadedSkills';
 
 const optionalString = z.string().optional();
 const optionalNumber = z.number().optional();
@@ -40,14 +43,12 @@ export const getToolReadOffset = (activity: TurnActivityRecord): number | undefi
     return offset !== undefined && offset > 0 ? Math.floor(offset) : undefined;
 };
 
-const resolveSkillFilePath = (skillPathOrDir: string): string => {
-    const path = normalizeFilePath(skillPathOrDir);
-    return path && !path.toLowerCase().endsWith('.md') ? `${path}/SKILL.md` : path;
-};
-
 export type ToolSkill = { name: string; id: string; path: string };
 
 export type SkillEntry = { name: string; path?: string; settings?: string; offset?: number };
+
+export const getStaticToolTitle = (tool: string, skills: readonly SkillEntry[], t: ReturnType<typeof useI18n>['t']): string =>
+    skills.length && normalizeToolName(tool) === 'read' ? t('chat.tool.readSkill') : getToolMetadata(tool).displayName;
 
 export function getToolSkillEntries(
     tool: string,
@@ -68,16 +69,12 @@ export function getToolSkillEntries(
         }
         const { state } = activity.part;
         const metadata = 'metadata' in state ? state.metadata : undefined;
-        const id = nonBlank(optionalString.safeParse(state.input.id).data);
-        const label = nonBlank(optionalString.safeParse(metadata?.name).data)
-            ?? nonBlank(optionalString.safeParse(state.input.name).data);
+        const { id, name: label, directory, inputPath } = parseSkillCall(state.input, metadata);
         const skill = (id ? skills?.find((entry) => entry.id === id) : undefined)
             ?? (label ? skills?.find((entry) => entry.name === label) : undefined);
         const name = label ?? skill?.name ?? id;
         if (!name) continue;
-        const directory = skill?.path || nonBlank(optionalString.safeParse(metadata?.directory).data)
-            || nonBlank(optionalString.safeParse(metadata?.dir).data);
-        const path = directory && isSkillFilePath(directory) ? resolveSkillFilePath(directory) : undefined;
+        const path = resolveSkillFilePath(skill?.path?.trim() || directory || inputPath);
         if (!entries.some((entry) => entry.name === name && entry.path === path)) {
             entries.push({ name, path, settings: skill?.name });
         }
@@ -107,7 +104,7 @@ export const openStaticToolFile = (
     filePath: string,
     offset?: number,
 ): void => {
-    const absolutePath = toAbsoluteFilePath(currentDirectory, filePath);
+    const absolutePath = pathOnUpstreamOf(currentDirectory, toAbsoluteFilePath(currentDirectory, filePath));
     if (!absolutePath) return;
     if (runtime?.editor) {
         void runtime.editor.openFile(absolutePath, offset);
@@ -127,7 +124,7 @@ export const openStaticToolFile = (
 };
 
 export const openStaticToolImage = (currentDirectory: string, filePath: string): void => {
-    const absolutePath = toAbsoluteFilePath(currentDirectory, filePath);
+    const absolutePath = pathOnUpstreamOf(currentDirectory, toAbsoluteFilePath(currentDirectory, filePath));
     if (!absolutePath) return;
     const contextDirectory = isFilePathWithinDirectory(absolutePath, currentDirectory)
         ? getDirectoryForFilePath(currentDirectory, absolutePath)

@@ -40,14 +40,17 @@ Rows register in layout effects, so for that moment the new chat has none:
 the panel then draws the old segments and no card, and matching segments
 reconcile before the next paint. Only rows with something to show register;
 without a panel around them they draw inline.
-`hooks/useActivityPillLayout.ts` measures and fits the pill,
+`hooks/useActivityPillLayout.ts` measures and draws the pill,
 `hooks/useActivityCard.ts` scrolls the revealed section into view and
-closes the card on Escape or an outside click.
+closes the card on Escape or an outside click. *How the row above the input
+shares its width* covers the pill beside the status.
 
 Single entries show their own row without a duplicate heading. Lists with
 multiple entries and requests keep collapsible sections. Expanded lists
 put group actions such as Stop all beside the heading, outside the toggle
-button. Collapsing a list also hides its group action. When Looks done
+button. A heading that falls back to the entry's label carries no count of
+its own, since that label already does. Collapsing a list also hides its
+group action. When Looks done
 is the only entry and Mark done fits, the pill has no disclosure. Narrow
 columns can still reach Mark done in the card.
 Rows in the card grow with their text and show it whole; only queued
@@ -87,11 +90,6 @@ it applies before paint and still holds while the card closes. With less room
 than the card's own insets and borders the card is hidden.
 Showing the pill, expanding sections and closing
 the card leave the transcript's scroll position and bottom spacing unchanged.
-The working indicator and return button share the pill's baseline and can
-use all the space up to the half-rem gap before its measured edge. They sit
-in a sibling layer, so the pill publishes its width as it animates and the
-rail itself is never resized for them.
-On narrow columns the lower-priority text gives way to icons and counts.
 Quick actions remain in their sections when they no longer fit. Full-screen
 editors, history search, message selection and BTW keep their
 inline rows and separate docks. Files, upload progress, video choices,
@@ -102,6 +100,62 @@ Tab switches the agent. The touch composer, on phones and tablets, has no such
 entry: its model line names the agent whenever the next message would go to
 another one, collapsed or open, so the entry would repeat it. With Auto
 selected the line names Auto, which decides the agent of each message.
+
+### How the row above the input shares its width
+
+The status (or the return button with the same words) starts the row and the
+pill ends it. `ComposerSlot` holds one `ActivityRow` (`state/activityRow.ts`,
+read through `hooks/useActivityRow.ts`) for both, and
+`planActivityRow` (`state/activityRowPlan.ts`) decides from measured widths:
+
+1. While the pill with its words fits beside the status naming the model, with
+   12em for the phrase, both show whole. A status without a model reserves
+   20em and the "Move to background" button instead, so a long phrase fits
+   beside the words too.
+2. Outside the phone layout the model goes next: the pill keeps all its words
+   while 10.5em and the "Move to background" button fit beside it. After that
+   its entries turn to icons from the last to the second, and the quick actions
+   leave. So a wide chat keeps words from before a turn until after it.
+3. Otherwise, and on phones right after step 1, every entry is an icon, requests
+   and blockers included, with its count from 2 up, and quick actions stay in
+   the card.
+4. Entries fold from the end of the order into "+N" on the arrow until the same
+   10.5em and button fit beside the pill. One entry stays. The arrow's
+   accessible name says how many are folded.
+5. The status names the model wherever it fits with the 12em beside that pill,
+   on phones too. A longer phrase that is cut takes the model out until the
+   status gets more room, as when a phone turns, or has been gone for a second.
+   A wait for a permission or an answer hides the status too.
+6. Only then does the phrase end in an ellipsis.
+
+The phone layout (`hooks/usePhoneLayout.ts`) is the mobile interface on a screen
+under 600px on its short side. The iPad app has the mobile interface with the room of a
+desktop chat, so it follows the wider rules. The same check decides a retry's
+text (`hooks/useRetryText.ts`): a phone shows one clause, wider layouts the
+attempt, the countdown and the limit's reset together.
+
+The current phrase is no input, since it changes every second or two and must
+not move the pill. `StatusRuler` in the riders lays out the two widths the
+status needs, so a change of model, language or font reaches the plan through
+the same `ResizeObserver` as the column's width. While the agent works the pill
+is measured on a copy that is gone before the next paint: hiding a label in
+the live pill and showing it again would replay its entrance. Beside a status
+the pill changes its width without a transition, because the status takes the
+room it leaves at once.
+
+A compaction reports no model, since another one can do it; the ruler keeps the
+last width then, so the pill stays as it is.
+
+The plan keeps the status for a second after it leaves, so the words do not
+flash between steps or queued turns. Another session takes its own state at
+once. While the chat idles the pill shortens its lower-priority entries first
+and leaves room for the return arrow only while that shows.
+
+The status opens the card while there is one and is no button with nothing
+pending. When it leaves or hides while it has the focus, the focus goes to the
+pill's arrow, or to the composer slot itself without one: Tab goes on from there
+and no on-screen keyboard opens. A composer kept mounted behind the
+read-only banner draws no pill or card, since the banner's rows own the row.
 
 ### Request panels
 

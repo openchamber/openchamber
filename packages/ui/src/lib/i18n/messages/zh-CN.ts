@@ -123,6 +123,8 @@ import { tooltipsChatI18n } from './tooltips-chat.i18n';
 
 export const dict: Record<I18nKey, string> = {
   'chat.activity.title': '会话动态',
+  'chat.activity.titleMore': '会话动态，还有 {count} 项',
+  'chat.activity.status': '状态详情',
   'chat.activity.permission': '权限',
   'chat.activity.question': '问题',
   'chat.activity.queue': '{count} 条排队中',
@@ -3576,6 +3578,7 @@ export const dict: Record<I18nKey, string> = {
   'chat.permissionCard.summary.grep': "搜索文件内容",
   'chat.permissionCard.summary.webfetch': "打开网页",
   'chat.permissionCard.summary.websearch': "搜索网络",
+  'chat.tool.readSkill': '读取技能',
   'chat.permissionCard.summary.skill': "加载技能",
   'chat.permissionCard.summary.tool': "使用 {tool}",
   'chat.permissionCard.summary.inPath': "位于 {path}",

@@ -1273,6 +1273,17 @@ node --test scripts/perf/session-goal-row.browser.test.mjs
 OPENCHAMBER_TEST_CHROME=/path/to/chrome node --test scripts/perf/session-goal-row.browser.test.mjs
 ```
 
+## Status and activity pill regression
+
+`activity-row.browser.test.mjs` renders the real `ComposerSlot` with the status, the return button and the session activity card in the phone layout (touch, 360 and 375 px) in an isolated Vite fixture. The session state is stubbed: a running command that can move to the background, a review, a pull request watch and a wait. In every locale it checks that the status or the return button and the pill have one height and one centre line and do not overlap, that a phrase within its reserved 10.5em shows whole, and that the entry that doesn't fit folds into "+1" and stays in the card. The status hidden behind the return button takes no focus but is still announced. At 390 px three entries fit beside "Running a command". At 440 px the status names the model until a phrase is cut, and then leaves it out while the agent keeps working; the pill stays as it is. At 472 px a turn that starts from idle keeps the model beside icons, and the pill stays while a compaction reports no model. Outside the phone layout a turn at 420 px turns the pill to icons, at 640 and 792 px it only shortens the last entries, and at 1000 px a pill with two entries keeps every word. From 640 to 800 px, with motion on, the two chips stay apart in every frame as an entry leaves or arrives. It draws in Liberation Sans from `pdfjs-dist`; Arabic, Hebrew and CJK text comes from the host's fonts. It stays on loopback and stops what it started.
+
+```bash
+node --test scripts/perf/activity-row.browser.test.mjs
+OPENCHAMBER_TEST_CHROME=/path/to/chrome node --test scripts/perf/activity-row.browser.test.mjs
+```
+
+It skips without Chrome and fails on an explicit invalid Chrome path.
+
 ## Background commands strip regression
 
 `background-shells-strip.browser.test.mjs` renders the real `BackgroundShellsStrip` above a stand-in composer with the UI stylesheet in an isolated Vite fixture; only the shell output read is stubbed. It opens an output longer than its viewport and checks that it starts at the newest line, follows appended lines, keeps its place after a wheel scroll up and follows again from the end. At 900×420 and 390×520 (with the phone stylesheet) it opens five rows with 60-line commands and checks that the composer stays on screen and that every row and Stop can be scrolled to and hit. It also checks that a command without room beside its description leaves the row whole, and that the open row shows the description without covering the command. It stays on loopback and stops what it started.

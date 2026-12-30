@@ -123,6 +123,8 @@ import { tooltipsChatI18n } from './tooltips-chat.i18n';
 
 export const dict: LocaleDictionary = {
   'chat.activity.title': 'Actividade da sesión',
+  'chat.activity.titleMore': 'Actividade da sesión, {count} máis',
+  'chat.activity.status': 'Detalles do estado',
   'chat.activity.permission': 'Permiso',
   'chat.activity.question': 'Pregunta',
   'chat.activity.queue': '{count} na cola',
@@ -3568,6 +3570,7 @@ export const dict: LocaleDictionary = {
   "chat.permissionCard.summary.grep": "Buscar no contido dos ficheiros",
   "chat.permissionCard.summary.webfetch": "Abrir unha páxina web",
   "chat.permissionCard.summary.websearch": "Buscar na web",
+  "chat.tool.readSkill": "Ler habilidade",
   "chat.permissionCard.summary.skill": "Cargar unha habilidade",
   "chat.permissionCard.summary.tool": "Usar {tool}",
   "chat.permissionCard.summary.inPath": "en {path}",
