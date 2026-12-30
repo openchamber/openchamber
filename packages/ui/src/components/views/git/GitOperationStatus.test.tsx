@@ -100,7 +100,7 @@ describe('Git operation feedback', () => {
         submodules: [{
           path: 'vendor/module', status: 'authorization-required' as const,
           endpoint: { displayUrl: 'https://modules.example/module.git', fingerprint: 'module' },
-          error: { code: 'AUTHENTICATION_REQUIRED' as const, message: 'Grant required' },
+          error: { code: 'AUTHENTICATION_REQUIRED' as const, message: 'Submodule grant required' },
         }],
         lfs: [],
       },
@@ -110,6 +110,7 @@ describe('Git operation feedback', () => {
     expect(html).toContain('Submodule');
     expect(html).toContain('Authorization required');
     expect(html).toContain('https://modules.example/module.git');
+    expect(html).toContain('Submodule grant required');
   });
 
   test('all 11 shipped dictionaries contain translated operation feedback', () => {

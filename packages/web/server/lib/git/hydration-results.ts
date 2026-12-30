@@ -10,6 +10,7 @@ type HydrationErrorFields = {
   cancelled?: unknown;
   timedOut?: unknown;
   submodulePath?: unknown;
+  stderr?: unknown;
 };
 
 const hasErrorFields = (value: unknown): value is HydrationErrorFields => value !== null && value !== undefined;
@@ -62,6 +63,9 @@ export function hydrationError(cause: unknown): HydrationFailure {
   if (String(error?.code || '').includes('INVALID') || String(error?.code || '').includes('LIMIT_EXCEEDED')
     || error?.code === 'UNSAFE_LFS_EXECUTABLE_CONFIG') {
     return { status: 'invalid', error: { code: 'INVALID_REQUEST', message: 'Checkout hydration configuration is invalid' } };
+  }
+  if (/file ?name too long/i.test(String(error?.stderr || ''))) {
+    return { status: 'failed', error: { code: 'PATH_LENGTH_LIMIT', message: 'Checkout path exceeds this system\'s path-length limit' } };
   }
   return { status: 'failed', error: { code: 'TRANSPORT_FAILED', message: 'Checkout hydration failed' } };
 }

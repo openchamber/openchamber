@@ -78,7 +78,7 @@ export async function cloneSubmoduleCheckout<Transfer extends { authority: Auxil
           '-c', 'fetch.negotiationAlgorithm=noop',
           '-c', `core.alternateRefsCommand=printf '${reference.advertisedTips.join('\\n')}\\n'`,
         ] : []),
-        'clone', '--no-checkout', '--no-tags',
+        'clone', '--no-checkout', '--no-tags', '-c', 'core.longpaths=true',
         ...(reference ? ['--reference-if-able', reference.store, '--dissociate'] : []),
         '--', rawEndpoint, destination,
       ], {
@@ -194,11 +194,12 @@ export async function cloneSubmoduleCheckout<Transfer extends { authority: Auxil
       if (!cleanup.removed) rethrow(operationError('UNKNOWN', 'Submodule checkout cleanup failed', 500));
     }
     if (childHead !== gitlink && clonedGitIdentity) {
-      const cleanup = await quarantineAndClean(pathImpl.join(childDirectory, '.git'), operationId, async (moved) => {
-        const stats = await fsImpl.lstat(moved);
+      const cleanup = await quarantineAndClean(childDirectory, operationId, async (moved) => {
+        const stats = await fsImpl.lstat(pathImpl.join(moved, '.git'));
         return stats.isDirectory() && directoryIdentity(stats, clonedGitBirthtimeHolds) === clonedGitIdentity;
       });
       if (!cleanup.removed) rethrow(operationError('UNKNOWN', 'Submodule checkout cleanup failed', 500));
+      await fsImpl.mkdir(childDirectory);
     }
     if (cleanupFailed) rethrow(operationError('UNKNOWN', 'Submodule credential cleanup failed', 500));
   });

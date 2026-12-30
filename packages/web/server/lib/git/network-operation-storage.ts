@@ -72,6 +72,7 @@ const SAFE_ERROR_MESSAGES: Readonly<Partial<Record<string, string>>> = Object.fr
   UNKNOWN: 'Git operation failed; inspect repository state before retrying',
   GIT_LFS_CLIENT_MISSING: 'Git LFS is required but unavailable',
   CHECKOUT_TOO_LARGE: 'Checkout has too many files to inspect',
+  PATH_LENGTH_LIMIT: 'Checkout path exceeds this system\'s path-length limit',
 });
 
 const isIdentifier = (value: unknown, max = 1024): value is string => isString(value) && value.length > 0

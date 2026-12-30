@@ -76,6 +76,7 @@ export function GitOperationStatus({ entry, onRefresh, onCancel, className }: {
                   {item.path} · {t(item.kind === 'submodule' ? 'gitView.hydration.kind.submodule' : 'gitView.hydration.kind.lfs')}
                   {' · '}{t(`gitView.hydration.status.${item.status}`)}
                   {item.endpoint ? <> · <code>{item.endpoint.displayUrl}</code></> : null}
+                  {item.error ? ` · ${item.error.message}` : null}
                 </p>
               ))}
               {unavailable ? <code className="block break-all typography-micro text-muted-foreground">{operation.operationId}</code> : null}
