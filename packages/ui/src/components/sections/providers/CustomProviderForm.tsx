@@ -44,11 +44,13 @@ import {
   type FieldErrors,
   type HeaderFieldErrors,
   type ModelFieldErrors,
+  type CustomProviderCreateScope,
 } from './custom-provider-form';
 import { CanonicalProviderPicker } from './CanonicalProviderPicker';
 import { providerCreationAttempt } from './provider-creation-attempt';
 import { CustomProviderModelDiscovery } from './CustomProviderModelDiscovery';
 import { ProviderDiscoveryMode } from './ProviderDiscoveryMode';
+import { hasSettingsCheckout } from '@/hooks/useSettingsDirectory';
 import { useProviderDiscovery } from '@/hooks/useProviderDiscovery';
 import type { ConnectableProvider } from './connectableProviders';
 import { CustomProviderModelRow, type ModelCapabilityList, type ModelTextField } from './CustomProviderModelRow';
@@ -68,7 +70,8 @@ type CustomProviderFormProps = {
   initialValues?: CustomProviderFormState;
   allowExistingAuth?: boolean;
   authFailureHint?: string | null;
-  onSubmit: (plan: CustomProviderPersistPlan, onConfigWritten: () => void) => void | Promise<void>;
+  savedKeyWithheld?: boolean;
+  onSubmit: (plan: CustomProviderPersistPlan, onConfigWritten: (confirmed: boolean) => void, createScope: CustomProviderCreateScope) => void | Promise<void>;
   onCancel?: () => void;
   onDisconnect?: () => void | Promise<void>;
   onOpenSavedProvider?: (id: string) => void;
@@ -83,6 +86,7 @@ export const CustomProviderForm: React.FC<CustomProviderFormProps> = ({
   initialValues,
   allowExistingAuth = false,
   authFailureHint = null,
+  savedKeyWithheld = false,
   onSubmit,
   onCancel,
   onDisconnect,
@@ -91,6 +95,11 @@ export const CustomProviderForm: React.FC<CustomProviderFormProps> = ({
   const { t } = useI18n();
   const isEdit = mode === 'edit';
   const remote = Boolean(nodeIdOfLocation(directory));
+  const canSaveToProject = !remote && hasSettingsCheckout(directory ?? null);
+  const [createScope, setCreateScope] = React.useState<CustomProviderCreateScope>('user');
+  const [writtenID, setWrittenID] = React.useState<string | null>(null);
+  const projectName = canSaveToProject ? directory?.split(/[\\/]/).filter(Boolean).at(-1) : undefined;
+  const projectScopeLabel = [t('settings.common.scope.project'), projectName].filter(Boolean).join(' · ');
   const [form, setForm] = React.useState<CustomProviderFormState>(
     () => initialValues ?? createEmptyCustomProviderForm(),
   );
@@ -254,7 +263,7 @@ export const CustomProviderForm: React.FC<CustomProviderFormProps> = ({
       form: { ...form, discovery: isEdit ? discovery : discovery ?? undefined, models: automaticPlaceholder ? [] : form.models },
       t,
       existingProviderIDs,
-      editingProviderID: isEdit || (remote && directory && providerCreationAttempt(directory, form.providerID.trim()).pending()) ? form.providerID.trim() : undefined,
+      editingProviderID: isEdit || writtenID === form.providerID.trim() || (remote && directory && providerCreationAttempt(directory, form.providerID.trim()).pending()) ? form.providerID.trim() : undefined,
       allowExistingAuth: isEdit && allowExistingAuth,
     });
     setErr(output.err);
@@ -271,10 +280,14 @@ export const CustomProviderForm: React.FC<CustomProviderFormProps> = ({
       return;
     }
     const writtenIDs = new Map(form.models.map((model) => [model.row, model.id.trim()]));
-    await onSubmit(output.result, () => setForm((previous) => ({
-      ...previous,
-      models: previous.models.map((model) => ({ ...model, savedID: writtenIDs.get(model.row) ?? model.savedID })),
-    })));
+    await onSubmit(output.result, (confirmed) => {
+      setWrittenID(output.result?.providerID ?? null);
+      if (!confirmed) return;
+      setForm((previous) => ({
+        ...previous,
+        models: previous.models.map((model) => ({ ...model, savedID: writtenIDs.get(model.row) ?? model.savedID })),
+      }));
+    }, createScope);
   };
 
   return (
@@ -313,6 +326,34 @@ export const CustomProviderForm: React.FC<CustomProviderFormProps> = ({
           />
           {err.providerID ? <p className="mt-1 typography-meta text-[var(--status-error)]">{err.providerID}</p> : null}
         </SettingsStackedField>
+
+        {!isEdit ? (
+          <SettingsStackedField
+            label={t('settings.providers.page.custom.field.scope.label')}
+            info={t('settings.providers.page.custom.field.scope.info')}
+          >
+            <div className="w-full min-w-0">
+              <Select
+                value={createScope}
+                onValueChange={(value) => setCreateScope(value === 'project' ? 'project' : 'user')}
+                disabled={busy || writtenID !== null}
+              >
+                <SelectTrigger aria-label={t('settings.providers.page.custom.field.scope.label')} className="w-full">
+                  <SelectValue>
+                    {createScope === 'project' ? projectScopeLabel : t('settings.common.scope.global')}
+                  </SelectValue>
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="user">{t('settings.common.scope.global')}</SelectItem>
+                  <SelectItem value="project" disabled={!canSaveToProject}>{projectScopeLabel}</SelectItem>
+                </SelectContent>
+              </Select>
+              {createScope === 'project' ? (
+                <p className={cn('mt-1', SETTINGS_HELPER_CLASS)}>{t('settings.providers.page.custom.field.scope.projectNote')}</p>
+              ) : null}
+            </div>
+          </SettingsStackedField>
+        ) : null}
 
         <SettingsStackedField
           label={t('settings.providers.page.custom.field.protocol.label')}
@@ -503,6 +544,7 @@ export const CustomProviderForm: React.FC<CustomProviderFormProps> = ({
             </Button>
             <SettingsInfoHint>{t('settings.providers.page.custom.discovery.info')}</SettingsInfoHint>
           </div>
+          {savedKeyWithheld && !form.apiKey.trim() ? <p className={SETTINGS_HELPER_CLASS}>{t('settings.providers.page.custom.discovery.projectKey')}</p> : null}
           {discoveryError ? <p className="typography-meta text-[var(--status-error)]" role="alert">{discoveryError}</p> : null}
           {discoveredModels ? (
             <CustomProviderModelDiscovery

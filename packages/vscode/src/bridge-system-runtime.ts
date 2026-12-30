@@ -3,11 +3,12 @@ import * as os from 'os';
 import * as path from 'path';
 import * as vscode from 'vscode';
 import { randomUUID } from 'crypto';
-import { getProviderSources, getStoredProviderConfig, readConfigLayers, upsertProviderConfig } from './opencodeConfig';
+import { getProviderSources, getStoredProviderConfig, readConfigLayers } from './opencodeConfig';
 import { providerRemovePayloadSchema, removeProviderFromAllLayers } from './providerRemoval';
 import { readInheritedProviderCanonical } from '../../web/server/lib/opencode/inherited-canonical.js';
 import { createArchivedSessionShellStop } from '../../web/server/lib/openchamber-sessions/archived-session-shells.js';
 import { getProviderAuth } from './opencodeAuth';
+import { createProvider } from './providerCreate';
 import { handleRenewProviderAccountBridge } from './providerRenewBridge';
 import { OpenCode } from '@opencode/client';
 import { asSessionId, asSessionIdList, asSessionMetadata, asTimestamp, parseJson, type JsonValue, type SessionArchiveOnOpenCode, type SessionMetadataOnOpenCode, type SessionStateStore } from './openchamberSessionState';
@@ -543,13 +544,9 @@ export async function handleSystemBridgeMessage(
         const workingDirectory = typeof directory === 'string' && directory.trim().length > 0
           ? directory.trim()
           : ctx?.manager?.getWorkingDirectory();
-        const result = upsertProviderConfig(
-          providerId,
-          config,
-          workingDirectory,
-          normalizedScope,
-          { hasStoredAuth: hasCredential === true || Boolean(await getProviderAuth(providerId)) },
-        );
+        const saved = await createProvider({ providerId, config, workingDirectory, scope: normalizedScope, hasCredential });
+        if (!saved.ok) return { id, type, success: true, data: { success: false, ...saved.refusal } };
+        const { result, created } = saved;
         await ctx?.manager?.restart();
         return {
           id,
@@ -560,6 +557,7 @@ export async function handleSystemBridgeMessage(
             providerId: result.providerId,
             path: result.path,
             config: result.config,
+            created,
             requiresReload: true,
             reloadDelayMs: deps.clientReloadDelayMs,
           },

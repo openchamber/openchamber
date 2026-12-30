@@ -231,7 +231,7 @@ test('a rename is sent again until the config is written, and never after that',
       ] }}
       onSubmit={(plan, onConfigWritten) => {
         renames.push(Object.fromEntries(Object.entries(plan.config.models).map(([id, entry]) => [id, entry.renamedFrom])));
-        if (configWritten) onConfigWritten();
+        if (configWritten) onConfigWritten(true);
       }} />,
   );
   const save = () => act(async () => buttonByText(container, 'Update provider').click());
@@ -280,4 +280,126 @@ test('found models are reviewed once and added as collapsed rows next to the sav
   expect(added.getAttribute('aria-expanded')).toBe('false');
   expect(added.textContent).toContain('200K');
   expect(buttonByText(container, 'tiny').getAttribute('aria-expanded')).toBe('false');
+});
+
+const scopeTrigger = () => {
+  const trigger = document.querySelector<HTMLElement>('[aria-label="Scope"]');
+  if (!trigger) throw new Error('Missing scope select');
+  return trigger;
+};
+
+const openScope = async () => {
+  await act(async () => {
+    const mouseInit: MouseEventInit = { bubbles: true, cancelable: true, button: 0 };
+    scopeTrigger().dispatchEvent(new window.PointerEvent('pointerdown', { ...mouseInit, pointerId: 1, pointerType: 'mouse' }));
+    scopeTrigger().dispatchEvent(new window.MouseEvent('mousedown', mouseInit));
+  });
+  return (name: string) => {
+    const option = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find((candidate) => candidate.textContent?.trim() === name);
+    if (!option) throw new Error(`Missing scope: ${name}`);
+    return option;
+  };
+};
+
+test('a new provider is saved globally unless the project is chosen', async () => {
+  const scopes: string[] = [];
+  const container = await render(
+    <CustomProviderForm directory="/work/app" existingProviderIDs={new Set()} catalogProviders={catalog}
+      initialValues={{ ...savedProvider, apiKey: 'sk-test' }} onSubmit={(_plan, _written, scope) => { scopes.push(scope); }} />,
+  );
+  const save = () => act(async () => buttonByText(container, 'Save provider').click());
+  await save();
+  expect(container.textContent).not.toContain('anyone with access to the project files');
+
+  const choose = async (name: string) => {
+    const option = (await openScope())(name);
+    await act(async () => {
+      option.dispatchEvent(new window.PointerEvent('pointerdown', { bubbles: true, pointerId: 1, pointerType: 'mouse' }));
+      option.click();
+    });
+  };
+  await choose('Project · app');
+  expect(scopeTrigger().textContent).toContain('Project · app');
+  expect(container.textContent).toContain('anyone with access to the project files');
+  await save();
+  await choose('Global');
+  expect(container.textContent).not.toContain('anyone with access to the project files');
+  await save();
+  expect(scopes).toEqual(['user', 'project', 'user']);
+});
+
+test('the project cannot be chosen without one, or on a paired machine', async () => {
+  for (const directory of [null, '/nodes/0123456789ab@settings', '/nodes/0123456789ab/work/app']) {
+    await render(<CustomProviderForm directory={directory} existingProviderIDs={new Set()} catalogProviders={catalog} onSubmit={() => {}} />);
+    const option = await openScope();
+    expect(option('Project').hasAttribute('data-disabled')).toBe(true);
+    expect(option('Global').hasAttribute('data-disabled')).toBe(false);
+    cleanups.pop()?.();
+  }
+});
+
+test('a listed ID is refused as a duplicate unless this form wrote it, so a retry can go through', async () => {
+  const saved: string[] = [];
+  const Page = () => {
+    const [ids, setIds] = React.useState<ReadonlySet<string>>(new Set());
+    return (
+      <CustomProviderForm directory="/work/app" existingProviderIDs={ids} catalogProviders={catalog} initialValues={{ ...savedProvider, apiKey: 'sk-test' }}
+        onSubmit={(plan, onConfigWritten) => { saved.push(plan.providerID); if (saved.length > 1) onConfigWritten(true); setIds(new Set([plan.providerID])); }} />
+    );
+  };
+  const container = await render(<Page />);
+  const save = () => act(async () => buttonByText(container, 'Save provider').click());
+  await save();
+  await save();
+  expect(saved).toEqual(['campus-llm']);
+  cleanups.pop()?.();
+
+  saved.push('written');
+  const retried = await render(<Page />);
+  const retry = () => act(async () => buttonByText(retried, 'Save provider').click());
+  await retry();
+  await retry();
+  expect(saved).toEqual(['campus-llm', 'written', 'campus-llm', 'campus-llm']);
+});
+
+test('an unconfirmed save locks the scope and keeps the form as typed', async () => {
+  const container = await render(
+    <CustomProviderForm directory="/work/app" existingProviderIDs={new Set()} catalogProviders={catalog}
+      initialValues={{ ...savedProvider, apiKey: 'sk-test' }} onSubmit={(_plan, onConfigWritten) => { onConfigWritten(false); }} />,
+  );
+  await act(async () => buttonByText(container, 'Save provider').click());
+  expect(scopeTrigger().hasAttribute('data-disabled')).toBe(true);
+  expect(container.querySelector<HTMLInputElement>('input[aria-label="Provider ID"]')?.value).toBe('campus-llm');
+});
+
+test('Find models asks for the key again only while a withheld saved key is not typed', async () => {
+  const note = 'The saved key is not used to find models';
+  const edit = (apiKey: string, savedKeyWithheld: boolean) => render(
+    <CustomProviderForm directory="/work/app" existingProviderIDs={new Set()} catalogProviders={catalog} mode="edit"
+      initialValues={{ ...savedProvider, apiKey }} savedKeyWithheld={savedKeyWithheld} onSubmit={() => {}} />,
+  );
+  expect((await edit('', true)).textContent).toContain(note);
+  expect((await edit('sk-test', true)).textContent).not.toContain(note);
+  expect((await edit('', false)).textContent).not.toContain(note);
+});
+
+test('the scope locks once the config is written, whatever fails afterwards, and editing never offers it', async () => {
+  let configSaved = false;
+  const container = await render(
+    <CustomProviderForm directory="/work/app" existingProviderIDs={new Set()} catalogProviders={catalog}
+      initialValues={{ ...savedProvider, apiKey: 'sk-test' }} onSubmit={(_plan, onConfigWritten) => { if (configSaved) onConfigWritten(true); }} />,
+  );
+  const save = () => act(async () => buttonByText(container, 'Save provider').click());
+  await save();
+  expect(scopeTrigger().hasAttribute('data-disabled')).toBe(false);
+  configSaved = true;
+  await save();
+  expect(scopeTrigger().hasAttribute('data-disabled')).toBe(true);
+  configSaved = false;
+  await save();
+  expect(scopeTrigger().hasAttribute('data-disabled')).toBe(true);
+  cleanups.pop()?.();
+
+  await render(<CustomProviderForm directory="/work/app" existingProviderIDs={new Set()} catalogProviders={catalog} mode="edit" initialValues={savedProvider} onSubmit={() => {}} />);
+  expect(document.querySelector('[aria-label="Scope"]')).toBeNull();
 });

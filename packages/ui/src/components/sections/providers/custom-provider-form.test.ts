@@ -10,6 +10,7 @@ import {
   providerToCustomFormState,
   providerToEditFormState,
   storedProviderEntrySchema,
+  customProviderSaveScope,
   resolveProviderConfigScope,
   validateCustomProvider,
   withPickedProtocol,
@@ -573,6 +574,13 @@ describe('provider edit helpers', () => {
       user: { exists: true },
       project: { exists: false },
     })).toBe(true);
+  });
+
+  test('a new provider is saved in the chosen scope, and an edit stays in its own layer', () => {
+    expect(customProviderSaveScope('project', null)).toBe('project');
+    expect(customProviderSaveScope('user', null)).toBe('user');
+    expect(customProviderSaveScope('user', { scope: 'custom', sources: undefined })).toBe('custom');
+    expect(customProviderSaveScope('user', { scope: null, sources: { project: { exists: true } } })).toBe('project');
   });
 
   test('resolveProviderConfigScope follows custom > project > user precedence', () => {

@@ -8,7 +8,7 @@ import { ProviderLogo } from '@/components/ui/ProviderLogo';
 import { selectSettingsOnlyProvidersForDirectory, selectProvidersForDirectory, useConfigStore } from '@/stores/useConfigStore';
 import { useSettingsDirectory } from '@/hooks/useSettingsDirectory';
 import { useUIStore } from '@/stores/useUIStore';
-import { BusyButton } from '@/components/sections/BusyButton';
+import { ProviderModelVisibilityActions, ProviderModelVisibilityNotes } from './ProviderModelVisibility';
 import { Input } from '@/components/ui/input';
 import { toast } from '@/components/ui';
 import { Icon } from "@/components/icon/Icon";
@@ -67,6 +67,7 @@ import { providerCreationAttempt } from './provider-creation-attempt';
 import { useMachineProviderLogo } from '@/hooks/useMachineProviderLogo';
 import { providerLogoUploadSupported } from '@/lib/customProviderLogos';
 import { persistCustomProvider } from './custom-provider-persistence';
+import { discardNewProvider } from './discardNewProvider';
 
 import { ProviderAuthMethodCards } from './ProviderAuthMethodCards';
 import { ProviderAuthMethodsLoading } from './ProviderAuthMethodsLoading';
@@ -76,7 +77,9 @@ import {
   isConfigDefinedCustomProvider,
   isCustomOpenAICompatibleProvider,
   providerToEditFormState,
+  customProviderSaveScope,
   resolveProviderConfigScope,
+  type CustomProviderCreateScope,
   type CustomProviderFormState,
   type CustomProviderPersistPlan,
   type ProviderConfigScope,
@@ -190,7 +193,7 @@ export const ProvidersPage: React.FC = () => {
   const [editingCustomFormInitial, setEditingCustomFormInitial] = React.useState<CustomProviderFormState | null>(null);
   const [editingCustomScope, setEditingCustomScope] = React.useState<ProviderConfigScope | null>(null);
   const [customAuthFailureHint, setCustomAuthFailureHint] = React.useState<string | null>(null);
-  const [lastCustomPersistId, setLastCustomPersistId] = React.useState<string | null>(null);
+  const [createdProviderId, setCreatedProviderId] = React.useState<string | null>(null);
   const isAddMode = selectedProviderId === ADD_PROVIDER_ID;
   const isCustomCreateMode = isAddMode && candidateProviderId === CUSTOM_PROVIDER_ID;
   const isCustomEditMode = Boolean(
@@ -293,21 +296,25 @@ export const ProvidersPage: React.FC = () => {
 
   const { logoBusyId, applyLogoPlan } = useLocalProviderLogoPlan();
 
-  const handleSaveCustomProvider = async (plan: CustomProviderPersistPlan, onConfigWritten: () => void) => {
+  const handleSaveCustomProvider = async (plan: CustomProviderPersistPlan, onConfigWritten: (confirmed: boolean) => void, createScope: CustomProviderCreateScope) => {
     const current = captureRuntimeInstance();
     setAuthBusyKey(`custom:${plan.providerID}`);
-    setLastCustomPersistId(plan.providerID);
     setCustomAuthFailureHint(null);
 
     try {
       await persistCustomProvider(plan, {
         directory: settingsDirectory, remote, current,
-        resolveScope: () => editingCustomProviderId
-          ? (editingCustomScope ?? resolveProviderConfigScope(providerSources[editingCustomProviderId]))
-          : 'user',
+        resolveScope: () => customProviderSaveScope(createScope, editingCustomProviderId
+          ? { scope: editingCustomScope, sources: providerSources[editingCustomProviderId] } : null),
       }, {
         t, setCustomProviderIcon, applyLogoPlan, onConfigWritten,
-        onKeyFailure: () => setCustomAuthFailureHint(t('settings.providers.page.custom.authFailure.keyAfterConfig')),
+        onKeyFailure: (created) => {
+          const isNew = !editingCustomProviderId && (created || createdProviderId === plan.providerID);
+          setCreatedProviderId(isNew ? plan.providerID : null);
+          setCustomAuthFailureHint(t(isNew
+            ? 'settings.providers.page.custom.authFailure.keyAfterConfig'
+            : 'settings.providers.page.custom.authFailure.keyAfterUpdate'));
+        },
         onSaved: (finishAttempt) => {
           toast.success(t('settings.providers.page.toast.customProviderSaved', { provider: plan.name }));
           setCandidateProviderId('');
@@ -315,7 +322,7 @@ export const ProvidersPage: React.FC = () => {
           setEditingCustomFormInitial(null);
           setEditingCustomScope(null);
           setCustomAuthFailureHint(null);
-          setLastCustomPersistId(null);
+          setCreatedProviderId(null);
           finishAttempt();
           markAuthWriteSucceeded(plan.providerID);
         },
@@ -356,7 +363,6 @@ export const ProvidersPage: React.FC = () => {
     setEditingCustomFormInitial(null);
     setEditingCustomScope(null);
     setCustomAuthFailureHint(null);
-    setLastCustomPersistId(null);
     setCandidateProviderId('');
   };
 
@@ -368,6 +374,24 @@ export const ProvidersPage: React.FC = () => {
     refreshProviderSources();
     refreshIntegrations();
     void loadProviders({ directory: settingsDirectory, source: 'settings:providers', fresh: true });
+  };
+
+  const handleDiscardNewProvider = async (providerId: string) => {
+    const current = captureRuntimeInstance();
+    setAuthBusyKey(`custom:${providerId}`);
+    try {
+      const removed = await discardNewProvider(providerId, settingsDirectory, t('settings.providers.remove.toast.failed', { provider: providerId }), current);
+      if (removed === null || !current()) return;
+      setCandidateProviderId('');
+      setCustomAuthFailureHint(null);
+      setCreatedProviderId(null);
+      handleRemoveSettled(removed);
+    } catch (error) {
+      console.error('Failed to remove the new provider:', error);
+      toast.error(error instanceof Error ? error.message : String(error));
+    } finally {
+      setAuthBusyKey(null);
+    }
   };
 
   const {
@@ -450,12 +474,12 @@ export const ProvidersPage: React.FC = () => {
               authFailureHint={customAuthFailureHint}
               onCancel={() => {
                 setCandidateProviderId('');
+                setCreatedProviderId(null);
                 setCustomAuthFailureHint(null);
-                setLastCustomPersistId(null);
               }}
               onDisconnect={
-                customAuthFailureHint && lastCustomPersistId
-                  ? () => void handleDisconnectCustomProvider(lastCustomPersistId)
+                customAuthFailureHint && createdProviderId
+                  ? () => void handleDiscardNewProvider(createdProviderId)
                   : undefined
               }
               onSubmit={handleSaveCustomProvider}
@@ -599,12 +623,12 @@ export const ProvidersPage: React.FC = () => {
           allowExistingAuth={hasCredentials || !sourcesLoaded}
           busy={authBusyKey?.startsWith('custom:') ?? false}
           authFailureHint={customAuthFailureHint}
+          savedKeyWithheld={hasCredentials && Boolean(selectedSources?.project.exists && !selectedSources.user.exists && !selectedSources.custom?.exists)}
           onCancel={() => {
             setEditingCustomProviderId(null);
             setEditingCustomFormInitial(null);
             setEditingCustomScope(null);
             setCustomAuthFailureHint(null);
-            setLastCustomPersistId(null);
           }}
           onDisconnect={() => void handleDisconnectCustomProvider(selectedProvider.id)}
           onSubmit={handleSaveCustomProvider}
@@ -743,34 +767,10 @@ export const ProvidersPage: React.FC = () => {
       <SettingsSection
         title={t('settings.providers.page.models.title')}
         titleAccessory={modelCountAccessory}
-        headerAction={canHideModels ? (
-          <div className="flex items-center gap-1">
-            <BusyButton
-              variant="outline"
-              size="sm"
-              onClick={() => {
-                const allIds = providerModels
-                  .map((model) => (typeof model?.id === 'string' ? model.id : ''))
-                  .filter((id) => id.length > 0);
-                void visibility.set(selectedProvider.id, allIds, 'replace');
-              }}
-              busy={visibility.saving}
-            >
-              {t('settings.providers.page.actions.hideAll')}
-            </BusyButton>
-            <BusyButton
-              variant="outline"
-              size="sm"
-              onClick={() => void visibility.set(selectedProvider.id, [], 'replace')}
-              busy={visibility.saving}
-            >
-              {t('settings.providers.page.actions.showAll')}
-            </BusyButton>
-          </div>
-        ) : undefined}
+        headerAction={canHideModels ? <ProviderModelVisibilityActions providerId={selectedProvider.id} models={providerModels} visibility={visibility} /> : undefined}
         settingsItem="providers.models"
       >
-            {visibility.saveFailed ? <p role="alert" className="typography-meta text-muted-foreground">{t('settings.common.status.saveFailed')}</p> : null}
+            <ProviderModelVisibilityNotes canHide={canHideModels} saveFailed={visibility.saveFailed} />
             <div className="relative mb-2">
               <Icon name="search" className="absolute inset-s-2 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground" />
               <Input

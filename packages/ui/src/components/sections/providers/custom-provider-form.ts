@@ -418,6 +418,15 @@ export function resolveProviderConfigScope(
   return 'user';
 }
 
+export type CustomProviderCreateScope = Exclude<ProviderConfigScope, 'custom'>;
+
+export function customProviderSaveScope(
+  createScope: CustomProviderCreateScope,
+  editing: { scope: ProviderConfigScope | null; sources: ProviderConfigSourcesLike | null | undefined } | null,
+): ProviderConfigScope {
+  return editing ? editing.scope ?? resolveProviderConfigScope(editing.sources) : createScope;
+}
+
 export function providerToCustomFormState(provider: ProviderLikeForCustomForm): CustomProviderFormState {
   const settings = readSettings(provider);
   const baseURL = typeof settings.baseURL === 'string' ? settings.baseURL : '';

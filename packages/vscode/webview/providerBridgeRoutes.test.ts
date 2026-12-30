@@ -31,6 +31,20 @@ test('discovery uses the checkout from the route, including an explicit machine-
   ]);
 });
 
+test('a refused save keeps the code the form translates', async () => {
+  const url = new URL('http://localhost/api/provider?directory=%2Fworkspace');
+  const refusal = { error: 'Already saved', code: 'provider_key_shared' };
+  const send = async <T,>(): Promise<T> => {
+    // SAFETY: the route reads only the refusal fields of this answer.
+    return { success: false, ...refusal } as T;
+  };
+  const response = await handleProviderBridgeRequest(url, url, {
+    method: 'PUT', body: JSON.stringify({ providerID: 'company', config: {}, scope: 'project' }),
+  }, 'PUT', send);
+  expect(response?.status).toBe(409);
+  expect(await response?.json()).toEqual(refusal);
+});
+
 describe('DELETE /api/provider/:id/auth in VS Code', () => {
   test('asks the extension host to remove the provider from every layer', async () => {
     const host = hostAnswering(async () => ({ success: true, removed: true }));
