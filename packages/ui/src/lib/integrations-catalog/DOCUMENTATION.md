@@ -36,7 +36,7 @@ Transparent vendor icons receive a white backing so dark marks remain visible on
 
 | File | Holds |
 |---|---|
-| `registry.ts` | Every entry, typed. The only list. |
+| `registry.ts` | Defines the types and assembles `CATALOG_ENTRIES`. The mail entries live in `email.ts`. |
 | `brand-icons.ts` | Generated brand glyphs and colors. Edit `generate-brand-icons.mjs`, then run it. |
 | `vendor-logos.ts`, `../../assets/integration-logos/` | Vendor app icons for entries simple-icons lacks, written by `generate-vendor-logos.mjs`. |
 | `probe-mcp.mjs` | The suitability probe for remote MCP servers (below). |
@@ -72,7 +72,7 @@ Candidates come from vendor docs and from integrations.sh, whose credential note
    node packages/ui/src/lib/integrations-catalog/probe-mcp.mjs https://mcp.example.com/mcp --register
    ```
 
-   It signs in the way OpenCode 2.x does: dynamic client registration as `client_name: "opencode"` with a `http://127.0.0.1:<port>/callback` redirect, then a request for the authorization page. It leaves one unused client registered at the vendor.
+   It signs in the way OpenCode 2.x does: dynamic client registration as `client_name: "opencode"` with a `http://127.0.0.1:<port>/callback` redirect, then a request for the authorization page with the scopes from the protected resource metadata when present. It leaves one unused client registered at the vendor.
 3. Read the verdict:
 
    | Verdict | Entry |
@@ -88,7 +88,7 @@ Done when every candidate has a verdict, and every entry you add matches its ver
 
 ## Adding an entry
 
-- Place it in `registry.ts` next to entries of the same auth kind, with one or two categories from `CATALOG_CATEGORY_ORDER`. `CATALOG_FEATURED_IDS` is the opening section; change it only when asked.
+- Place it in its existing group (such as `email.ts` for mail), or in `registry.ts` next to entries of the same auth kind, with one or two categories from `CATALOG_CATEGORY_ORDER`. `CATALOG_FEATURED_IDS` is the opening section; change it only when asked.
 - Bundle the vendor's own skills only when they work with the server: the agent uses them alongside its tools (Render deploy and debug, the Exa research orchestrator). Skip skills that teach calling the vendor's REST API by hand, and framework-by-framework families. A skill installs under its folder basename, so the basename must name the skill on its own and stay unique (PostHog's `all` and `api` folders cannot be bundled). Its frontmatter `name` must be a plain kebab-case name OpenCode accepts: Webflow's `webflow-mcp:site-audit` style names are skipped. Skip skills that drive a vendor CLI or their own curl scripts (Tavily, Browserbase, Parallel research, Axiom SRE); the vendor's MCP server is what the entry installs. Set `skillName` when the SKILL.md frontmatter name differs from the folder.
 - Plugins pin a major version in `spec` and carry `license`.
 - Write `integrationsCatalog.entry.<id>.description` (one line: what the agent does with it) and `.details` (two or three sentences, mention bundled skills) in every locale block; [UI language](../../../../../.agents/skills/openchamber-ui-guidance/references/localization.md) owns translation.

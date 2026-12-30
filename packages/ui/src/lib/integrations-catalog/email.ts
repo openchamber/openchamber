@@ -9,7 +9,7 @@ export const EMAIL_ENTRIES: readonly CatalogEntry[] = [
     detailsKey: 'integrationsCatalog.entry.atomic-mail.details',
     categories: ['other'],
     icon: 'mail',
-    homepage: 'https://docs.atomicmail.ai/mcp-remote',
+    homepage: 'https://atomicmail.ai',
     status: 'stable',
     components: [
       { kind: 'mcp', auth: 'oauth', remote: { url: 'https://mcp.atomicmail.ai/mcp' } },

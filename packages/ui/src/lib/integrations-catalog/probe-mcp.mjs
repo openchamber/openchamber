@@ -60,10 +60,12 @@ const probe = async (mcpUrl, register) => {
     `${origin}/.well-known/oauth-protected-resource`,
   ].filter(Boolean);
   let issuer = origin;
+  let resourceScope;
   for (const url of resourceMetadataUrls) {
     const resource = await readJson(url);
     if (resource?.authorization_servers?.length) {
       issuer = resource.authorization_servers[0];
+      if (Array.isArray(resource.scopes_supported)) resourceScope = resource.scopes_supported.join(' ');
       break;
     }
   }
@@ -116,6 +118,7 @@ const probe = async (mcpUrl, register) => {
   // external: https://www.rfc-editor.org/rfc/rfc8707#section-2.1 Match OpenCode's random state and resource parameter; some servers reject a short state or missing resource.
   authorize.searchParams.set('state', crypto.randomUUID());
   authorize.searchParams.set('resource', mcpUrl);
+  if (resourceScope) authorize.searchParams.set('scope', resourceScope);
   const page = await fetch(authorize, { redirect: 'manual' });
   const location = page.headers.get('location') ?? '';
   const body = page.status >= 400 ? (await page.text()).slice(0, 300) : '';

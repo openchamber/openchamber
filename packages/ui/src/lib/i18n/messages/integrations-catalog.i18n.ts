@@ -286,7 +286,7 @@ export const integrationsCatalogI18n = {
     'integrationsCatalog.entry.pylon.description': 'Search and resolve customer issues in Pylon',
     'integrationsCatalog.entry.unthread.description': 'Search support conversations and SLAs in Unthread',
     'integrationsCatalog.entry.intercom.description': 'Search conversations, tickets and users in Intercom',
-    'integrationsCatalog.entry.atomic-mail.description': 'Search email in an agent inbox',
+    'integrationsCatalog.entry.atomic-mail.description': 'Search an email inbox and reply',
     'integrationsCatalog.entry.superhuman.description': 'Search, draft and send email with Superhuman',
     'integrationsCatalog.entry.ramp.description': 'Analyze spend, bills and reimbursements in Ramp',
     'integrationsCatalog.entry.brex.description': 'Query company spend and policy in Brex',
