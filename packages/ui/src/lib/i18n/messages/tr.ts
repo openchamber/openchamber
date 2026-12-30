@@ -122,6 +122,8 @@ import { tooltipsChatI18n } from './tooltips-chat.i18n';
 
 export const dict = {
   'chat.activity.title': 'Oturum etkinliği',
+  'chat.activity.titleMore': 'Oturum etkinliği, {count} tane daha',
+  'chat.activity.status': 'Durum ayrıntıları',
   'chat.activity.permission': 'İzin',
   'chat.activity.question': 'Soru',
   'chat.activity.queue': 'Kuyrukta: {count}',

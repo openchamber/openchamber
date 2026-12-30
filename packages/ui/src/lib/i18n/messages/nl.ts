@@ -123,6 +123,8 @@ import { tooltipsChatI18n } from './tooltips-chat.i18n';
 
 export const dict: LocaleDictionary = {
   'chat.activity.title': 'Sessieactiviteit',
+  'chat.activity.titleMore': 'Sessieactiviteit, nog {count}',
+  'chat.activity.status': 'Statusdetails',
   'chat.activity.permission': 'Toestemming',
   'chat.activity.question': 'Vraag',
   'chat.activity.queue': '{count} in de wachtrij',

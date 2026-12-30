@@ -122,6 +122,8 @@ import { tooltipsChatI18n } from './tooltips-chat.i18n';
 
 export const dict = {
   'chat.activity.title': 'Sitzungsaktivität',
+  'chat.activity.titleMore': 'Sitzungsaktivität, {count} weitere',
+  'chat.activity.status': 'Statusdetails',
   'chat.activity.permission': 'Berechtigung',
   'chat.activity.question': 'Frage',
   'chat.activity.queue': 'Warteschlange: {count}',

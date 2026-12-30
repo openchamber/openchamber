@@ -123,6 +123,8 @@ import { tooltipsChatI18n } from './tooltips-chat.i18n';
 
 export const dict: Record<I18nKey, string> = {
   'chat.activity.title': 'Actividad de la sesión',
+  'chat.activity.titleMore': 'Actividad de la sesión, {count} más',
+  'chat.activity.status': 'Detalles del estado',
   'chat.activity.permission': 'Permiso',
   'chat.activity.question': 'Pregunta',
   'chat.activity.queue': '{count} en cola',
