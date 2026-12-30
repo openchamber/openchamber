@@ -190,6 +190,7 @@ export interface SatelliteHooks {
   stateOf: (nodeId: string, identity: string) => string | null;
 }
 export const machineWork: MachineWork = {
+  ownerOf: async id => active?.machineWork.ownerOf?.(id),
   route: (action, input, contextDirectory, options, here) => {
     if (active) return active.machineWork.route(action, input, contextDirectory, options, here);
     const target = z.object({ kind: z.string() }).safeParse(input.target).data?.kind;
@@ -670,7 +671,7 @@ export function createMachinesRuntime<Settings>({ dataDir, pendingWorkflowNodes,
       return nodeId ? host.nameOf(nodeId) : '';
     },
     gatePush,
-    machineWork: { route: (action, input, contextDirectory, options, here) => machineWorkRouter.route(action, input, { bindWake: options.bindWake, contextSessionId: options.contextSessionId ?? null, contextDirectory: z.string().min(1).safeParse(contextDirectory).data ?? null }, here), reserveSlot },
+    machineWork: { ownerOf: machineWorkRouter.ownerOf, route: (action, input, contextDirectory, options, here) => machineWorkRouter.route(action, input, { bindWake: options.bindWake, contextSessionId: options.contextSessionId ?? null, contextDirectory: z.string().min(1).safeParse(contextDirectory).data ?? null }, here), reserveSlot },
     hubCallerOf,
     hubStandingOf: async (req) => hubStandingOf(await clientOf(req)),
     outbox,
@@ -681,7 +682,7 @@ export function createMachinesRuntime<Settings>({ dataDir, pendingWorkflowNodes,
   return {
     registerRoutes,
     teamDelegations: delegations.team,
-    loadTeam: delegations.load,
+    loadTeam: machineWorkRouter.loadTeam,
     observePending: (listener: (node: string) => void) => { onPending = listener; },
     teamParent: (nodeId: string, sessionId: string) => {
       const entry = delegations.find(nodeId, sessionId);

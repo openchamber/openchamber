@@ -30,11 +30,14 @@ export interface RemoteCreateOptions {
 export type MachineAnswer = object;
 
 export interface MachineWork {
+  ownerOf?: (sessionId: string) => Promise<string | null | undefined>;
   route: <Answer>(action: string, input: ControlInput, contextDirectory: ControlInput['directory'], options: ControlOptions, here: (input?: ControlInput, chosenByAuto?: true) => Promise<Answer>) => Promise<Answer | MachineAnswer>;
   reserveSlot: () => Promise<SlotReservation>;
 }
 
 interface RemoteChildrenDependencies {
+  registered: (hub: string, parent: string, sessionId: string) => boolean;
+  defer: (entry: Parameters<RemoteChildrenDependencies['register']>[0]) => Promise<void>;
   syncTeam?: ReturnType<typeof import('../session-knowledge/runtime.js').createSessionKnowledgeRuntime>['syncTeam'] | undefined;
   reserveSlot: () => Promise<SlotReservation>;
   register: (entry: { parentSessionId: string; sessionId: string; dispatchedAt: number; afterIdleId?: string | null; remoteOwner: { hub: string; hubLabel: string }; follow: boolean; chosenByAuto?: true; prompt?: SentPrompt }) => Promise<{ id: string }>;
@@ -42,10 +45,11 @@ interface RemoteChildrenDependencies {
   unregister: (id: string) => Promise<void>;
   readSession: (sessionId: string) => Promise<{ metadata?: unknown; time?: { archived?: number | null } }>;
   archive: (sessionId: string) => Promise<{ failedIds: string[] }>;
+  interrupt: (sessionId: string) => Promise<boolean>;
   now?: () => number;
 }
 
-export const createRemoteChildren = ({ syncTeam, reserveSlot, register, noteParentMessage, unregister, readSession, archive, now = Date.now }: RemoteChildrenDependencies) => {
+export const createRemoteChildren = ({ syncTeam, reserveSlot, register, defer, registered, noteParentMessage, unregister, readSession, archive, interrupt, now = Date.now }: RemoteChildrenDependencies) => {
   const archiveForHub = async (input: ControlInput, caller: HubCaller) => {
     const sessionId = z.string().min(1).safeParse(input.sessionId).data;
     if (!sessionId) throw new OpenChamberControlError('sessionId is required', 400);
@@ -125,7 +129,12 @@ export const createRemoteChildren = ({ syncTeam, reserveSlot, register, notePare
     if (baseline !== undefined) registration.afterIdleId = baseline;
     if (prompt) registration.prompt = prompt;
     try {
-      await register(registration);
+      try { await register(registration); } catch {
+        await register(registration).catch(async (error: Error) => {
+          await defer(registration);
+          throw error;
+        });
+      }
       return { ...answer, remoteResultScheduled: true };
     } catch (error) {
       console.warn('[node-self] could not schedule the result of an admitted prompt:', error);
@@ -137,6 +146,17 @@ export const createRemoteChildren = ({ syncTeam, reserveSlot, register, notePare
     const asksForRemote = input.remoteOwner !== undefined || input.requireSlot !== undefined;
     if (asksForRemote && !caller) throw new OpenChamberControlError('remoteOwner and requireSlot come only from another OpenChamber that added this one as a machine', 403);
     if (!caller) return NOT_REMOTE;
+    if (action === 'session.stop' || (action === 'session.status' && input.remoteOwner !== undefined)) {
+      const sessionId = z.string().min(1).safeParse(input.sessionId).data;
+      if (!sessionId) throw new OpenChamberControlError('sessionId is required', 400);
+      const owner = childOwnerOf(await readSession(sessionId));
+      const request = ownerInputSchema.safeParse(input.remoteOwner).data;
+      if (owner?.kind !== 'remote' || owner.hub !== caller.hub || owner.sessionId !== request?.sessionId) {
+        throw new OpenChamberControlError('Only the owner can manage this session', 403);
+      }
+      if (action === 'session.status') return { registered: registered(caller.hub, owner.sessionId, sessionId) };
+      return { sessionId, stopped: await interrupt(sessionId) };
+    }
     if (action === 'session.create') return createForHub(input, caller, runAction);
     if (asksForRemote) {
       if (action === 'session.send' && input.remoteOwner !== undefined && input.requireSlot === undefined) return sendForHub(input, caller, runAction);

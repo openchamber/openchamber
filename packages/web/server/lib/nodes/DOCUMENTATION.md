@@ -9,6 +9,8 @@ Squad selection reads the current status before assigning work. A machine
 without `node.squad.v1` cannot count as a busy candidate: waiting for a
 slot there would never help. Saved placements and repeat prompts can
 outlive a version change, so admission checks the capability again.
+`node.squad.coordinator.v1` is required only for coordinator starts and
+follow-ups. Auto can still select a local slot or send members to v1 machines.
 
 ## Ownership
 

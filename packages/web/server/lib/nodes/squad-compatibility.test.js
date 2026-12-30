@@ -18,18 +18,18 @@ const input = { runId: 'pool_example', requestId: 'request', agentKey: 'audit', 
   text: 'Inspect', title: 'Inspect', signal: new AbortController().signal, onSession() {},
   readDelivered: () => ({ state: 'completed', text: '', errorMessage: '' }) };
 
-function paired({ downgrade = false } = {}) {
+function paired({ downgrade = false, v1 = false, includeLocal = false } = {}) {
   const sent = [];
   const placed = [];
   const nodes = [old, current, { ...current, id: 'c1b2c3d4e5f6', agents: false }];
   const supported = new Set([current.id]);
-  const status = id => ({ slots: { free: id === current.id ? 1 : 5, total: 5 }, capabilities: supported.has(id) ? NODE_CAPABILITIES : ['node.hub.v1'] });
+  const status = id => ({ slots: { free: id === current.id ? 1 : 5, total: 5 }, capabilities: supported.has(id) ? NODE_CAPABILITIES : v1 ? ['node.hub.v1', 'node.squad.v1'] : ['node.hub.v1'] });
   const host = { known: async () => nodes, isBlocked: () => false, liveOf: id => ({
     reach: 'online', route: 'direct', projects: [project], status: status(id), checkedAt: Date.now(),
   }) };
   const port = createMachineAgentPort({
     host, localName: () => 'Local', drain() {},
-    autoSources: { local: async () => ({ included: false }), askStatus: async id => status(id) },
+    autoSources: { local: async () => ({ included: includeLocal, free: 1, total: 1 }), askStatus: async id => status(id) },
     delegation: {
       resolveNodeForAgents: async ref => nodes.find(n => n.id === ref || n.name === ref),
       callerIdentity: async () => project.identity, projectsOf: async () => [project], matchingFolders: folders => folders,
@@ -47,6 +47,33 @@ function paired({ downgrade = false } = {}) {
   const start = (target, extra) => router.start({ ...input, target, onPlaced: p => placed.push(p), ...extra });
   return { router, start, supported, sent, placed, port };
 }
+
+it('keeps v1 members but requires coordinator reports for planning and resuming', async () => {
+  const { port, sent, start, router, supported } = paired({ v1: true });
+  await start({ kind: 'auto' });
+  expect(sent[0].id).toBe(old.id);
+  await start({ kind: 'auto' }, { agentKey: 'coordinator', coordinator: true });
+  expect(sent[1].id).toBe(current.id);
+  expect(sent[1].body.action).toBe('node.squad.coordinator.v1');
+  supported.clear();
+  await expect(router.followUp({ ...input, directory, sessionId: 'ses_worker', agentKey: 'coordinator', coordinator: true })).rejects.toThrow(/Update OpenChamber on Updated/);
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'squad-compat-'));
+  const runtime = createPoolRuntime({ dataDir: dir, local: {}, machines: () => port, enabled: async () => true,
+    ownerDirectory: async () => directory, changed() {} });
+  try {
+    await expect(runtime.executeAction('squad.create', { squad: { outcome: 'Build', authority: 'Choose', approvedModels: ['provider/model'] } }, 'owner')).rejects.toThrow(/Update OpenChamber on Updated/);
+  } finally {
+    runtime.shutdown();
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
+it('falls back to this machine when the other candidates only support member reports', async () => {
+  const { port, supported } = paired({ v1: true, includeLocal: true });
+  supported.clear();
+  const query = { target: { kind: 'auto' }, directory: '/repo', model: null, squad: true, coordinator: true };
+  expect(await port.candidates(query)).toEqual([null]);
+});
 
 it('skips an older machine with more slots only for Squad', async () => {
   const { start, sent, placed } = paired();

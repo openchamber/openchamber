@@ -2,7 +2,20 @@
 
 ## Purpose
 
-Delivers the result of a session an agent dispatched with `returnResult` back
+Background assignments to owned workers register automatically. For other
+sessions the caller requests a reply with `returnResult`. If registration
+fails after dispatch, retry the same assignment without sending its prompt
+again. After two failures, retain the receipt in `dispatch-receipts`, retry
+on startup and every 30 seconds, and expose the pending delivery problem
+to team status until the store accepts the registration.
+For a remote follow-up the worker saves the receipt and the hub records
+the delivery problem on the matching delegation. While loading the team,
+the hub checks affected online machines only. The machine verifies the
+hub and owner and confirms the follower after startup recovery and all
+pending registrations for that pair have cleared. A missing response
+keeps the warning visible. A newer failure supersedes an in-flight check.
+
+Delivers the result of a session an agent dispatched back
 into the session that dispatched it, and wakes that session. The agent's
 `session.create`, `session.send` or `session.fork` call returns at once; when
 the dispatched session's turn ends, its final answer arrives as a synthetic
@@ -493,10 +506,9 @@ Quiet turns that ended before the answering one stay in `passed`, so each text
 reaches the parent once.
 
 The entry keeps the messages as `asked`. `session.send` hands over the id
-OpenCode gave the prompt, through `register` with `returnResult` and through
-`noteParentMessage` without it. `noteParentMessage` starts no delivery: it
-marks an entry that exists, so a child created with `returnResult: false`
-stays silent. The tick finds the `user` record with that id, and the first idle
+OpenCode gave the prompt, through `register` for owned assignments and
+explicit result requests. `noteParentMessage` starts no delivery: it
+marks an entry that exists. The tick finds the `user` record with that id, and the first idle
 record after it is the turn that answers, also when something else started that
 turn. OpenCode returns no id for a command, so
 `../openchamber-sessions/command-position.ts` reads the newest record and the

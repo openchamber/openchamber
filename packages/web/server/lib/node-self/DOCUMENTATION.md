@@ -10,6 +10,8 @@ administrator blocks file sharing. See `../pools/DOCUMENTATION.md`.
 
 `node.squad.v1` advertises support for worker reports and permission
 restrictions. It also names the envelope around Squad starts and follow-ups.
+`node.squad.coordinator.v1` adds coordinator decisions and results. The hub
+uses that envelope for coordinator turns only. Members retain `node.squad.v1`.
 An older server rejects this action if the machine changes version between
 the status read and admission. Existing turns still attach by their saved
 request ID, and ordinary workflow requests keep their original format.

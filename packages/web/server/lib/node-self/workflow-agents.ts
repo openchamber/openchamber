@@ -13,7 +13,7 @@ import type { Application, Request } from '../shared/http-contracts.js';
 import { WORKFLOW_PARKED, WorkflowAgentStopped, type createWorkflowAgentSessions } from '../workflows/agent-session.js';
 import type { AnswerSlot, PromptAdmission, WorkflowSchema, WorkflowTurnOutcome } from '../workflows/contracts.js';
 import { MACHINE_AGENT_PATH, agentTurnKey, machineAgentRequestSchema } from '../workflows/machine-agents.js';
-import { NODE_SQUAD_CAPABILITY } from './status.js';
+import { NODE_SQUAD_CAPABILITY, NODE_SQUAD_COORDINATOR } from './status.js';
 import type { TurnFields } from '../workflows/machine-agents.js';
 import type { DispatchOutboxStore, OutboxEntry } from './outbox.js';
 import type { HubCaller, ReadAgentsOff } from './routes.js';
@@ -358,7 +358,7 @@ export function createNodeWorkflowAgents({ dataDir, sessions, holdAnswer, outbox
   return { execute, close };
 }
 
-const squadAdmission = z.object({ action: z.literal(NODE_SQUAD_CAPABILITY), input: machineAgentRequestSchema })
+const squadAdmission = z.object({ action: z.enum([NODE_SQUAD_CAPABILITY, NODE_SQUAD_COORDINATOR]), input: machineAgentRequestSchema })
   .refine(({ input }) => (input.action === 'workflow-agent.start' || input.action === 'workflow-agent.follow-up') && input.input.runId.startsWith('pool_'))
   .transform(({ input }) => input);
 const incomingRequest = z.union([machineAgentRequestSchema, squadAdmission]);

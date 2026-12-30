@@ -43,6 +43,7 @@ export interface DeliveredTurn {
 }
 
 export interface TurnAddress {
+  coordinator?: boolean;
   runId?: string | undefined;
   agentKey?: string | undefined;
   schema?: WorkflowSchema | undefined;

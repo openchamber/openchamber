@@ -32,6 +32,10 @@ const taskFields = {
   reworks: z.number().optional(), phaseIndex: z.number().optional(),
 };
 const queue = base.extend({
+  result: z.object({
+    conclusion: z.enum(['met', 'partly', 'not met']), summary: text, evidence: z.array(text),
+    remaining: text.optional(), decision: text.optional(),
+  }).optional(),
   messageCount: z.number().int().nonnegative().optional(),
   tasks: z.array(z.object({
     ...taskFields,

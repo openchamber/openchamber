@@ -10,6 +10,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createNodeStatusReader } from '../node-self/status.js';
 import { createSlotReservations } from '../node-self/slots.js';
 import { createRemoteChildren } from '../openchamber-control/remote-children.js';
+import { createDispatchResultsRuntime } from '../dispatch-results/runtime.js';
+import { createSessionLeadServer } from '../session-lead/server.js';
 import { autoCandidates } from './auto.js';
 import { createDelegation, parseWorkTarget } from './delegation.js';
 import { createDelegations } from './delegations.js';
@@ -45,7 +47,7 @@ const makeDirectory = async () => {
 const answer = (status, body) => ({ status, headers: {}, body: Readable.from([Buffer.from(JSON.stringify(body))]) });
 
 /** A machine behind the hub's route: its control route runs the real slot reservations and remote-children checks. */
-const createFakeMachine = ({ total = 1, promptDispatched = true, sendDispatched = false, projects = [{ directory: '/srv/app', name: 'app', identity: IDENTITY, defaultBranch: 'main', worktrees: [] }] } = {}) => {
+const createFakeMachine = ({ total = 1, promptDispatched = true, sendDispatched = false, delivery = {}, projects = [{ directory: '/srv/app', name: 'app', identity: IDENTITY, defaultBranch: 'main', worktrees: [] }] } = {}) => {
   const status = createNodeStatusReader({
     readServerId: async () => 'machine-server-id', readName: () => 'island', version: '1.0.0', platform: 'linux',
     readSlotSetting: async () => total, machine: () => ({ cores: 8, totalMemoryBytes: 16 * 1024 ** 3 }),
@@ -72,6 +74,7 @@ const createFakeMachine = ({ total = 1, promptDispatched = true, sendDispatched 
       return { metadata: { openchamber: { kind: 'operator-child', remoteOwner } }, time: { archived: archived.has(id) ? 1 : undefined } };
     },
     archive: async (id) => { archived.add(id); return { failedIds: [] }; },
+    ...delivery,
   });
   const controlCalls = [];
   const handle = async (request) => {
@@ -80,7 +83,7 @@ const createFakeMachine = ({ total = 1, promptDispatched = true, sendDispatched 
     if (request.path === '/api/openchamber/node/status') return answer(200, await status.read());
     controlCalls.push(body);
     if (body.action === 'models.search') return answer(200, { models: [], input: body.input });
-    if (body.action === 'session.status') {
+    if (body.action === 'session.status' && !body.input.remoteOwner) {
       const status = statusErrors.get(body.input.sessionId);
       if (status === 404) return answer(404, { error: `Session not found: ${body.input.sessionId}`, code: 'session_not_found' });
       if (status === 403) return answer(403, AGENTS_OFF);
@@ -255,6 +258,10 @@ describe('turning a scheduled task on from the hub', () => {
 
     await expect(enable(hub, machine, plain)).resolves.toMatchObject({ enabled: true });
     expect(await machine.task(plain)).toMatchObject({ enabled: true });
+    await hub.work.route('schedule.toggle', { taskId: plain, disabled: true }, hub.context, async () => {
+      throw Object.assign(new Error('Scheduled task not found'), { statusCode: 404, code: 'task_not_found' });
+    });
+    expect(await machine.task(plain)).toMatchObject({ enabled: false });
   });
 
   it('refuses every enable on a machine from before the capability, whatever the task, and changes nothing there', async () => {
@@ -342,6 +349,51 @@ const createHub = async ({ machines = { [ISLAND.id]: createFakeMachine() }, node
   const here = vi.fn(async (input) => ({ sessionId: 'ses_local', directory: '/Users/me/app', input }));
   return { work, delegations, context, here, reread, machines };
 };
+
+it('shows a failed remote follow-up on the owner board until registration recovers', async () => {
+  const dataDir = await makeDirectory();
+  const runtime = createDispatchResultsRuntime({
+    dataDir, quietMs: 60_000, globalEventHub: { subscribeEvent: () => () => {}, subscribeStatus: () => () => {} },
+    buildOpenCodeUrl: path => `http://localhost${path}`, getOpenCodeAuthHeaders: () => ({}),
+  });
+  const register = vi.fn().mockResolvedValueOnce({ id: 'initial' }).mockRejectedValue(new Error('disk busy'));
+  const machine = createFakeMachine({ sendDispatched: true, delivery: {
+    register, defer: runtime.deferRegistration, registered: (...args) => runtime.registeredForHub(...args),
+  } });
+  let online = true;
+  const hub = await createHub({ machines: { [ISLAND.id]: machine }, reach: () => online ? 'online' : 'offline' });
+  const owner = hub.context.contextSessionId;
+  const lead = { id: owner, leadDirectory: dataDir };
+  const server = createSessionLeadServer({
+    dataDir, createError: message => new Error(message), entries: () => [lead], indexed: () => lead,
+    complete: () => true, ready: async () => true, readWaits: async () => [], readPoolStatus: () => [],
+    readSessionMetadata: async () => ({ openchamber: { lead: { at: 1 } } }), listPools: () => [], readWatch: () => [],
+    pendingRequests: () => ({}), isQuiet: () => false, resolveSessionDirectory: async () => dataDir,
+    readInstanceSettings: async () => ({ leadsAutoCompact: false }),
+  });
+  server.observeDelegations(hub.delegations.team, hub.work.loadTeam ?? hub.delegations.load);
+  try {
+    const { sessionId } = await hub.work.route('session.create', { ownWork: true, prompt: 'Run', target: { kind: 'node', node: 'island' } }, hub.context, hub.here);
+    const result = await hub.work.route('session.send', { sessionId, prompt: 'Again', returnResult: true }, hub.context, hub.here);
+    expect(result.resultDelivery.status).toBe('not-scheduled');
+    expect(register).toHaveBeenCalledTimes(3);
+    expect(runtime.pending()[0]).toMatchObject({ deliveryProblem: true, remoteOwner: { hub: 'hub-server-id-0123456789' } });
+    const board = async () => (await server.actions.execute('lead.board', { item: sessionId }, owner)).item;
+    expect(await board()).toContain('Retrying automatically');
+    online = false;
+    runtime.start();
+    await vi.waitFor(() => expect(runtime.pending()).toMatchObject([{ follow: true, sessionId, id: expect.any(String) }]));
+    await vi.waitFor(() => expect(runtime.pending()[0]?.deliveryProblem).toBeUndefined());
+    expect(await board()).toContain('Retrying automatically');
+    online = true;
+    expect(await board()).not.toContain('Retrying automatically');
+    expect(machine.controlCalls.filter(call => call.action === 'session.send')).toHaveLength(1);
+  } finally {
+    server.stop();
+    runtime.stop();
+    await runtime.flush();
+  }
+});
 
 describe('the session id a machine answers a start with', () => {
   const start = (hub) => hub.work.route('session.create', { prompt: 'x', ownWork: true, target: { kind: 'node', node: 'island' } }, hub.context, hub.here);
@@ -738,7 +790,10 @@ describe('starting a session on a machine', () => {
     expect((await list({ target: { kind: 'node', node: 'island' } }, local)).sessions.map(({ id }) => id)).toEqual(['ses_island1']);
     expect((await list({ query: 'toolbar' })).sessions.map(({ id }) => id)).toEqual(['ses_island1']);
     expect((await list({ query: 'different' })).sessions).toEqual([]);
-    expect((await list({ limit: 1 }, [{ id: 'ses_local_child', updated: 10 }])).sessions).toEqual([{ id: 'ses_local_child', updated: 10 }]);
+    const first = await list({ limit: 1 }, [{ id: 'ses_local_child', updated: 10 }]);
+    expect(first.sessions).toEqual([{ id: 'ses_local_child', updated: 10 }]);
+    expect(first.cursor).toBeTruthy();
+    expect((await list({ limit: 1, cursor: first.cursor })).sessions.map(row => row.id)).toEqual(['ses_island1']);
     online = false;
     expect((await list({})).sessions[0].status).toEqual({ type: 'unreachable' });
     expect((await list({ busy: true })).sessions).toEqual([]);

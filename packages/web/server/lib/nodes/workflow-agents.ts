@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
 import type { OutboxEntry } from '../node-self/outbox.js';
-import { NODE_SQUAD_CAPABILITY } from '../node-self/status.js';
+import { NODE_SQUAD_CAPABILITY, NODE_SQUAD_COORDINATOR } from '../node-self/status.js';
 import { failureCode } from './errors.js';
 import { OpenChamberControlError } from '../openchamber-control/error.js';
 import type { AgentPlacement, DeliveredTurn } from '../workflows/contracts.js';
@@ -86,24 +86,29 @@ export function createMachineAgentPort({ host, delegation, autoSources, localNam
   const updateRequired = (node: NodeRecord) => new OpenChamberControlError(
     `Update OpenChamber on ${node.name} before retrying this Squad task. This machine needs support for worker reports and permissions.`,
     409, { code: 'squad_update_required' });
-  const requireSquad = async (node: NodeRecord) => {
+  const requireSquad = async (node: NodeRecord, coordinator = false) => {
     const status = await autoSources.askStatus(node.id, 5000).catch(() => null);
     if (!status) throw new OpenChamberControlError(`Could not check Squad support on ${node.name}. Reconnect the machine and retry.`, 503, { code: 'squad_status_unavailable' });
     if (!status.capabilities.includes(NODE_SQUAD_CAPABILITY)) throw updateRequired(node);
+    if (coordinator && !status.capabilities.includes(NODE_SQUAD_COORDINATOR)) {
+      throw new OpenChamberControlError(`Update OpenChamber on ${node.name} to support Squad coordinator decisions and results.`, 409, { code: 'squad_update_required' });
+    }
   };
 
   return {
-    candidates: async ({ target, directory, model, squad }) => {
+    requireCoordinator: async ref => requireSquad(await delegation.resolveNodeForAgents(ref), true),
+    candidates: async ({ target, directory, model, squad, coordinator }) => {
       if (host.isBlocked()) throw new OpenChamberControlError('The administrator turned off other machines', 403, { code: 'enterprise_mode' });
       if (target.kind === 'local') return [null];
       if (target.kind === 'node') {
         const node = await delegation.resolveNodeForAgents(target.node);
-        if (squad) await requireSquad(node);
+        if (squad) await requireSquad(node, coordinator);
         return [await placementOn(node, await identityOf(directory))];
       }
       const identity = await delegation.callerIdentity(directory).catch(() => null);
       const sources: AutoSources = { ...autoSources, nodes: host.known, liveOf: host.liveOf };
-      const query = { identity, model, localName: localName(), caller: 'agent', requiredCapability: squad ? NODE_SQUAD_CAPABILITY : undefined } as const;
+      const requiredCapability = coordinator ? NODE_SQUAD_COORDINATOR : squad ? NODE_SQUAD_CAPABILITY : undefined;
+      const query = { identity, model, localName: localName(), caller: 'agent', requiredCapability } as const;
       const { candidates, passed } = await autoCandidates(sources, query);
       if (candidates.length === 0 && (await autoCandidates(withFreeSlots(sources), query)).candidates.length > 0) return [];
       if (candidates.length === 0) throw new OpenChamberControlError(`No machine can take this agent now. ${passedOverText(passed) || 'No machine is registered and this computer is left out of auto machine selection'}`, 503, { code: 'no_machine_free' });
@@ -113,8 +118,9 @@ export function createMachineAgentPort({ host, delegation, autoSources, localNam
       const node = NEW_WORK_ACTIONS.has(request.action) ? await delegation.resolveNodeForAgents(nodeId) : null;
       const squad = node && (request.action === 'workflow-agent.start' || request.action === 'workflow-agent.follow-up')
         && request.input.runId.startsWith('pool_');
-      if (squad) await requireSquad(node);
-      const body = squad ? { action: NODE_SQUAD_CAPABILITY, input: request } : request;
+      const coordinator = Boolean(squad && request.input.coordinator === true);
+      if (squad) await requireSquad(node, coordinator);
+      const body = squad ? { action: coordinator ? NODE_SQUAD_COORDINATOR : NODE_SQUAD_CAPABILITY, input: request } : request;
       try {
         return z.json().parse(await delegation.callJson(nodeId, { method: 'POST', path: MACHINE_AGENT_PATH, body, timeoutMs: CALL_TIMEOUT_MS }));
       } catch (error) {

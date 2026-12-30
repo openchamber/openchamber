@@ -13,6 +13,16 @@ import { POOL_REPORT, createFakeOpenCode } from '../workflows/agent-session.test
 
 const goal = { goal: 'Inspect the release', approvedModels: ['provider/approved'] };
 
+it('keeps omitted fields on an attempted verifier and updates only inherited models', () => {
+  const pool = create('owner', '/project', { ...goal, tasks: [
+    { key: 'a', brief: 'Author' }, { key: 'b', brief: 'Check', role: 'verify', resources: ['cli'], verifies: 'a' },
+  ] });
+  pool.tasks[1].attempts = 1;
+  mutate(pool, 'squad.configure', { tasks: [{ key: 'b', brief: 'New check' }], approvedModels: ['provider/new'] });
+  expect(pool.tasks[1]).toMatchObject({ role: 'verify', verifies: 'a', resources: ['cli'], brief: 'New check' });
+  expect(pool.roles.every(r => r.model === 'provider/new')).toBe(true);
+});
+
 it('scopes the queue and evidence to one owner and retains machine routing after settlement', async () => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'pool-'));
   const store = createPoolStore(dir);

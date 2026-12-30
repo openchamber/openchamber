@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import type { messageInput, Item, Pool } from './contracts.js';
-import { dependenciesFor, enqueue, resourcesFor } from './queue.js';
+import { dependenciesFor, resourcesFor } from './queue.js';
 import { workerFor } from './workers.js';
 
 type Message = Pool['messages'][number];
@@ -35,37 +35,18 @@ function matches(pool: Pool, to: Message['to'], task: Item, sender?: Item) {
     resourcesFor(task).some(resource => resourcesFor(sender).includes(resource)));
 }
 
-function destination(pool: Pool, task: Item, id: number, depth: number) {
+function destination(pool: Pool, task: Item) {
   const worker = nameOf(pool, task);
   const active = worker && pool.tasks.find(t => !t.replyTo && t.attempt?.worker === worker && !t.attempt.report && !t.attempt.delivered);
   if (active) return active.key;
-  if (task.state === 'running' || task.state === 'queued') return task.key;
-  if (task.state !== 'done' || task.replyTo || depth) return;
-  const available = pool.tasks.find(t => t.replyTo === task.key && t.replyAttempt === task.attempts &&
-    (t.state === 'queued' || (t.state === 'running' && !t.attempt?.delivered && !t.attempt?.report)));
-  if (available) return available.key;
-  if (!pool.roles.some(role => role.name === task.role) || pool.tasks.length >= 200) return;
-  let index = pool.tasks.length;
-  while (pool.tasks.some(t => t.key === `message.${id}.${index}`)) index++;
-  const key = `message.${id}.${index}`;
-  enqueue(pool, [{
-    key, worker: worker ?? 'fresh', role: task.role, resources: [], dependsOn: [],
-    brief: `Answer from the saved report for ${task.key}, attempt ${task.attempts}. This is a separate read-only session. You have no memory of the author's session. Cite the source, state what the evidence cannot establish, and do not change files or start work. If an active teammate needs an answer, send one direct reply. Return the answer and its evidence in your report.`,
-  }], task.key);
-  const followUp = pool.tasks.at(-1);
-  if (followUp) {
-    followUp.messageDepth = depth + 1;
-    followUp.replyTo = task.key;
-    followUp.replyAttempt = task.attempts || undefined;
-  }
-  return key;
+  if (task.state !== 'cancelled') return task.key;
 }
 
 export function readdressPending(pool: Pool, item: Item) {
   if (pool.state !== 'running' && pool.state !== 'paused') return;
   for (const message of pool.messages) {
     if (!message.pending.includes(item.key)) continue;
-    const next = destination(pool, item, message.id, message.wakeDepth ?? 0);
+    const next = destination(pool, item);
     message.pending = message.pending.filter(key => key !== item.key);
     if (next && !message.pending.includes(next)) message.pending.push(next);
   }
@@ -97,7 +78,7 @@ export function sendMessage(pool: Pool, { to, text }: z.infer<typeof messageInpu
     if (worker && worker === name) continue;
     const recipient = 'tasks' in to ? task.key : worker ?? task.key;
     if (recipients.has(recipient)) continue;
-    const target = destination(pool, task, id, wakeDepth);
+    const target = destination(pool, task);
     if (target) {
       recipients.set(recipient, target);
       const assigned = pool.tasks.find(t => t.key === target);
@@ -125,8 +106,6 @@ export function messagePrompt(pool: Pool, item: Item) {
   )) : [];
   for (const message of incoming) message.pending = message.pending.filter(key => key !== item.key);
   return [
-    'Use squad.status for progress. Read full criteria and evidence with squad.result and squad:{key,attempt?}. For pages pass after and limit, continuing while hasMore. Use this squadId. Never read other sessions.',
-    'For a concrete request or decision use squad.message with squad:{to:{task:"key"},text:"..."}. For parallel tasks use to:{tasks:["pin","pill"]}. Other addresses: agent name, role, group:"related" for dependencies or shared resources, or group:"resource-name". Never echo, acknowledge or forward automatically. Read agreements with squad.messages. Facts belong in squad.knowledge.',
     ...(agreements.length ? [`Saved agreements for ${item.replyTo} (${agreements.length}, last 4 shown): ${JSON.stringify(agreements.slice(-4).map(publicMessage))}`] : []),
     ...(incoming.length ? [`Incoming messages (${incoming.length}, read earlier ones with squad.messages): ${JSON.stringify(incoming.slice(-4).map(publicMessage))}`] : []),
   ].join('\n');

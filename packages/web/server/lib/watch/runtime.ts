@@ -134,6 +134,10 @@ export const createWatchRuntime = ({ dataDir, now = Date.now, archiveState, send
         send: async (id) => {
           const obsolete = batch.stoppedAt !== undefined && asleep && !await asleep(batch.sessionID, batch.stoppedAt);
           if (stopped || !open().hasDelivery(id)) return false;
+          if (batch.silence && !open().stillSilent(batch.silence)) {
+            open().ack(id);
+            return false;
+          }
           if (obsolete) {
             open().attention.discardStop(batch.sessionID);
             return false;
@@ -200,6 +204,12 @@ export const createWatchRuntime = ({ dataDir, now = Date.now, archiveState, send
     if (stopped) return;
     const db = open();
     db.attention.discardStop(owner);
+    const silence = ready.find(b => b.silence);
+    if (silence) {
+      await deliver(silence);
+      if (ready.length > 1) again = true;
+      return;
+    }
     const retry = ready.find(b => b.sealed);
     if (retry) {
       await deliver(retry);

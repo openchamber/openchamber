@@ -122,7 +122,8 @@ export function createPoolMailbox(post: (session: string, message: SyntheticMess
       text: '', description: 'Squad command output time', wake: false, at: new Date().toISOString(), acked: false,
     });
   }
-  return { bind, exchange, answer, notice, recordOutput, active: (session: string) => claims.has(session) };
+  return { bind, exchange, answer, notice, recordOutput, active: (session: string) => claims.has(session),
+    poolOf: (session: string) => claims.get(session)?.route.runId };
 }
 
 export function receivePoolKnowledge(

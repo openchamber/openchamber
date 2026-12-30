@@ -40,7 +40,7 @@ interface Options extends TeamStatusSources {
 }
 
 const REPORTED = new Map<string, MemberState>([
-  ['done', 'done'], ['failed', 'failed'], ['error', 'failed'], ['needs-decision', 'needs-decision'],
+  ['done', 'done'], ['failed', 'failed'], ['cancelled', 'failed'], ['error', 'failed'], ['needs-decision', 'needs-decision'],
 ]);
 
 const shorten = (value: string) => {
@@ -99,7 +99,7 @@ export const createTeamStatus = ({ journal, directions, roster, steps, isHeld, c
   return async (owner: string, digest?: LeadDigest, observed?: ObservedTeam, fullReports = false) => {
     const [dispatched] = await Promise.all([readWaits(), directions.loadRemote()]);
     const now = Date.now();
-    const { workers, members: direct, lead, descend } = directions.inventory(owner);
+    const { workers, members: direct, lead, descend, deliveryProblems } = directions.inventory(owner);
     const live = observed?.live ?? roster.live(owner);
     const known = (key: string) => (observed ? observed.known.has(key) : roster.known(key));
     const reports: ObservedTeam['reports'] = observed?.reports ?? latestReports(owner, [...direct.keys()].flatMap((key) => workers.get(key)?.sessionId ?? []));
@@ -108,6 +108,9 @@ export const createTeamStatus = ({ journal, directions, roster, steps, isHeld, c
     const waits = new Map(dispatched
       .filter((entry) => !entry.remoteOwner && entry.parentSessionId === owner && (currentWait(entry) || entry.held || entry.watching))
       .map((entry) => [entry.sessionId, entry]));
+    for (const entry of dispatched) {
+      if (entry.deliveryProblem && !entry.remoteOwner && entry.parentSessionId === owner) deliveryProblems.set(entry.sessionId, entry.dispatchedAt);
+    }
     const prompts = new Map<string, number>();
     if (observed) for (const { remoteOwner, parentSessionId, sessionId, dispatchedAt, promptedAt = 0 } of dispatched) {
       if (!remoteOwner && parentSessionId === owner) prompts.set(sessionId, Math.max(prompts.get(sessionId) ?? 0, dispatchedAt, promptedAt));
@@ -116,7 +119,8 @@ export const createTeamStatus = ({ journal, directions, roster, steps, isHeld, c
     const members = [...direct].flatMap(([key, title]) => {
       const worker = workers.get(key);
       if (!worker) return [];
-      const report = reports.get(key);
+      const missing = deliveryProblems.get(key);
+      const report = missing === undefined ? reports.get(key) : { state: 'failed', at: missing, text: 'Result delivery failed to register. Retrying automatically.' };
       const assignment = assignments.get(key);
       const assignedAt = assignment?.sent ?? prompts.get(key) ?? null;
       const current = report && report.at >= (assignedAt ?? 0) ? report : undefined;
@@ -131,6 +135,7 @@ export const createTeamStatus = ({ journal, directions, roster, steps, isHeld, c
       const wait = measured ? waitOf(measured, now) : entry || noted ? waitWithoutEstimate(entry?.held?.since ?? null, now) : undefined;
 
       const placed = (): Placement => {
+        if (missing !== undefined) return { state: 'failed', stateSince: missing };
         if (isHeld(key) || observed?.held.has(key) || entry?.waiting?.blocked) return { state: 'blocked', stateSince: null };
         const since = live.get(key);
         if (since !== undefined) return { state: 'working', stateSince: since };

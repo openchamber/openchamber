@@ -63,7 +63,7 @@ it('routes a worker control call to its hub and refuses the same worker after it
   const publish = () => control.execute('squad.knowledge', { squadId: shownId(pool.poolId), squad: { knowledge: ['observed'] } }, '/repo', { contextSessionId: session, contextPoolFence: route.requestId });
   try {
     const call = (action, squad = {}, contextPoolFence = route.requestId) => control.execute(action,
-      { squadId: shownId(pool.poolId), squad }, '/repo', { contextSessionId: session, contextPoolFence });
+      { squad }, '/repo', { contextSessionId: session, contextPoolFence });
     await expect(call('squad.status', {}, 'stale')).rejects.toThrow(/current claim/);
     await expect(call('squad.configure', { limit: 5 })).rejects.toThrow();
     const result = await call('squad.result');

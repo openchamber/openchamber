@@ -365,7 +365,7 @@ describe('when to link', () => {
     expect(entries[GUIDANCE]).toBe(`${SESSION_LINK_GUIDANCE}\n\n${WAIT_GUIDANCE}\n\n${DISPATCH_GUIDANCE}\n\n${WAKE_REPLY_GUIDANCE}`);
     expect(entries[GUIDANCE]).toContain('Background subagents and ownWork results wake you.');
     expect(entries[GUIDANCE]).toContain('Use wait.start only for pending work that will not wake you itself.');
-    expect(entries[GUIDANCE]).toContain('wait.start {source:"alarm",args:{note,when}}');
+    expect(entries[GUIDANCE]).toContain('wait.start {args:{when}}');
     expect(entries[PINNED]).toBe('');
     expect(entries[MEMORY]).toBe('');
   });
@@ -375,8 +375,8 @@ describe('when to link', () => {
     expect(SESSION_LINK_GUIDANCE).toContain('if execute is unavailable call openchamber directly');
     expect(WORKFLOW_GUIDANCE).toContain('models.list via tools.openchamber inside execute');
     expect(DISPATCH_GUIDANCE).toContain('session.send');
-    expect(DISPATCH_GUIDANCE).toMatch(/only from session\.create with ownWork: true/);
-    expect(DISPATCH_GUIDANCE).toMatch(/session\.send or session\.fork, pass returnResult: true with the prompt/);
+    expect(DISPATCH_GUIDANCE).toContain('outcome and authority to delegate. An optional prompt adds context.');
+    expect(DISPATCH_GUIDANCE).toContain('returnResult:true with session.send to someone else’s session or session.fork');
     expect(DISPATCH_GUIDANCE).toContain('subagent tool');
   });
 
@@ -1020,7 +1020,7 @@ describe('lead', () => {
     const leadGuidance = Object.values(buildKnowledgeEntries({ ...base, linking: true, workflows: true, lead: { brief: null } })).join('\n');
     const plainGuidance = Object.values(buildKnowledgeEntries({ ...base, linking: true, workflows: true, lead: null })).join('\n');
     expect(leadGuidance).toContain(WAIT_GUIDANCE);
-    expect(leadGuidance).toContain('wait.start {source:"alarm",args:{note,when}}');
+    expect(leadGuidance).toContain('wait.start {when}, with note for what you mean to check');
     expect(plainGuidance).toContain(WAIT_GUIDANCE);
     for (const general of [DISPATCH_GUIDANCE, WAKE_REPLY_GUIDANCE, WORKFLOW_GUIDANCE]) {
       expect(leadGuidance).not.toContain(general);

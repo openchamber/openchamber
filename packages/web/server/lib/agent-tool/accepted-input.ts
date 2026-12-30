@@ -77,7 +77,8 @@ const squadFields = (action: string, squad: Fields) => {
   }
   if (action === 'squad.answer' && squad.decision === undefined) rename(squad, 'text', 'answer');
   if (action === 'squad.accept') squad.reason ??= 'Accepted by the owner';
-  if (['squad.knowledge', 'squad.messages', 'squad.result'].includes(action) && Number(squad.limit) > PAGE_MAX) squad.limit = PAGE_MAX;
+  if (['squad.knowledge', 'squad.messages'].includes(action) && Number(squad.limit) > PAGE_MAX) squad.limit = PAGE_MAX;
+  if (action === 'squad.result' && Number(squad.limit) > 200) squad.limit = 200;
   return squad;
 };
 
@@ -89,6 +90,8 @@ const nestSquad = (action: string, given: Fields): AcceptedInput => {
   const flat = take(input, Object.keys(input).filter((name) => !SQUAD_ROUTING.includes(name)));
   const nested = squadFields(action, { ...flat, ...squad });
   if (Object.keys(nested).length > 0) input.squad = nested;
+  else if ((action === 'squad.status' || action === 'squad.result') &&
+    isString(input.squadId) && input.squadId.startsWith('squad_')) input.squad = { view: 'unit' };
   return { input };
 };
 
@@ -111,13 +114,14 @@ const questionFields = (question: Fields) => {
 };
 
 const leadFields = (input: Fields) => {
-  delete input.tracks;
+  const tracks = parsed(input.tracks);
+  if (Array.isArray(tracks) && tracks.every(track => isFields(track) && Object.keys(track).every(key => ['id', 'directionId'].includes(key)))) delete input.tracks;
   if (input.questions !== undefined) input.questions = eachRecord(input.questions, questionFields);
-  return input;
+  return decisionFields(input);
 };
 
 const decisionFields = (input: Fields) => {
-  delete input.directionId;
+  take(input, ['directionId', 'sessionId', 'projectId', 'directory']);
   return input;
 };
 
@@ -148,6 +152,11 @@ const waitFields = (input: Fields) => {
   rename(input, 'label', 'note');
   const merged = { ...take(input, input.source === 'pr' ? WAIT_ARGS.filter((name) => name !== 'url') : WAIT_ARGS), ...args };
   rename(merged, 'label', 'note');
+  if (input.when !== undefined) {
+    merged.when ??= input.when;
+    delete input.when;
+  }
+  if (merged.when !== undefined) input.source ??= 'alarm';
   if (input.source !== 'timer' && input.source !== 'alarm') delete merged.note;
   if (Object.keys(merged).length > 0) input.args = merged;
   return input;
@@ -160,10 +169,7 @@ const messageFields = (input: Fields) => {
   }
   if (input.limit === undefined) return input;
   if (input.last === true) delete input.last;
-  if (input.lastAssistant === true) {
-    input.role = 'assistant';
-    delete input.lastAssistant;
-  }
+  if (input.lastAssistant === true) delete input.limit;
   return input;
 };
 
@@ -200,6 +206,11 @@ const watchFields = (input: Fields) => {
 
 const REWRITES = new Map<string, (input: Fields) => Fields>(Object.entries({
   'lead.board': boardFields,
+  'lead.brief': decisionFields,
+  'terminal.read': input => {
+    rename(input, 'terminalId', 'sessionId');
+    return input;
+  },
   'lead.decisions': decisionFields,
   'lead.digest': leadFields,
   'wait.start': waitFields,
@@ -207,6 +218,10 @@ const REWRITES = new Map<string, (input: Fields) => Fields>(Object.entries({
   'work.name': nameFields,
   'usage.read': usageFields,
   'session.messages': messageFields,
+  'session.list': input => {
+    rename(input, 'own', 'mine');
+    return input;
+  },
   'session.create': modelFields,
   'session.send': modelFields,
   'session.fork': modelFields,
@@ -219,6 +234,7 @@ const REWRITES = new Map<string, (input: Fields) => Fields>(Object.entries({
 export const acceptInput = (action: string, given: ControlInput): AcceptedInput => {
   const read = givenSchema.safeParse(given);
   if (!read.success) return { input: given };
+  if (action === 'squad.status' && (read.data.all !== undefined || Object.keys(read.data).every(k => SQUAD_ROUTING.includes(k)))) return nestSquad(action, read.data);
   if (action.startsWith('squad.') && !SQUAD_ACTIONS_WITHOUT_INPUT.includes(action)) return nestSquad(action, read.data);
   const rewrite = REWRITES.get(action);
   return { input: rewrite ? rewrite(read.data) : given };

@@ -65,11 +65,12 @@ export const openWatchStore = (directory: string, now: () => number) => {
     if (sub.config.mode !== 'batch' || sub.due !== null) return;
     save({ ...sub, due: now() + sub.config.minutes * 60_000 });
   };
-  const acceptNote = (owner: string, { id, squad, kind, text, key }: SquadNote) => db.transaction(() => {
+  const acceptNote = (owner: string, { id, squad, kind, text, key, silence }: SquadNote) => db.transaction(() => {
     if (db.get('SELECT 1 FROM watch_events WHERE owner=? AND id=?', [owner, id])) return true;
     insert(owner, { id, at: now(), source: 'squad', watchId: LEAD_WATCH, title: squad, state: kind, text }, true, false);
+    if (silence) attention.reported(owner, { item: squad, text, question: true, urgent: 'Squad coordinator silent.', silence });
     if (kind !== 'stall' && kind !== 'result') attention.reported(owner, {
-      item: `${squad}/${key}`, text: kind === 'failed' ? `failed: ${text}` : text, question: kind === 'question', missing: kind === 'missing',
+      item: key ? `${squad}/${key}` : squad, text: kind === 'failed' ? `failed: ${text}` : text, question: kind === 'question', missing: kind === 'missing',
       urgent: kind === 'question' ? 'Squad needs a decision.' : kind === 'missing' ? `Worker ${NO_RESULT}.` : undefined,
     });
     return true;
@@ -240,6 +241,10 @@ export const openWatchStore = (directory: string, now: () => number) => {
     [owner, child, machine ?? null])?.state === 'done',
     ownersWithOldWatches: () => db.all("SELECT DISTINCT owner FROM watch_subscriptions WHERE id='lead-default' AND json_extract(payload,'$.config.mode')!='quota'").map(r => String(r.owner)),
     hasDelivery: (id: string) => Boolean(db.get('SELECT 1 FROM watch_deliveries WHERE id=?', [id])),
+    stillSilent: ({ poolId, at }: NonNullable<Batch['silence']>) => Boolean(db.get(`
+      SELECT 1 FROM pools p, json_each(p.body, '$.tasks') t WHERE p.id=?
+      AND json_extract(t.value,'$.key')='coordinator' AND json_extract(t.value,'$.attempt.stallAt')=?
+      AND json_extract(t.value,'$.attempt.progressAt')<=? AND json_type(t.value,'$.attempt.delivered') IS NULL`, [poolId, at, at])),
     matches: (owner: string, child: string) => Boolean(find(owner, child)),
     pendingChildren: (owner: string) => db.all('SELECT DISTINCT child FROM watch_events WHERE owner=? AND pending=1 AND child IS NOT NULL', [owner]).map((r) => String(r.child)),
     deliveries: () => db.all('SELECT payload FROM watch_deliveries ORDER BY rowid').flatMap((r) => readable(batchSchema, r.payload)),

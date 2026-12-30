@@ -5,7 +5,7 @@ import type { SessionMetadata } from '../session-knowledge/contracts.js';
 
 export const workerActions = ['squad.status', 'squad.result', 'squad.knowledge', 'squad.message', 'squad.messages'];
 export const workerTools = ['openchamber', 'openchamber_report'];
-export const workerGuidance = 'Use openchamber for your Squad: in execute call tools.openchamber({action,parameters:{squadId,squad}}) without searching for it first, or call it directly if execute is not offered. Its only actions for you are squad.status, squad.result, squad.knowledge, squad.message and squad.messages. Call openchamber_report directly to ask its owner for a decision. The owner arranges any independent review required by the repository once, counting an existing review only if it meets those requirements. Research alone does not require a review. Do not start sessions, subagents, leads, squads or workflows, or ask the user directly.';
+export const workerGuidance = 'Use the supplied inputs. Do not look up tools, poll or read other sessions. Only for missing data call tools.openchamber({action,parameters:{squad}}) in execute or openchamber directly. Your claim identifies the squad. The owner arranges review in manual squads, otherwise the coordinator does. Never delegate or ask the user. Report directly with openchamber_report.';
 
 export function workerLink(metadata?: SessionMetadata) {
   const link = metadata?.openchamber;

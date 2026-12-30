@@ -7,7 +7,12 @@ projection over what other modules store. The only thing it owns is the
 
 ## Invariants
 
-- An item is a squad task (`<squadId>/<key>`), an `ownWork` session (its
+- The lead sees one row per squad. `item:"squad_…"` opens the result,
+  obstacles, decisions and spend. A coordinated result appears once in
+  To judge. `judged` marks that result through its timestamp and leaves
+  task acceptance unchanged. Bulk judgment reports recent results it spared.
+  The panel and individual reads still use the underlying tasks.
+- An item is a squad (`<squadId>`), a task (`<squadId>/<key>`), an `ownWork` session (its
   session ID) or a workflow run (its run ID). IDs are stable, agents keep them
   between calls.
 - States: `planned` (a dependency is unmet), `ready` (waits only for a slot, a

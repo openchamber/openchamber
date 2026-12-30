@@ -33,6 +33,7 @@ const createMachine = ({ total = 1 } = {}) => {
     unregister: async (id) => { registered.splice(registered.findIndex((entry) => entry.sessionId === id), 1); },
     readSession: async (sessionId) => created.find((session) => session.id === sessionId) ?? Promise.reject(new Error('not found')),
     archive: vi.fn(async () => ({ failedIds: [] })),
+    interrupt: async () => true,
     now: () => 1_000,
   });
   const runCreate = async (options) => {
@@ -139,6 +140,10 @@ describe('a session a hub starts on this machine', () => {
   it('lets only the hub that started a session archive it', async () => {
     const machine = createMachine({ total: 2 });
     await machine.children.run('session.create', delegatedInput, HUB_A, machine.runCreate);
+    const stop = (hub, sessionId) => machine.children.run('session.stop', { sessionId: 'ses_machine1', remoteOwner: { sessionId } }, hub, machine.runCreate);
+    await expect(stop(HUB_B, 'ses_hubparent')).rejects.toMatchObject({ statusCode: 403 });
+    await expect(stop(HUB_A, 'ses_other')).rejects.toMatchObject({ statusCode: 403 });
+    await expect(stop(HUB_A, 'ses_hubparent')).resolves.toMatchObject({ stopped: true });
 
     await expect(machine.children.run('session.archive', { sessionId: 'ses_machine1' }, HUB_B, machine.runCreate)).rejects.toMatchObject({ statusCode: 403 });
     await expect(machine.children.run('session.archive', { sessionId: 'ses_machine1' }, HUB_A, machine.runCreate)).resolves.toEqual({ sessionId: 'ses_machine1', archived: true });

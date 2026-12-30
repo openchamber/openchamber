@@ -32,7 +32,8 @@ describe('forms agents send for the same call', () => {
   it('drops the track fields of a lead whose instructions still name them', () => {
     expect(acceptInput('squad.create', { goal: 'Ship', approvedModels: ['a/b'], directionId: 'wave-2' })).toEqual({ input: { squad: { goal: 'Ship', approvedModels: ['a/b'] } } });
     expect(acceptInput('session.create', { prompt: 'Build', ownWork: true, directionId: 'wave-2' })).toEqual({ input: { prompt: 'Build', ownWork: true } });
-    expect(acceptInput('lead.digest', { news: ['Green'], tracks: [{ id: 'ci', close: true }] })).toEqual({ input: { news: ['Green'] } });
+    expect(acceptInput('lead.digest', { news: ['Green'], tracks: [{ id: 'ci' }] })).toEqual({ input: { news: ['Green'] } });
+    expect(acceptInput('lead.digest', { tracks: [{ id: 'ci', close: true }] })).toEqual({ input: { tracks: [{ id: 'ci', close: true }] } });
     expect(acceptInput('lead.digest', { questions: [{ id: 'q', close: true, directionId: 'wave-2' }] })).toEqual({ input: { questions: [{ id: 'q', close: true }] } });
     expect(acceptInput('lead.decisions', { topic: 'CI', decision: 'Keep', reason: 'Works', directionId: 'wave-2' })).toEqual({ input: { topic: 'CI', decision: 'Keep', reason: 'Works' } });
   });

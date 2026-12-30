@@ -84,9 +84,11 @@ export const createSessionListing = ({
     const scoped = Boolean(asNonEmptyString(input.projectId) || asNonEmptyString(input.directory));
     const owned = mine || peers;
     const filtered = inWork || busy || leads || owned;
-    const everywhere = filtered && !scoped;
+    const everywhere = input.allProjects === true && !scoped;
     const directory = everywhere ? null : await resolveReadDirectory(input, contextDirectory);
-    const limit = positiveInteger(input.limit, filtered ? null : 10, 'limit');
+    const limit = positiveInteger(input.limit, 10, 'limit');
+    const after = asNonEmptyString(input.cursor);
+    let reached = !after;
     const { enabled: workEnabled, pinnedInWork, doneHint } = await readSessionWorkSettings();
     if (inWork && !workEnabled) throw new OpenChamberControlError('In work is turned off in Settings', 409);
 
@@ -97,7 +99,7 @@ export const createSessionListing = ({
     const runningCount = busy ? Object.keys(statuses ?? {}).length : 0;
 
     const collected: ListedSession[] = [];
-    const full = () => limit !== null && collected.length >= limit;
+    const full = () => collected.length > limit;
     const seenCursors = new Set();
     const seenSessionIds = new Set();
     let runningSeen = 0;
@@ -113,6 +115,10 @@ export const createSessionListing = ({
       for (const record of page) {
         const id = asNonEmptyString(record?.id);
         if (isHiddenSession(id, record)) continue;
+        if (!reached) {
+          reached = id === after;
+          continue;
+        }
         if (owned && !(isOperatorChildSession(record) && sessionParentId(record) === owner && id !== (peers ? caller : null))) continue;
         if (!owned && input.children !== true && isListedAsChild(record)) continue;
         if (id) {
@@ -141,23 +147,30 @@ export const createSessionListing = ({
       cursor = next;
     }
 
+    if (!reached) throw new OpenChamberControlError('The session cursor is no longer available. Start again without cursor.', 400);
+    const next = full() ? collected[limit - 1]?.id : null;
+    if (full()) collected.pop();
     const sessions = wantStatus
       ? await Promise.all(collected.map(async (session) => ({
         ...session,
         status: statuses ? await asPublicStatus(statuses, session.id) : { type: 'unknown' },
       })))
       : collected;
-    return { sessions, limit, directory, archived: input.all === true ? 'included' : 'excluded' };
+    return { sessions, limit, cursor: next, directory, archived: input.all === true ? 'included' : 'excluded' };
   };
 
-  const archiveOwnSession = async (input: ControlInput, contextSessionId: string | undefined) => {
+  const manageOwnSession = async (action: string, input: ControlInput, contextSessionId: string | undefined) => {
     const owner = asNonEmptyString(contextSessionId);
-    if (!owner) throw new OpenChamberControlError('session.archive needs a calling session', 400);
+    if (!owner) throw new OpenChamberControlError(`${action} needs a calling session`, 400);
     const sessionID = asNonEmptyString(input.sessionId);
     if (!sessionID) throw new OpenChamberControlError('sessionId is required', 400);
     const session = await assertSessionExists(await getClient(), sessionID);
     if (!(isOperatorChildSession(session) && sessionParentId(session) === owner)) {
-      throw new OpenChamberControlError(`${sessionID} is not a session you created with ownWork; only those can be archived here`, 403);
+      throw new OpenChamberControlError(`${sessionID} is not a session you created with ownWork`, 403);
+    }
+    if (action === 'session.stop') {
+      const client = await getClient(session.location?.directory);
+      return { sessionId: sessionID, stopped: (await client.session.interrupt({ sessionID })).interrupted === true };
     }
     const { failedIds } = await sessionService.archive({ ids: [sessionID] });
     if (failedIds.length > 0) throw new OpenChamberControlError(`Could not archive ${sessionID}`, 502);
@@ -166,7 +179,7 @@ export const createSessionListing = ({
 
   const execute = (action: string, input: ControlInput, contextDirectory: ControlInput['directory'], contextSessionId: string | undefined) => {
     if (action === 'session.list') return listSessions(input, contextDirectory, contextSessionId);
-    if (action === 'session.archive') return archiveOwnSession(input, contextSessionId);
+    if (action === 'session.archive' || action === 'session.stop') return manageOwnSession(action, input, contextSessionId);
     return report(input, asNonEmptyString(contextSessionId));
   };
 

@@ -82,6 +82,8 @@ const digestInputSchema = z.object({ questions: sectionInputSchema, tracks: sect
 const overviewLocaleSchema = z.string().max(64).optional();
 
 const DIGEST_FIELD_HINTS = new Map(Object.entries({
+  news: 'Overview summarizes changes automatically. Send news to Chat with lead.publish.',
+  tracks: 'Work status lives on lead.board.',
   needsYou: 'What needs the user goes in questions, a card each: { id, title, about, question, options, recommended }.',
   now: 'Overview summarizes changes automatically.',
   strands: 'Work status lives on lead.board.',
@@ -89,21 +91,22 @@ const DIGEST_FIELD_HINTS = new Map(Object.entries({
 const CALL_FIELDS = ['action', 'sessionId', 'directory', 'projectId'];
 const placeholderSchema = z.union([z.undefined(), z.null(), z.literal(false), z.literal(''), z.array(z.unknown()).length(0), z.strictObject({})]);
 
-export const leadFieldError = (action: string, input: LeadActionInput) => {
+export const leadFieldError = (action: string, input: LeadActionInput, internal = false) => {
   if (action !== 'lead.brief' && action !== 'lead.digest' && action !== 'lead.decisions') return null;
   const fields = action === 'lead.decisions' ? [...decisionInput.keyof().options, 'before'] : action === 'lead.brief' ? [] : DIGEST_SECTIONS;
   const unknown = Object.entries(input)
     .filter(([name, value]) => {
-      if (action === 'lead.digest' && name === 'news') return false;
+      if (action === 'lead.digest' && name === 'tracks') return !internal && !placeholderSchema.safeParse(value).success;
+      if (internal && action === 'lead.digest' && name === 'news') return false;
       if (action === 'lead.digest' && name === 'strands') return value !== undefined;
       return !fields.some((field) => field === name) && !CALL_FIELDS.includes(name) && !placeholderSchema.safeParse(value).success;
     })
     .map(([name]) => name);
   if (unknown.length === 0) return null;
-  if (action === 'lead.brief') return 'lead.brief takes no parameters. Edit the Markdown file directly. Nothing was saved.';
+  if (action === 'lead.brief') return `lead.brief takes no parameters (${unknown.join(', ')}). Edit the Markdown file directly. Nothing was saved.`;
   const moved = action === 'lead.digest' && unknown.some((name) => DIGEST_FIELD_HINTS.has(name))
     ? ` ${unknown.flatMap((name) => DIGEST_FIELD_HINTS.get(name) ?? []).join(' ')}`
-    : '';
+    : internal ? '' : action === 'lead.decisions' ? ' Record a decision with topic, decision and reason.' : ' Use questions for the user or lead.publish for Chat.';
   return `${action} has no ${unknown.join(', ')}; it takes ${fields.filter((name) => name !== 'tracks').join(', ')}.${moved} Nothing was saved.`;
 };
 
@@ -129,7 +132,7 @@ export const createLeadActions = ({ publish, board, userBoard, getSession, updat
     if (!fields.success) throw createError('questions and suggestions are lists. Nothing was saved.', 400);
     const session = await requireLead(sessionId);
     const lead = readLead(session.metadata);
-    const retired = input.news == null ? null : 'Overview summarizes changes automatically. The news field was ignored.';
+    const retired = input.news == null ? null : 'News was ignored. Overview summarizes changes automatically. Send news to Chat with lead.publish.';
     if (DIGEST_SECTIONS.every((name) => fields.data[name] === undefined || fields.data[name] === null)) {
       if (retired) return { sessionId: session.id, note: retired };
       const open = lead ? openDigest(lead) : undefined;
@@ -353,7 +356,7 @@ export const createLeadActions = ({ publish, board, userBoard, getSession, updat
     if (action === 'lead.answer') return answer(input, contextSessionId);
     if (action === 'lead.avatar') return avatar(input, contextSessionId);
     if (action === 'lead.brief' || action === 'lead.digest') {
-      const error = leadFieldError(action, input);
+      const error = leadFieldError(action, input, true);
       if (error) throw createError(error, 400);
       return action === 'lead.brief' ? brief(contextSessionId) : digest(contextSessionId, input, anchor);
     }

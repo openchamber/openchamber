@@ -1,5 +1,11 @@
 # Session lead
 
+The lead gives a squad an outcome and authority. Its coordinator assigns and
+checks the work. The lead answers decisions outside that authority and judges
+one squad result. Overview reads the result before the existing task list via
+`lead.poolDetails`. The coordinator's attempts contribute to spend and stay
+out of the member task count. Manual queues keep their task controls.
+
 `lead.publish({ text })` sends a complete Markdown reply on a background turn.
 Calls run in arrival order per lead. The tool reads the invoking step and its
 inputs back to the previous completed answer or idle boundary. A direct reply
@@ -230,9 +236,9 @@ would require a journal migration and is outside this fix.
 ### Tracks of earlier versions
 
 A lead no longer writes tracks and the panel does not show them: they went stale,
-and the board lists the same work from its records. The agent tool drops `tracks`
-and `directionId` from a call, so a lead whose instructions still name them keeps
-working. Stored tracks are kept, and clients of earlier versions still get them
+and the board lists the same work from its records. The agent tool ignores
+obsolete identifiers alone. Writing or closing a track refuses the whole
+call and points to the board. Stored tracks stay available to earlier clients
 from `lead.overview` as directions.
 
 `lead.overview` without selectors keeps the full response. Compact reads send
@@ -474,13 +480,17 @@ page and lets other clients pay only for the digest they already show.
   (`packages/ui/src/lib/sessionLead.ts`); the limits are `DIGEST_LIMITS`.
 - `lead.digest` changes parts of the digest and keeps what the call leaves
   out: `questions` sets or replaces one by id or closes it with
-  `{ id, close: true }`, `suggestions` replaces the list. An older lead can
-  still send `news`: the server reports that it ignored the field, saves any
-  other changes and preserves historical news in metadata. Reading the digest
+  `{ id, close: true }`, `suggestions` replaces the list. The tool rejects
+  obsolete writes such as `news` and `tracks` (including `close: true`)
+  before applying any part. New questions can omit the id. The server
+  derives one from the full question, including context, options and source.
+  An identical retry keeps the open card. A generated id already in use
+  by another card gets a suffix. Mark a choice with `recommended: true`;
+  the stored recommendation is its label. Reading the digest
   omits news so the lead does not resume writing it after compaction.
   Without parameters the call returns the open digest and
   writes nothing. One call is one write: a question without `about` or with
-  one under 40 characters, fewer than 2 options, a recommendation that is no
+  one under 40 characters, exactly one option (omit options for free text), a recommendation that is no
   option label, a field over its limit, an id named twice, more than 12 open
   questions refuses the whole call. Closing an id that is already gone is
   accepted.

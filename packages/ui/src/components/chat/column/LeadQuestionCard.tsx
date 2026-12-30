@@ -73,7 +73,7 @@ export const LeadQuestionCard: React.FC<{
   React.useInsertionEffect(ensureKitStyles, []);
   const note = draft?.note ?? '';
   const [detailsOpen, setDetailsOpen] = React.useState(false);
-  const noteOpen = draft?.noteOpen === true || note !== '';
+  const noteOpen = item.options.length === 0 || draft?.noteOpen === true || note !== '';
   const [noteOpened, setNoteOpened] = React.useState(false);
   const detailsId = React.useId();
   const recommended = item.options.find((option) => option.label === item.recommended);

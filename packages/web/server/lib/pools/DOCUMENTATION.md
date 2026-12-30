@@ -1,5 +1,46 @@
 # Squad
 
+### One assignment
+
+`squad.create {outcome,authority}` starts a coordinator. The server can reuse
+one unambiguous approved model list from the same owner's squads. Otherwise
+it requires `approvedModels`. It never interprets chat text as approval.
+The first model supplies inherited roles, including `coordinator`. Explicit
+role models stay pinned. With `outcome` and `authority`, roles set the models
+and instructions available to the coordinator. Only supplying tasks selects
+manual scheduling. `goal` alone still starts legacy discovery.
+
+The coordinator uses a named binding and the same fenced attempts, reservations
+and machine routing as other workers. Its report can add tasks and decide pending
+questions. The server checks the plan before accepting it. A dependency condition
+also creates its edge. Member events accumulate while the coordinator is busy.
+Before resuming, the scheduler collects changes for 250 ms. Ordinary passes
+release dependents without resuming the coordinator while other work runs.
+The next turn reads current task state, evidence and standing instructions.
+Only the owner can configure the scope, limit and models. A coordinator asks
+that owner one question with `needs-decision`; `squad.answer {squadId,answer}`
+resumes it. `squad.configure` patches only supplied fields and sends changed
+outcome and authority to active attempts.
+
+`requireAcceptance` reserves the decision for the lead, including changes
+through a verifier or cancellation of an upstream task. The lead gets the
+acceptance question with the task key. Other coordinator decisions record
+the coordinator session as the actor. Repeated acceptance makes no progress.
+Three rejected passes without progress or 16 coordinator turns per request
+stop automatic scheduling and send the lead a summary of the recorded verdicts.
+An explicit lead answer grants another bounded run.
+
+`squad.enqueue {squadId,outcome,authority}` queues another assignment on that
+binding. Each assignment stores its own conclusion, summary, evidence (including
+branches, commits and files), remaining work and decision. Agent calls to
+`squad.result` read the current result, `batch` selects an earlier assignment,
+`key` selects a worker and `all:true` requests records. Pages accept up to 200.
+`squad.status` gives progress, spend and the reason the lead is needed.
+`all:true` includes diagnostics. Older control clients retain the full view.
+Manual results summarize task verdicts and explicitly leave integration unproven.
+`squad.result {squadId,batch}` also reads a manual batch after subsequent
+enqueues. Its evidence covers the tasks added by that call.
+
 ## Ownership
 
 Squad runs only on an explicit `squad.create` by the owning session. Its queue
@@ -145,6 +186,8 @@ as `squad_<uuid>`, and either form is accepted. So data written before the
 rename needs no migration, and an earlier version can still read what this one
 writes. `squad-names.test.js` runs a store written before the rename.
 
+Coordinators additionally require `node.squad.coordinator.v1` for decisions
+and conclusions. The hub checks compatibility at creation and admission.
 New remote Squad turns require `node.squad.v1` for fenced reports, worker
 permissions and read-only replies. Auto skips older machines. A named
 machine must be updated before the task can start there. The hub checks
@@ -315,8 +358,10 @@ with the justification in `summary` and the same `needs-decision` state.
 The hub converts this reserved prefix to `help` and validates the same
 constraints before saving the report. Ordinary questions use no prefix.
 
-Only the owner can use `squad.answer` with `{key,attempt,decision,reason}`.
-`decline` and `approve` without a helper resume the worker with the reason.
+Only the owner can use `squad.answer` with `{key,decision,reason}`. It applies
+to the pending help request. An explicit `attempt` must still match it.
+`decline` resumes the worker with the reason. `approve` creates a fresh
+helper from the saved request and generates its key.
 On approval the owner can include `helper:{key,outcome,authority,role?,resources?,acceptance?}`.
 The decision, fresh task and `result` dependency commit together. The usual
 role, model and resource checks apply. The requester gets the helper's
@@ -326,7 +371,13 @@ closes. Ordinary questions keep `{key,answer}`.
 
 ### When a lead hears from a squad
 
-Each create or enqueue call gets one batch for the tasks it adds. An
+In a coordinated squad, the assignment's saved result triggers one wake.
+Questions, missing reports, stalls and failures go to the coordinator first.
+Its own question, failure or silence goes to the lead under the squad ID.
+The server checks a delayed silence alert against the current stall before
+sending it. Activity, an accepted report or completion invalidates the alert.
+
+In a manual squad each create or enqueue call gets one batch for the tasks it adds. An
 idempotent repeat adds nothing. A create with no tasks starts discovery.
 The first ending of each task is saved with the squad. A report, failure,
 cancellation or a remote machine going silent counts. Silence leaves the
@@ -380,12 +431,9 @@ requiring a shared resource or dependency. Unknown keys reject the send.
 Related tasks share a dependency edge or an exclusive resource. The message
 and its pending deliveries commit together. Active recipients get a steer
 with a repeatable ID. A queued recipient gets the message in its prompt.
-An idle worker gets a separate read-only task through the scheduler. The
-reply references the original task and attempt, its report and relevant
-agreements. Forking an author's session would include other work and could
-copy permissions. The reply never replaces the author's binding. It can
-answer an active teammate directly but cannot wake another idle worker,
-create tasks or delegate a question to a role. A sender cannot wake
+An idle worker reads pending messages on its next attempt. Sending a message
+never creates a worker. An owner message without an address is a standing
+instruction for the coordinator and future attempts. A sender cannot wake
 itself, and repeating a message to the same address in one attempt returns
 its first receipt. `squad.messages` pages through the history; Overview
 reads the same public fields on demand. Public messages are append-only.

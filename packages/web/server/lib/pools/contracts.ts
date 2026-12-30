@@ -27,7 +27,7 @@ const task = z.strictObject({
   followUp: z.strictObject({ squadId: key, key, attempt: z.number().int().positive(), findingId: key }).optional(),
 });
 export const taskDefinition = task.strip();
-const taskPatch = task.omit({ key: true, brief: true }).partial().extend({ key, brief: z.undefined().optional() });
+const taskPatch = task.partial().extend({ key });
 const tasks = z.array(task).max(200);
 const facts = z.array(text).max(32);
 const roles = z.array(role).max(32);
@@ -36,10 +36,12 @@ const config = z.strictObject({
   approvedModels: z.array(model).min(1).max(32), roles, limit, title,
 });
 export const createInput = config.extend({
-  goal: text, roles: roles.default([]), limit: limit.default(2), tasks: tasks.default([]),
+  goal: text, authority: text.optional(), roles: roles.default([]), limit: limit.default(2), tasks: tasks.default([]),
 });
+export const assignment = z.strictObject({ outcome: text, authority: text });
 export const changes = config.partial().extend({
-  expectedRevision: z.number().int().optional(), tasks: z.array(z.union([task, taskPatch])).max(200).optional(), removeRoles: z.array(key).optional(),
+  outcome: text.optional(), authority: text.optional(),
+  expectedRevision: z.number().int().optional(), tasks: z.array(taskPatch).max(200).optional(), removeRoles: z.array(key).optional(),
 });
 export const enqueueInput = z.strictObject({ tasks: tasks.min(1) });
 export const knowledgeInput = z.strictObject({
@@ -50,10 +52,11 @@ export const publication = z.object({
   source: key, text, sessionId: z.string().optional(), attempt: z.number().int().positive().optional(),
 });
 const helpDecision = z.strictObject({ key, attempt: z.number().int().positive(), reason: text.max(7800) });
+const ownerHelpDecision = helpDecision.partial({ attempt: true });
 export const answerInput = z.union([
   z.strictObject({ key, answer: text }),
-  helpDecision.extend({ decision: z.literal('decline') }),
-  helpDecision.extend({ decision: z.literal('approve'), helper: task.pick({
+  ownerHelpDecision.extend({ decision: z.literal('decline') }),
+  ownerHelpDecision.extend({ decision: z.literal('approve'), helper: task.pick({
     key: true, title: true, brief: true, authority: true, role: true, resources: true, acceptance: true,
   }).optional() }),
 ]);
@@ -64,7 +67,19 @@ export const resolutionInput = decisionInput.extend({ decision: resolutionDecisi
 export const outcome = z.enum(['pass', 'fail', 'partial', 'blocked', 'ready']);
 const findings = z.array(z.strictObject({ id: key, title: text.max(160), detail: text })).max(64)
   .refine(list => new Set(list.map(f => f.id)).size === list.length, 'Give each finding a unique id');
+const conclusion = z.strictObject({
+  conclusion: z.enum(['met', 'partly', 'not met']), remaining: text.optional(), decision: text.optional(),
+});
+export const unitResult = conclusion.extend({
+  summary: text, evidence: facts, at: z.number(), source: z.enum(['coordinator', 'records']),
+});
+const decision = z.union([
+  z.strictObject({ key, answer: text }),
+  helpDecision.extend({ decision: z.enum(['approve', 'decline']) }),
+  decisionInput.extend({ decision: z.enum(['accept', 'rework', 'close', 'cancel', 'retry']), dependents: z.enum(['start', 'cancel']).optional() }),
+]);
 export const report = z.strictObject({
+  decisions: z.array(decision).max(200).optional(), result: conclusion.optional(),
   summary: text, evidence: facts.default([]), knowledge: facts.default([]), tasks: tasks.default([]),
   question: text.optional(), target: key.optional(),
   outcome: outcome.optional(), findings: findings.optional(),
@@ -95,7 +110,7 @@ export function readWorkerReport(raw: JsonValue) {
   const { question, ...rest } = input;
   return workerReport.parse({ ...rest, help: { task: question.slice(helpPrefix.length), reason: input.summary } });
 }
-const savedReport = report.extend({ artifacts: storedArtifacts.optional() });
+const savedReport = report.extend({ artifacts: storedArtifacts.optional(), requestedTask: text.optional() });
 export type Report = z.infer<typeof savedReport>;
 export const readReport = (answer: string) => report.safeParse(parseJsonAnswer(answer)?.value);
 const time = z.number().optional();
@@ -166,6 +181,14 @@ export const poolMessage = messageInput.extend({
 });
 export const poolMessages = z.array(poolMessage).default([]);
 export const poolSchema = config.extend({
+  authority: text.optional(), instructions: z.array(text).optional(),
+  requests: z.array(assignment.extend({
+    batch: z.number().int().positive(), result: unitResult.optional(),
+    passes: z.number().int().nonnegative().optional(), rejected: z.number().int().nonnegative().optional(),
+  })).optional(),
+  batches: z.array(z.object({ batch: z.number(), outcome: text, authority: text.optional(), result: unitResult.optional() })).optional(),
+  result: unitResult.optional(), changedInstructions: z.boolean().optional(),
+  inheritedRoles: z.array(key).optional(),
   version: z.literal(1), poolId: key, owner: z.string().min(1), directory: z.string().min(1), pid: z.number().int().optional(),
   goal: text, state: poolState,
   closedAt: time, explicitVerification: z.literal(true).optional(),

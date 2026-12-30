@@ -1,13 +1,15 @@
 import { hasOrchestrator, openOrchestrator } from '../orchestrator/database.js';
 import { z } from 'zod';
 import type { SqliteConnection } from '../message-search/sqlite.js';
-import { intervalSchema, itemSchema, outcome, poolMessages, poolSchema, poolState, type Item, type Pool, type Report } from './contracts.js';
+import { intervalSchema, itemSchema, outcome, poolMessages, poolSchema, poolState, unitResult, type Item, type Pool, type Report } from './contracts.js';
 import { dependenciesFor, dependencyMet, eligibleTasks, projection, resourcesFor, taskTotals } from './queue.js';
 import { hasMessages, publicMessage } from './messaging.js';
 import { readArtifact, saveArtifacts } from './artifacts.js';
 import { latest, page, publish } from './knowledge.js';
 import { OpenChamberControlError } from '../openchamber-control/error.js';
 import { isString } from '../shared/guards.js';
+import { reconcileCoordinator } from './coordinator.js';
+import { composeResult, manualBatches } from './unit-result.js';
 
 const row = z.object({ body: z.string() });
 const summary = z.object({
@@ -170,6 +172,7 @@ export function createPoolStore(dataDir: string) {
     if (key && artifactId) return readArtifact(open(), sessionId, poolId, key, artifactId);
     const read = () => open().get(`SELECT s.revision, json_extract(s.plan,'$.messageCount') AS messageCount,
       CASE WHEN ? IS NULL THEN s.queue END AS queue,
+      json_extract(p.body,'$.result') AS result, json_type(p.body,'$.requests') AS coordinated, json_extract(p.summary,'$.state') AS state,
       CASE WHEN ? IS NOT NULL THEN (SELECT json_extract(p.body,'$.tasks['||j.key||']')
         FROM json_each(s.queue) j WHERE json_extract(j.value,'$.key')=? LIMIT 1) END AS task
       FROM pools p ${scheduleJoin}
@@ -185,13 +188,25 @@ export function createPoolStore(dataDir: string) {
     const task = isString(found.task) ? itemSchema.parse(JSON.parse(found.task)) : undefined;
     const details = task && { sessionId, poolId, revision, ...taskDetails(task) };
     if (!key) return { sessionId, poolId, revision, messageCount: z.number().int().nonnegative().optional().parse(found.messageCount ?? undefined),
-      tasks: queueSchema.parse(JSON.parse(z.string().parse(found.queue))), details };
+      result: isString(found.result) ? unitResult.parse(JSON.parse(found.result)) : legacyResult(),
+      tasks: queueSchema.parse(JSON.parse(z.string().parse(found.queue))).filter(t => !found.coordinated || t.key !== 'coordinator'), details };
     if (!details) throw new OpenChamberControlError('Squad task not found', 404);
     return details;
+
+    function legacyResult() {
+      if (found?.coordinated || !['done', 'stopped'].includes(String(found?.state))) return;
+      const pool = get(poolId);
+      return pool && composeResult(pool);
+    }
   }
   function transaction<T>(change: (save: (pool: Pool) => void) => T) {
     const db = open();
     return db.transaction(() => change((pool) => {
+      reconcileCoordinator(pool);
+      if (!pool.requests) {
+        pool.result = composeResult(pool);
+        pool.batches = manualBatches(pool);
+      }
       pool.revision++;
       if (pool.knowledge.length) {
         publish(db, pool.poolId, pool.knowledge);
@@ -209,6 +224,12 @@ export function createPoolStore(dataDir: string) {
     }));
   }
   return { active, owned, get, transaction, details, plans,
+    approval: (owner: string) => {
+      if (!exists()) return;
+      const rows = open().all("SELECT DISTINCT json_extract(body,'$.approvedModels') AS models FROM pools WHERE owner=? LIMIT 2", [owner]);
+      const value = rows.length === 1 && rows[0]?.models;
+      if (isString(value)) return poolSchema.pick({ approvedModels: true }).parse({ approvedModels: JSON.parse(value) }).approvedModels;
+    },
     saveArtifacts: (poolId: string, key: string, inputs: Parameters<typeof saveArtifacts>[3], captured: Parameters<typeof saveArtifacts>[4]) =>
       saveArtifacts(open(), poolId, key, inputs, captured),
     latest: (id: string) => latest(open(), id),

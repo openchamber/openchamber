@@ -7,6 +7,7 @@ import { unwrapOpenCodeResponse } from '../opencode/response-envelope.js';
 import { createHubSubscription } from '../event-stream/hub-subscription.js';
 import { createSessionActivityProbe } from '../opencode/session-activity.js';
 import { createDispatchResultStore } from './store.js';
+import { afterIdleSchema, createRegistrationRecovery, dispatchReceipt, sessionIdSchema, timeSchema } from './registration-recovery.js';
 import { createTeamStanding, type LeadReportSources } from './team-standing.js';
 import { combinedOutcome, DELETED_OUTCOME, joinBodies, NOTHING_LEFT_NOTICE, NEXT_TURN_NOTICE, outcomeBody, stillRunningNotice, WAIT_LIMIT_MS } from './result-text.js';
 import { followedMessage } from './followed-message.js';
@@ -43,11 +44,8 @@ function includeContext(message: DispatchResultMessage, context: string) {
   message.text = message.text.replace(/^(<openchamber-session [^\n]*>\n(?:Status: [^\n]+\n)?)/u, `$1${context}\n`);
 }
 
-const sessionIdSchema = z.string().regex(/^[A-Za-z0-9_-]{4,128}$/);
 const messageIdSchema = z.string().regex(/^msg_[A-Za-z0-9]{8,64}$/);
-const timeSchema = z.number().finite().nonnegative();
 
-const afterIdleSchema = z.string().min(1).nullable();
 
 const entrySchema = z.object({
   id: z.string().min(1),
@@ -59,6 +57,7 @@ const entrySchema = z.object({
   reportId: messageIdSchema.optional(),
   follow: z.literal(true).optional(),
   awaitingTurn: z.literal(true).optional(),
+  deliveryProblem: z.literal(true).optional(),
   targetIdleId: z.string().min(1).optional(),
   held: z.object({ since: timeSchema, bodies: z.array(z.string()).min(1), asked: z.literal(true).optional(), askedNow: z.literal(true).optional() }).optional(),
   watching: z.literal(true).optional(),
@@ -666,25 +665,20 @@ export function createDispatchResultsRuntime({
     }
   };
 
-  const register = async ({ parentSessionId, sessionId, dispatchedAt, afterIdleId, remoteOwner, follow, chosenByAuto, prompt }: DispatchRegistration) => {
-    const parent = parsedData(sessionIdSchema.safeParse(parentSessionId));
-    const watched = parsedData(sessionIdSchema.safeParse(sessionId));
-    if (!parent || !watched) throw new TypeError('parentSessionId and sessionId must be session ids');
-    if (parent === watched) throw new TypeError('a session cannot return its result to itself');
-    const at = parsedData(timeSchema.safeParse(dispatchedAt));
-    if (at === null) throw new TypeError('dispatchedAt must be a timestamp');
+  const admit = async (entry: DispatchEntry) => {
     await load();
-    const entry: DispatchEntry = { id: `dispatch-${now()}-${Math.random().toString(36).slice(2, 9)}`, parentSessionId: parent, sessionId: watched, dispatchedAt: at, awaitingTurn: true };
-    if (remoteOwner) entry.remoteOwner = remoteEntryOwnerSchema.parse(remoteOwner);
-    if (follow) entry.follow = true;
-    if (chosenByAuto) entry.chosenByAuto = true;
-    if (prompt) entry.asked = [prompt];
-    const baseline = afterIdleSchema.safeParse(afterIdleId);
-    if (afterIdleId !== undefined && baseline.success) entry.afterIdleId = baseline.data;
     const registration = await saveRegistration(entry);
-    arm(watched);
+    arm(entry.sessionId);
     return registration;
   };
+  const register = async (request: DispatchRegistration) => admit(dispatchReceipt(request, now));
+  const recovery = createRegistrationRecovery(dataDir, entrySchema, admit);
+  let restored = false;
+  const registeredForHub = (hub: string, parent: string, sessionId: string) => {
+    const matches = (entry: DispatchEntry) => entry.remoteOwner?.hub === hub && entry.parentSessionId === parent && entry.sessionId === sessionId;
+    return restored && !recovery.pending().some(matches) && pendingFor(sessionId).some(entry => entry.follow && matches(entry));
+  };
+  const deferRegistration = (request: DispatchRegistration) => recovery.defer(dispatchReceipt(request, now));
 
   const noteParentMessage = async ({ parentSessionId, sessionId, dispatchedAt, remoteOwner, prompt }: ParentMessage) => {
     await load();
@@ -747,9 +741,11 @@ export function createDispatchResultsRuntime({
       onConnect: () => reconcileAll({ resetRetries: true }),
     });
     void load()
-      .then(() => {
+      .then(async () => {
         if (entries.size > 0) console.log(`[dispatch-results] restored ${entries.size} pending result(s)`);
         reconcileAll();
+        await recovery.restore();
+        restored = true;
       })
       .catch((cause: unknown) => {
         console.warn('[dispatch-results] failed to load pending results:', (hasMessage(cause) ? cause.message : undefined) ?? cause);
@@ -769,6 +765,7 @@ export function createDispatchResultsRuntime({
   const stop = () => {
     stopped = true;
     hub.stop();
+    recovery.stop();
     timers.stop();
   };
 
@@ -782,6 +779,8 @@ export function createDispatchResultsRuntime({
       },
     }),
     register,
+    deferRegistration,
+    registeredForHub,
     noteParentMessage,
     unregister,
     checkTeam,
@@ -790,7 +789,7 @@ export function createDispatchResultsRuntime({
     stop,
     readWork,
     boundWait,
-    pending: () => Array.from(entries.values()).sort((left, right) => left.dispatchedAt - right.dispatchedAt),
+    pending: () => [...entries.values(), ...recovery.pending()].sort((left, right) => left.dispatchedAt - right.dispatchedAt),
     flush,
   };
 }

@@ -6,6 +6,7 @@ import { pathToFileURL } from 'node:url';
 import compression from 'compression';
 import express from 'express';
 import request from 'supertest';
+import { JsonSchema, Schema, SchemaRepresentation } from 'effect';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { buildAgentToolEntries, createAgentToolRuntime, managedPermissionRules } from './runtime.js';
@@ -24,6 +25,25 @@ import { createProjectIdFromPath } from '../projects/project-id.js';
 import { AGENT_TOOL_ACTION_TITLES, OPENCHAMBER_AGENT_TOOL_ACTION_DEFINITIONS, OPENCHAMBER_CONTROL_ACTION_DEFINITIONS } from '../openchamber-control/actions.js';
 
 const temporaryDirectories = [];
+
+const decodeInput = (tool, input) => {
+  const draft = JsonSchema.fromSchemaDraft2020_12(tool.input);
+  return Schema.decodeUnknownSync(Schema.make(SchemaRepresentation.fromJsonSchemaDocument(draft).ast))(input);
+};
+
+it('decodes legacy control and terminal calls before the plugin executes', async () => {
+  const { runtime, dataDir } = await createRuntime();
+  await prepareManagedEnv(runtime, { includeControl: true, includeTerminal: true });
+  const tools = await loadTools(dataDir, 'old-input');
+  for (const [action, parameters] of [
+    ['status', { sessionId: 'ses_child' }], ['send', { answerNow: true, sessionId: 'ses_child', prompt: 'Next' }],
+    ['session.messages', { last: 3 }], ['session.messages', { lastAssistant: true }], ['session.list', { own: true }],
+    ['terminal.read', { sessionId: 'term_1' }],
+  ]) {
+    const tool = action === 'terminal.read' ? tools.openchamber_terminal : tools.openchamber;
+    for (const input of [{ action, parameters }, { action, ...parameters }]) expect(decodeInput(tool, input)).toEqual(input);
+  }
+});
 
 afterEach(async () => {
   vi.unstubAllEnvs();
@@ -389,7 +409,7 @@ describe('managed agent tool runtime', () => {
     expect(parameters.planId.type).toEqual(['string', 'null']);
     expect(parameters.sessionId.type).toEqual(['string', 'null']);
     expect(parameters.dependsOn).toMatchObject({ type: 'array', items: { type: 'string' } });
-    expect(tools.openchamber.input.properties.action.enum).not.toContain('knowledge.list');
+    expect(tools.openchamber.input.properties.action.description).not.toContain('knowledge.list:');
     // The control tool keeps its own session id, a plain string.
     expect(tools.openchamber.input.properties.parameters.properties.sessionId).toEqual({ type: 'string' });
     for (const tool of ['openchamber', 'openchamber_web', 'openchamber_memory']) {
@@ -488,12 +508,11 @@ describe('managed agent tool runtime', () => {
     await runtime.materializePlugin({});
     const tool = await loadTools(dataDir, 'worktree-intro');
 
-    expect(tool.openchamber.description).toContain('Whether that fits depends on how the user works');
-    expect(tool.openchamber.description).toContain('such as a pull request of its own');
+    expect(tool.openchamber.description).toContain('when requested or to prevent independent edits overwriting each other');
     // OpenCode's own worktree_create makes a detached copy of the current commit.
-    expect(tool.openchamber.description).toContain('Unlike git worktree add, the session moves along');
+    expect(tool.openchamber.description).toContain('this session and carry files to a new branch from the default branch');
     expect(tool.openchamber.description).not.toContain('without asking');
-    expect(tool.openchamber.input.properties.action.enum).toContain('session.moveToWorktree');
+    expect(tool.openchamber.input.properties.action.description).toContain('session.moveToWorktree:');
     expect(tool.openchamber.input.properties.parameters.properties.carry).toEqual(expect.objectContaining({ type: 'array' }));
   });
 
@@ -511,21 +530,22 @@ describe('managed agent tool runtime', () => {
     const tool = await loadTools(dataDir, 'schema');
     expect(tool.openchamber).not.toHaveProperty('title');
     const controlActions = OPENCHAMBER_AGENT_TOOL_ACTION_DEFINITIONS.map(({ action }) => action);
-    const controlEnum = tool.openchamber.input.properties.action.enum;
-    expect(controlEnum.slice(0, controlActions.length)).toEqual(controlActions);
-    // A bare name is listed only when one action of the tool answers to it.
-    const bareCount = (bare) => controlActions.filter((action) => action.endsWith(`.${bare}`)).length;
-    expect(controlEnum.slice(controlActions.length).every((bare) => bareCount(bare) === 1)).toBe(true);
-    expect(bareCount('create')).toBeGreaterThan(1);
-    expect(controlEnum).not.toContain('create');
-    expect(tool.openchamber.input.properties.action.enum).not.toContain('schedule.status');
+    const actionSchema = tool.openchamber.input.properties.action;
+    expect(actionSchema.enum).toBeUndefined();
+    for (const action of controlActions) expect(actionSchema.description).toContain(`${action}:`);
+    const fields = tool.openchamber.input.properties.parameters.properties;
+    expect(fields.text.type).toBe('string');
+    for (const key of ['last', 'lastAssistant', 'answerNow']) expect(fields).not.toHaveProperty(key);
+    expect(fields.questions.items.properties.options.items.properties.recommended.type).toBe('boolean');
+    expect(actionSchema.description).not.toContain('; send:');
+    expect(actionSchema.description).not.toContain('schedule.status:');
     expect(tool.openchamber.description).toContain('A dispatch returns at once');
-    expect(tool.openchamber.description).toContain('On send or fork, returnResult registers its answer');
+    expect(tool.openchamber.description).toContain('returnResult');
     expect(tool.openchamber.description).toContain('wake once per assignment unless wakeOnDone:false');
-    expect(tool.openchamber.description).toContain('A session you start to get work done and collect its answer takes ownWork');
+    expect(tool.openchamber.description).toContain('outcome and authority');
     expect(tool.openchamber.description).toContain('go to the subagent tool');
     expect(tool.openchamber.input.properties.parameters.properties.ownWork).toMatchObject({ type: 'boolean' });
-    expect(tool.openchamber.input.properties.action.enum).toContain('session.messages');
+    expect(actionSchema.description).toContain('session.messages:');
     // An agent never blocks on a session: no wait or timeout in its schema.
     const controlParameters = tool.openchamber.input.properties.parameters.properties;
     expect(controlParameters).not.toHaveProperty('wait');
@@ -539,7 +559,7 @@ describe('managed agent tool runtime', () => {
     await prepareManagedEnv(runtime);
     const tool = await loadTools(dataDir, 'both');
 
-    const controlActions = tool.openchamber.input.properties.action.enum;
+    const controlActions = tool.openchamber.input.properties.action.description;
     const webActions = tool.openchamber_web.input.properties.action.enum;
     expect(webActions).toContain('browser.open');
     expect(webActions).toContain('browser.close');
@@ -556,28 +576,24 @@ describe('managed agent tool runtime', () => {
     expect(tool.openchamber.input.properties.parameters.properties.url.description).toContain('session.unlink');
     // A pull request is waited on through wait.start; pr.watch stays off the agent's list.
     expect(controlActions).toContain('wait.start');
-    expect(controlActions).not.toContain('pr.watch');
+    expect(controlActions).not.toContain('pr.watch:');
     const waitDescription = tool.openchamber.input.properties.action.description.split('; ').find((entry) => entry.startsWith('wait.start:'));
-    expect(waitDescription).toContain('Start another wait only for something still pending that will not wake you itself.');
-    expect(waitDescription).toContain('source:"alarm"');
+    expect(waitDescription).toContain('pending work without its own wake');
+    expect(waitDescription).toContain('args:{when:');
     expect(waitDescription).toContain('first match');
-    expect(waitDescription).toContain('endedBelow');
+    expect(waitDescription).toContain('wait.list');
     expect(waitDescription).not.toContain('call wait.start again to keep waiting');
     expect(Object.keys(tool.openchamber.input.properties.parameters.properties)).toContain('sessionId');
     expect(Object.keys(tool.openchamber.input.properties.parameters.properties)).toContain('path');
     expect(Object.keys(tool.openchamber_web.input.properties.parameters.properties)).not.toContain('path');
   });
 
-  it('keeps the action schema to one validator keyword', async () => {
-    // A node carrying both `enum` and `oneOf` is valid JSON Schema, but some
-    // OpenAI-compatible gateways reject it and answer with an empty completion
-    // instead of an error. `enum` is the keyword that stayed, avoiding gateway
-    // errors while preserving compatibility with Gemini and OpenAPI converters.
+  it('keeps control actions open to legacy names without oneOf', async () => {
     const { runtime, dataDir } = await createRuntime();
     await prepareManagedEnv(runtime);
     const tool = await loadTools(dataDir, 'validator');
 
-    expect(tool.openchamber.input.properties.action.enum).toBeInstanceOf(Array);
+    expect(tool.openchamber.input.properties.action.enum).toBeUndefined();
     for (const entry of Object.values(tool)) expect(entry.input.properties.action).not.toHaveProperty('oneOf');
   });
 
@@ -797,7 +813,7 @@ describe('managed agent tool runtime', () => {
       expect(draft.tools.openchamber.input.properties.action.enum).toEqual(['squad.status', 'squad.result', 'squad.knowledge', 'squad.message', 'squad.messages']);
       expect(draft.tools.openchamber_report.description).toContain('minutes');
       expect(draft.tools.openchamber_report.input.properties.parameters.properties.minutes.maximum).toBe(1440);
-      expect(tools.openchamber.input.properties.action.enum).toContain('session.create');
+      expect(tools.openchamber.input.properties.action.description).toContain('session.create:');
     };
     try {
       const model = 'fixture/model';
@@ -979,8 +995,7 @@ describe('managed agent tool runtime', () => {
     // Nothing to choose: the schema takes any string and does not require one.
     expect(tools.openchamber_render.input.properties.action).toEqual({ type: 'string', description: expect.stringContaining('render.page: ') });
     expect(tools.openchamber_render.input.required).toEqual([]);
-    // A tool with several actions keeps its strict list.
-    expect(tools.openchamber.input.properties.action.enum.length).toBeGreaterThan(1);
+    expect(tools.openchamber.input.properties.action.type).toBe('string');
     expect(tools.openchamber.input.required).toEqual(['action']);
 
     const sent = [];
@@ -1159,7 +1174,7 @@ describe('managed agent tool runtime', () => {
 
     expect(Object.keys(tool)).toEqual(['openchamber_terminal']);
     expect(Object.keys(tool.openchamber_terminal.input.properties.parameters.properties).sort())
-      .toEqual(['directory', 'maxBytes', 'sessionId']);
+      .toEqual(['directory', 'maxBytes', 'terminalId']);
     expect(tool.openchamber_terminal.options).toEqual({ codemode: true });
     // Its catalog line names when to read it, so agents do not read a panel on every task.
     expect(namespaces).toEqual([expect.objectContaining({ name: 'openchamber_terminal', description: expect.stringContaining('the answer is in a terminal') })]);
@@ -1443,7 +1458,7 @@ describe('managed agent tool runtime', () => {
         await expect(call(action, true)).rejects.toThrow('connection refused');
       }
       answer = refused('session.link');
-      expect(JSON.parse((await call('session.link', true)).content)).toEqual(answer);
+      await expect(call('session.link', true)).rejects.toThrow('Nothing was saved');
     } finally {
       globalThis.fetch = saved.fetch;
       if (saved.url === undefined) delete process.env.OPENCHAMBER_AGENT_TOOL_URL;
@@ -1604,7 +1619,7 @@ describe('managed agent tool runtime', () => {
     expect(Object.keys(tools)).toEqual(['openchamber', 'openchamber_report', 'openchamber_schedule']);
     const scheduleActions = tools.openchamber_schedule.input.properties.action.enum;
     expect(scheduleActions).toEqual(['schedule.list', 'schedule.create', 'schedule.update', 'schedule.run', 'schedule.delete', 'schedule.toggle', 'list', 'create', 'update', 'run', 'delete', 'toggle']);
-    expect(tools.openchamber.input.properties.action.enum.filter((action) => action.startsWith('schedule.'))).toEqual([]);
+    expect(tools.openchamber.input.properties.action.description).not.toMatch(/; schedule\.\w+:/);
     const scheduleParameters = tools.openchamber_schedule.input.properties.parameters.properties;
     expect(Object.keys(scheduleParameters)).toEqual(expect.arrayContaining(['taskId', 'daily', 'cron', 'prompt', 'model', 'projectId']));
     for (const field of ['taskId', 'daily', 'cron', 'disabled', 'targetSessionId', 'permissionAutoAccept']) {
@@ -2296,10 +2311,21 @@ describe('managed agent tool runtime', () => {
         expect.objectContaining({ contextSessionId: 'ses_1' }),
       );
       const call = (input) => tool.openchamber.execute(input, { sessionID: 'ses_1', progress, codemode: true });
+      await call(decodeInput(tool.openchamber, { action: 'status', sessionId: 'ses_child' }));
+      expect(executeAction).toHaveBeenLastCalledWith('session.status', expect.objectContaining({ sessionId: 'ses_child' }), undefined, expect.anything());
+      await call(decodeInput(tool.openchamber, { action: 'send', parameters: { sessionId: 'ses_child', prompt: 'Next', answerNow: true } }));
+      expect(executeAction).toHaveBeenLastCalledWith('session.send', expect.objectContaining({ answerNow: true }), undefined, expect.anything());
       const oldDigest = { news: ['A change'], suggestions: ['Check on phones'] };
-      expect(JSON.parse((await call({ action: 'lead.digest', parameters: oldDigest })).content).ok).toBe(true);
-      expect(executeAction).toHaveBeenLastCalledWith('lead.digest', expect.objectContaining(oldDigest), undefined,
-        expect.objectContaining({ contextSessionId: 'ses_1' }));
+      const close = { tracks: [{ id: 'release', close: true }], suggestions: ['Check on phones'] };
+      const calls = executeAction.mock.calls.length;
+      await expect(call(decodeInput(tool.openchamber, { action: 'lead.digest', parameters: close }))).rejects.toThrow(/tracks.*lead.board.*Nothing was saved/);
+      expect(executeAction).toHaveBeenCalledTimes(calls);
+      await expect(call({ action: 'lead.digest', parameters: oldDigest })).rejects.toThrow(/news.*Overview.*Nothing was saved/);
+      const question = { title: 'Format', about: 'The report in Chat can show the build number and color.', question: 'Include the build?', options: [{ label: 'Both', recommended: true }, 'Color'] };
+      await call({ action: 'lead.digest', questions: [question] });
+      expect(executeAction).toHaveBeenLastCalledWith('lead.digest', expect.objectContaining({ questions: [expect.objectContaining({ recommended: 'Both' })] }), undefined, expect.anything());
+      await call({ action: 'session.list', own: true });
+      expect(executeAction).toHaveBeenLastCalledWith('session.list', expect.objectContaining({ mine: true }), undefined, expect.anything());
       for (const action of ['session.create', 'session.send', 'session.fork']) {
         const parameters = { prompt: 'Check', ...(action === 'session.create'
           ? { ownWork: true } : { sessionId: 'ses_worker', returnResult: true }) };
@@ -2313,25 +2339,18 @@ describe('managed agent tool runtime', () => {
         [{ action: 'session.list', worktree: 'other-action' }, 'worktree', 'limit'],
         [{ action: 'session.list', parameters: { wait: true } }, 'wait', 'returnResult'],
       ]) {
-        const { content } = await call(input);
-        const result = JSON.parse(content);
-        expect(result).toMatchObject({ ok: false, error: { kind: 'usage' } });
-        expect(result.error.message).toContain(field);
-        expect(result.error.message).toContain(expected);
+        await expect(call(input)).rejects.toThrow(new RegExp(`${field}.*${expected}`));
       }
       await expect(call({ action: 'lead.digest', parameters: { questions: [
         { id: 'decision', options: [{ label: 'Show', efect: 'typo' }] },
-      ] } })).rejects.toThrow('questions[0].options[0] has no field "efect". Expected fields: label, effect?.');
+      ] } })).rejects.toThrow('questions[0].options[0] has no field "efect". Expected fields: label, recommended?, effect?.');
       await expect(call({ action: 'lead.digest', parameters: { strands: [] } }))
         .rejects.toThrow('strands');
       for (const field of ['brief', 'edits', 'strands']) {
         await expect(call({ action: 'lead.brief', parameters: { [field]: 'obsolete' } }))
           .rejects.toThrow(/no parameters|no field|unknown field/i);
       }
-      const conflict = await call({ action: 'session.list', parameters: { action: 'session.create' } });
-      expect(JSON.parse(conflict.content)).toMatchObject({
-        ok: false, error: { kind: 'usage', message: expect.stringContaining('parameters.action conflicts with action') },
-      });
+      await expect(call({ action: 'session.list', parameters: { action: 'session.create' } })).rejects.toThrow('parameters.action conflicts with action');
       expect(executeAction).not.toHaveBeenCalled();
       const compatible = await call({ action: 'session.list', parameters: {
         action: 'session.list', limit: 1, ownWork: false, worktree: '', link: {}, carry: [], folder: null,

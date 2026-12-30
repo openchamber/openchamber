@@ -2,11 +2,36 @@ import type { Item, Pool } from '../pools/contracts.js';
 import type { Blocker } from '../pools/queue.js';
 import type { poolStatus } from '../pools/status.js';
 import { shownId } from '../pools/names.js';
+import { composeResult, unitStatus } from '../pools/unit-result.js';
+import { members, resultText } from '../pools/coordinator.js';
 import { minutesBetween, oneLine, waitingFor, type BoardItem, type Cause, type Placed } from './contracts.js';
 
 export interface Squad {
   pool: Pool;
   status: ReturnType<typeof poolStatus>;
+}
+
+export function squadItem({ pool, status }: Squad): BoardItem {
+  const { pace, why, tokens, cost } = unitStatus(pool, status);
+  const result = pool.result ?? composeResult(pool);
+  const state = pool.state === 'stopped' ? 'stopped' : why && !pool.requests ? 'needs decision' : result ? 'submitted' : why ? 'needs decision' : 'working';
+  return {
+    id: shownId(pool.poolId), kind: 'squad', title: oneLine(pool.title ?? pool.goal, 100), outcome: pool.goal,
+    state, stuck: false, since: result?.at ?? status.startedAt ?? null, resultAt: result?.at ?? null,
+    why: [result ? `${result.conclusion}: ${result.summary}` : `${pool.state}, ${pace.ended} of ${pace.planned} ended`, why && `Needs you: ${why}`].filter(Boolean).join('. '),
+    worker: null, machine: null, attempts: 1, sessionId: null, tokens, cost,
+    owed: result && (pool.requests || why || result.conclusion !== 'met') ? 'verdict' : undefined,
+  };
+}
+
+export function squadDetail(squad: Squad, now: number) {
+  const { pool, status } = squad;
+  const result = pool.result ?? composeResult(pool);
+  const { why, tokens, cost, spendMissing } = unitStatus(pool, status);
+  const obstacles = squadItems(squad, now).filter(t => t.stuck || t.state === 'stopped' || t.state === 'needs decision' || t.state === 'planned');
+  return [`${shownId(pool.poolId)}: ${pool.goal} (${pool.state})`, result && resultText(result),
+    `Spent: ${tokens} tokens, $${cost.toFixed(2)}${spendMissing ? ' (partial)' : ''}.`,
+    why && `Needs you: ${why}`, ...obstacles.map(t => `${t.id}: ${t.why ?? t.state}`)].filter(Boolean).join('\n');
 }
 
 export const rememberFollowUps = (read: (poolId: string) => Pool | null) => {
@@ -121,7 +146,7 @@ export const taskId = (pool: Pool, key: string) => `${shownId(pool.poolId)}/${ke
 
 export const squadItems = ({ pool, status }: Squad, now: number): BoardItem[] => {
   const statuses = new Map(status.tasks.map((task) => [task.key, task]));
-  return pool.tasks.flatMap((item) => {
+  return members(pool).flatMap((item) => {
     const task = statuses.get(item.key);
     if (!task) return [];
     const { stuck = false, ...placed } = place(pool, item, task, now);

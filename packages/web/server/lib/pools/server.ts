@@ -10,6 +10,7 @@ import type { createWorkflowServices } from '../workflows/services.js';
 import { createPoolRuntime } from './runtime.js';
 import { createPoolMailbox, receivePoolKnowledge } from './mailbox.js';
 import { storedId } from './names.js';
+import { workerLink } from './worker-policy.js';
 
 export function createPoolServer(
   dataDir: string,
@@ -49,8 +50,13 @@ export function createPoolServer(
     readCaller: (sessionID: string) => client().session.get({ sessionID }),
     async executeAction(...args: Parameters<typeof pools.executeAction>) {
       const [action, input, session] = args;
+      if (session && input.poolFence && action.startsWith('squad.') && !mailbox.active(session) && !input.squadId) {
+        const link = workerLink((await client().session.get({ sessionID: session })).metadata);
+        if (!link || link.poolFence !== input.poolFence) throw new Error('This squad claim is no longer current');
+        input.squadId = link.poolId;
+      }
       if (session && mailbox.active(session) && await enabled()) {
-        return mailbox.exchange(session, storedId(z.string().min(1).parse(input.squadId)), z.json().parse(input.squad ?? {}),
+        return mailbox.exchange(session, storedId(z.string().min(1).parse(input.squadId ?? mailbox.poolOf(session))), z.json().parse(input.squad ?? {}),
           action, z.string().optional().parse(input.poolFence), z.string().optional().parse(input.poolReportId));
       }
       return pools.executeAction(...args);

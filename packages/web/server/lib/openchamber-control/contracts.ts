@@ -162,6 +162,7 @@ export interface ControlInput {
   color?: unknown;
   remove?: unknown;
   all?: unknown;
+  allProjects?: unknown;
   children?: unknown;
   query?: unknown;
   provider?: unknown;
@@ -210,6 +211,7 @@ export interface ControlInput {
   planId?: unknown;
   dependsOn?: unknown;
   sessionId?: unknown;
+  terminalId?: unknown;
   expected?: unknown;
   ready?: unknown;
   source?: unknown;

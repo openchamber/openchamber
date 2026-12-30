@@ -7,7 +7,7 @@ import { applyMark, canJudge, createMarks } from './marks.js';
 import { boardText, itemText, listOf, listText } from './render.js';
 import { runItem, type Run } from './run-items.js';
 import { sessionItems, type Team } from './session-items.js';
-import { squadItems, type Squad } from './squad-items.js';
+import { squadDetail, squadItem, squadItems, type Squad } from './squad-items.js';
 import { activeBatches, showWakes, type Wakes } from './wakes.js';
 
 export interface BoardSources {
@@ -58,10 +58,10 @@ export const createWorkBoard = ({ readTeam, readSquads, readRuns, readLastReply,
     return { team, ...squads ?? NO_SQUADS, runs: runs ?? [], unread };
   };
 
-  const project = (owner: string, { team, squads, closedTasks, followUps, runs, unread }: Awaited<ReturnType<typeof gather>>): Board => {
+  const project = (owner: string, { team, squads, closedTasks, followUps, runs, unread }: Awaited<ReturnType<typeof gather>>, units = false): Board => {
     const at = now();
     const judged = marks.read(owner);
-    const found = [...squads.flatMap((squad) => squadItems(squad, at)), ...(team ? sessionItems(team) : []), ...runs.map(runItem)]
+    const found = [...squads.flatMap((squad) => units ? [squadItem(squad)] : squadItems(squad, at)), ...(team ? sessionItems(team) : []), ...runs.map(runItem)]
       .map((item): BoardItem => (item.state === 'submitted' && followUps.has(`${item.id}@${item.attempts}`) ? { ...item, state: 'landed', why: 'a follow-up task took it over', cause: undefined } : item));
     const items = found.map((item) => applyMark(item, judged.get(item.id)));
     return {
@@ -79,7 +79,9 @@ export const createWorkBoard = ({ readTeam, readSquads, readRuns, readLastReply,
         continue;
       }
       if (given === 'finished') {
-        const seen = listOf(items, given).filter((item) => canJudge(item) && now() - (item.resultAt ?? 0) > UNSEEN_MS);
+        const candidates = listOf(items, given).filter(canJudge);
+        const seen = candidates.filter(item => now() - (item.resultAt ?? 0) > UNSEEN_MS);
+        if (seen.length < candidates.length && seen.length) refused.push(`${candidates.length - seen.length} finished within the last 5 minutes`);
         for (const item of seen) accepted.set(item.id, item);
         if (!seen.length) refused.push('nothing finished more than 5 minutes ago is left to mark');
         continue;
@@ -111,6 +113,8 @@ export const createWorkBoard = ({ readTeam, readSquads, readRuns, readLastReply,
     if (closed && !sources.squads.some(({ pool }) => pool.poolId === storedId(closed))) {
       sources.squads = [...sources.squads, ...readSquads(owner, storedId(closed)).squads];
     }
+    const unit = sources.squads.find(({ pool }) => closed === given && storedId(given) === pool.poolId);
+    if (unit) return squadDetail(unit, at);
     const { items } = project(owner, sources);
     if (wakes) showWakes(owner, items, wakes, sources.squads);
     const found = find(items, given);
@@ -139,12 +143,12 @@ export const createWorkBoard = ({ readTeam, readSquads, readRuns, readLastReply,
     const list = LISTS.find((name) => name === item);
     if (item && !list) return { item: await detail(owner, item, wakes) };
     const sources = await gather(owner);
-    const board = project(owner, sources);
+    const board = project(owner, sources, Boolean(wakes) || sources.squads.some(s => s.pool.requests));
     if (wakes) board.squadWakes = showWakes(owner, board.items, wakes, sources.squads);
     if (list) return { board: listText(board, list) };
     if (!judged) return { board: boardText(board) };
     const notes = judge(owner, board, judged);
-    const updated = project(owner, sources);
+    const updated = project(owner, sources, Boolean(wakes) || sources.squads.some(s => s.pool.requests));
     if (wakes) updated.squadWakes = showWakes(owner, updated.items, wakes, sources.squads);
     return { board: boardText(updated, notes) };
   };

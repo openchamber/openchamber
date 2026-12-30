@@ -42,12 +42,21 @@ export const createResultReturns = ({ dispatchResults, readSession }: ResultRetu
       const prompt = sent ? sentPromptOf(result, answerNow) : undefined;
       if (prompt) registration.prompt = prompt;
       if (chosenByAuto || (isRecord(placement) && placement.chosenByAuto === true)) registration.chosenByAuto = true;
-      await delivery.dispatchResults.register(registration);
+      try {
+        await delivery.dispatchResults.register(registration);
+      } catch {
+        try {
+          await delivery.dispatchResults.register(registration);
+        } catch (error) {
+          await delivery.dispatchResults.deferRegistration?.(registration);
+          throw error;
+        }
+      }
       return { status: 'pending', note: RESULT_PENDING_NOTE };
     } catch (error) {
       return {
         status: 'not-scheduled',
-        reason: `The session runs, but its result will not be delivered and nothing will wake you for it: ${error instanceof Error ? error.message : String(error)}. Do not wait for it: when you need its answer, read it yourself with session.messages.`,
+        reason: `The prompt was dispatched. Result delivery could not be registered: ${error instanceof Error ? error.message : String(error)}. Do not resend the prompt.`,
       };
     }
   };

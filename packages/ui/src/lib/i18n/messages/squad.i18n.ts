@@ -1,6 +1,9 @@
 /** Squads: the tasks, dependencies, timeline, review and team-message views of a squad. Merged into each locale's main dictionary. */
 export const squadI18n = {
   en: {
+    "lead.squad.met": "Goal met",
+    "lead.squad.partly": "Goal partly met",
+    "lead.squad.unmet": "Goal not met",
     "lead.squad.attempt": "Attempt {number}",
     "lead.squad.noTiming": "Timing unavailable",
     "lead.squad.now": "Now",
@@ -42,6 +45,9 @@ export const squadI18n = {
     "lead.squad.goal": "Full goal",
   },
   de: {
+    "lead.squad.met": "Ziel erreicht",
+    "lead.squad.partly": "Ziel teilweise erreicht",
+    "lead.squad.unmet": "Ziel nicht erreicht",
     "lead.squad.attempt": "Versuch {number}",
     "lead.squad.noTiming": "Zeitangaben nicht verfügbar",
     "lead.squad.now": "Jetzt",
@@ -83,6 +89,9 @@ export const squadI18n = {
     "lead.squad.goal": "Vollständiges Ziel",
   },
   fr: {
+    "lead.squad.met": "Objectif atteint",
+    "lead.squad.partly": "Objectif partiellement atteint",
+    "lead.squad.unmet": "Objectif non atteint",
     "lead.squad.attempt": "Tentative {number}",
     "lead.squad.noTiming": "Chronométrage indisponible",
     "lead.squad.now": "Maintenant",
@@ -124,6 +133,9 @@ export const squadI18n = {
     "lead.squad.goal": "Objectif complet",
   },
   nl: {
+    "lead.squad.met": "Doel bereikt",
+    "lead.squad.partly": "Doel deels bereikt",
+    "lead.squad.unmet": "Doel niet bereikt",
     "lead.squad.attempt": "Poging {number}",
     "lead.squad.noTiming": "Timing niet beschikbaar",
     "lead.squad.now": "Nu",
@@ -165,6 +177,9 @@ export const squadI18n = {
     "lead.squad.goal": "Volledig doel",
   },
   es: {
+    "lead.squad.met": "Objetivo cumplido",
+    "lead.squad.partly": "Objetivo cumplido en parte",
+    "lead.squad.unmet": "Objetivo no cumplido",
     "lead.squad.attempt": "Intento {number}",
     "lead.squad.noTiming": "Registro de tiempo no disponible",
     "lead.squad.now": "Ahora",
@@ -206,6 +221,9 @@ export const squadI18n = {
     "lead.squad.goal": "Objetivo completo",
   },
   ja: {
+    "lead.squad.met": "目標を達成",
+    "lead.squad.partly": "目標を一部達成",
+    "lead.squad.unmet": "目標未達成",
     "lead.squad.attempt": "試行 {number}",
     "lead.squad.noTiming": "タイミングは利用できません",
     "lead.squad.now": "現在",
@@ -247,6 +265,9 @@ export const squadI18n = {
     "lead.squad.goal": "全体の目標",
   },
   'pt-BR': {
+    "lead.squad.met": "Objetivo alcançado",
+    "lead.squad.partly": "Objetivo parcialmente alcançado",
+    "lead.squad.unmet": "Objetivo não alcançado",
     "lead.squad.attempt": "Tentativa {number}",
     "lead.squad.noTiming": "Tempo indisponível",
     "lead.squad.now": "Agora",
@@ -288,6 +309,9 @@ export const squadI18n = {
     "lead.squad.goal": "Objetivo completo",
   },
   uk: {
+    "lead.squad.met": "Мети досягнуто",
+    "lead.squad.partly": "Мети досягнуто частково",
+    "lead.squad.unmet": "Мети не досягнуто",
     "lead.squad.attempt": "Спроба {number}",
     "lead.squad.noTiming": "Хронометраж недоступний",
     "lead.squad.now": "Зараз",
@@ -329,6 +353,9 @@ export const squadI18n = {
     "lead.squad.goal": "Повна мета",
   },
   ko: {
+    "lead.squad.met": "목표 달성",
+    "lead.squad.partly": "목표 일부 달성",
+    "lead.squad.unmet": "목표 미달성",
     "lead.squad.attempt": "시도 {number}",
     "lead.squad.noTiming": "시간 정보 없음",
     "lead.squad.now": "지금",
@@ -370,6 +397,9 @@ export const squadI18n = {
     "lead.squad.goal": "전체 목표",
   },
   pl: {
+    "lead.squad.met": "Cel osiągnięty",
+    "lead.squad.partly": "Cel częściowo osiągnięty",
+    "lead.squad.unmet": "Cel nieosiągnięty",
     "lead.squad.attempt": "Próba {number}",
     "lead.squad.noTiming": "Brak danych o czasie",
     "lead.squad.now": "Teraz",
@@ -411,6 +441,9 @@ export const squadI18n = {
     "lead.squad.goal": "Pełny cel",
   },
   'zh-CN': {
+    "lead.squad.met": "目标已达成",
+    "lead.squad.partly": "目标部分达成",
+    "lead.squad.unmet": "目标未达成",
     "lead.squad.attempt": "第 {number} 次尝试",
     "lead.squad.noTiming": "时间信息不可用",
     "lead.squad.now": "现在",
@@ -452,6 +485,9 @@ export const squadI18n = {
     "lead.squad.goal": "完整目标",
   },
   'zh-TW': {
+    "lead.squad.met": "已達成目標",
+    "lead.squad.partly": "部分達成目標",
+    "lead.squad.unmet": "未達成目標",
     "lead.squad.attempt": "第 {number} 次嘗試",
     "lead.squad.noTiming": "無法取得時間資訊",
     "lead.squad.now": "現在",
@@ -493,6 +529,9 @@ export const squadI18n = {
     "lead.squad.goal": "完整目標",
   },
   tr: {
+    "lead.squad.met": "Hedefe ulaşıldı",
+    "lead.squad.partly": "Hedefe kısmen ulaşıldı",
+    "lead.squad.unmet": "Hedefe ulaşılamadı",
     "lead.squad.attempt": "Deneme {number}",
     "lead.squad.noTiming": "Süre bilgisi yok",
     "lead.squad.now": "Şimdi",
@@ -534,6 +573,9 @@ export const squadI18n = {
     "lead.squad.goal": "Tam hedef",
   },
   ar: {
+    "lead.squad.met": "تحقق الهدف",
+    "lead.squad.partly": "تحقق الهدف جزئيًا",
+    "lead.squad.unmet": "لم يتحقق الهدف",
     "lead.squad.attempt": "المحاولة {number}",
     "lead.squad.noTiming": "التوقيت غير متاح",
     "lead.squad.now": "الآن",
@@ -575,6 +617,9 @@ export const squadI18n = {
     "lead.squad.goal": "الهدف الكامل",
   },
   he: {
+    "lead.squad.met": "היעד הושג",
+    "lead.squad.partly": "היעד הושג חלקית",
+    "lead.squad.unmet": "היעד לא הושג",
     "lead.squad.attempt": "ניסיון {number}",
     "lead.squad.noTiming": "אין נתוני זמנים",
     "lead.squad.now": "עכשיו",
@@ -616,6 +661,9 @@ export const squadI18n = {
     "lead.squad.goal": "המטרה המלאה",
   },
   it: {
+    "lead.squad.met": "Obiettivo raggiunto",
+    "lead.squad.partly": "Obiettivo raggiunto in parte",
+    "lead.squad.unmet": "Obiettivo non raggiunto",
     "lead.squad.attempt": "Tentativo {number}",
     "lead.squad.noTiming": "Tempistica non disponibile",
     "lead.squad.now": "Ora",
@@ -657,6 +705,9 @@ export const squadI18n = {
     "lead.squad.goal": "Obiettivo completo",
   },
   gl: {
+    "lead.squad.met": "Obxectivo acadado",
+    "lead.squad.partly": "Obxectivo parcialmente acadado",
+    "lead.squad.unmet": "Obxectivo non acadado",
     "lead.squad.attempt": "Intento {number}",
     "lead.squad.noTiming": "Tempo non dispoñible",
     "lead.squad.now": "Agora",

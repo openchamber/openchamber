@@ -64,6 +64,15 @@ const waitingEntry = (sessionId, ageMinutes, extra = {}) => ({
 const node = { id: 'node1', name: 'Linux' };
 const delegation = (sessionId, extra = {}) => ({ sessionId, nodeId: node.id, parentSessionId: owner, recipient: { kind: 'session', sessionId: owner }, createdAt: new Date(1).toISOString(), closedAt: null, title: 'Remote work', ...extra });
 
+it('shows a registration problem on the affected board item until recovery', async () => {
+  const waits = [{ id: 'dispatch-1', parentSessionId: owner, sessionId: 'ses_one', dispatchedAt: NOW, deliveryProblem: true }];
+  const { member } = await start({ rows: [child('ses_one')], waits });
+  const item = () => server.actions.execute('lead.board', { item: 'ses_one' }, owner);
+  expect(JSON.stringify(await item())).toContain('Retrying automatically');
+  waits.pop();
+  expect((await member('ses_one')).lastReport).toBeNull();
+});
+
 it('places every member in one state and counts them', async () => {
   const shell = { kind: 'shell', id: 'sh_1', label: 'bun run build' };
   const { read, member } = await start({

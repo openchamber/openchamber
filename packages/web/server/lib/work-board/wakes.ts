@@ -17,6 +17,12 @@ const running = (item: BoardItem) => item.kind === 'session' && item.cause?.code
 export function activeBatches(squads: Squad[]) {
   const batches = new Map<string, string>();
   for (const { pool } of squads) {
+    if (pool.requests) {
+      if (pool.state !== 'stopped') for (const request of pool.requests) {
+        if (!request.result) batches.set(batchId(pool.poolId, request.batch), request.outcome.slice(0, 80));
+      }
+      continue;
+    }
     for (const task of pool.tasks) {
       if (!task.batch || task.firstEnding) continue;
       const id = batchId(pool.poolId, task.batch);
@@ -32,7 +38,16 @@ export function showWakes(owner: string, items: BoardItem[], wakes: Wakes, squad
   for (const item of items.filter(running)) {
     item.wake = `finish wake: ${enabled.has(key(item)) ? 'on' : 'off'}`;
   }
-  return [...activeBatches(squads)].map(([id, title]) => `Squad ${id} "${title}" finish wake: ${enabled.has(id) ? 'on' : 'off'}`);
+  const lines: string[] = [];
+  for (const [id, title] of activeBatches(squads)) {
+    const row = items.find(item => item.kind === 'squad' && id.startsWith(`${item.id}#`));
+    const wake = `finish wake: ${enabled.has(id) ? 'on' : 'off'}`;
+    if (!row) lines.push(`Squad ${id} "${title}" ${wake}`);
+    else if (!row.wake) row.wake = `${id.slice(row.id.length)} ${wake}`;
+    else if (row.wake.length < 260) row.wake += `, ${id.slice(row.id.length)} ${wake}`;
+    else if (!row.wake.endsWith('…')) row.wake += ', …';
+  }
+  return lines;
 }
 
 export async function changeWake(owner: string, input: Pick<ControlInput, 'item' | 'wakeOnDone'>, board: WorkBoard, wakes: Wakes) {

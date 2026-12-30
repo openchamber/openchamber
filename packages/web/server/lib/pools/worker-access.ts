@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { z } from 'zod';
 import { parseNodeKey } from '../nodes/paths.js';
 import { OpenChamberControlError } from '../openchamber-control/error.js';
 import { formatSyntheticConflictWarning, sendSyntheticWithConflictRecovery } from '../opencode/synthetic-conflict.js';
@@ -9,10 +10,12 @@ import { knowledgeInput, messageInput, type Pool } from './contracts.js';
 import { parseSquadInput } from './input.js';
 import { noticeBody } from './mailbox.js';
 import { messagePage, pageInput, sendMessage } from './messaging.js';
-import { projection, remember } from './queue.js';
+import { mutate, projection, remember } from './queue.js';
+import { coordinatorTask } from './coordinator.js';
 import { resultInput, taskResults } from './results.js';
 import type { poolStatus } from './status.js';
 import type { createPoolStore, PoolPlan } from './store.js';
+import { composeResult, manualBatches, unitStatus } from './unit-result.js';
 
 interface Options {
   store: ReturnType<typeof createPoolStore>;
@@ -47,11 +50,24 @@ export function createWorkerAccess({ store, wake, status, changed, postSynthetic
       if (!pool || (!owner && (!task || !open))) throw new OpenChamberControlError('Squad not found. Access requires the owner or a current claim', 403);
       if (action === 'squad.status' || action === 'squad.result') {
         const overview = status(pool, store.plans());
-        const query = action === 'squad.result' ? parseSquadInput(action, resultInput, raw) : undefined;
+        const result = pool.result ?? composeResult(pool);
+        const assignment = z.strictObject({ batch: z.number().int().positive() }).safeParse(raw).data;
+        if (owner && action === 'squad.result' && assignment) {
+          const { batch } = assignment;
+          const request = (pool.requests ?? pool.batches ?? manualBatches(pool)).find(r => r.batch === batch);
+          if (!request) throw new OpenChamberControlError('No such squad assignment', 404);
+          return { squadId: overview.squadId, batch, outcome: request.outcome, authority: request.authority, result: request.result ?? null };
+        }
+        const unit = z.strictObject({ view: z.literal('unit') }).safeParse(raw).success;
+        if (owner && unit) {
+          const summary = unitStatus(pool, overview);
+          return action === 'squad.status' ? summary : { ...summary, result: result ?? null };
+        }
+        const query = action === 'squad.result' ? parseSquadInput(action, resultInput, unit ? {} : raw) : undefined;
         const view = query ? { ...overview, ...taskResults(pool, overview.tasks, query) } : overview;
         if (owner) {
-          if (query && Object.keys(query).length) return view;
-          return { ...view, roles: action === 'squad.status' ? pool.roles.map(({ name, worker, model, limit }) => ({ name, worker, model, limit })) : pool.roles,
+          if (query && Object.keys(query).length && !query.all) return view;
+          return { ...view, result, roles: action === 'squad.status' ? pool.roles.map(({ name, worker, model, limit }) => ({ name, worker, model, limit })) : pool.roles,
             approvedModels: pool.approvedModels, knowledge: store.latest(id) };
         }
         return { ...view, tasks: view.tasks.map(t => ({ ...t, waitingFor: t.waitingFor?.map(blocker =>
@@ -64,6 +80,22 @@ export function createWorkerAccess({ store, wake, status, changed, postSynthetic
         update = { owner: pool.owner, summary: projection(pool) };
       };
       if (action === 'squad.message') {
+        const instruction = owner && messageInput.pick({ text: true }).safeParse(raw).data;
+        if (instruction) {
+          const manager = coordinatorTask(pool);
+          (pool.instructions ??= []).push(instruction.text);
+          if (manager?.state === 'blocked') mutate(pool, 'squad.answer', { key: manager.key, answer: instruction.text });
+          else if (manager) {
+            pool.changedInstructions = true;
+            if (manager.attempt && !manager.attempt.report) sendMessage(pool, { to: { task: manager.key }, text: instruction.text });
+          }
+          else {
+            const active = pool.tasks.filter(t => t.attempt && !t.attempt.report).map(t => t.key);
+            if (active.length) sendMessage(pool, { to: { tasks: active }, text: instruction.text });
+          }
+          commit();
+          return { recorded: true };
+        }
         const count = pool.messages.length;
         const message = sendMessage(pool, parseSquadInput(action, messageInput, raw), task);
         if (count !== pool.messages.length) commit();

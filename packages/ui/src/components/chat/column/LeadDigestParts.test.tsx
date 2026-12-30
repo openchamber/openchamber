@@ -161,12 +161,12 @@ const question: LeadQuestion = {
   options: [{ label: 'Drop', effect: 'Old phones stop syncing' }, { label: 'Keep' }], recommended: 'Keep', sessionId: 'ses_child', at: 1,
 };
 
-const Card: React.FC<{ picks: string[]; answered: string[] }> = ({ picks, answered }) => {
+const Card: React.FC<{ picks: string[]; answered: string[]; item?: LeadQuestion }> = ({ picks, answered, item = question }) => {
   const [draft, setDraft] = React.useState<QuestionDraft | undefined>(undefined);
   return (
     <ul>
       <LeadQuestionCard
-        item={question}
+        item={item}
         origin="Relay cleanup"
         age="5min ago"
         draft={draft}
@@ -182,6 +182,11 @@ const Card: React.FC<{ picks: string[]; answered: string[] }> = ({ picks, answer
     </ul>
   );
 };
+
+test('a fact question opens a text field without choices', async () => {
+  await render(<Card picks={[]} answered={[]} item={{ ...question, question: 'Which account?', options: [], recommended: undefined }} />);
+  expect(host.querySelector('textarea')).not.toBeNull();
+});
 
 test('a question card leads with the recommended option, keeps its background folded, and takes a pick and a note together', async () => {
   const picks: string[] = [];

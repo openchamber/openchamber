@@ -195,6 +195,18 @@ const createRuntime = async ({ dataDir, openCode = createOpenCode(), ...override
   return { runtime, openCode, dataDir: directory, emit, listeners, drain, replayAfterDelivery };
 };
 
+it('restores a failed registration from the dispatch receipt after restart', async () => {
+  const first = await createRuntime();
+  await first.runtime.deferRegistration({ parentSessionId: 'ses_parent', sessionId: 'ses_child', dispatchedAt: 10, afterIdleId: 'msg_i10', follow: true });
+  expect(first.runtime.pending()[0]).toMatchObject({ deliveryProblem: true });
+  first.runtime.stop();
+  const second = await createRuntime({ dataDir: first.dataDir, quietMs: 60_000 });
+  second.runtime.start();
+  await vi.waitFor(() => expect(second.runtime.pending()).toMatchObject([{ sessionId: 'ses_child', afterIdleId: 'msg_i10', follow: true }]));
+  expect(second.runtime.pending()[0].deliveryProblem).toBeUndefined();
+  await vi.waitFor(async () => expect(await fs.readdir(path.join(first.dataDir, 'dispatch-receipts'))).toEqual([]));
+});
+
 /** A data directory whose follower of ses_child already ended two turns without a status, so it is held the way a session without the report tool is. */
 const seedUnreported = async (entry = {}) => {
   const dataDir = await makeDataDir();
@@ -324,6 +336,15 @@ describe('a lead that chooses when to read reports', () => {
     const reported = (count) => vi.waitFor(() => expect(watch.read('ses_parent', {}).events).toHaveLength(count));
     return { ...run, openCode, sent, watch, child, end, reported };
   };
+
+  it('keeps the partial reply in the report when the owner stops a session', async () => {
+    const { openCode, child, emit, reported, watch } = await start();
+    await child('ses_one', null);
+    openCode.state.records.ses_one.push(assistant('First file checked', 20), idle('interrupted', 21));
+    emit({ type: 'session.status', properties: { sessionID: 'ses_one', status: { type: 'idle' } } });
+    await reported(1);
+    expect(JSON.stringify(watch.read('ses_parent', {}).events)).toContain('First file checked');
+  });
 
   it.each([
     [49, 2, false, ' · 2 compactions', 0],

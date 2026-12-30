@@ -65,6 +65,15 @@ const base = { sessionId: 'ses', poolId: 'pool', revision: 1 };
 const tasksOf = (...tasks: Partial<SquadRow>[]) => queueSchema.parse({ ...base, tasks: tasks.map((task) => ({ role: 'execute', waiting: [], ...task })) });
 const nothing = () => {};
 
+test('shows the squad conclusion and handoff before the task list', async () => {
+  const data = queueSchema.parse({ ...tasksOf({ key: 'build', state: 'done', title: 'Package' }),
+    result: { conclusion: 'partly', summary: 'Linux works', evidence: ['topic at abc123'], remaining: 'Windows untested', decision: 'Choose runner' } });
+  await render(<LeadPool sessionId="ses" directory="/repo" status={state => state} open={nothing} navigate={nothing} replace={nothing}
+    pools={[{ poolId: 'pool', revision: 1, goal: 'Audit', state: 'done', total: 1, done: 1, running: 0, blocked: 0 }]}
+    page={{ squads: true, entry: { poolId: 'pool', view: 'tasks' } }} queue={{ data, failed: false, reload: nothing }} />);
+  expect(/Goal partly met.*Linux works.*topic at abc123.*Windows untested.*Choose runner.*Package/s.test(host.textContent ?? '')).toBe(true);
+});
+
 const showList = (...tasks: Partial<SquadRow>[]) => render(<LeadPool sessionId="ses" directory="/repo" status={(state) => state} open={nothing} navigate={nothing} replace={nothing}
   pools={[{ poolId: 'pool', revision: 1, goal: 'Audit', state: 'running', total: 2, done: 1, running: 1, blocked: 0 }]}
   page={{ squads: true, entry: { poolId: 'pool', view: 'tasks' } }} queue={{ data: tasksOf(...tasks), failed: false, reload: nothing }} />);

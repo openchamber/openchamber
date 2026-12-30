@@ -66,7 +66,8 @@ it('keeps a working session visible alongside sixty active squad batches', async
   const { board: text } = await work.execute(owner, {}, { read: () => ({ requests: [] }) });
   expect(text.length).toBeLessThanOrEqual(BOARD_LIMIT);
   expect(text).toContain('ses_work');
-  expect(text).toMatch(/and \d+ more squad batches/);
+  expect(text).toContain('#1 finish wake: off');
+  expect(text).not.toContain('#60 finish wake');
 });
 
 it('sorts squad tasks and runs by what the owner has to do with them', async () => {

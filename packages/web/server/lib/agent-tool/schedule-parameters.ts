@@ -2,7 +2,7 @@ export const SCHEDULE_ONLY_PARAMETER_NAMES = ['taskId', 'name', 'targetSessionId
 export const SCHEDULE_PARAMETER_NAMES = [...SCHEDULE_ONLY_PARAMETER_NAMES, 'projectId', 'directory', 'prompt', 'model', 'variant', 'agent', 'goal', 'goalTokenBudget', 'target'];
 
 export const SCHEDULE_PARAMETER_OVERRIDES = {
-  model: { type: 'string', description: 'provider/model; required unless targetSessionId is set. With targetSessionId, the task\'s model becomes that session\'s model; create the task without one to keep the session\'s own. A named model is checked against the catalog when the task is written' },
+  model: { type: 'string', description: 'provider/model, checked on save. Required for new sessions. Overrides an existing session’s model. Empty on update restores inheritance.' },
   agent: { type: 'string', description: 'Default for a new session: OpenCode\'s default_agent, which can be plan; pass build for a task that edits files, any other agent only when the user asks. With targetSessionId, the task\'s agent becomes that session\'s agent; without one the session keeps its own' },
 };
 
@@ -16,7 +16,7 @@ export const SCHEDULE_FIELD_PROPERTIES = {
   disabled: { type: 'boolean' },
   permissionAutoAccept: { type: 'boolean', description: 'New task sessions auto-accept permission requests; only when the user asks. Not with targetSessionId' },
   check: { type: 'string', description: 'Shell command run in the project folder before each run, up to 60 s. Prints nothing or exits 1: the run is skipped, no session. Exit 0 with output: the run goes ahead with the output added to the prompt. Any other exit is a failed run. Empty on update removes it' },
-  checkOnChange: { type: 'boolean', description: 'Also skip a run whose check output is the same as at the last run that sent the prompt' },
+  checkOnChange: { type: 'boolean', description: 'Default true: skip unchanged output. False repeats.' },
   runInWorktree: { type: 'boolean', description: 'Run each run in a fresh worktree of the project (git only); conflicts with targetSessionId' },
   baseBranch: { type: 'string', description: 'Source ref the isolated run branches from (git only); default the checked-out HEAD at run time' },
   cleanupWorktree: { type: 'boolean', description: 'False keeps the run\'s worktree and branch for review; default removes them when the run settles (git only)' },

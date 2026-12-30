@@ -175,10 +175,21 @@ function Queue({ props, pool, entry }: { props: Props; pool: Squad; entry: Entry
   const { directory, queue: { data, failed, reload } } = props;
   const { poolId } = pool;
   const { view } = entry;
+  const result = data?.result;
   const selected = entry.key && data?.tasks.find(task => task.key === entry.key);
   const select = (key: string, id = poolId) => props.navigate({ squads: true, entry: { poolId: storedPoolId(id), key, view: 'tasks' } },
     selected && data ? squadTaskTitle(selected, data.tasks, t) : squadTitle(pool, props.pools, t));
   const read = <ReadState failed={failed} reload={reload} loading={!data} />;
+  const conclusion = view === 'tasks' && result ? <section className="space-y-1 px-2 py-2 whitespace-pre-wrap [overflow-wrap:anywhere]">
+      <h4 className="typography-meta font-medium">{t('lead.squad.result')} · {t(`lead.squad.${result.conclusion === 'not met' ? 'unmet' : result.conclusion}`)}</h4>
+      <p dir="auto">{result.summary}</p>
+      {result.evidence.length ? <div className="text-muted-foreground">
+        <h5 className="typography-meta">{t('lead.squad.evidence')}</h5>
+        <ul className="list-disc ps-4">{result.evidence.map((line, index) => <li key={index} dir="auto">{line}</li>)}</ul>
+      </div> : null}
+      {result.remaining && <p dir="auto">{result.remaining}</p>}
+      {result.decision && <p>{t('chat.leadDigest.track.needsLead')}: <bdi>{result.decision}</bdi></p>}
+    </section> : null;
   if (entry.key) return <>
     {read}
     {selected && data ? <Detail key={selected.key} props={props} task={selected} request={data} select={select} />
@@ -193,6 +204,7 @@ function Queue({ props, pool, entry }: { props: Props; pool: Squad; entry: Entry
       }}
       variant="active-pill" layoutMode="scrollable" intrinsicWidth pillSize="toolbar" className="mx-2 h-7 max-w-full flex-none self-start pointer-coarse:h-9" />
     {read}
+    {conclusion}
     {!data ? null : view === 'tasks' ? <Tasks tasks={data.tasks} status={props.status} select={select} />
       : view === 'messages' ? <Messages request={data} directory={directory} tasks={data.tasks} />
       : <SquadChart tasks={data.tasks} view={view} select={select} status={props.status} />}

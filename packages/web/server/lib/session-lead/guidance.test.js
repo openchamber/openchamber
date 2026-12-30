@@ -2,6 +2,16 @@ import { describe, expect, it } from 'vitest';
 import { leadGuidance } from './guidance.js';
 
 describe('lead guidance on background turns', () => {
+  it('hands the outcome to a coordinator and judges one result', () => {
+    const text = leadGuidance();
+    expect(text).toContain('a squad when it has its result');
+    expect(text).toContain('session.create {model,outcome,authority}');
+    expect(text).toContain('squad.create {outcome,authority}');
+    expect(text).toContain('a decision outside its authority or when its coordinator fails');
+    expect(text).toContain('squad.message {squadId,text} goes to its coordinator, who passes on what concerns whom');
+    expect(text).toContain('the reply is saved and delivery is pending, it will arrive, so do not send it again');
+    expect(text).toContain('for a squad its conclusion against the outcome');
+  });
   it('treats strategic review as advice in the board rule', () => {
     const rule = leadGuidance().split('\n\n').find(paragraph => paragraph.startsWith('When you look, look at the whole.'));
     expect(rule).toContain('A strategic review, which only the user turns on');
@@ -32,7 +42,7 @@ describe('lead guidance on background turns', () => {
     const guidance = leadGuidance();
     expect(guidance).not.toMatch(/strand|lead\.brief/);
     expect(guidance).toContain('wakeOnDone');
-    expect(guidance).toContain('source:"alarm"');
+    expect(guidance).toContain('wait.start {when}, with note for what you mean to check');
     expect(guidance).toContain('outcome,authority');
   });
 

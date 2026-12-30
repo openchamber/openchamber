@@ -15,7 +15,7 @@ import { createImageGenerationAction } from './generate-image.js';
 import { createSecretRequests } from './secret-request.js';
 import { createUsageReadAction } from './usage-read.js';
 import { createTerminalReadAction } from './terminal-read.js';
-import { dispatchWait, type WaitActionRequest } from './waits.js';
+import { dispatchWait, dispatchWatch, type WaitActionRequest } from './waits.js';
 import { createModelSearch, modelPreferences } from './model-search.js';
 import { type createRemoteChildren, NOT_REMOTE, type MachineWork, type RemoteCreateOptions } from './remote-children.js';
 import { HOLDER_AGENT_ACTIONS, TARGETED_AGENT_ACTIONS } from '../nodes/agent-actions.js';
@@ -61,7 +61,7 @@ import type { createWorkflowRuntime } from '../workflows/runtime.js';
 import { createWorkerGate, type SquadControl } from './squad-worker.js';
 import type { SessionFoldersStore } from '../session-folders/store.js';
 import { createSessionFolderActions, type SessionFolderActionsDependencies } from './session-folders.js';
-import { buildScheduledTask, patchScheduledTask, type ControlTask } from './schedule-input.js';
+import { buildScheduledTask, patchScheduledTask, scheduleProject, type ControlTask } from './schedule-input.js';
 
 interface ControlSettings {
   projects?: unknown;
@@ -612,7 +612,7 @@ export const createOpenChamberControlService = (dependencies: ControlDependencie
     if (ownWork && action !== 'session.create') throw new OpenChamberControlError(`ownWork applies only to session.create${!parentSessionID ? '' : action === 'session.send' && sessionID === parentSessionID ? '. returnResult works only when sending to another session; to prompt your own session, omit both ownWork and returnResult' : `. To get this session's answer back from ${action}, pass returnResult: true with the prompt`}`, 400);
     if (ownWork && !parentSessionID) throw new OpenChamberControlError('ownWork needs a calling session to nest the new session under', 400);
     const returnResult = input.returnResult === true
-      || (ownWork && input.returnResult === undefined && input.wait !== true && Boolean(dispatchResults) && Boolean(asNonEmptyString(input.prompt)));
+      || (ownWork && input.wait !== true && Boolean(asNonEmptyString(input.prompt)));
     let delivery = returnResult ? assertReturnResult(action, input, parentSessionID) : null;
     let directory = asNonEmptyString(input.directory) || (!input.projectId ? asNonEmptyString(contextDirectory) : null);
     if (sessionID && action !== 'session.create' && !asNonEmptyString(input.directory) && !input.projectId) {
@@ -668,7 +668,7 @@ export const createOpenChamberControlService = (dependencies: ControlDependencie
           ? await sessionService.send(sessionID, payload, parentSessionID)
           : await sessionService.send(sessionID, payload);
         result = waits.withPromptHold(sessionID, runningBefore, sent, Boolean(payload.promptedBySessionId));
-        if (resumedOwnWork && input.returnResult === undefined && input.wait !== true && dispatchResults) {
+        if (resumedOwnWork && input.wait !== true && dispatchResults) {
           delivery = assertReturnResult(action, input, parentSessionID);
         }
       } else {
@@ -889,7 +889,8 @@ export const createOpenChamberControlService = (dependencies: ControlDependencie
 
   const remoteChildren = remoteAssignments(dependencies,
     async (sessionID) => assertSessionExists(await getClient(), sessionID),
-    (sessionID) => sessionService.archive({ ids: [sessionID] }));
+    (sessionID) => sessionService.archive({ ids: [sessionID] }),
+    async (sessionID) => (await (await getClient()).session.interrupt({ sessionID })).interrupted === true);
   const worker = createWorkerGate(poolRuntime);
   const agentTools = createAgentToolGate(dependencies);
   const executeHere = async (action: string, input: ControlInput, contextDirectory: ControlInput['directory'], options: ControlOptions, chosenByAuto?: true) => {
@@ -989,17 +990,13 @@ export const createOpenChamberControlService = (dependencies: ControlDependencie
         if (SCHEDULE_TASK_ID_ACTIONS.has(action) && !taskID) {
           throw new OpenChamberControlError('taskId is required', 400);
         }
-        const explicitProjectID = asNonEmptyString(input.projectId);
-        const explicitDirectory = asNonEmptyString(input.directory);
-        const projectID = await scheduledTaskService.resolveProjectID({
-          projectId: explicitProjectID || undefined,
-          directory: explicitDirectory || (!explicitProjectID && asNonEmptyString(contextDirectory)) || undefined,
-        });
+        const projectID = await scheduleProject(scheduledTaskService, taskID, input, contextDirectory);
         if (options.hubCaller) {
           await scheduledTaskService.assertPeerAccess(projectID, taskID, input.targetSessionId, isOpenCodeDirectoryTrusted);
         }
         switch (action) {
           case 'schedule.list':
+            if (taskID && options.hubCaller) return { projectId: projectID, taskId: taskID };
             return { scheduler: await scheduledTaskService.status(), tasks: await scheduledTaskService.list(projectID) };
           case 'schedule.create': {
             const task = buildScheduledTask(input);
@@ -1048,7 +1045,7 @@ export const createOpenChamberControlService = (dependencies: ControlDependencie
         if (!watchRuntime) throw new OpenChamberControlError('Watch is unavailable on this server', 503);
         const owner = asNonEmptyString(options.contextSessionId);
         if (!owner || options.hubCaller) throw new OpenChamberControlError('Use Watch from the session receiving the reports', 400);
-        return await watchRuntime.execute(owner, action, { ...input });
+        return dispatchWatch(watchRuntime, owner, action, input, readUsage, options.signal);
       }
       if (action === 'pr.watch' || action === 'pr.unwatch' || action === 'wait.list' || action === 'wait.start' || action === 'wait.stop') {
         const sessionID = asNonEmptyString(options.contextSessionId) || '';
@@ -1105,7 +1102,7 @@ export const createOpenChamberControlService = (dependencies: ControlDependencie
       if (action === 'session.markDone' || action === 'session.track') {
         return setWorkState(input, options.contextSessionId, action === 'session.track' ? 'open' : 'done');
       }
-      if (action === 'session.list' || action === 'session.archive' || action === 'report.send') return ownSessions.execute(action, input, contextDirectory, options.contextSessionId);
+      if (action === 'session.list' || action === 'session.archive' || action === 'session.stop' || action === 'report.send') return ownSessions.execute(action, input, contextDirectory, options.contextSessionId);
       if (action.startsWith('lead.')) {
         if (!leadActions) throw new OpenChamberControlError('Leads are not available on this server', 503);
         return leadActions.execute(action, input, asNonEmptyString(options.contextSessionId), options.contextMessageId, watchRuntime?.wakes);
@@ -1139,7 +1136,7 @@ export const createOpenChamberControlService = (dependencies: ControlDependencie
           if (!['all', 'user', 'assistant'].includes(role)) throw new OpenChamberControlError('role must be all, user, or assistant', 400);
           const last = input.last === true || input.lastAssistant === true;
           if (input.all === true && (last || input.limit !== undefined)) throw new OpenChamberControlError('all cannot be combined with last or limit', 400);
-          if (last && input.limit !== undefined) throw new OpenChamberControlError('last cannot be combined with limit', 400);
+          if (last && input.lastAssistant !== true && input.limit !== undefined) throw new OpenChamberControlError('last cannot be combined with limit', 400);
           await assertSessionExists(client, sessionID);
           const currentStatus = input.wait === true
             ? await waitForIdle({ client, sessionID, directory, timeoutMs: normalizeWaitTimeoutMs(input.timeout), requireActivity: false, startedAt: now(), signal: options.signal })
@@ -1167,7 +1164,7 @@ export const createOpenChamberControlService = (dependencies: ControlDependencie
     }
   };
   return {
-    execute: routeAssignments(dependencies, worker, executeHere),
+    execute: routeAssignments(dependencies, worker, executeHere, readSession),
     assertWorkerAction: worker.assertAllowed,
     resolveSessionDirectory,
     answerPage,

@@ -19,6 +19,7 @@ const idSchema = z.string().min(1).max(200);
 const addressSchema = z.object({ runId: idSchema, agentKey: idSchema, directory: z.string().min(1), schema: z.custom<WorkflowSchema>(isWorkflowSchema).optional() });
 const sessionTargetSchema = z.object({ directory: z.string().min(1), sessionId: idSchema });
 const admissionSchema = addressSchema.extend({
+  coordinator: z.boolean().optional(),
   requestId: idSchema, team: z.object({ authority: z.string(), rules: z.string().optional() }).optional(),
 });
 
@@ -52,7 +53,8 @@ export type MachineAgentRequest = z.input<typeof machineAgentRequestSchema>;
 type MachineStartInput = Extract<MachineAgentRequest, { action: 'workflow-agent.start' }>['input'];
 
 export interface MachineAgentPort {
-  candidates: (input: { target: WorkTarget; directory: string; model: string | null; squad?: boolean }) => Promise<(AgentPlacement | null)[]>;
+  candidates: (input: { target: WorkTarget; directory: string; model: string | null; squad?: boolean; coordinator?: boolean }) => Promise<(AgentPlacement | null)[]>;
+  requireCoordinator?: (node: string) => Promise<void>;
   call: (nodeId: string, request: MachineAgentRequest) => Promise<JsonValue>;
   drain: (nodeId: string) => void;
 }
@@ -216,6 +218,7 @@ export function createWorkflowAgentRouter({ local, machines, rearmMs = REARM_MS,
       requireSlot: true,
     };
     if (input.agent) request.agent = input.agent;
+    if (input.coordinator) request.coordinator = true;
     if (input.admission?.team) request.team = input.admission.team;
     if (input.model) request.model = input.model;
     const started = await admit(nodeId, { action: 'workflow-agent.start', input: request }, input.signal, startedSchema);
@@ -242,6 +245,7 @@ export function createWorkflowAgentRouter({ local, machines, rearmMs = REARM_MS,
     for (;;) {
       if (input.signal.aborted) throw new WorkflowAgentStopped();
       const candidates = previous ? [previous] : await portOf().candidates({
+        ...(input.coordinator && { coordinator: true }),
         target, directory: input.directory, model: input.model ?? null, squad: input.runId?.startsWith('pool_') === true,
       });
       const retryPlacement = previous !== undefined;
@@ -296,7 +300,9 @@ export function createWorkflowAgentRouter({ local, machines, rearmMs = REARM_MS,
     const machine = onMachine(input.directory);
     if (!machine) return local.followUp(input);
     const address = { ...addressOf(input, machine.path), requestId: admissionIdOf(input), sessionId: input.sessionId };
-    const prompted = await admit(machine.nodeId, { action: 'workflow-agent.follow-up', input: { ...address, text: input.text, team: input.admission?.team } }, input.signal, promptedSchema);
+    const prompted = await admit(machine.nodeId, { action: 'workflow-agent.follow-up', input: {
+      ...address, text: input.text, team: input.admission?.team, ...(input.coordinator && { coordinator: true }),
+    } }, input.signal, promptedSchema);
     await input.onPrompt?.(prompted.afterIdleId);
     machines()?.drain(machine.nodeId);
     const rearm = () => portOf().call(machine.nodeId, { action: 'workflow-agent.attach', input: { ...address, afterIdleId: prompted.afterIdleId } });

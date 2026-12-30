@@ -103,7 +103,7 @@ export const boardText = (board: Board, notes: readonly string[] = []) => {
   const { decisions, judge, finished, stopped, working } = groups(board);
   const sections: [string, BoardItem[], { most?: number; rest?: string }?][] = [
     ['Need a decision', decisions],
-    ['To judge, something is still open (mark what you judged with judged:["id"]; a squad id marks its tasks that need no other call)', judge, { rest: ', all of them: item:"unfinished"' }],
+    ['To judge, something is still open (mark what you judged with judged:["id"])', judge, { rest: ', all of them: item:"unfinished"' }],
     ['Stopped or stuck', stopped], ['Working', working],
     ['Finished, nothing reported open (mark them all with judged:["finished"])', finished, { most: FINISHED_SHOWN, rest: ', all of them: item:"finished"' }],
   ];

@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { REPORT_TOOL, WORKFLOW_ANSWER_TOOL } from '../openchamber-control/actions.js';
-import { workerReport } from '../pools/contracts.js';
-import { workerActions, workerGuidance } from '../pools/worker-policy.js';
+import { taskDefinition, workerReport } from '../pools/contracts.js';
+import { workerActions } from '../pools/worker-policy.js';
 import { MODEL_REQUEST_HOOKS } from '../opencode/model-request-hooks.js';
 export { SUBAGENT_CONTEXT_HOOK } from '../dispatch-results/subagent-context.js';
 import { INTERIM_NOTE_ENTRY, INTERIM_NOTE_HOOK } from './interim-note.js';
@@ -30,16 +30,28 @@ export const REPORT_PARAMETER_PROPERTIES = {
 
 export const REPORT_TOOL_DESCRIPTION = 'Report where this session stands as the last call of every turn. The owner may defer routine results. Decisions and failures go through immediately. A mismatch says what to fix, so call again until accepted, then end your turn.';
 
-const { $schema: _dialect, ...squadParameters } = z.toJSONSchema(workerReport, { io: 'input' });
+const { $schema: _dialect, ...reportInput } = z.toJSONSchema(workerReport, { io: 'input' });
+const { properties: taskFields } = z.toJSONSchema(taskDefinition.pick({
+  key: true, brief: true, resources: true, acceptance: true, verifies: true, dependsOn: true, followUp: true,
+}), { io: 'input' });
+const squadParameters = {
+  ...reportInput,
+  properties: {
+    ...reportInput.properties,
+    tasks: { type: 'array', items: { type: 'object', properties: taskFields, required: ['key', 'brief'] },
+      description: 'Optional role, worker, dependencyConditions, requireAcceptance, maxRework, title, authority and phases.' },
+    decisions: { type: 'array', items: { type: 'object' }, description: 'Coordinator: {key,answer} or {key,decision,reason,attempt?,dependents?}.' },
+  },
+};
 const workerControl = {
   type: 'object',
   properties: {
     action: { type: 'string', enum: workerActions },
     parameters: {
-      type: 'object', required: ['squadId'],
+      type: 'object',
       properties: {
         squadId: { type: 'string' },
-        squad: { type: 'object', description: 'squad.status gives a short overview. squad.result returns all results or accepts {key?,attempt?,after?,limit?}. For squad.message use {to:{task:"pin"},text} even for a finished unnamed worker, or {to:{tasks:["pin","pill"]},text}. Read squad.messages with {after?,limit?}. Use squad.knowledge with {knowledge?,query?,after?,limit?}.' },
+        squad: { type: 'object', description: 'result:{key,attempt?}, message:{to:{task|tasks|agent|role|group},text}, knowledge:{knowledge?,query?}. Page with after,limit.' },
       },
     },
   },
@@ -52,11 +64,11 @@ export const SQUAD_REPORT_HOOK = `
       if (link?.kind === "workflow-agent" && link.poolId && link.poolFence) {
         delete draft.tools.opencode_worktree_remove
         const control = draft.tools.openchamber
-        if (control) draft.tools.openchamber = { ...control, description: ${JSON.stringify(workerGuidance)}, input: ${JSON.stringify(workerControl)} }
+        if (control) draft.tools.openchamber = { ...control, description: "Only for missing squad data or a direct message. Your claim supplies squadId.", input: ${JSON.stringify(workerControl)} }
         if (!report) return
         draft.tools.openchamber_report = {
           ...report,
-          description: "Include state and summary. For progress or waiting you may add evidence. For waiting name what will wake you in waitingFor and list its IDs in waitingOn. Omit IDs to wait on all running jobs. Set waitOver when replacing a previous wait. Optional minutes is for the board only. Send knowledge and tasks in the final report. Knowledge is only for a rule, path or measured number another task needs. What landed, status and commit messages go in summary or evidence. With needs-decision use question for a decision or help:{task,reason} to ask the owner for another worker. A help request ends your turn and starts nobody. Use done for completed research, including findings and outcome fail for a negative verdict. Use failed without outcome for a technical failure. After a final report, answer in plain language.",
+          description: "Send state and summary. For running jobs use waiting with waitingFor, optional waitingOn IDs (default all), minutes for display, waitOver to replace a wait. Share durable facts in knowledge. After acceptance end with one visible sentence.",
           input: { type: "object", properties: { parameters: ${JSON.stringify(squadParameters)} }, required: ["parameters"] },
         }
       } else if (report?.input?.properties?.parameters) {

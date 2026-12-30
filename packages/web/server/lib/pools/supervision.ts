@@ -4,6 +4,7 @@ import { isRecord, isString } from '../shared/object-guards.js';
 import type { Attempt, Pool, Report } from './contracts.js';
 import { shownId } from './names.js';
 import { resourcesFor } from './queue.js';
+import { coordinatorTask } from './coordinator.js';
 
 const MINUTE = 60_000;
 const QUIET = 15 * MINUTE;
@@ -23,6 +24,7 @@ interface Options {
 
 export function recordReport(attempt: Attempt, report: Report) {
   attempt.progressAt = Date.now();
+  delete attempt.stallAt;
   if (report.state === 'waiting') {
     const previous = attempt.updates?.at(-1)?.waitingOn;
     if (report.waitOver || (previous?.length && report.waitingOn?.length && !previous.some(id => report.waitingOn?.includes(id)))) {
@@ -30,7 +32,6 @@ export function recordReport(attempt: Attempt, report: Report) {
       delete attempt.lastOutputAt;
     }
     attempt.waitSince ??= attempt.progressAt;
-    delete attempt.stallAt;
   } else {
     delete attempt.waitSince;
     delete attempt.lastOutputAt;
@@ -98,6 +99,11 @@ export function createSupervision({ events, update, wake, runsCommand }: Options
         const where = attempt.placed?.name ?? (attempt.sessionId ? 'local' : 'pending placement');
         const worker = attempt.sessionId ?? 'awaiting admission';
         const held = resourcesFor(item).join(', ') || 'none';
+        if (item === coordinatorTask(pool)) {
+          pool.outbox.push({ id: createMessageId(now), key: item.key, kind: 'stall',
+            text: `Squad ${shownId(pool.poolId)}: coordinator silent on ${where} for ${Math.floor((now - entry.at) / MINUTE)} minutes. The claim remains active. Check squad.status before intervening.` });
+          return true;
+        }
         pool.outbox.push({ id: createMessageId(now), key: item.key, kind: 'stall',
           text: `Squad ${shownId(pool.poolId)}, task ${item.key} on ${where} (${worker}): no observed progress for ${Math.floor((now - entry.at) / MINUTE)} minutes. Reserved resources: ${held}. Check squad.status and the worker before intervening. A long command or lost connection can explain the silence. The claim remains active.${attempt.report
             ? ` The final report is already accepted, and the claim waits only for the worker and its background commands to end. To end them and keep the report use squad.resolve with squad:{key:"${item.key}",attempt:${item.attempts},decision:"finish",reason}.`
@@ -112,6 +118,15 @@ export function createSupervision({ events, update, wake, runsCommand }: Options
 
   function progress(entry: Watch) {
     entry.at = Date.now();
+    if (!entry.timer) update(entry.poolId, pool => {
+      const manager = coordinatorTask(pool);
+      const attempt = manager?.attempt;
+      if (!attempt || attempt.fence !== entry.fence || attempt.stallAt === undefined) return false;
+      attempt.progressAt = entry.at;
+      delete attempt.stallAt;
+      pool.outbox = pool.outbox.filter(n => n.kind !== 'stall' || n.key !== manager.key);
+      return true;
+    });
     if (!entry.timer) arm(entry, entry.at + QUIET);
   }
 

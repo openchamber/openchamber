@@ -30,7 +30,7 @@ export interface BoardItem extends Told {
   wake?: string;
   machineId?: string | undefined;
   id: string;
-  kind: 'task' | 'session' | 'run';
+  kind: 'task' | 'session' | 'run' | 'squad';
   title: string;
   outcome: string;
   state: ItemState;

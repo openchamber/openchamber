@@ -2,6 +2,12 @@
 
 ## What reaches a lead
 
+For coordinated squads the subscription tracks an assignment through planning,
+review and corrections until the coordinator saves a result. Watch sends that
+result once. An unanswered decision or a coordinator failure or stall uses the
+squad ID. Member interruptions stay inside the squad. Manual squads retain
+their first-ending batches. A pace alarm counts member tasks only.
+
 `reports.accept` runs on the owner machine for local and remote dispatches.
 It commits the report and its alarm changes together so a restart cannot lose
 a requested wake. It records the report for the board and takes over delivery

@@ -20,7 +20,7 @@ import { NODE_QUOTA_CAPABILITY } from '../node-self/status.js';
 
 export const MACHINE_ACTIONS = new Set(['machines.list']);
 const TARGETED_ACTIONS = new Set(['session.create', 'models.search', ...TARGETED_AGENT_ACTIONS]);
-const BY_ID_ACTIONS = new Set(['session.send', 'session.fork', 'session.status', 'session.messages', 'session.archive', ...HOLDER_AGENT_ACTIONS]);
+const BY_ID_ACTIONS = new Set(['session.send', 'session.fork', 'session.status', 'session.messages', 'session.archive', 'session.stop', ...HOLDER_AGENT_ACTIONS]);
 const STATUS_TIMEOUT_MS = 5_000;
 
 const createdSchema = z.object({ sessionId: z.string().min(1), promptDispatched: z.boolean().optional() }).passthrough();
@@ -39,6 +39,12 @@ const statusSchema = z.object({
   session: listedRecordSchema.optional(),
 });
 const listSchema = z.object({ sessions: z.array(listedRecordSchema), directory: z.string().nullable().optional() }).passthrough();
+const mineCursor = z.tuple([z.string().nullable(), z.string().nullable()]);
+function readMineCursor(cursor: string | null): [string | null, string | null] {
+  if (!cursor?.startsWith('mine:')) return [cursor, null];
+  try { return mineCursor.parse(JSON.parse(Buffer.from(cursor.slice(5), 'base64url').toString())); }
+  catch { throw new OpenChamberControlError('Invalid session.list cursor', 400); }
+}
 const directoryFieldSchema = z.object({ directory: z.string() }).passthrough();
 const machineStatusSchema = z.object({ serverId: z.string().min(1), capabilities: z.array(z.string()) });
 
@@ -225,6 +231,10 @@ export function createMachineWork(dependencies: MachineWorkDependencies) {
   const bySessionOn = async (nodeId: string, action: string, input: ControlInput, context: MachineWorkContext) => {
     const sessionId = String(input.sessionId);
     const owned = ownedBy(delegations.find(nodeId, sessionId), context);
+    if (action === 'session.stop') {
+      if (!owned) throw new OpenChamberControlError('Only the owner can stop this session', 403);
+      return delegation.control(nodeId, action, { sessionId, remoteOwner: { sessionId: owned.parentSessionId } });
+    }
     if (action === 'session.archive') {
       if (!owned) throw new OpenChamberControlError(`${sessionId} is not a session you created with ownWork; only those can be archived here`, 403);
       const answer = await delegation.control(nodeId, 'session.archive', { sessionId });
@@ -255,6 +265,9 @@ export function createMachineWork(dependencies: MachineWorkDependencies) {
       const { remoteResultScheduled, remoteOwnerConfirmed, baselineIdleRecordId: _idle, baselineAssistantMessageId: _assistant, commandPosition: _position, ...sent } = answer;
       const ownerConfirmed = remoteOwnerConfirmed === true || remoteResultScheduled !== undefined;
       if (closed && ownerConfirmed && sent.promptDispatched === true) await delegations.reopen(nodeId, sessionId);
+      if (child && remoteResultScheduled === false && sent.promptDispatched === true) {
+        await delegations.deliveryFailed(nodeId, sessionId, child.parentSessionId);
+      }
       if (input.returnResult !== true && remoteResultScheduled === undefined) return sent;
       const scheduled = sent.promptDispatched === true && remoteResultScheduled === true;
       if (scheduled && startDelivery) await delegations.enableDelivery(nodeId, sessionId);
@@ -272,14 +285,17 @@ export function createMachineWork(dependencies: MachineWorkDependencies) {
   };
 
   const listMine = async <Answer,>(input: ControlInput, context: MachineWorkContext, here: Here<Answer>, node?: NodeRecord) => {
-    const local = node ? { sessions: [], directory: textOf(input.directory), archived: input.all === true ? 'included' : 'excluded', limit: positiveInteger(input.limit, null, 'limit') } : await here();
-    if (input.mine !== true || !context.contextSessionId || host.isBlocked()) return local;
+    if (input.mine !== true || !context.contextSessionId || host.isBlocked()) return here();
+    const limit = positiveInteger(input.limit, 10, 'limit');
+    const [localAfter, remoteAfter] = readMineCursor(textOf(input.cursor));
+    const local = node ? { sessions: [], directory: textOf(input.directory), archived: input.all === true ? 'included' : 'excluded', limit, cursor: null }
+      : await here({ ...input, cursor: localAfter ?? undefined });
     const owned = delegations.ownedBy(context.contextSessionId).filter((record) => !node || record.nodeId === node.id);
     const listed = listSchema.safeParse(local);
     if (owned.length === 0 || !listed.success) return local;
     const terms = (textOf(input.query) ?? '').toLowerCase().split(/\s+/).filter(Boolean);
     const directory = listed.data.directory;
-    const limit = positiveInteger(input.limit, null, 'limit');
+    if (!node && directory) return local;
     const nodes = new Map((await host.known()).map((node) => [node.id, node]));
     const remote = await Promise.all(owned.map(async (record) => {
       const owner = nodes.get(record.nodeId);
@@ -310,12 +326,46 @@ export function createMachineWork(dependencies: MachineWorkDependencies) {
       if (!terms.every((term) => title?.toLowerCase().includes(term))) return [];
       return [{ ...session, id: record.sessionId, title, directory: keyedDirectory, machine: owner ? { id: owner.id, name: owner.name } : null, status }];
     }));
-    const merged = [...listed.data.sessions, ...remote.flat()].sort((left, right) => (right.updated ?? 0) - (left.updated ?? 0));
-    return { ...listed.data, sessions: merged.slice(0, limit ?? merged.length) };
+    const newest = (left: { updated?: number | undefined }, right: { updated?: number | undefined }) => (right.updated ?? 0) - (left.updated ?? 0);
+    const rows = remote.flat().sort(newest);
+    const start = remoteAfter ? rows.findIndex(row => row.id === remoteAfter) + 1 : 0;
+    if (remoteAfter && !start) throw new OpenChamberControlError('Session cursor expired. Start again without cursor.', 400);
+    const merged = [...listed.data.sessions, ...rows.slice(start)].sort(newest);
+    const sessions = merged.slice(0, limit);
+    const remoteIds = new Set(rows.map(row => row.id));
+    const lastLocal = sessions.findLast(row => !remoteIds.has(row.id))?.id ?? localAfter;
+    const lastRemote = sessions.findLast(row => remoteIds.has(row.id))?.id ?? remoteAfter;
+    const cursor = merged.length > limit || listed.data.cursor
+      ? `mine:${Buffer.from(JSON.stringify([lastLocal, lastRemote])).toString('base64url')}` : null;
+    return { ...listed.data, limit, sessions, cursor };
   };
 
   const targeted = async <Answer,>(action: string, input: ControlInput, context: MachineWorkContext, here: Here<Answer>) => {
     const target = parseWorkTarget(input.target);
+    const taskId = textOf(input.taskId);
+    if (!target && taskId && SCHEDULER_ACTIONS.has(action) && !input.projectId && !input.directory && context.contextSessionId && !host.isBlocked()) {
+      try { return await here(); } catch (error) {
+        if (controlErrorFields(error)?.code !== 'task_not_found') throw error;
+        const nodes = (await host.known()).filter(node => node.agents);
+        const matches = await Promise.all(nodes.map(async node => {
+          try {
+            requireAgentTools(node, action);
+            const result = await delegation.control(node.id, 'schedule.list', { taskId }, STATUS_TIMEOUT_MS);
+            const projectId = textOf(result.projectId);
+            if (result.taskId === taskId && projectId) return { node, projectId };
+            throw new OpenChamberControlError(`Cannot locate tasks on ${node.name}`, 409);
+          } catch (cause) {
+            if (controlErrorFields(cause)?.code === 'task_not_found') return null;
+            throw cause;
+          }
+        }));
+        const [match, other] = matches.filter(item => item !== null);
+        if (other) throw new OpenChamberControlError('Several machines have this taskId. Choose target.', 409);
+        if (!match) throw error;
+        if ((action === 'schedule.toggle' || action === 'schedule.update') && input.disabled === false) await requireScheduleApproval(match.node);
+        return delegation.control(match.node.id, action, { ...input, projectId: match.projectId });
+      }
+    }
     if (!target) return action === 'session.list' ? listMine(input, context, here) : here();
     const forwarded = withoutFields(input, ['target']);
     if (target.kind === 'local') return here(forwarded);
@@ -323,7 +373,7 @@ export function createMachineWork(dependencies: MachineWorkDependencies) {
     refuseWhenBlocked();
     const node = await delegation.resolveNodeForAgents(target.node);
     requireAgentTools(node, action);
-    if (input.directory != null || (SCHEDULER_ACTIONS.has(action) && input.projectId == null)) {
+    if (input.directory != null || (SCHEDULER_ACTIONS.has(action) && input.projectId == null && !taskId)) {
       if (input.projectId != null) throw new OpenChamberControlError('Provide only one of projectId or directory', 400);
       forwarded.directory = await delegation.folderOn(node, input, context.contextDirectory);
     }
@@ -378,6 +428,26 @@ export function createMachineWork(dependencies: MachineWorkDependencies) {
     }
   };
 
-  return { route };
+  const ownerOf = async (sessionId: string) => {
+    const nodeId = await holderOf(sessionId) ?? await recordedNodeOf(sessionId);
+    if (!nodeId) return undefined;
+    const record = delegations.find(nodeId, sessionId) ?? delegations.findClosed(nodeId, sessionId);
+    return record?.owned === false ? null : record?.parentSessionId ?? null;
+  };
+  const loadTeam = async () => {
+    await delegations.load();
+    const pending = delegations.team().filter(entry => entry.deliveryProblemAt !== undefined && !entry.closedAt);
+    if (!pending.length || host.isBlocked()) return;
+    const nodes = await host.known();
+    await Promise.all(pending.map(async entry => {
+      const { nodeId, sessionId, parentSessionId } = entry;
+      if (!nodes.some(node => node.id === nodeId && node.agents) || host.liveOf(nodeId).reach !== 'online') return;
+      const result = await delegation.control(nodeId, 'session.status', {
+        sessionId, remoteOwner: { sessionId: parentSessionId },
+      }, STATUS_TIMEOUT_MS).catch(() => null);
+      if (result?.registered === true) await delegations.deliveryRestored(entry);
+    }));
+  };
+  return { route, ownerOf, loadTeam };
 }
 
