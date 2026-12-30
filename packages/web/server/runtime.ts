@@ -1830,12 +1830,10 @@ const scheduledTaskService = createScheduledTaskService({
   readModelCatalog,
 });
 const openChamberSessionService = createOpenChamberSessionService({
-  indexCreated: sessionIndexRuntime.index.created,
   getSessionDirectoryCanonicalizer,
-  onSessionArchived: (sessionID, archivedAt) => {
-    sessionIndexRuntime.noteArchiveChange(sessionID);
+  ...sessionIndexRuntime.sessionHooks((sessionID, archivedAt) => {
     extensionSessionEvents.processPayload({ type: 'openchamber:session-archived', properties: { sessionID, archivedAt } });
-  },
+  }),
   chatsScope: scheduledChatsScope,
   readSettingsFromDiskMigrated,
   sanitizeProjects: sanitizeProjectList,
