@@ -216,6 +216,25 @@ test('an address written without a protocol reads left to right inside right-to-
   expect(host.querySelector('a[href="https://example.com/docs"]')?.getAttribute('dir')).not.toBe('ltr');
 });
 
+test('an extension path link asks for confirmation instead of installing on one click', async () => {
+  const { useGuestInstallRequestStore } = await import('@/lib/guests/install-request');
+  useGuestInstallRequestStore.setState({ request: null });
+  try {
+    await act(() => root.render(<I18nProvider>
+      <MarkdownContent content="[Install extension](openchamber://extensions/install?path=/Users/me/ext)" mode="static" />
+    </I18nProvider>));
+    const button = host.querySelector('button');
+    if (!button) throw new Error('Missing rendered install button');
+    await act(() => button.dispatchEvent(new window.MouseEvent('click', { bubbles: true, cancelable: true })));
+    expect(useGuestInstallRequestStore.getState().request).toMatchObject({
+      source: '/Users/me/ext', confirmed: false,
+    });
+  } finally {
+    useGuestInstallRequestStore.setState({ request: null });
+    await act(() => root.render(null));
+  }
+});
+
 test('desktop mail links open through the local bridge and never fall back to the browser', async () => {
   const opened: string[] = [];
   const browserOpened: string[] = [];

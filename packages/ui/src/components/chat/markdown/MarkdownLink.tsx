@@ -170,7 +170,7 @@ function ScreenMarkdownHref({ href, children: originalChildren, node, ...props }
         variant="outline"
         size="sm"
         className="my-1 align-middle"
-        onClick={() => requestGuestInstall({ source: extensionInstall.source, confirmed: extensionInstall.kind === 'path' })}
+        onClick={() => requestGuestInstall({ source: extensionInstall.source, confirmed: false })}
       >
         <Icon name="download" className="size-4" />
         {children}
