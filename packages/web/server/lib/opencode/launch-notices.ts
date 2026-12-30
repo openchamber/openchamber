@@ -28,7 +28,7 @@ export const checkOpenCodeFileWatching = async (
   findShortage: typeof findInotifyShortage = findInotifyShortage,
 ): Promise<ProcessEnvironment> => {
   forgetWatchShortage();
-  if (isOn(env.OPENCODE_FILEWATCHER_DISABLE ?? env.OPENCODE_DISABLE_FILEWATCHER)) return {};
+  if (isOn(env.OPENCODE_FILEWATCHER_DISABLE ?? env.OPENCODE_DISABLE_FILEWATCHER ?? env.OPENCODE_EXPERIMENTAL_DISABLE_FILEWATCHER)) return {};
   const current = launch;
   const checked = findShortage().then((shortage): ProcessEnvironment => {
     if (!shortage) return {};

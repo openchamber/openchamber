@@ -70,7 +70,7 @@ export function SessionLeadToggle({ expanded, onToggle }: SessionRowChevronProps
 
 export function SessionLeadFace({ sessionId, avatar }: { sessionId: string; avatar: SessionLeadAvatar }): React.ReactNode {
   const { t } = useI18n();
-  return <LeadAvatarIcon sessionId={sessionId} avatar={avatar} className="size-3 flex-shrink-0" role="img" aria-label={t('sessions.sidebar.session.leadMark')} aria-hidden={false} />;
+  return <LeadAvatarIcon sessionId={sessionId} avatar={avatar} className="size-full flex-shrink-0" role="img" aria-label={t('sessions.sidebar.session.leadMark')} aria-hidden={false} />;
 }
 
 export function RowMarkBox({ children }: { children: React.ReactNode }): React.ReactNode {

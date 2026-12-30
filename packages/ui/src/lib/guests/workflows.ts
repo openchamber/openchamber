@@ -38,7 +38,7 @@ const unavailable = (sessionId: string): GuestWorkflowRunsSnapshot => ({
 });
 
 const connectionChanged = () => new HostRequestError('HOST_UNAVAILABLE', 'The connection changed.');
-const runsLoading = (sessionId: string) => useWorkflowRunsStore.getState().bySession[sessionId]?.status === 'loading';
+const runsLoading = (sessionId: string) => useWorkflowRunsStore.getState().isReading(sessionId);
 
 const waitForCurrentRead = async (sessionId: string, isCurrentRuntime: () => boolean): Promise<void> => {
   const stop: (() => void)[] = [];

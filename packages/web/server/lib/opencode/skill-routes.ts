@@ -1,9 +1,9 @@
 import { listGitIdentitiesForResponse, registerCatalogIdentityRoute } from './catalog-git-identities.js';
 import { createSkillClientFactory, withSkillBody } from './skill-body.js';
 import { createSkillListReader } from './skill-list-read.js';
+import { createOpenCodeSkillReader } from './opencode-skill-read.js';
 import { waitForLocationPlugins } from './location-plugins.js';
 import { buildAppliedResponse } from './config-mutation-response.js';
-import { findWorktreeRoot, getAncestors } from './config-files.js';
 import { skillSwitchRequestSchema } from './config-v2.js';
 import { setSkillEnabled } from './skill-switch.js';
 import { buildSkillListResponse } from './external-skill-switches.js';
@@ -12,7 +12,6 @@ import { appendInstalledSources, readInstalledSources, removeInstalledSources } 
 import { getSkillDirAt, serializeSkillWrite } from './skills.js';
 import { catalogInstallation, checkedInstallationId, validSkillFolder } from './catalog-installation.js';
 import { retainedSkillSources } from './skill-deletion.js';
-import { listMcpConfigs } from './mcp.js';
 import type { Application, Request } from '../shared/http-contracts.js';
 import type { JsonObject, JsonValue } from '../shared/json-values.js';
 import type { createProjectDirectoryRuntime } from '../projects/project-directory-runtime.js';
@@ -31,7 +30,6 @@ import type { createOpenCodeLifecycleRuntime } from './lifecycle.js';
 import type { readSkillSupportingFile, writeSkillSupportingFile, deleteSkillSupportingFile } from './skill-files.js';
 import type { ListedSkill, createSkill, deleteSkill, discoverSkills, getSkillSources, isManagedSkillPath, mergeDiscoveredSkills, renameSkill, updateSkill } from './skills.js';
 
-type Directory = string | null;
 type SkillSource = ListedSkill['source'];
 interface SkillParams { name: string }
 interface SkillFileParams extends SkillParams { filePath: string | string[] }
@@ -65,14 +63,6 @@ interface CatalogBody {
   conflictDecisions?: JsonValue;
 }
 interface MutationFields { content?: JsonValue; scope?: JsonValue; source?: JsonValue; renameTo?: JsonValue; targetPath?: JsonValue }
-interface WireSkill {
-  id?: unknown;
-  name?: unknown;
-  path?: unknown;
-  location?: unknown;
-  description?: unknown;
-  content?: unknown;
-}
 interface RepoMetaFields { stars?: unknown; repoUpdatedAt?: unknown }
 interface SkillSettings { skillCatalogs?: unknown }
 interface CustomCatalogSetting { id: string; label: string; source: string; subpath?: string; gitIdentityId?: string }
@@ -87,7 +77,6 @@ type SkillRouteOptions =
   & Pick<ReturnType<typeof createProjectDirectoryRuntime>, 'resolveProjectDirectory' | 'resolveOptionalProjectDirectory'>
   & Pick<CatalogGitOptions, 'credentialResolver'>
   & {
-    path: typeof import('node:path');
     buildOpenCodeUrl: (path: string, prefix: string) => string;
     getOpenCodeAuthHeaders: () => Record<string, string>;
     getOpenCodePort: () => number | null | undefined;
@@ -149,7 +138,6 @@ const errorMessage = (cause: unknown) => {
 
 export const registerSkillRoutes = (app: Application, dependencies: SkillRouteOptions) => {
   const {
-    path,
     resolveProjectDirectory, resolveOptionalProjectDirectory,
     readSettingsFromDisk,
     sanitizeSkillCatalogs,
@@ -249,101 +237,9 @@ export const registerSkillRoutes = (app: Application, dependencies: SkillRouteOp
     return { ok: false, error: { kind: 'authRequired', message: 'Selected Git identity is unavailable' } };
   };
 
-  const isPathInside = (candidatePath: string, parentPath: string | null | undefined) => {
-    if (!candidatePath || !parentPath) return false;
-    const normalizedCandidate = path.resolve(candidatePath);
-    const normalizedParent = path.resolve(parentPath);
-    return normalizedCandidate === normalizedParent || normalizedCandidate.startsWith(`${normalizedParent}${path.sep}`);
-  };
-
-  const inferSkillScopeAndSourceFromPath = (skillPath: string, projectAncestors: string[]) => {
-    const resolvedPath = path.resolve(skillPath);
-    const source: SkillSource = resolvedPath.includes(`${path.sep}.agents${path.sep}skills${path.sep}`)
-      ? 'agents'
-      : resolvedPath.includes(`${path.sep}.claude${path.sep}skills${path.sep}`)
-        ? 'claude'
-        : 'opencode';
-
-    const isProjectScoped = projectAncestors.some((ancestor) => {
-      const candidates = [
-        path.join(ancestor, '.opencode'),
-        path.join(ancestor, '.claude', 'skills'),
-        path.join(ancestor, '.agents', 'skills'),
-      ];
-      return candidates.some((candidate) => isPathInside(resolvedPath, candidate));
-    });
-
-    if (isProjectScoped) {
-      return { scope: SKILL_SCOPE.PROJECT, source };
-    }
-
-    return { scope: SKILL_SCOPE.USER, source };
-  };
-
   const openCodeClient = createSkillClientFactory(getOpenCodeAuthHeaders, buildOpenCodeUrl);
   const readSkillList = createSkillListReader({ discoverSkills, mergeDiscoveredSkills, isManagedSkillPath });
-  const fetchOpenCodeDiscoveredSkills = async (workingDirectory: Directory, req: Pick<Request, 'query'>) => {
-    if (!getOpenCodePort()) {
-      return null;
-    }
-
-    try {
-      const response = await openCodeClient(workingDirectory).skill.list();
-      const payload = response?.data;
-      if (!Array.isArray(payload)) {
-        return null;
-      }
-
-      const projectAncestors = workingDirectory ? getAncestors(workingDirectory, findWorktreeRoot(workingDirectory) || workingDirectory) : [];
-      let globalMcpServers: Set<string> | undefined;
-      return payload
-        .map((item: WireSkill | null | undefined): ListedSkill | null => {
-          const name = isString(item?.name) ? item.name.trim() : '';
-          const rawLocation = isString(item?.path) ? item.path : (isString(item?.location) ? item.location : '');
-          const location = rawLocation.startsWith('/builtin/') || rawLocation.startsWith('skill://') ? '<built-in>' : rawLocation;
-          const description = isString(item?.description) ? item.description : '';
-          const content = isString(item?.content) ? item.content : '';
-          if (!name || !location) {
-            return null;
-          }
-          if (location === '<built-in>') {
-            const separator = name.indexOf(':');
-            if (req.query.machineOnly === '1' && separator > 0) {
-              if (!response.location?.directory) return null;
-              globalMcpServers ??= new Set(listMcpConfigs(response.location.directory)
-                .filter((server) => server.scope === 'user').map((server) => server.name.replace(/[/\\]/g, encodeURIComponent)));
-              if (!globalMcpServers.has(name.slice(0, separator))) return null;
-            }
-            return {
-              id: asNonEmptyString(item?.id) ?? name,
-              name,
-              path: location,
-              scope: SKILL_SCOPE.USER,
-              source: 'opencode',
-              description,
-              content,
-            };
-          }
-          if (req.query.machineOnly === '1' && !isManagedSkillPath(location, null)) return null;
-          const inferred = inferSkillScopeAndSourceFromPath(location, projectAncestors);
-          const skill: ListedSkill = {
-            name,
-            path: location,
-            scope: inferred.scope,
-            source: inferred.source,
-            description,
-          };
-          if (content) {
-            skill.content = content;
-          }
-          return skill;
-        })
-        .filter((skill) => skill !== null);
-    } catch (error) {
-      console.error('Failed to list OpenCode skills:', error);
-      return null;
-    }
-  };
+  const fetchOpenCodeDiscoveredSkills = createOpenCodeSkillReader({ getOpenCodePort, openCodeClient });
 
   const resolveSkillsDirectory = async (req: Pick<Request, 'get' | 'query'>) => {
     const optional = await resolveOptionalProjectDirectory(req);
@@ -367,7 +263,10 @@ export const registerSkillRoutes = (app: Application, dependencies: SkillRouteOp
         if (getOpenCodePort()) await waitForLocationPlugins(openCodeClient(directory)).catch(() => false);
         return fetchOpenCodeDiscoveredSkills(directory, req);
       });
-      res.json(buildSkillListResponse(list.skills, getManagedOpenCodeProcessEnv(), !list.complete));
+      res.json({
+        ...buildSkillListResponse(list.skills, getManagedOpenCodeProcessEnv(), !list.complete),
+        modelSkillIds: list.modelSkillIds,
+      });
     } catch (error) {
       console.error('Failed to list skills:', error);
       res.status(500).json({ error: 'Failed to list skills' });

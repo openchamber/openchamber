@@ -27,6 +27,7 @@ export function useLeadPages<T>(root: T, overviewTitle: string) {
     if (next !== root) previous.push(page(next, back, current.key + 1));
     setPages(previous);
   };
+  const replace = (selection: T) => setPages([...pages.slice(0, -1), { ...current, selection, top: 0 }]);
   const select = (next: T) => visit(next, overviewTitle, true);
   const back = () => setPages(pages.slice(0, -1));
   React.useLayoutEffect(() => {
@@ -57,5 +58,5 @@ export function useLeadPages<T>(root: T, overviewTitle: string) {
     restore();
     return stop;
   }, [current]);
-  return { current, visit, select, back, scroll };
+  return { current, visit, replace, select, back, scroll };
 }

@@ -9,6 +9,8 @@ import type { WebSearchConsent, WebSearchConsentOption } from '@/lib/opencode/we
 import * as sessionActions from '@/sync/session-actions';
 import { agentUnavailableFrom, connectionLostMessage, isFormRequestNotFoundError } from '@/sync/form-request-error';
 import { ComposerFloatingPanel } from './composer/ui/ComposerFloatingPanel';
+import { ActivityDisclosure } from './composer/ui/activityDisclosure';
+import { useRequestReveal } from '@/sync/request-reveal';
 import { useIsRequestFromSubagent } from './requestSource';
 
 
@@ -141,11 +143,20 @@ export const WebSearchConsentDock: React.FC<{ form: FormRequest; consent: WebSea
     const isFromSubagent = useIsRequestFromSubagent(form.sessionID);
     const { pending, answer, dismiss } = useConsentReply(form, consent);
     const title = consentTitle(consent, t);
+    const disclosure = React.useContext(ActivityDisclosure);
+    useRequestReveal(disclosure ? [form.id] : [], () => disclosure?.reveal());
     return (
         <ComposerFloatingPanel
             role="dialog"
             ariaLabel={title}
-            header={<>
+            header={disclosure ? (
+                <button type="button" className="flex flex-1 min-w-0 items-center gap-2 text-start" aria-expanded={disclosure.expanded} onClick={disclosure.toggle}>
+                    <Icon name="global" className="size-3.5 shrink-0 text-primary" />
+                    <Icon name={disclosure.expanded ? 'arrow-down-s' : 'arrow-up-s'} className="size-4 shrink-0" />
+                    <span className="typography-ui-label min-w-0 truncate">{title}</span>
+                    {isFromSubagent && <span className="typography-micro">{t('chat.formCard.fromSubagent')}</span>}
+                </button>
+            ) : <>
                 <Icon name="global" className="size-3.5 shrink-0 text-primary" />
                 <span className="typography-ui-label min-w-0 flex-1 truncate text-foreground">{title}</span>
                 {isFromSubagent ? (

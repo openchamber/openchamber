@@ -67,6 +67,8 @@ mode lives in its OpenCode session metadata (`../permission-auto-accept/`).
 - The toast comes from the control stream, which every client opens whatever carries its main events (`packages/ui` `sync/control-stream-sync.ts`); the main-stream and web notification paths only hold back the system notification for `toastOnly`.
 - `createNotificationTriggerRuntime(dependencies)`: creates runtime-owned debounced trigger handling for OpenCode events.
 - Returned API:
+  - `rememberPublication` keeps the lead's latest explicit Chat answer for the current execution. The ready notification uses its text and links to its ID even if the lead continues privately. A failed execution keeps the error text. Interrupts and disconnects clear the saved target.
+  - `recoveredPublication` runs the same turn-end classification and notification with the restored ID. A pending publication defers the original idle event. Recovery after restart can supply the missing idle for a completed execution. A live idle and recovery share a single delivery.
   - `maybeSendPushForTrigger(payload)`
 - Owns:
   - completion/error/question/permission trigger routing (a page an agent shows that waits for the user's answer, `openchamber:page-waiting` from this server, notifies exactly like a form, with the page title as the ask); permission suppression consults the authoritative permission-auto-accept runtime

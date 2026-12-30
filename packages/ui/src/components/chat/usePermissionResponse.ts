@@ -1,5 +1,6 @@
 import { isChatActionUnavailable } from '@/components/connection/connectionRecovery';
 import React from 'react';
+import { ActivityDisclosure } from './composer/ui/activityDisclosure';
 import type { PermissionReply, PermissionRequest } from '@/types/permission';
 import { useChatColumnActions } from './chatColumnSession';
 import * as sessionActions from '@/sync/session-actions';
@@ -42,6 +43,8 @@ export const usePermissionResponse = (
   const [hasResponded, setHasResponded] = React.useState(false);
   const [denyReason, setDenyReason] = React.useState('');
   const actionsRef = React.useRef<HTMLDivElement>(null);
+  const disclosure = React.useContext(ActivityDisclosure);
+  const hidden = disclosure && (!disclosure.open || !disclosure.expanded);
   const respondToPermission = sessionActions.respondToPermission;
   const canSave = canSavePermission(permission.save);
 
@@ -79,7 +82,7 @@ export const usePermissionResponse = (
         if (event.target instanceof Node && entry.actionsRef.current?.contains(event.target)) focused = entry;
       }
       if (focused && owner && focused.id === owner.id && focused.sessionId === owner.sessionId) owner = focused;
-      if (owner !== card) return;
+      if (owner !== card || hidden) return;
       if (isChatActionUnavailable()) return;
       const response = permissionShortcutReply(event, canSave, useUIStore.getState().shortcutOverrides);
       if (!response || document.querySelector('[data-overview-page]')) return;
@@ -93,7 +96,7 @@ export const usePermissionResponse = (
       const index = activePermissionCards.lastIndexOf(card);
       if (index !== -1) activePermissionCards.splice(index, 1);
     };
-  }, [canSave, column, hasResponded, permission.id, permission.sessionID]);
+  }, [canSave, column, hasResponded, permission.id, permission.sessionID, hidden]);
 
   return { isResponding: responding !== null, responding, hasResponded, respond, denyReason, setDenyReason, actionsRef };
 };

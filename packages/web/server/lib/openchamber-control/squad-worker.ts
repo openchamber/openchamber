@@ -22,6 +22,7 @@ export function createWorkerGate(squads?: SquadControl) {
       if (tool && action !== 'knowledge.show' && !isActionDenied(session.permissions ?? [], tool)) return;
       throw new OpenChamberControlError('Squad workers cannot use this action. Send questions to the owner with openchamber_report.', 403);
     }
+    return session;
   };
   const report = async (input: ControlInput, options: ControlOptions) => {
     const { contextSessionId: sessionId, contextMessageId, contextCallId, contextPoolFence } = options;

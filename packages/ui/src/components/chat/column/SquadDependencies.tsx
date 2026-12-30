@@ -1,47 +1,13 @@
-import { Icon } from '@/components/icon/Icon';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import type { SquadRow } from '@/hooks/usePoolDetails';
 import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 import { squadGraph } from './squadGraph';
-import { squadOutcome, squadTaskTitle } from './squadLabels';
+import { squadTaskTitle } from './squadLabels';
+import { squadStatusText } from './squadStatus';
+import { SquadStatusIcon } from './SquadStatusIcon';
 
-type State = SquadRow['state'];
-type StatusLabel = (state: State) => string;
-const marks = {
-  done: ['checkbox-circle', 'text-status-success'],
-  running: ['record-circle', 'text-status-info'],
-  queued: ['time', 'text-muted-foreground'],
-  blocked: ['error-warning', 'text-status-warning'],
-  cancelled: ['close-circle', 'text-muted-foreground'],
-  fail: ['close-circle', 'text-status-error'],
-} as const;
-
-function StatusIcon({ state, outcome }: Pick<SquadRow, 'state' | 'outcome'>) {
-  const mark = state === 'done' && outcome === 'fail' ? 'fail'
-    : state === 'done' && (outcome === 'partial' || outcome === 'blocked') ? 'blocked' : state;
-  const [name, color] = marks[mark];
-  return <Icon name={name} aria-hidden className={cn('size-3.5 shrink-0', color)} />;
-}
-
-function GraphHeader({ tasks, status }: { tasks: SquadRow[]; status: StatusLabel }) {
-  const { t } = useI18n();
-  const counts = { done: 0, running: 0, queued: 0, blocked: 0, cancelled: 0 };
-  for (const task of tasks) counts[task.state]++;
-  const summary = (state: State) => {
-    if (state === 'done') return t('lead.squad.progress', { done: counts.done, total: tasks.length });
-    if (state === 'running') return t('chat.leadDigest.summary.working', { count: counts.running });
-    return `${status(state)} · ${counts[state]}`;
-  };
-  return <header className="flex flex-wrap items-center gap-x-4 gap-y-1">
-    <h3 className="typography-ui-label font-medium">{t('lead.squad.graph')}</h3>
-    {tasks.length ? (['done', 'running', 'queued', 'blocked', 'cancelled'] as const).map(state =>
-      state === 'done' || counts[state] ? <span key={state} className="inline-flex items-center gap-1.5 typography-micro tabular-nums text-muted-foreground">
-        <StatusIcon state={state} />
-        {summary(state)}
-      </span> : null) : null}
-  </header>;
-}
+type StatusLabel = (state: string) => string;
 
 function Connector({ from, to }: { from: number; to: number }) {
   return <svg aria-hidden width="100%" height="32" className="block text-muted-foreground" stroke="currentColor" strokeWidth="1.5" fill="none">
@@ -62,30 +28,30 @@ export function SquadDependencies({ tasks, select, status }: {
   tasks: SquadRow[]; select: (key: string) => void; status: StatusLabel;
 }) {
   const { t } = useI18n();
-  const nodes = new Map(tasks.map(task => [task.key, { task, title: squadTaskTitle(task, tasks, t) }]));
+  const nodes = new Map(tasks.map(task => [task.key, { task, title: squadTaskTitle(task, t) }]));
   const label = (key: string) => nodes.get(key)?.title ?? key;
   const { parents, flows } = squadGraph(tasks);
-  return <>
-    <GraphHeader tasks={tasks} status={status} />
-    {!tasks.length ? <p className="text-muted-foreground">{t('lead.squad.noTasks')}</p> : <div className="space-y-6">
-    {flows.map(levels => <ol key={JSON.stringify(levels)} className="mx-auto max-w-2xl">
+  if (!tasks.length) return <p className="px-2 text-muted-foreground">{t('lead.squad.noTasks')}</p>;
+  const settled = (levels: string[][]) => levels.flat().every((key) => nodes.get(key)?.task.state === 'done');
+  const ordered = [...flows].sort((a, b) => Number(settled(a)) - Number(settled(b)));
+  return <div className="grid items-start gap-6 px-2 [grid-template-columns:repeat(auto-fit,minmax(min(100%,17rem),1fr))]">
+    {ordered.map(levels => <ol key={JSON.stringify(levels)} className={levels.some((level) => level.length > 1) ? 'col-span-full mx-auto w-full max-w-2xl' : 'w-full'}>
       {levels.map((level, index) => <li key={index}>
         {index > 0 ? <Connector from={levels[index - 1].length} to={level.length} /> : null}
         <div style={level.length > 2 ? { gridTemplateColumns: 'repeat(auto-fit,minmax(min(100%,8rem),1fr))' } : undefined}
-          className={cn('grid gap-2', level.length === 1 && 'mx-auto w-[65%] max-w-72',
+          className={cn('grid gap-2', level.length === 1 && 'mx-auto max-w-72',
           level.length === 2 && 'grid-cols-2',
           level.length > 2 && levels.length > 1 && 'rounded-xl border border-[var(--interactive-border)] p-2')}>
           {level.map(key => {
             const inputs = parents.get(key);
             const node = nodes.get(key);
             if (!node) return <bdi key={key} className="rounded-lg border border-dashed border-[var(--interactive-border)] p-2 text-center text-muted-foreground">{key}</bdi>;
-            const { state, outcome } = node.task;
-            const hint = state === 'done' && outcome ? `${status(state)} · ${squadOutcome(outcome, t)}` : status(state);
+            const hint = squadStatusText(node.task, t, status);
             return <Tooltip key={key}>
               <TooltipTrigger asChild>
                 <button type="button" data-squad-node={key} onClick={() => select(key)}
                   className="oc-tile grid min-h-11 min-w-0 grid-cols-[auto_minmax(0,1fr)] items-center gap-1.5 rounded-lg px-2 py-2 pe-7 forced-colors:border text-center font-medium hover:bg-interactive-hover focus-visible:bg-interactive-hover">
-                  <StatusIcon state={state} outcome={outcome} />
+                  <SquadStatusIcon task={node.task} />
                   <bdi className="[overflow-wrap:anywhere]">{node.title}</bdi>
                   <span className="sr-only">. {hint}</span>
                   {inputs?.length ? <span className="sr-only">. {t('lead.poolDependencies')}: {inputs.map(label).join(', ')}</span> : null}
@@ -97,6 +63,5 @@ export function SquadDependencies({ tasks, select, status }: {
         </div>
       </li>)}
     </ol>)}
-    </div>}
-  </>;
+  </div>;
 }

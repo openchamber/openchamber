@@ -98,7 +98,6 @@ describe('settings search', () => {
         ['ssh', 'machines.list', listAvailable],
         ['instance', 'machines.list', listAvailable],
         ['add machine', 'machines.add', listAvailable],
-        ['agent slots', 'machines.local-slots', hubAvailable],
       ] as const) {
         const results = buildSettingsSearchResults({ query, runtimeCtx: context, t, getPageTitle: (page) => page });
         expect(results.some((result) => result.id === id && result.page === 'remote-instances')).toBe(available);

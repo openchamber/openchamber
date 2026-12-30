@@ -1,10 +1,12 @@
 import React from 'react';
 import { keepWorkDraftOwnSlot } from '@/lib/chatDraftPersistence';
+import { getRuntimeKey } from '@/lib/runtime-switch';
 import { openSession } from '@/lib/router/openSessionFromRoute';
 import { getVSCodeBootstrapConfig, getVSCodeBootstrapWorkspaceFolder } from '@/lib/vscodeBootstrap';
 import { resolveGlobalSessionDirectory, useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
 import { useUIStore } from '@/stores/useUIStore';
 import { useSessionUIStore } from '@/sync/session-ui-store';
+import { expectStartChat } from '@/sync/start-chat';
 import { useDirectorySync } from '@/sync/sync-context';
 
 export function useVSCodeInitialSession(editorReady: boolean): void {
@@ -29,6 +31,7 @@ export function useVSCodeInitialSession(editorReady: boolean): void {
     applied.current = true;
 
     if (initialSessionId) {
+      expectStartChat(getRuntimeKey(), initialSessionId);
       void openSession(initialSessionId, { directory });
       return;
     }

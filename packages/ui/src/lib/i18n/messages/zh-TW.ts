@@ -75,6 +75,7 @@ import { sidebarSectionsI18n } from './sidebar-sections.i18n';
 import { worktreeArchiveI18n } from './worktree-archive.i18n';
 import { operatorChildrenI18n } from './operator-children.i18n';
 import { leadI18n } from './lead.i18n';
+import { leadBoardI18n } from './leadBoard.i18n';
 import { squadI18n } from './squad.i18n';
 import { syncedItemsI18n } from './synced-items.i18n';
 import { omniSearchI18n } from './omni-search.i18n';
@@ -121,6 +122,15 @@ import { tooltipsPanelI18n } from './tooltips-panel.i18n';
 import { tooltipsChatI18n } from './tooltips-chat.i18n';
 
 export const dict: Record<I18nKey, string> = {
+  'chat.activity.title': '工作階段動態',
+  'chat.activity.titleMore': '工作階段動態，還有 {count} 項',
+  'chat.activity.status': '狀態詳情',
+  'chat.activity.permission': '權限',
+  'chat.activity.question': '問題',
+  'chat.activity.queue': '{count} 則排隊中',
+  'chat.activity.jobs': '{count} 項執行中',
+  'chat.activity.done': '似乎已完成',
+  'chat.activity.review': '可供審查',
   'agents.builtin.build': '開發',
   'agents.builtin.plan': '規劃',
   'agents.builtin.general': '通用',
@@ -321,6 +331,7 @@ export const dict: Record<I18nKey, string> = {
   ...worktreeArchiveI18n['zh-TW'],
   ...operatorChildrenI18n['zh-TW'],
   ...leadI18n['zh-TW'],
+  ...leadBoardI18n['zh-TW'],
   ...squadI18n['zh-TW'],
   ...syncedItemsI18n['zh-TW'],
   ...omniSearchI18n['zh-TW'],
@@ -498,8 +509,6 @@ export const dict: Record<I18nKey, string> = {
   'mobile.menu.instances': '機器',
   'mobile.menu.update': '更新',
   'mobile.menu.settings': '設定',
-  'mobile.sessions.empty.noProjectsTitle': '尚無專案',
-  'mobile.sessions.empty.noProjectsDescription': '新增專案即可開始與程式碼聊天。',
   'mobile.sessions.newChat': '新聊天',
   'mobile.sessions.editOrder': '重新排序專案',
   'mobile.sessions.doneEditing': '完成',
@@ -771,8 +780,7 @@ export const dict: Record<I18nKey, string> = {
   'sessions.sidebar.footer.actions.updateApp': '更新應用程式',
   'sessions.sidebar.empty.noSessions.title': '暫無會話',
   'sessions.sidebar.empty.noSessions.description': '建立你的第一個會話以開始編碼。',
-  'sessions.sidebar.empty.noProjects.title': '還沒有專案',
-  'sessions.sidebar.empty.noProjects.description': '新增一個專案即可開始撰寫程式。',
+  'sessions.sidebar.empty.noProjects.description': '選擇存放程式碼的資料夾。',
   'sessions.sidebar.empty.noMatches.title': '沒有符合的會話',
   'sessions.sidebar.empty.noMatches.description': '請嘗試其他標題或分支。',
   'sessions.sidebar.activity.chatsTitle': '聊天',
@@ -1981,6 +1989,9 @@ export const dict: Record<I18nKey, string> = {
   'chat.prWatch.status.failed': '有檢查失敗',
   'chat.prWatch.status.waking': '正在喚醒代理',
   'chat.prWatch.actions.stop': '停止關注',
+  'chat.prWatch.status.open': '無檢查結果',
+  'chat.prWatch.status.unknown': '正在等待第一個結果',
+  'chat.prWatch.actions.stopOne': '停止關注 {reference}',
   'chat.prWatch.actions.stopAll': '全部停止',
   'chat.prWatch.toast.stopFailed': '無法連線至伺服器以停止監看。請再試一次。',
   'chat.extensionWait.title': '正在等待 {title}',
@@ -3566,6 +3577,7 @@ export const dict: Record<I18nKey, string> = {
   'chat.permissionCard.summary.grep': "搜尋檔案內容",
   'chat.permissionCard.summary.webfetch': "開啟網頁",
   'chat.permissionCard.summary.websearch': "搜尋網路",
+  'chat.tool.readSkill': '讀取技能',
   'chat.permissionCard.summary.skill': "載入技能",
   'chat.permissionCard.summary.tool': "使用 {tool}",
   'chat.permissionCard.summary.inPath': "位於 {path}",

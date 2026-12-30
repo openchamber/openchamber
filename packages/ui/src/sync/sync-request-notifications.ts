@@ -20,7 +20,7 @@ export const pendingFormToastIds = new Set<string>()
 
 export const pendingPermissionToastIds = new Set<string>()
 
-export const pendingVSCodePermissionEvents = new Map<string, symbol>()
+export const pendingVSCodePermissionEvents = new Map<string, { sessionID: string }>()
 
 export const getVSCodePermissionEventKey = (
   runtimeKey: string,

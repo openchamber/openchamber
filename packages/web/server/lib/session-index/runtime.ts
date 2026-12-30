@@ -147,6 +147,7 @@ export const createSessionIndexRuntime = ({
     throw new Error('Session list pagination did not settle');
   };
 
+  const noteArchiveChange = (sessionID: string) => index.touch(sessionID);
   return {
     index,
     subscribe: (listener: (change?: SessionIndexChange) => void) => {
@@ -156,7 +157,14 @@ export const createSessionIndexRuntime = ({
     listLeads,
     markStale,
     observeWirePayload: (payload: JsonValue | undefined) => index.observe(payload),
-    noteArchiveChange: (sessionID: string) => index.touch(sessionID),
+    noteArchiveChange,
+    sessionHooks: (notifyArchive: (sessionID: string, archivedAt: number | null) => void) => ({
+      indexCreated: index.created,
+      onSessionArchived(sessionID: string, archivedAt: number | null) {
+        noteArchiveChange(sessionID);
+        notifyArchive(sessionID, archivedAt);
+      },
+    }),
     registerRoutes: (app: Application) => registerSessionIndexRoutes(app, index, (sessionID) => hiddenSessions.has(sessionID)),
     listRootSessions: async (): Promise<IndexerSession[] | null> => {
       if (!(await index.whenSettled())) return null;

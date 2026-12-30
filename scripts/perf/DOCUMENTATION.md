@@ -1264,7 +1264,7 @@ It skips without Chrome and fails on an explicit invalid Chrome path.
 
 ## Paused goal row regression
 
-`session-goal-row.browser.test.mjs` renders the real `SessionGoalRow` with the UI stylesheet in the phone layout (`mobile-pointer`, touch, 360, 375 and 390 px, plus a 768 px row) in an isolated Vite fixture with its own optimizer cache. Only the row's goal hooks and its action are stubbed: a paused goal with a long objective and a token budget. In every locale it checks that the localized paused hint shows whole beside Resume, Resume's localized label shows whole beside its icon, Resume stays inside the row and the row does not overflow; on the narrow widths the token count must be gone (the goal dialog keeps it), on the wide row it must show whole. A longer translation or a layout change that gives the count priority fails it. Like the tests around it, it stays on loopback and stops what it started.
+`session-goal-row.browser.test.mjs` renders the real `SessionGoalRow` with the UI stylesheet in the phone layout (`mobile-pointer`, touch, 360, 375 and 390 px, plus a 768 px row) in an isolated Vite fixture with its own optimizer cache. Only the row's goal hooks and its action are stubbed: a paused goal with a long objective and a token budget. In every locale it checks that the localized paused hint shows whole beside Resume, Resume's localized label shows whole beside its icon, Resume stays inside the row and the row does not overflow; on the narrow widths the token count must be gone (the goal dialog keeps it), on the wide row it must show whole. A longer translation or a layout change that gives the count priority fails it. At 360 and 375 px it also draws a running review and a wait with a long title in the activity card, in every locale, and checks that no row is cut and that the actions stay inside the card, below a text of several lines. On a touch screen wider than 1024 px and in a narrow split with a mouse the action must stay beside such a text and the row keep its 32 px minimum. At 375 px it also draws 30 watched pull requests in the card and checks that each closed row takes one line, that a pressed row opens with its whole title, its state and "Stop watching" while the pressed line stays in place, and that only a row without a title has an x. With a mouse at 900 and 420 px every closed row ends in the x, and only the wide one says its state in words. Like the tests around it, it stays on loopback and stops what it started.
 
 The app draws in the system font, so the fixture pins `--font-sans` to fonts `pdfjs-dist` ships and fails when they do not load or Chrome paints Latin and Cyrillic hints in another face. Each case runs twice: in Liberation Sans Regular (Arial widths) and in Liberation Sans Bold drawn at normal weight, a wide face standing in for DejaVu Sans, which CI's Ubuntu falls back to and which cut the Polish hint at 390 px when the count stayed in the row. Arabic, Hebrew and CJK text still comes from the host's fonts.
 
@@ -1272,6 +1272,17 @@ The app draws in the system font, so the fixture pins `--font-sans` to fonts `pd
 node --test scripts/perf/session-goal-row.browser.test.mjs
 OPENCHAMBER_TEST_CHROME=/path/to/chrome node --test scripts/perf/session-goal-row.browser.test.mjs
 ```
+
+## Status and activity pill regression
+
+`activity-row.browser.test.mjs` renders the real `ComposerSlot` with the status, the return button and the session activity card in the phone layout (touch, 360 and 375 px) in an isolated Vite fixture. The session state is stubbed: a running command that can move to the background, a review, a pull request watch and a wait. In every locale it checks that the status or the return button and the pill have one height and one centre line and do not overlap, that a phrase within its reserved 10.5em shows whole, and that the entry that doesn't fit folds into "+1" and stays in the card. The status hidden behind the return button takes no focus but is still announced. At 390 px three entries fit beside "Running a command". At 440 px the status names the model until a phrase is cut, and then leaves it out while the agent keeps working; the pill stays as it is. At 472 px a turn that starts from idle keeps the model beside icons, and the pill stays while a compaction reports no model. Outside the phone layout a turn at 420 px turns the pill to icons, at 640 and 792 px it only shortens the last entries, and at 1000 px a pill with two entries keeps every word. From 640 to 800 px, with motion on, the two chips stay apart in every frame as an entry leaves or arrives. It draws in Liberation Sans from `pdfjs-dist`; Arabic, Hebrew and CJK text comes from the host's fonts. It stays on loopback and stops what it started.
+
+```bash
+node --test scripts/perf/activity-row.browser.test.mjs
+OPENCHAMBER_TEST_CHROME=/path/to/chrome node --test scripts/perf/activity-row.browser.test.mjs
+```
+
+It skips without Chrome and fails on an explicit invalid Chrome path.
 
 ## Background commands strip regression
 

@@ -73,7 +73,7 @@ export interface MessageDraftInput {
 export interface SharePagesOptions {
   crypto: typeof import('node:crypto');
   store: ReturnType<typeof createSharePageStore>;
-  relay: ReturnType<typeof createShareRelayClient>;
+  relay: Pick<ReturnType<typeof createShareRelayClient>, 'create' | 'states' | 'close'>;
   postSynthetic: (sessionId: string, message: SyntheticMessage) => Promise<void>;
   onAnswerDelivered?: (answer: { sessionId: string; label: string; title: string; summary: string }) => void;
   broadcast?: (event: { type: 'openchamber:share-page'; properties: { sessionId: string; callId: string } }) => void;

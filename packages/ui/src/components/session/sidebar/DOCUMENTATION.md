@@ -543,7 +543,8 @@ A lead (`metadata.openchamber.lead`, `lib/sessionLead.ts`, server side in
 `packages/web/server/lib/session-lead/`) is a session the user marked to run
 a direction through its own workers. Its one mark is its face, drawn by
 `LeadAvatarIcon` from the OpenChamber pack or an approved extension pack, at
-the 12px of every row mark (`SessionLeadFace`). It is the first of a one-line
+the size of its slot (`SessionLeadFace`): 14px in a one-line row and 12px in
+a detailed row to match the project mark below. It is the first of a one-line
 row's leading marks (see the place mark above), so it sits in the chevron
 slot, and with workers under it the face gives way to the
 chevron on hover or focus (`SessionRowSlot`); on touch the mark stays and a
@@ -616,10 +617,6 @@ session and lead and keep what was typed. The session menu
 makes an existing session a lead and turns it back. Hand to a lead in the session menu (a submenu of the project's leads on desktop, one item per lead on the phone) gives an ordinary top-level session to a lead as its own `ownWork` child; the server does the hand-over (`lead.handover`). VS Code
 has neither start, because its agent has no `openchamber` tool, but shows
 existing leads.
-The digest popover above a lead's chat draws each track's state with these
-rows' marks (`SessionActivityIndicator`, `PendingRequestBadges`, the failed and
-finished icons; `components/chat/column/LeadTrackRow.tsx`), so a change to a
-mark here changes it there.
 
 ### Why the face is derived from the mark's time and not stored at creation
 
@@ -1002,21 +999,18 @@ the same Mark all as read.
   projects, never in single-project mode. The exception is a Projects section
   left empty because the user's groups claim every project: its caption stays,
   even when it comes first, because its "+" is the desktop sidebar's entry point
-  for adding a project. With no project at all there is no caption. The exception
-  covers grouping by project; an empty list by time still has no caption and no
-  "+". The caption folds like a zone: closed, it
+  for adding a project. With no project at all there is no caption (see "Add
+  project"). The list by time keeps its caption and "+" as long as there is a
+  project, even before its first session (maintainer, 2026-12-28). The caption folds like a zone: closed, it
   hides every project (`PROJECTS_CAPTION_COLLAPSE_KEY` in the zones' saved
   collapse set); Expand all opens it, Collapse all leaves it as it is and
   folds the projects one by one. One-line rows (sessions, works, drafts,
   runs) take 5px of vertical padding (a 30px row) and two-line rows 6px, so the one-line
   list reads denser (maintainer, 2026-10-28).
-  A zone's label is a bare muted word at the row's size, with no icon, and
-  the widest gap above it (16px: with the user's sections there are more of
-  them, and 20px left wide empty bands, maintainer 2026-11-01); its chevron follows the word, always while
-  the zone is closed and on hover while it is open. At a project's weight
-  zones made the list read as a document of sections, and a quiet label with
-  an icon in the projects' column read as one more row (maintainer,
-  2026-10-28). Projects are set apart by
+  A zone's label uses small semibold muted text. Its chevron follows the word,
+  always while the zone is closed and on hover while it is open. Leave 16px
+  above the next zone after content and 8px after a collapsed zone.
+  Pages use a 28px step at the default scale. Projects are set apart by
   space alone (`sectionSpacingAfter`): 12px before a project that has rows
   above it, 2px after a collapsed project, so a run of collapsed projects
   reads as a list. A hairline between every two projects was dropped: with
@@ -1681,8 +1675,13 @@ the "+" at the end of the Projects caption (and of the list by time's caption),
 always shown with its tooltip and shortcut; the last item of the composer's
 project picker (Add project…, desktop popup and phone sheet); the `add_project`
 shortcut (`mod+k o` by default, the leader's "open" key); and the new-install
-empty state's Add project button under its two lines. A group of projects the
-user made has no "+".
+empty state's Add project button under one line of text. With no projects that
+empty state takes the place of the Projects section, whatever rows are above it
+and in every grouping, once the server confirms the project list is empty. It
+has no caption or title: the button already names the project. The phone's
+list has none, its header has Add project; its empty drawer shows the same line
+and button, on the same condition. A group of projects the user made
+has no "+".
 
 Queries beginning with `ses_` match only the full session ID,
 case-insensitively and ignoring surrounding whitespace. Partial IDs and typos

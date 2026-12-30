@@ -374,7 +374,7 @@
   },
   "dependencies": {
     "@openchamber/ui": "workspace:*",
-    "@opencode/client": "2.6.7",
+    "@opencode/client": "2.7.0",
     "adm-zip": "0.6.1",
     "jsonc-parser": "3.3.1",
     "react": "19.3.1",

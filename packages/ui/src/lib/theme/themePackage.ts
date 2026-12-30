@@ -41,11 +41,15 @@ function postPackage(source: PackageInput, fields: Record<string, string>): Prom
       body: source,
     });
   }
+  const url = fields.mode === 'inspect' ? source.url : source.url.replace(
+    /^(https:\/\/api\.openchamber\.dev\/v1\/gallery\/themes\/[a-f0-9-]{36}\/)install\.octheme$/,
+    '$1download.octheme',
+  );
   return runtimeFetch('/api/config/themes/package/from-url', {
     method: 'POST',
     credentials: credentials(),
     headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-    body: JSON.stringify({ url: source.url, ...fields }),
+    body: JSON.stringify({ url, ...fields }),
   });
 }
 

@@ -11,10 +11,13 @@ import { hasCode, hasMessage, hasTag } from './contracts.js';
 import type { FileStoreOptions } from './contracts.js';
 import type { JsonValue } from '@opencode/client';
 import { createKeyedSerializer } from '../shared/keyed-serializer.js';
+import { leadMarkSchema } from '../session-lead/metadata.js';
+import { isLeadSession } from '../session-lead/lead-policy.js';
 
 const LEGACY_FILE_NAME = 'sessions-metadata.json';
 
 const metadataSchema = z.looseObject({});
+const markedMetadata = z.object({ openchamber: z.object({ lead: leadMarkSchema }) });
 export type SessionMetadata = z.infer<typeof metadataSchema>;
 
 const isPlainObject = (value: unknown): value is SessionMetadata => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -49,7 +52,7 @@ export interface MetadataReadOptions {
 }
 
 export interface OpenCodeSessionMetadata {
-  read: (sessionID: string, options?: MetadataReadOptions) => Promise<SessionMetadata | null>;
+  read: (sessionID: string, options?: MetadataReadOptions, mode?: 'update') => Promise<SessionMetadata | null>;
   write: (sessionID: string, metadata: SessionMetadata | undefined, options?: { directory?: string }) => Promise<void>;
 }
 
@@ -70,7 +73,7 @@ export const createOpenCodeSessionMetadata = ({
     directory,
   });
   return {
-    read: async (sessionID, { directory = '', signal } = {}) => {
+    read: async (sessionID, { directory = '', signal } = {}, mode) => {
       let session;
       try {
         session = await clientFor(directory).session.get({ sessionID }, { signal });
@@ -78,7 +81,12 @@ export const createOpenCodeSessionMetadata = ({
         if (isSessionNotFound(error)) return null;
         throw error;
       }
-      return isPlainObject(session?.metadata) ? session.metadata : {};
+      const metadata = isPlainObject(session?.metadata) ? session.metadata : {};
+      if (mode === 'update' || !session.parentID) return metadata;
+      const marked = markedMetadata.safeParse(metadata).data;
+      return marked && !isLeadSession({ parentID: session.parentID, metadata: marked })
+        ? mergeMetadataPatch(metadata, { openchamber: { lead: null } })
+        : metadata;
     },
     write: (sessionID, metadata, { directory = '' } = {}) =>
       clientFor(directory).session.update({ sessionID, metadata }),
@@ -201,9 +209,9 @@ export const createSessionMetadataStore = ({
     }
   };
 
-  const readCurrent = async (id: string, options: MetadataReadOptions) => {
+  const readCurrent = async (id: string, options: MetadataReadOptions, mode?: 'update') => {
     const legacy = unmigrated.get(id);
-    const current = legacy ?? await openCode.read(id, options);
+    const current = legacy ?? await openCode.read(id, options, mode);
     return { fromLegacy: legacy !== undefined, current: current && await withStoredFields(id, current) };
   };
 
@@ -223,7 +231,7 @@ export const createSessionMetadataStore = ({
     await loadLegacy();
 
     return runForSession(id, async () => {
-      const { fromLegacy, current } = await readCurrent(id, { directory });
+      const { fromLegacy, current } = await readCurrent(id, { directory }, 'update');
       if (current === null) throw sessionNotFound(id);
       const merged = mergeMetadataPatch(current, settleWorkClose(preserveUnchangedLinkOwners(current, patch), { now: now() }));
       const reportTakeover = await prepareTakeover?.(id, current, merged);
@@ -240,7 +248,7 @@ export const createSessionMetadataStore = ({
     await loadLegacy();
 
     return runForSession(id, async () => {
-      const { fromLegacy, current } = await readCurrent(id, { directory });
+      const { fromLegacy, current } = await readCurrent(id, { directory }, 'update');
       if (current === null) throw sessionNotFound(id);
       const patch = decide(current);
       if (!isPlainObject(patch)) return { metadata: current, changed: false };

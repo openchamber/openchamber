@@ -157,7 +157,15 @@ export const createShareRelayClient = ({ getSigner, fetchImpl = (...args) => fet
     return state.success ? state.data : null;
   };
 
-  return { create, states, close };
+  const publish = (base: string, blob: Uint8Array, input: { access: 'public' | 'pin'; expiresAt: number; authHash: string }) => {
+    const meta = Buffer.from(JSON.stringify({ ...input, kind: 'walkthrough', wantsAnswer: false })).toString('base64url');
+    return call(base, '/w', Buffer.from(blob), { meta, timeoutMs: UPLOAD_TIMEOUT_MS });
+  };
+
+  const update = (base: string, id: string, blob: Uint8Array) =>
+    call(base, `/w/${encodeURIComponent(id)}`, Buffer.from(blob), { timeoutMs: UPLOAD_TIMEOUT_MS });
+
+  return { create, states, close, publish, update };
 };
 
 const publicStateSchema = z.object({

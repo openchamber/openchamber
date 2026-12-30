@@ -119,7 +119,7 @@ const turns = (router) => {
 describe('agent() target', () => {
   it('takes a machine or auto and refuses what the agent tool refuses', () => {
     expect(readAgentOptions({ target: { kind: 'node', node: 'island' } }).target).toEqual({ kind: 'node', node: 'island' });
-    expect(readAgentOptions({ target: { kind: 'auto' } }).target).toEqual({ kind: 'auto' });
+    expect(() => readAgentOptions({ target: { kind: 'auto' } })).toThrow(/Automatic machine choice.*workflow/i);
     expect(readAgentOptions({ target: { kind: 'local' } }).target).toEqual({ kind: 'local' });
     expect(() => readAgentOptions({ target: { kind: 'cloud' } })).toThrow(TypeError);
     expect(() => readAgentOptions({ target: { kind: 'node' } })).toThrow(/names the machine/);
@@ -177,10 +177,10 @@ describe('workflow agent router', () => {
     expect(machine.calls).toHaveLength(6);
   });
 
-  it('waits for a free slot on the machine without holding back agents on this computer', async () => {
+  it('retries a legacy refusal without holding back agents on this computer', async () => {
     const local = fakeLocal();
     const machine = fakeMachine({ busyStarts: 2 });
-    const router = createWorkflowAgentRouter({ local, machines: () => machine.port, slotRetryMs: 5 });
+    const router = createWorkflowAgentRouter({ local, machines: () => machine.port, retryMs: 5 });
     const { readDelivered, deliver } = turns(router);
     const prompted = deferred();
     const remote = router.start({
@@ -198,14 +198,14 @@ describe('workflow agent router', () => {
     expect(starts.every((call) => call.input.requireSlot === true)).toBe(true);
   });
 
-  it('waits for a slot on the same machine when a squad resumes a named worker', async () => {
+  it('retries on the same legacy machine when a squad resumes a named worker', async () => {
     const requests = [];
     const port = { drain() {}, call: async (node, request) => {
       requests.push({ node, request });
       if (requests.length === 1) throw new OpenChamberControlError('Busy', 409, { code: 'no_free_slot' });
       return { afterIdleId: 'idle_one' };
     } };
-    const router = createWorkflowAgentRouter({ local: fakeLocal(), machines: () => port, slotRetryMs: 1 });
+    const router = createWorkflowAgentRouter({ local: fakeLocal(), machines: () => port, retryMs: 1 });
     await expect(router.followUp({
       directory: KEY, runId: 'pool_a', agentKey: 'two', sessionId: 'ses_m1', requestId: 'next', signal: neverAborted(), text: 'Review',
       readDelivered: (_, idle) => ({ state: 'completed', text: idle, errorMessage: '' }),
@@ -214,9 +214,9 @@ describe('workflow agent router', () => {
     expect(requests[1]).toEqual(requests[0]);
   });
 
-  it('stops waiting for a slot when the run stops', async () => {
+  it('stops retrying a legacy refusal when the run stops', async () => {
     const machine = fakeMachine({ busyStarts: 1_000 });
-    const router = createWorkflowAgentRouter({ local: fakeLocal(), machines: () => machine.port, slotRetryMs: 5 });
+    const router = createWorkflowAgentRouter({ local: fakeLocal(), machines: () => machine.port, retryMs: 5 });
     const controller = new AbortController();
     const remote = router.start({ directory: KEY, parentSessionId: null, runId: 'wf_run0000000001', agentKey: 'key1', requestId: 'start1', title: 'Remote', text: 'go', signal: controller.signal, onSession: () => undefined });
     await machine.when('workflow-agent.start', 2);
@@ -230,7 +230,7 @@ describe('workflow agent router', () => {
       machine.calls.push({ nodeId, action, input });
       throw new OpenChamberControlError('Agents are turned off for island', 403, { code: 'agents_off' });
     };
-    const router = createWorkflowAgentRouter({ local: fakeLocal(), machines: () => machine.port, slotRetryMs: 5 });
+    const router = createWorkflowAgentRouter({ local: fakeLocal(), machines: () => machine.port, retryMs: 5 });
     const remote = router.start({ directory: KEY, parentSessionId: null, runId: 'wf_run0000000001', agentKey: 'key1', requestId: 'start1', title: 'Remote', text: 'go', signal: neverAborted(), onSession: () => undefined });
     await expect(remote).rejects.toThrow(/turned off/);
     expect(machine.calls.filter((call) => call.action === 'workflow-agent.start')).toHaveLength(1);
@@ -239,7 +239,7 @@ describe('workflow agent router', () => {
   it('releases a busy machine permit before retry and keeps other targets independent', async () => {
     const machine = fakeMachine({ busyStarts: 1_000 });
     const limiter = createLimiter(1);
-    const router = createWorkflowAgentRouter({ local: fakeLocal(), machines: () => machine.port, slotRetryMs: 60_000 });
+    const router = createWorkflowAgentRouter({ local: fakeLocal(), machines: () => machine.port, retryMs: 60_000 });
     const controller = new AbortController();
     const { signal } = controller;
     const remote = router.start({
@@ -261,7 +261,7 @@ describe('workflow agent router', () => {
   });
 });
 
-const setupRun = async (machine, dataDir, { fsPromises = fs, maxConcurrentAgents, maxAgentsPerRun, local = fakeLocal(), slotRetryMs, rearmMs } = {}) => {
+const setupRun = async (machine, dataDir, { fsPromises = fs, maxConcurrentAgents, maxAgentsPerRun, local = fakeLocal(), retryMs, rearmMs } = {}) => {
   const store = createWorkflowRunStore({ fsPromises, path, dataDir });
   const saves = [];
   const save = store.save;
@@ -277,7 +277,7 @@ const setupRun = async (machine, dataDir, { fsPromises = fs, maxConcurrentAgents
   };
   const reported = deferred();
   const reports = [];
-  const router = createWorkflowAgentRouter({ local, machines: () => machine.port, slotRetryMs, rearmMs });
+  const router = createWorkflowAgentRouter({ local, machines: () => machine.port, retryMs, rearmMs });
   const runtime = createWorkflowRuntime({
     store,
     agentSessions: router,
@@ -468,27 +468,17 @@ describe('workflow agent results from a machine', () => {
 });
 
 describe('placement in a workflow run', () => {
-  it('clears the saved machine before starting locally after Auto loses the slot', async () => {
+  it('refuses an automatic target when executing a workflow before starting any agent', async () => {
     const machine = fakeMachine({ busyStarts: 1 });
-    const candidates = await machine.port.candidates();
-    machine.port.candidates = async () => [...candidates, null];
     const dataDir = await newDataDirectory();
     const local = fakeLocal();
-    const start = local.start;
-    let savedPlacement;
-    let runId;
-    local.start = async (input) => {
-      savedPlacement = (await readRunFile(dataDir, runId)).agents[0].node;
-      return start(input);
-    };
     const { runtime, reported, store } = await setupRun(machine, dataDir, { local });
     const script = "export const meta = { name: 'auto-flow', description: 'A test', phases: ['Work'] }\nreturn await agent('work', { target: { kind: 'auto' } });";
-    ({ runId } = await runtime.executeAction('workflow.run', { script }, { sessionId: 'ses_parent', directory: dataDir }));
+    const { runId } = await runtime.executeAction('workflow.run', { script }, { sessionId: 'ses_parent', directory: dataDir });
     await runtime.approve({ runId });
     await reported;
-    expect(await store.get(runId)).toMatchObject({ state: 'completed', result: 'local answer', agents: [{ chosenByAuto: true }] });
-    expect(machine.calls.map(({ action }) => action)).toEqual(['workflow-agent.start']);
-    expect(savedPlacement).toBeUndefined();
+    expect(JSON.stringify(await store.get(runId))).toMatch(/Automatic machine choice.*workflow/);
+    expect(machine.calls).toEqual([]);
     await runtime.shutdown();
   });
 
@@ -506,7 +496,7 @@ describe('placement in a workflow run', () => {
       },
       drain: () => undefined,
     };
-    const router = createWorkflowAgentRouter({ local: fakeLocal(), machines: () => port, slotRetryMs: 1 });
+    const router = createWorkflowAgentRouter({ local: fakeLocal(), machines: () => port, retryMs: 1 });
     const { readDelivered, deliver } = turns(router);
     const outcome = { state: 'completed', text: 'already saved', errorMessage: '' };
     const address = { directory: KEY, runId: 'wf_test0001', agentKey: 'key1', readDelivered, signal: neverAborted() };
@@ -535,8 +525,8 @@ describe('placement in a workflow run', () => {
       return originalCall(...args);
     };
     const dataDir = await newDataDirectory();
-    const first = await setupRun(machine, dataDir, { slotRetryMs: 60_000 });
-    const script = remoteScript.replace("kind: 'node', node: 'island'", "kind: 'auto'");
+    const first = await setupRun(machine, dataDir, { retryMs: 60_000 });
+    const script = remoteScript;
     const { runId } = await first.runtime.executeAction('workflow.run', { script }, { sessionId: 'ses_parent', directory: dataDir });
     await first.runtime.approve({ runId });
     await machine.when('workflow-agent.start');
@@ -599,7 +589,7 @@ describe('placement in a workflow run', () => {
       }
       return result;
     };
-    const { dataDir, first, runId, agentKey } = await startRemoteRun(machine, { slotRetryMs: 60_000 });
+    const { dataDir, first, runId, agentKey } = await startRemoteRun(machine, { retryMs: 60_000 });
     const invalid = outboxEntry(runId, agentKey);
     delete invalid.metadata.outcome.answer;
     invalid.metadata.outcome.requestId = machine.calls[0].input.requestId;
@@ -632,7 +622,7 @@ describe('placement in a workflow run', () => {
   it('lets a local call finish while remote calls wait for machine capacity', async () => {
     const machine = fakeMachine({ busyStarts: 1_000 });
     const dataDir = await newDataDirectory();
-    const { runtime, savedWhen, reported } = await setupRun(machine, dataDir, { maxConcurrentAgents: 1, slotRetryMs: 60_000 });
+    const { runtime, savedWhen, reported } = await setupRun(machine, dataDir, { maxConcurrentAgents: 1, retryMs: 60_000 });
     const script = `export const meta = { name: 'mixed', description: 'Mixed targets' }
       return parallel([() => agent('remote', { target: { kind: 'node', node: 'island' } }), () => agent('local')]);`;
     const proposed = await runtime.executeAction('workflow.run', { script }, { sessionId: 'ses_parent', directory: dataDir });
@@ -653,7 +643,7 @@ describe('placement in a workflow run', () => {
   it('leaves the last start in the run budget for a local agent while a machine is full', async () => {
     const machine = fakeMachine({ busyStarts: 1_000 });
     const dataDir = await newDataDirectory();
-    const { runtime, savedWhen, reported } = await setupRun(machine, dataDir, { maxAgentsPerRun: 1, slotRetryMs: 60_000 });
+    const { runtime, savedWhen, reported } = await setupRun(machine, dataDir, { maxAgentsPerRun: 1, retryMs: 60_000 });
     const script = `export const meta = { name: 'last-start', description: 'One agent left' }
       return parallel([() => agent('remote', { target: { kind: 'node', node: 'island' } }), () => agent('local')]);`;
     const { runId } = await runtime.executeAction('workflow.run', { script }, { sessionId: 'ses_parent', directory: dataDir });

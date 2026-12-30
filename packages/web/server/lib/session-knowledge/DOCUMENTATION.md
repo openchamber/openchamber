@@ -57,9 +57,30 @@ source:
 | `openchamber.response-style` | the user's current response style |
 | `openchamber.extensions` | what active extensions add: their UI block components and their instructions (`../guests/agent-context.js`) |
 | `openchamber.lead` | for a lead only: how a lead works (`../session-lead/`) |
-| `openchamber.lead-brief` | for a lead only: its brief, also written right after `lead.brief` saves it |
+| `openchamber.lead-brief` | for a lead only: its file paths, current direction and any size warning, refreshed on file changes |
+| `openchamber.lead-decisions` | current decision index at compaction, separate so a brief edit only resends the brief |
+| `openchamber.team-rules` | the lead's current `<sessionId>.team.md` for its owned children and squad workers |
+| `openchamber.authority` | decisions delegated to the child or to the worker on its current task |
+
+The brief directory watcher updates team rules with instruction writes only.
+There is no message or wake. A worker sees a change on its next step. Keep
+the file around 1,000 characters because every edit adds the whole changed
+entry to each worker's history. An empty or deleted file clears that entry.
+An unreadable file preserves the last value. The authority entry is separate
+so a rules edit cannot replace a worker's assignment.
+An edit cannot restore instructions removed by the agent's permissions.
+
+Local children read the file at sync. Remote children and squad workers get
+the text with the initial dispatch. The hub sends edits through the paired
+agent channel and refreshes the remote entries on reconnect. Each recipient
+checks the authenticated hub and owner session or squad against its own
+metadata. While offline it keeps the last instructions it received. A local
+sync on that machine leaves the hub's entry alone.
 
 `sync` compares against OpenCode's current entry list and writes only changes.
+Brief refreshes share the session's sync queue and reread the file inside
+it so an older sync cannot overwrite an edit. A refresh requires the active
+lead instruction, which a full sync removes when the control tool is disabled.
 If the list fails, it sends every intended put and removal. Keys owned by other
 plugins are left alone. Group rules that change together: an instruction update
 adds the entire changed value to the model's history, even for a one-line edit.
@@ -395,8 +416,8 @@ children report.
 
 ## Other machines
 
-How to send work to another machine (`machines.list`, `target: { kind: 'node' }`
-and `{ kind: 'auto' }`, setting up a missing project) is guidance, not tool
+How to send work to another machine (`machines.list`, `target: { kind: 'node' }`,
+setting up a missing project) is guidance, not tool
 description: `MACHINES_GUIDANCE` for a session with the control tool,
 `WORKFLOW_MACHINES_GUIDANCE` for one with the workflow tool. Both appear only
 while at least one machine lets this computer's agents use it

@@ -33,7 +33,7 @@ export const readAgentOptions = (raw: WorkflowAgentCall['options']) => {
   try {
     target = parseWorkTarget(source.target);
   } catch (error) {
-    if (error instanceof OpenChamberControlError) throw new TypeError(String(error.message));
+    if (error instanceof OpenChamberControlError) throw new TypeError(`${error.message} Change target in the workflow's agent() call.`);
     throw error;
   }
   if (target) options.target = target;

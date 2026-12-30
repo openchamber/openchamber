@@ -2,7 +2,8 @@
 
 `database.ts` owns `<dataDir>/openchamber.sqlite` on the server. Watch,
 lead history and Squad open separate connections lazily and close only their
-own connection. `schema.ts` reserves `watch_`, `lead_`, `pools` and `pool_`.
+own connection. `schema.ts` reserves `watch_`, `lead_`, `pools`, `pool_` and
+`board_`.
 Search can rebuild `message-search.sqlite` independently. OpenCode owns
 its own database.
 
@@ -39,3 +40,8 @@ attachments, including on connections with SQLite foreign keys disabled.
 An owner deletion can precede the last worker report. The same transaction
 removes the bytes and records the affected squad IDs in
 `pool_artifact_revocations` so late reports cannot recreate the files.
+
+Version 13 adds `board_marks`, what an owner has judged on its board
+(`../work-board/`). It starts empty. Versions 10 to 12 existed only in
+development. A file from then can hold unused `area_`, `landing_` and `budget_`
+tables, which nothing reads.

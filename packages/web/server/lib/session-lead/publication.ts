@@ -2,6 +2,7 @@ import { z } from 'zod';
 import type { SessionClient } from '../openchamber-sessions/opencode-client-contract.js';
 import type { LeadActionDependencies } from './actions.js';
 import type { LeadJournal } from './journal.js';
+import { REPLY_PREFIX, type createChatReplies } from './chat-replies.js';
 import { readLead } from './metadata.js';
 import { isFromUser, isPublishReminder, isTurnInput, type createPublishReminder, type UnseenTurn } from './publish-reminder.js';
 
@@ -23,28 +24,36 @@ const readCardAnchor = (anchor: string) => {
 };
 
 interface Turn extends UnseenTurn {
+  published: boolean;
   end: Message | undefined;
   reminded: boolean;
   fromUser: boolean;
   inputs: number;
 }
 
-export function publicationTarget(messages: Message[], anchor: string) {
-  const index = messages.findIndex(message => message.id === anchor);
-  if (index < 0) return null;
-  const idle = messages.slice(0, index).findLastIndex(message => message.type === 'idle');
-  if (idle < 0) return undefined;
-  if (messages[idle]?.outcome !== 'succeeded' || messages[index]?.type !== 'assistant') return null;
-  const steps = messages.slice(idle + 1, index).filter(message => !['system', 'skill'].includes(message.type));
-  const answer = steps[0];
-  if (steps.length !== 1 || answer?.type !== 'assistant' || answer.error || answer.finish !== 'stop' || !answer.time?.completed) return null;
+const isStep = (message: Message) => !['idle', 'system', 'skill'].includes(message.type);
+
+function requestedAnswer(anchor: Message, answer: Message | undefined, end: Message | undefined, laterInput: boolean) {
+  if (!end) return undefined;
+  if (anchor.type !== 'assistant' || (!laterInput && end.outcome !== 'succeeded')) return null;
+  if (answer?.type !== 'assistant' || answer.error || answer.finish !== 'stop' || !answer.time?.completed) return null;
   const content = parts.parse(answer.content);
   return content.every(part => part.type !== 'tool') && content.some(part => part.type === 'text' && part.text?.trim()) ? answer.id : null;
 }
 
+export function publicationTarget(messages: Message[], anchor: string) {
+  const index = messages.findIndex(message => message.id === anchor);
+  const request = messages[index];
+  if (!request) return null;
+  const idle = messages.slice(0, index).findLastIndex(message => message.type === 'idle');
+  const steps = messages.slice(idle + 1, index);
+  return requestedAnswer(request, steps.findLast(isStep), messages[idle], steps.some(isTurnInput));
+}
+
 export function createPublications(journal: LeadJournal, client: (directory: string) => SessionClient,
   directoryOf: (id: string) => Promise<string | null>, update: LeadActionDependencies['updateMetadata'],
-  remind: ReturnType<typeof createPublishReminder>) {
+  remind: ReturnType<typeof createPublishReminder>, changedOverview?: (owner: string) => void,
+  replay?: ReturnType<typeof createChatReplies>['replay']) {
   const owners = journal.publications;
   const stop = new AbortController();
   const running = new Set<string>();
@@ -52,35 +61,45 @@ export function createPublications(journal: LeadJournal, client: (directory: str
   const settle = async (owner: string) => {
     const db = journal.database();
     const readRows = () => request.array().parse(db.all('SELECT * FROM lead_publications WHERE owner=?', [owner]));
-    const pending = readRows()
+    const requests = readRows();
+    const pending = requests.filter(row => !row.anchor.startsWith(REPLY_PREFIX))
       .map(row => ({ ...row, card: readCardAnchor(row.anchor) }));
     const directory = await directoryOf(owner);
     if (!directory || stop.signal.aborted) return;
+    if (requests.length !== pending.length) await replay?.(owner, directory);
     const rows = new Map<string, typeof pending>();
     for (const row of pending) {
       const id = row.card?.messageId ?? row.anchor;
       rows.set(id, [...rows.get(id) ?? [], row]);
     }
     const targets = new Map<string, string | null | undefined>();
-    const recent: Message[] = [];
+    let nextStep: Message | undefined;
     const turns: Turn[] = [];
     let turn: Turn | undefined;
     let reminded = false;
-    const startTurn = (end?: Message): Turn => ({ end, reminded, fromUser: false, inputs: 0, publishes: [], cards: [], mark: 0 });
-    const unseen = ({ end, reminded: late, fromUser, publishes, cards }: Turn) => end?.outcome === 'succeeded' && !late && !fromUser
+    const startTurn = (end?: Message): Turn => ({ end, reminded, published: false, fromUser: false, inputs: 0, publishes: [], cards: [], mark: 0 });
+    const unseen = ({ end, reminded: late, fromUser, publishes, cards, published }: Turn) => end?.outcome === 'succeeded' && !late && !fromUser && !published
       && publishes.every(anchor => !targets.get(anchor)) && publishes.length + cards.length > 0;
     let cursor: string | undefined;
-    do {
+    while (rows.size || (turn && unseen(turn))) {
       const page = await client(directory).message.list({ sessionID: owner, limit: 100, ...(cursor ? { cursor } : { order: 'desc' }) }, { signal: stop.signal });
-      for (const message of record.array().parse(page.data)) {
+      const history = record.array().parse(page.data);
+      const sent = new Set(db.all(`SELECT anchor FROM lead_chat_replies WHERE owner=?
+        AND anchor IN (SELECT value FROM json_each(?))`, [owner, JSON.stringify(history.map(message => message.id))]).map(row => row.anchor));
+      for (const message of history) {
         if (message.type === 'idle') {
           turn = undefined;
           if (!rows.size) break;
-          recent.length = 0;
+          nextStep = undefined;
           turn = startTurn(message);
           turns.push(turn);
         }
         if (!turn) turns.push(turn = startTurn());
+        if (turn.inputs && message.type === 'assistant' && message.finish === 'stop' && turn.end) {
+          turn = startTurn({ ...turn.end, outcome: 'succeeded' });
+          turns.push(turn);
+        }
+        if (sent.has(message.id)) turn.published = true;
         for (const { anchor, card, mark } of rows.get(message.id) ?? []) {
           turn.mark = mark;
           if (card) {
@@ -88,7 +107,7 @@ export function createPublications(journal: LeadJournal, client: (directory: str
             targets.set(anchor, turn.end ? null : undefined);
           } else {
             turn.publishes.push(anchor);
-            targets.set(anchor, publicationTarget([...recent, message], anchor));
+            targets.set(anchor, requestedAnswer(message, nextStep, turn.end, turn.inputs > 0));
           }
         }
         rows.delete(message.id);
@@ -98,15 +117,19 @@ export function createPublications(journal: LeadJournal, client: (directory: str
           if (isPublishReminder(message)) turn.reminded = reminded = true;
         }
         if (!rows.size && !unseen(turn)) break;
-        if (recent.length < 3 && message.type !== 'system' && message.type !== 'skill') recent.push(message);
+        if (isStep(message)) nextStep = message;
       }
       cursor = page.cursor?.next ?? undefined;
-    } while (cursor && (rows.size || (turn && unseen(turn))));
+      if (!cursor) break;
+    }
     for (const { anchor, mark } of pending) {
       const id = targets.get(anchor);
       if (stop.signal.aborted) return;
-      if (id) await update(owner, current => readLead(current)?.at === mark
-        ? { openchamber: { leadPublished: { [id]: true } } } : null, directory);
+      if (id) {
+        const result = await update(owner, current => readLead(current)?.at === mark
+          ? { openchamber: { leadPublished: { [id]: true } } } : null, directory);
+        if (result.changed) changedOverview?.(owner);
+      }
     }
     if (stop.signal.aborted) return;
     const missed = turns.filter(item => item.inputs && unseen(item));

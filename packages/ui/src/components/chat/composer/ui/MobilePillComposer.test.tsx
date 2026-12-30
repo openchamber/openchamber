@@ -11,9 +11,17 @@ import { useConfigStore } from '@/stores/useConfigStore';
 import { useMessageQueueStore, type FollowUpBehavior } from '@/stores/messageQueueStore';
 import { useConnectionRecoveryStore } from '@/components/connection/connectionRecovery';
 
+import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
+import type { Session } from '@/lib/opencode/model';
+
 import { MobilePillComposer } from './MobilePillComposer';
 
-const renderPill = async (options: { hasContent: boolean; newSessionDraftOpen: boolean; canAbort?: boolean; canQueueFollowUp?: boolean; dictationEnabled?: boolean; followUpBehavior?: FollowUpBehavior; offline?: boolean }) => {
+const session = (idle: number | undefined): Session => ({
+    id: 'session-1', projectID: 'project', directory: '/fixture', title: 'Fix login', cost: 0, time: { created: 1, updated: 1, idle },
+    tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+});
+
+const renderPill = async (options: { hasContent: boolean; newSessionDraftOpen: boolean; canAbort?: boolean; canQueueFollowUp?: boolean; dictationEnabled?: boolean; followUpBehavior?: FollowUpBehavior; offline?: boolean; turnEnded?: boolean; modelLineMayRest?: boolean }) => {
     const win = new Window({ url: 'http://localhost' });
     Object.defineProperty(win.navigator, 'mediaDevices', {
         value: { getUserMedia: () => Promise.resolve() },
@@ -23,6 +31,8 @@ const renderPill = async (options: { hasContent: boolean; newSessionDraftOpen: b
     win.AudioContext = class {} as unknown as typeof AudioContext;
     useConfigStore.setState({ dictationEnabled: options.dictationEnabled ?? true });
     useMessageQueueStore.setState({ followUpBehavior: options.followUpBehavior ?? 'queue' });
+    const { entityById } = useGlobalSessionsStore.getState();
+    useGlobalSessionsStore.setState({ entityById: new Map([['session-1', session(options.turnEnded ? 2 : undefined)]]) });
     const values = { window: win, document: win.document, navigator: win.navigator, localStorage: win.localStorage, IS_REACT_ACT_ENVIRONMENT: true };
     const previous = new Map(Object.keys(values).map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
     for (const [key, value] of Object.entries(values)) Object.defineProperty(globalThis, key, { configurable: true, value });
@@ -48,6 +58,8 @@ const renderPill = async (options: { hasContent: boolean; newSessionDraftOpen: b
                 iconSizeClass="icon-size"
                 sendIconSizeClass="send-icon-size"
                 stopIconSizeClass="stop-icon-size"
+                modelLine={<p>Opus, high, Build</p>}
+                modelLineMayRest={options.modelLineMayRest}
                 onExpand={() => {}}
                 onPrimaryAction={() => { primaryActions += 1; }}
                 onPickLocalFiles={() => {}}
@@ -73,6 +85,7 @@ const renderPill = async (options: { hasContent: boolean; newSessionDraftOpen: b
     } finally {
         await act(async () => root.unmount());
         useConnectionRecoveryStore.setState({ actionsUnavailable });
+        useGlobalSessionsStore.setState({ entityById });
         for (const [key, descriptor] of previous) {
             if (descriptor) Object.defineProperty(globalThis, key, descriptor);
             else Reflect.deleteProperty(globalThis, key);
@@ -161,6 +174,13 @@ describe('MobilePillComposer', () => {
         expect(markup).toContain('aria-label="Stop generating"');
         expect(markup).not.toContain('aria-label="Queue message"');
         expect(markup).not.toContain('aria-label="Send message"');
+    });
+
+    test('hides the model line of a chat whose turn ended, only where the composer lets it rest', async () => {
+        const idle = { hasContent: false, newSessionDraftOpen: false };
+        expect(await renderPill({ ...idle, turnEnded: true, modelLineMayRest: true })).not.toContain('Opus, high, Build');
+        expect(await renderPill({ ...idle, turnEnded: true })).toContain('Opus, high, Build');
+        expect(await renderPill({ ...idle, turnEnded: false, modelLineMayRest: true })).toContain('Opus, high, Build');
     });
 
     test('renders the mic button when dictation is enabled and supported', async () => {

@@ -1,10 +1,14 @@
 import React from 'react';
-import { listMachines, MachineRequestError, type Machine } from '@/lib/locations/nodes-api';
+import { listMachines, MachineRequestError, type Machine, type MachineActivity } from '@/lib/locations/nodes-api';
 import { captureRuntimeInstance } from '@/lib/runtime-switch';
 import { everyDelay } from '@/lib/timing/everyDelay';
 import { useEnterprisePolicyStore } from '@/stores/useEnterprisePolicyStore';
 
-type MachineList = { machines: Machine[] | null; error: Error | null };
+type MachineList = {
+  machines: Machine[] | null;
+  localActivity?: MachineActivity;
+  error: Error | null;
+};
 
 export function useMachineList(enabled = true) {
   const [list, setList] = React.useState<MachineList>({ machines: null, error: null });
@@ -16,8 +20,8 @@ export function useMachineList(enabled = true) {
     const request = new AbortController();
     activeRequest.current = request;
     try {
-      const machines = await listMachines(request.signal);
-      if (!request.signal.aborted && isCurrentRuntime()) setList({ machines, error: null });
+      const { nodes: machines, localActivity } = await listMachines(request.signal);
+      if (!request.signal.aborted && isCurrentRuntime()) setList({ machines, localActivity, error: null });
     } catch (error) {
       if (!request.signal.aborted && isCurrentRuntime()) {
         setList((current) => ({ ...current, error: error instanceof Error ? error : new Error('Machine list request failed') }));
@@ -60,5 +64,13 @@ export function useMachineList(enabled = true) {
     void refresh();
   };
 
-  return { ...list, applyChange };
+  const activityFor = (id: string | null) => list.error ? undefined : !id || id === 'local'
+    ? list.localActivity : machineActivity(list.machines?.find(machine => machine.id === id));
+  return { ...list, applyChange, activityFor };
+}
+
+export function machineActivity(machine?: Machine | null): MachineActivity {
+  if (machine?.reach !== 'online') return undefined;
+  const count = machine.running ?? machine.slots?.busy;
+  return machine.activity ?? (count ? { kind: 'running', count } : undefined);
 }

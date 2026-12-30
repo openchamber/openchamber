@@ -2,12 +2,12 @@ import { describe, expect, it } from 'vitest';
 
 import { STATUS_PUBLISH_INTERVAL_MS, createNodeStatusPublisher } from './status-publisher.js';
 
-const statusWith = (busy) => ({ v: 1, serverId: 's', name: 'n', version: '1', platform: 'linux', capabilities: [], slots: { total: 2, busy, free: 2 - busy }, models: ['p/m'], satellite: [], agentsOff: [] });
+const statusWith = (busy) => ({ v: 1, serverId: 's', name: 'n', version: '1', platform: 'linux', capabilities: [], running: busy, slots: { total: 2, busy: 1, free: 1 }, models: ['p/m'], satellite: [], agentsOff: [] });
 
 const settle = () => new Promise((resolve) => { setImmediate(resolve); });
 
 describe('createNodeStatusPublisher', () => {
-  it('publishes a change of slots at most once per two seconds, and nothing that did not change', async () => {
+  it('publishes a change in running agents with unchanged placement load at most once per two seconds, and nothing that did not change', async () => {
     let now = 0;
     let busy = 0;
     const timers = [];
@@ -26,7 +26,7 @@ describe('createNodeStatusPublisher', () => {
 
     publisher.notify();
     await settle();
-    expect(published.map((event) => event.properties.slots.busy)).toEqual([0]);
+    expect(published.map((event) => event.properties.running)).toEqual([0]);
     expect(published[0].type).toBe('openchamber:node.status');
 
     busy = 1;
@@ -38,7 +38,7 @@ describe('createNodeStatusPublisher', () => {
     now = STATUS_PUBLISH_INTERVAL_MS;
     timers[0].callback();
     await settle();
-    expect(published.map((event) => event.properties.slots.busy)).toEqual([0, 1]);
+    expect(published.map((event) => event.properties.running)).toEqual([0, 1]);
 
     now = 10_000;
     publisher.notify();

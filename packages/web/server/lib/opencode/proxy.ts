@@ -19,7 +19,7 @@ import {
 } from '../../proxy-headers.js';
 import { DEFAULT_UPSTREAM_STALL_TIMEOUT_MS } from '../event-stream/upstream-reader.js';
 import { getWorktreeBootstrapStatus, waitForWorktreeRemoval } from '../git/service.js';
-import { PART_SHELLS_HEADER, parsePartShellsHeader, shellMessagePage } from './message-shells.js';
+import { registerMessageRoutes, type ChatReplies } from './message-routes.js';
 import { markRefusedPrompt } from './prompt-delivery.js';
 import { createReadinessHold } from './readiness-hold.js';
 import { diagnosticApiRoute, diagnosticErrorMessage } from '../diagnostics/vocabulary.js';
@@ -59,6 +59,7 @@ export interface OpenCodeProxyDependencies {
   WORKTREE_REMOVAL_HOLD_MS?: number;
   getArchivedSessions?: (() => Promise<Record<string, number | null>>) | null;
   getStoredSessionState?: (() => Promise<StoredSessionState | null>) | null;
+  chatReplies?: ChatReplies;
   getUnreadBaseline?: (() => Promise<number | null>) | null;
   mergeSpaceSessionList?: (<Payload>(payload: Payload, limit?: number, machineId?: string) => Promise<Payload | unknown[] | MergedSessionList>) | null;
   machineAwareHostLimit?: (limit: number) => number;
@@ -344,6 +345,7 @@ export const registerOpenCodeProxy = (app: Application, deps: OpenCodeProxyDepen
     WORKTREE_REMOVAL_HOLD_MS = 60 * 1000,
     getArchivedSessions = null,
     getStoredSessionState = null,
+    chatReplies,
     getUnreadBaseline = null,
     mergeSpaceSessionList = null,
     machineAwareHostLimit = (limit) => limit,
@@ -1016,24 +1018,12 @@ export const registerOpenCodeProxy = (app: Application, deps: OpenCodeProxyDepen
     }
   });
 
-  app.get('/api/session/:sessionID/message', async function forwardMessageListRequest(req, res, next) {
-    const keepWhole = parsePartShellsHeader(req.get(PART_SHELLS_HEADER));
-    if (!keepWhole) return next();
-    try {
-      const signal = createUpstreamReadSignal({ res, timeoutMs: SESSION_UPSTREAM_TIMEOUT_MS });
-      const upstreamPath = await getRequestUpstreamPath(req);
-      const result = await fetchSessionListPayload(upstreamPath, { req, signal });
-      res.status(result.upstream.status);
-      applyForwardProxyResponseHeaders(result.upstream.headers, res);
-      res.setHeader('content-type', result.contentType);
-      if (!result.isJson || result.parseError || !result.upstream.ok) {
-        res.end(result.bodyText);
-        return;
-      }
-      res.json(shellMessagePage(result.payload, keepWhole, req.query));
-    } catch (error) {
-      sessionReadFailed(req, res, next, 'forwardMessageListRequest', error);
-    }
+  registerMessageRoutes(app, {
+    chatReplies,
+    timeoutMs: SESSION_UPSTREAM_TIMEOUT_MS,
+    getRequestUpstreamPath,
+    fetchSessionListPayload,
+    sessionReadFailed,
   });
 
   app.get('/api/global/event', (req, res) => {

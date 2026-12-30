@@ -16,9 +16,9 @@ own data fetching and reconciliation; Work status owns its column width.
 - Loaded-skill rows include disabled installed skills, because a skill loaded
   before being disabled must still open. Their history subscription watches parts
   because a skill call can finish after its message arrives.
-- Installed skills resolve loaded-skill files by id, then name. The tool-reported
-  folder supplies a file before the installed list arrives; built-ins and entries
-  without a file open in Settings.
+- Installed skills resolve loaded-skill files by id, then name. The tool's
+  metadata directory and input path are fallbacks, in that order. Built-ins
+  and entries without a file open in Settings.
 - Session knowledge reads its server summary independently of the notes panel.
   OpenChamber metadata, source content and memory invalidate it; whole-session
   updates would refetch it on every step without changing its contents.
@@ -118,6 +118,9 @@ own data fetching and reconciliation; Work status owns its column width.
 - Built-in section ids stay stable because saved order and visibility use them.
   Hidden-state checks test membership of available sections because stale ids
   from removed sections can inflate a count.
+- On leads outside VS Code, Subagents adds squads to the same list, count and
+  fold. Squad progress uses Overview's reads and formatter. The header opens
+  Overview and each squad opens its tasks. Workflows keeps its own section.
 - Subagent permission requests remain visible in the work-status section because
   the parent transcript has no representation of those child blockers.
 - Presence reports clear on section unmount, so an absent section cannot keep the
@@ -820,7 +823,21 @@ The default order is by durability:
 2. **Subagents**, **Tasks** and **Workflows** — what is happening right now;
 3. **MCP** and **Pinned messages** provide supporting material.
 
-Recap shows the session's last complete summary throughout a new turn. A fresh
+Recap uses the same paragraph and inline Markdown cleanup for all sessions.
+For a lead, it reads the team summary and date from `openchamber.lead.summary`
+on the first render. The date uses the section header's trailing metadata slot.
+Only Overview shows an outdated label or a refresh failure.
+The reader mounts only for a lead with a known directory. A change of
+lead mark discards any earlier summary, including a late server response.
+The visible expanded section follows Overview's change signals, language,
+15-minute cooldown and shared server generation. A hidden panel, background
+tab or collapsed section requests no refresh. Without a saved summary the
+section takes no space. Its first read depends on the open panel, so even
+a dock with no other sections can show the first result. Once text arrives
+from metadata or Overview, the paragraph must be in view for refreshes. A newer summary
+updates the paragraph and date in place. VS Code keeps the ordinary recap.
+
+Ordinary Recap shows the session's last complete summary throughout a new turn. A fresh
 summary replaces the text in place. Recap starts expanded and keeps the user's
 choice across summary updates. With generation disabled, no summary yet,
 or a reverted session, the section takes no space.
@@ -1298,21 +1315,32 @@ The plan the session works on and linked issues and change requests first,
 then pinned knowledge, the skills the session loaded, memory, skills and MCP
 counts.
 
+The skill count uses the session directory's last confirmed OpenCode list,
+excluding skills without descriptions, manual-only skills and denials from
+integration, agent and session rules. Disk scans only populate the installed
+catalog. A partial answer cannot replace a confirmed count.
+
 ### Skills the session loaded
 
 One row per skill, in the order it first loaded, read from the session's
-loaded history (`loadedSkills.ts`): completed `skill` tool calls, skills
+loaded history (`loadedSkills.ts`): completed `skill` tool calls with an ID, skills
 attached to a prompt (`$name`, the user message's `skills`), and skill
 activations (`role: "skill"`). A pending, running or failed call loaded
-nothing. A later load of the same skill keeps the first one's place and adds
-the folder an attached skill lacks. History the session has not paged in is not read, so a skill loaded
+nothing. Reading `skills/<name>/SKILL.md` does not load a skill.
+A later load keeps the first one's place and can supply a missing path.
+History the session has not paged in is not read, so a skill loaded
 only there has no row. The Skills count below stays the number of skills the
 session could load.
 
-A row opens the skill's `SKILL.md` the way the transcript's Load Skill row
+A row opens the skill file the way the transcript's Load Skill row
 does: an editor tab in VS Code, the Files pane on the phone, the context panel
 elsewhere. The file comes from the skills of the session's own directory, so
-a worktree session opens its own copy. A built-in skill has no file, so it
+a worktree session opens its own copy. Without a catalog entry or metadata
+directory, the row uses `path`, `filePath` or `file_path` from the skill input.
+Relative paths start in the session directory. Folders resolve to `SKILL.md`
+and Markdown paths open directly. A path under `~` is ignored, since the home
+folder is the session machine's, and an absolute path belongs to that machine.
+A built-in skill has no file, so it
 opens in Settings > Skills on that skill, which shows OpenCode's text
 read-only; in VS Code the Settings tab gets the skill in its navigation
 request.

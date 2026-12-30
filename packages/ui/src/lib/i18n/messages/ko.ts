@@ -75,6 +75,7 @@ import { sidebarSectionsI18n } from './sidebar-sections.i18n';
 import { worktreeArchiveI18n } from './worktree-archive.i18n';
 import { operatorChildrenI18n } from './operator-children.i18n';
 import { leadI18n } from './lead.i18n';
+import { leadBoardI18n } from './leadBoard.i18n';
 import { squadI18n } from './squad.i18n';
 import { syncedItemsI18n } from './synced-items.i18n';
 import { omniSearchI18n } from './omni-search.i18n';
@@ -121,6 +122,15 @@ import { tooltipsPanelI18n } from './tooltips-panel.i18n';
 import { tooltipsChatI18n } from './tooltips-chat.i18n';
 
 export const dict: Record<I18nKey, string> = {
+  'chat.activity.title': '세션 활동',
+  'chat.activity.titleMore': '세션 활동, {count}개 더 있음',
+  'chat.activity.status': '상태 세부 정보',
+  'chat.activity.permission': '권한',
+  'chat.activity.question': '질문',
+  'chat.activity.queue': '대기 중 {count}개',
+  'chat.activity.jobs': '실행 중 {count}개',
+  'chat.activity.done': '완료된 것 같아요',
+  'chat.activity.review': '검토 준비 완료',
   'agents.builtin.build': '개발',
   'agents.builtin.plan': '계획',
   'agents.builtin.general': '범용',
@@ -321,6 +331,7 @@ export const dict: Record<I18nKey, string> = {
   ...worktreeArchiveI18n.ko,
   ...operatorChildrenI18n.ko,
   ...leadI18n.ko,
+  ...leadBoardI18n.ko,
   ...squadI18n.ko,
   ...syncedItemsI18n.ko,
   ...omniSearchI18n.ko,
@@ -498,8 +509,6 @@ export const dict: Record<I18nKey, string> = {
   'mobile.menu.instances': '머신',
   'mobile.menu.update': '업데이트',
   'mobile.menu.settings': '설정',
-  'mobile.sessions.empty.noProjectsTitle': '프로젝트 없음',
-  'mobile.sessions.empty.noProjectsDescription': '코드와 채팅을 시작하려면 프로젝트를 추가하세요.',
   'mobile.sessions.newChat': '새 채팅',
   'mobile.sessions.editOrder': '프로젝트 순서 변경',
   'mobile.sessions.doneEditing': '완료',
@@ -746,8 +755,7 @@ export const dict: Record<I18nKey, string> = {
   'sessions.sidebar.footer.actions.updateApp': '앱 업데이트',
   'sessions.sidebar.empty.noSessions.title': '아직 세션 없음',
   'sessions.sidebar.empty.noSessions.description': '첫 세션을 만들고 코딩을 시작하세요.',
-  'sessions.sidebar.empty.noProjects.title': '아직 프로젝트가 없습니다',
-  'sessions.sidebar.empty.noProjects.description': '프로젝트를 추가해 코딩을 시작하세요.',
+  'sessions.sidebar.empty.noProjects.description': '코드가 있는 폴더를 선택하세요.',
   'sessions.sidebar.empty.noMatches.title': '일치하는 세션 없음',
   'sessions.sidebar.empty.noMatches.description': '다른 제목이나 브랜치로 검색해 보세요.',
   'sessions.sidebar.activity.chatsTitle': '채팅',
@@ -1964,6 +1972,9 @@ export const dict: Record<I18nKey, string> = {
   'chat.prWatch.status.failed': '검사가 실패했습니다',
   'chat.prWatch.status.waking': '에이전트를 깨우는 중',
   'chat.prWatch.actions.stop': '감시 중지',
+  'chat.prWatch.status.open': '검사 결과 없음',
+  'chat.prWatch.status.unknown': '첫 결과 대기 중',
+  'chat.prWatch.actions.stopOne': '{reference} 감시 중지',
   'chat.prWatch.actions.stopAll': '모두 중지',
   'chat.prWatch.toast.stopFailed': '감시를 중지하기 위해 서버에 연결하지 못했습니다. 다시 시도하세요.',
   'chat.extensionWait.title': '{title} 대기 중',
@@ -3566,6 +3577,7 @@ export const dict: Record<I18nKey, string> = {
   'chat.permissionCard.summary.grep': "파일 내용 검색",
   'chat.permissionCard.summary.webfetch': "웹 페이지 열기",
   'chat.permissionCard.summary.websearch': "웹 검색",
+  'chat.tool.readSkill': '스킬 읽기',
   'chat.permissionCard.summary.skill': "스킬 불러오기",
   'chat.permissionCard.summary.tool': "{tool} 사용",
   'chat.permissionCard.summary.inPath': "위치: {path}",

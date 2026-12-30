@@ -1,6 +1,6 @@
 import type { useI18n } from '@/lib/i18n';
 import type { Agent, ToolPart } from '@/lib/opencode/model';
-import { isExecuteTool, isOpenChamberTool, openChamberCallSummary } from '@/lib/opencode/tools';
+import { OPENCODE_TOOLS, isExecuteTool, isOpenChamberTool, openChamberCallSummary } from '@/lib/opencode/tools';
 import { dispatchInput, scriptCalls, type ScriptCall } from '@/lib/opencode/script-calls';
 import { optionalText } from '@/lib/opencode/toolInputSchemas';
 import { toolContentShellEnvelope } from '@/lib/opencode/toolContentShells';
@@ -84,7 +84,7 @@ export function scriptPresentation(part: ToolPart, directory: string, t: Transla
     return {
         calls, single, issue, error, running,
         title: label?.title ?? (calls.length ? t('chat.script.actions') : toolDisplayName(part.tool, t)),
-        tool: single?.tool ?? part.tool,
+        tool: single?.tool ?? OPENCODE_TOOLS.execute,
         detail: label?.detail ?? summary.join(', '),
     };
 }

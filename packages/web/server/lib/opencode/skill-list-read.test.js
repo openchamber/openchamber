@@ -27,11 +27,11 @@ describe('OpenCode skill list read', () => {
   it('answers a late read with what that scope listed beyond the disk scan, without bodies', async () => {
     vi.useFakeTimers();
     const readList = createOpenCodeSkillListReader(1_000);
-    await readList('project:/a', async () => [builtIn, onDisk], [onDisk]);
+    await readList('project:/a', async () => [builtIn, { ...onDisk, modelSkillId: 'disk' }], [onDisk]);
 
     const pending = readList('project:/a', never, [onDisk]);
     await vi.advanceTimersByTimeAsync(1_000);
-    expect(await pending).toEqual({ skills: [remembered], current: true, answered: false });
+    expect(await pending).toEqual({ skills: [remembered], modelSkillIds: ['disk'], current: true, answered: false });
   });
 
   it('counts what a scope listed as the current list for a minute after OpenCode answered', async () => {
@@ -47,7 +47,7 @@ describe('OpenCode skill list read', () => {
     await vi.advanceTimersByTimeAsync(2_000);
     const old = readList('project:/a', never, []);
     await vi.advanceTimersByTimeAsync(1_000);
-    expect(await old).toEqual({ skills: [remembered], current: false, answered: false });
+    expect(await old).toEqual({ skills: [remembered], modelSkillIds: [], current: false, answered: false });
   });
 
   it('uses an answer that arrives inside the wait', async () => {
@@ -67,7 +67,7 @@ describe('OpenCode skill list read', () => {
     expect(await readList('project:/a', async () => null, [])).toEqual({ skills: [], current: false, answered: false });
 
     await readList('project:/a', async () => [builtIn], []);
-    expect(await readList('project:/a', async () => null, [])).toEqual({ skills: [remembered], current: false, answered: false });
+    expect(await readList('project:/a', async () => null, [])).toEqual({ skills: [remembered], modelSkillIds: [], current: false, answered: false });
   });
 
   it('starts a scope never read before from the user-level skills of the latest answer', async () => {
@@ -115,6 +115,6 @@ describe('OpenCode skill list read', () => {
 
     const next = readList('project:/a', never, []);
     await vi.advanceTimersByTimeAsync(1_000);
-    expect(await next).toEqual({ skills: [remembered, added], current: true, answered: false });
+    expect(await next).toEqual({ skills: [remembered, added], modelSkillIds: [], current: true, answered: false });
   });
 });

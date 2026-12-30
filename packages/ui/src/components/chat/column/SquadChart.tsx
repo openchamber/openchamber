@@ -39,7 +39,7 @@ function Timeline({ tasks, select }: Props) {
     </div>
     {rows.map(({ task, times }) => <button type="button" key={task.key} data-squad-time={task.key} onClick={() => select(task.key)}
       className="block min-h-11 w-full space-y-1.5 rounded-md px-2 py-2 text-start hover:bg-interactive-hover focus-visible:bg-interactive-hover">
-      <bdi className="oc-ui-start-align block font-medium">{squadTaskTitle(task, tasks, t)}</bdi>
+      <bdi className="oc-ui-start-align block font-medium">{squadTaskTitle(task, t)}</bdi>
       {times.some(time => time.start !== undefined || time.end !== undefined) ? times.map((time, index) => {
         const point = time.start ?? time.end;
         const partial = time.start === undefined || (time.end === undefined && !time.live);

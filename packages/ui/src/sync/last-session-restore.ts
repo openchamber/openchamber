@@ -5,6 +5,7 @@ import { useSessionUIStore } from './session-ui-store';
 import { waitForSessionOpening } from './session-opening';
 import { isSessionAdmitted } from './session-admission';
 import { clearLastActiveSession, readLastActiveSession } from './last-session-cache';
+import { expectStartChat } from './start-chat';
 import { isContextWindow } from '@/lib/contextWindow/role';
 
 export type LastSessionRestoreResult =
@@ -45,6 +46,7 @@ export const restoreLastActiveSession = async (options: {
         return 'none';
     }
     if (!isSessionAdmitted(resolveGlobalSessionDirectory(session))) return 'none';
+    expectStartChat(runtimeKey, session.id);
     void latest.setCurrentSession(
         session.id,
         resolveGlobalSessionDirectory(session) ?? persisted.directory ?? undefined,
@@ -64,6 +66,7 @@ const reopenLastActiveSession = (): ReopenedSession | null => {
     const cached = useGlobalSessionsStore.getState().entityById.get(persisted.sessionId);
     const directory = persisted.directory ?? (cached ? resolveGlobalSessionDirectory(cached) : null);
     if (!directory || !isSessionAdmitted((cached ? resolveGlobalSessionDirectory(cached) : null) ?? directory)) return null;
+    expectStartChat(runtimeKey, persisted.sessionId);
     void ui.setCurrentSession(persisted.sessionId, directory, { keepSingleProject: true });
     return { runtimeKey, sessionId: persisted.sessionId };
 };

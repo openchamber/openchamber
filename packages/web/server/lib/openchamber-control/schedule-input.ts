@@ -1,6 +1,17 @@
 import { asNonEmptyString, isBoolean, isString } from '../shared/guards.js';
 import { OpenChamberControlError } from './error.js';
 import type { ControlInput } from './contracts.js';
+import type { createScheduledTaskService } from '../scheduled-tasks/service.js';
+
+export function scheduleProject(service: ReturnType<typeof createScheduledTaskService>, taskId: string | null, input: ControlInput, contextDirectory: ControlInput['directory']) {
+  const projectId = asNonEmptyString(input.projectId);
+  const directory = asNonEmptyString(input.directory);
+  if (taskId && !directory && !projectId && service.projectOfTask) return service.projectOfTask(taskId);
+  return service.resolveProjectID({
+    projectId: projectId || undefined,
+    directory: directory || (!projectId && asNonEmptyString(contextDirectory)) || undefined,
+  });
+}
 
 interface TaskExecution {
   prompt: string;
@@ -117,7 +128,7 @@ const assertWorktreeIsolation = (input: ControlInput, targetSessionId: ControlIn
   if (baseBranch !== undefined && baseBranch !== null && baseBranch !== '' && !asNonEmptyString(baseBranch)) {
     throw new OpenChamberControlError('baseBranch must be a branch name, or empty to clear it', 400);
   }
-  const isolationNamed = (['runInWorktree', 'baseBranch', 'cleanupWorktree'] as const).some((field) => input[field] !== undefined);
+  const isolationNamed = input.runInWorktree === true || input.cleanupWorktree === false || asNonEmptyString(baseBranch);
   if (isolationNamed && asNonEmptyString(targetSessionId)) {
     throw new OpenChamberControlError('runInWorktree, baseBranch and cleanupWorktree are not compatible with an existing session', 400);
   }
@@ -150,7 +161,7 @@ export const buildScheduledTask = (input: ControlInput) => {
   };
   if (hasText(input.agent)) task.execution.agent = input.agent.trim();
   if (hasText(input.check)) task.execution.check = input.check.trim();
-  if (input.checkOnChange === true) {
+  if (input.checkOnChange === true || (task.execution.check && input.checkOnChange === undefined)) {
     if (!task.execution.check) throw new OpenChamberControlError('checkOnChange requires check', 400);
     task.execution.checkOnChange = true;
   }
@@ -177,9 +188,15 @@ export const patchScheduledTask = (existing: ControlTask & { id: string }, input
     execution.prompt = prompt;
   }
   if (input.model !== undefined) {
-    Object.assign(execution, parseModel(input.model));
     delete execution.variant;
-    delete execution.useDefaults;
+    if (input.model === '' && (input.targetSessionId === undefined ? existing.targetSessionId : input.targetSessionId)) {
+      delete execution.providerID;
+      delete execution.modelID;
+      execution.useDefaults = !execution.agent;
+    } else {
+      Object.assign(execution, parseModel(input.model));
+      delete execution.useDefaults;
+    }
   }
   for (const field of ['variant', 'agent', 'check'] as const) {
     if (input[field] === undefined) continue;
@@ -197,7 +214,7 @@ export const patchScheduledTask = (existing: ControlTask & { id: string }, input
   }
   assertPermissionAutoAccept(input, input.targetSessionId === undefined ? existing.targetSessionId : input.targetSessionId);
   if (input.checkOnChange === true && !execution.check) throw new OpenChamberControlError('checkOnChange requires check', 400);
-  if (input.checkOnChange === true) execution.checkOnChange = true;
+  if (input.checkOnChange === true || (execution.check && !existing.execution.check && input.checkOnChange === undefined)) execution.checkOnChange = true;
   else if (input.checkOnChange === false || !execution.check) delete execution.checkOnChange;
   if (isBoolean(input.permissionAutoAccept)) {
     if (input.permissionAutoAccept) execution.permissionAutoAccept = true;
@@ -220,8 +237,10 @@ export const patchScheduledTask = (existing: ControlTask & { id: string }, input
     throw new OpenChamberControlError('Provide exactly one nonempty daily, weekly, once, or cron selector', 400);
   }
   const timezone = asNonEmptyString(input.timezone);
+  const old = existing.schedule;
+  const time = old.kind === 'once' ? old.time : old.kind !== 'cron' && old.times.length === 1 ? old.times[0] : undefined;
   let schedule = selectors.length === 1
-    ? buildSchedule(input)
+    ? buildSchedule({ ...input, timezone: input.timezone ?? old.timezone, time: input.time ?? time })
     : (timezone ? { ...existing.schedule, timezone } : existing.schedule);
   if (input.time !== undefined) {
     const time = asNonEmptyString(input.time);
