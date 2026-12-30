@@ -94,7 +94,12 @@ export function coordinatorPrompt(pool: Pool, task: Item, resumed = false) {
     pool.instructions?.length && `Earlier lead messages: ${JSON.stringify(pool.instructions)}`, task.answer ? `Lead answer: ${task.answer}` : '',
     history.length && 'Earlier requests (squad.result by batch or key):', ...history,
     open.length && `Unresolved findings: ${JSON.stringify(open)}`,
-    rows.length && `Work so far: ${JSON.stringify(rows)}`].filter(Boolean).join('\n');
+    rows.length && `Work so far: ${JSON.stringify(rows)}`,
+    ...tasks.filter(t => t.awaitingVerdict && t.state === 'blocked').map(t => {
+      const accept = `openchamber_report {state:"done",summary,decisions:[{key:"${t.key}",decision:"accept",reason}]}`;
+      const message = `squad.message {squadId:"${shownId(pool.poolId)}",to:{task:"${t.key}"},text}`;
+      return `Task ${t.key} ended its turn without a report. Its last words: "${t.history?.at(-1)?.lastReply}". If that is the result, accept it with ${accept}; if it stopped halfway, tell it what is missing with ${message}.`;
+    })].filter(Boolean).join('\n');
 }
 
 export function startRequest(pool: Pool) {
@@ -130,7 +135,8 @@ function demands(pool: Pool, now?: number) {
   const waiting = allParked(work);
   const questions = work.flatMap(t => t.question && !reservedForLead(pool, t) ? [`${t.key}: ${t.question}`] : []);
   const instruction = currentRequest(pool)?.instruction;
-  const reasons = [...questions, ...impossibleDependencies(pool), ...(instruction ? [instruction] : [])];
+  const verdicts = work.filter(t => t.awaitingVerdict && t.state === 'blocked').map(t => `${t.key} ended its turn without a report`);
+  const reasons = [...questions, ...verdicts, ...impossibleDependencies(pool), ...(instruction ? [instruction] : [])];
   if (waiting.length) reasons.unshift(`every member is parked: ${parkedLines(waiting, now)}`);
   if (!reasons.length && !work.some(t => t.attempt || t.state === 'queued' || t.question)) reasons.push('no member is working or queued and it gave no result');
   return reasons;
@@ -230,11 +236,13 @@ export function reconcileCoordinator(pool: Pool) {
   const request = currentRequest(pool);
   if (!task || !request || pool.state === 'stopping' || pool.state === 'stopped') return;
   const reserved = members(pool).filter(t => t.question && reservedForLead(pool, t));
-  const events = pool.outbox.filter(n => n.key && n.key !== coordinator && !reserved.some(t => t.key === n.key));
+  const events = pool.outbox.filter(n => n.key && n.key !== coordinator && !reserved.some(t => t.key === n.key)
+    && !(n.kind === 'stall' && pool.tasks.some(t => t.key === n.key && t.attempt?.silentEnd)));
   pool.outbox = pool.outbox.filter(n => !events.includes(n));
   if (events.length) pool.changedInstructions = true;
   const peer = pool.messages.some(m => m.pending.includes(task.key));
-  if (peer && task.state === 'blocked') {
+  const verdict = members(pool).some(t => t.awaitingVerdict && t.state === 'blocked');
+  if ((peer || (verdict && pool.changedInstructions)) && task.state === 'blocked') {
     task.state = 'queued';
     task.queuedAt = Date.now();
   }
@@ -263,7 +271,7 @@ export function reconcileCoordinator(pool: Pool) {
   if (pool.state === 'done') pool.state = 'running';
   if (limitReached(pool, task, request)) return;
   const work = members(pool);
-  const pending = allParked(work).length || work.some(t => t.question && !reserved.includes(t));
+  const pending = verdict || allParked(work).length || work.some(t => t.question && !reserved.includes(t));
   if (peer || pool.changedInstructions || pending || impossibleDependencies(pool).length || (!reserved.length && work.every(t => !t.attempt && t.state !== 'queued'))) {
     task.state = 'queued';
     task.queuedAt = Date.now();

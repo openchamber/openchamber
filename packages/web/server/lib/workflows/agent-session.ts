@@ -23,7 +23,7 @@ import { createSessionActivityProbe } from '../opencode/session-activity.js';
 import { RESTART_RESUME_GRACE_MS } from '../opencode/session-runtime.js';
 import { createShellReader } from '../opencode/shell-state.js';
 import type { ActiveSessionStatuses, RunningSessionJob, SessionActivityOptions } from '../opencode/session-activity.js';
-import { isRecord } from '../shared/guards.js';
+import { isRecord, isString } from '../shared/guards.js';
 import { sessionWalkParentId, type SessionWalkLink } from '../session-lineage.js';
 import { hasErrorMessage } from './contracts.js';
 import type { PromptAdmission, SyntheticMessage, TurnAddress, WorkflowRuntimeOptions, WorkflowTurnOutcome } from './contracts.js';
@@ -67,6 +67,22 @@ const statusEventSchema = z.object({
 });
 const recordSchema = z.object({ id: z.string().min(1), type: z.string() });
 const idleTimeSchema = z.object({ id: z.string(), type: z.literal('idle'), time: z.object({ created: z.number() }) });
+
+function lastWords(records: unknown[], idleId: string) {
+  const index = records.findIndex(record => isRecord(record) && record.id === idleId);
+  if (index < 0) return '';
+  if (records.slice(0, index).some(record => isRecord(record) && (record.type === 'synthetic' || record.type === 'user'))) return '';
+  for (const record of records.slice(index + 1)) {
+    if (!isRecord(record)) continue;
+    if (record.type === 'idle' || record.type === 'user' || record.type === 'synthetic') break;
+    if (record.type !== 'assistant' || !Array.isArray(record.content)) continue;
+    if (record.error || record.finish === 'error') return '';
+    for (const part of record.content.toReversed()) {
+      if (isRecord(part) && part.type === 'text' && isString(part.text)) return part.text.trim();
+    }
+  }
+  return '';
+}
 const permissionRuleSchema = z.object({ action: z.string(), resource: z.string(), effect: z.enum(['allow', 'deny', 'ask']) });
 const sessionSchema = z.object({
   id: z.string().min(1),
@@ -373,6 +389,7 @@ export const createWorkflowAgentSessions = ({
     let leftRunning: string[] | undefined;
     let implicitWait: { idleId: string | null; ids: string[] } | undefined;
     let jobRunning = false;
+    let jobIdle: string | null = null;
 
     const isLost = async (job: RunningSessionJob) => {
       if (lost.has(job.id) || cancelled.has(job.id)) return true;
@@ -446,7 +463,7 @@ export const createWorkflowAgentSessions = ({
         await stopJobs(await runningJobs() ?? []);
         await interruptDescendants(client, sessionId, statuses);
       },
-      holds: async ({ state, text }: DispatchOutcome, idleId: string | null, records: unknown[], { reported, parked }: TurnAddress) => {
+      holds: async ({ state, text }: DispatchOutcome, idleId: string | null, records: unknown[], { reported, parked, handoff, peerRequests }: TurnAddress) => {
         jobRunning = false;
         const stopping = released.has(sessionId) || state !== 'completed';
         pool ??= await isPoolRun(client, sessionId, runId);
@@ -456,8 +473,15 @@ export const createWorkflowAgentSessions = ({
         const report = latestReport(records, afterIdleId);
         const answer = readReport(text);
         const accepted = reported ? reported() : report?.state === 'final';
+        const peer = coordinator && handoff && !stopping && peerRequests?.().length;
+        if (peer && (!jobs || jobs.length || (jobIdle === idleId && inGrace(idleId)))) {
+          jobRunning = Boolean(jobs?.length);
+          jobIdle = idleId;
+          if (!jobs || jobs.length) quiet = null;
+          return true;
+        }
         const finished = stopping || accepted || (coordinator && report?.state === 'waiting') ||
-          (answer.success && answer.data.state !== 'waiting' && answer.data.state !== 'progress');
+          (!handoff && answer.success && answer.data.state !== 'waiting' && answer.data.state !== 'progress');
         if (!released.has(sessionId) && (accepted || (finished && !stopping))) {
           leftRunning = jobs?.map(job => `Left running: ${job.command ?? job.kind} (${job.id})`);
           return false;
@@ -481,12 +505,15 @@ export const createWorkflowAgentSessions = ({
           }
         }
         if (!jobs || jobs.length > 0) {
+          if (jobs?.length) jobIdle = idleId;
           quiet = null;
           if (stopping) await stopJobs(jobs ?? []);
           return true;
         }
         if (finished) return false;
-        if (inGrace(idleId)) return true;
+        const waiting = report?.state === 'waiting' && report.idleId === idleId;
+        const passText = handoff && text && !waiting && !lost.size && jobIdle !== idleId && (!coordinator || peer);
+        if (!passText && inGrace(idleId)) return true;
         const baseline = records.map((record) => idleTimeSchema.safeParse(record).data).find((record) => record?.id === afterIdleId);
         const mine = [...lost.values()].filter(({ startedAt }) => startedAt >= (baseline?.time.created ?? 0));
         if (!mine.length) return false;
@@ -525,7 +552,10 @@ export const createWorkflowAgentSessions = ({
       for (;;) {
         if (signal.aborted) throw new WorkflowAgentStopped();
         const statuses = await activityProbe.fetchActiveSessionStatuses();
-        const working = statuses && !statuses[sessionId] ? runId?.startsWith('pool_') && !released.has(sessionId) ? false : await activityProbe.hasWorkingChildren(sessionId, statuses) : null;
+        const poolClaim = runId?.startsWith('pool_') && !released.has(sessionId);
+        const working = statuses && !statuses[sessionId]
+          ? poolClaim && !(coordinator && turn.peerRequests?.().length) ? false : await activityProbe.hasWorkingChildren(sessionId, statuses)
+          : null;
         if (statuses?.[sessionId]) observe?.('active');
         if (working === false) {
           const records = await readRecords(client, sessionId, [afterIdleId]).catch((error) => {
@@ -539,6 +569,10 @@ export const createWorkflowAgentSessions = ({
           } else if (records && outcome) {
             const newest = newestIdleId(records);
             const idleId = newest && realIdleId(records, newest);
+            if (turn.handoff && idleId && outcome.state === 'completed') {
+              const report = latestReport(records, afterIdleId);
+              outcome.text = !coordinator && report?.state === 'waiting' && report.idleId === idleId ? '' : lastWords(records, idleId);
+            }
             held = await hold.holds(outcome, idleId, records, turn);
             if (held) observe?.(hold.activity());
             if (!held) {

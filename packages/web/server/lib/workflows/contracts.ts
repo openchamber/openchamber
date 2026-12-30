@@ -47,6 +47,8 @@ export interface TurnAddress {
   parked?: (ids: string[]) => boolean | Promise<boolean>;
   reported?: () => boolean;
   coordinator?: boolean;
+  handoff?: boolean;
+  peerRequests?: () => string[];
   runId?: string | undefined;
   agentKey?: string | undefined;
   schema?: WorkflowSchema | undefined;

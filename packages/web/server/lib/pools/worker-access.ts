@@ -215,7 +215,8 @@ export function createWorkerAccess({ store, wake, status, changed, postSynthetic
         : result ?? (message?.peer ? peerPrompt(message) : `${task === coordinatorTask(pool) ? 'Latest squad message' : 'Squad message'} #${message?.id} from ${message?.from}. Reply only if needed. ${message?.text}`);
       const id = `msg_${createHash('sha256').update(`${fence}:${kind}:${page?.after ?? message?.id ?? `result:${attempt.updates?.length}`}`).digest('hex').slice(0, 40)}`;
       const input = { directory: placed ? parseNodeKey(placed.directory)?.path ?? placed.directory : pool.directory,
-        runId: poolId, sessionId, fence, agentKey: task.key, id, kind, text };
+        runId: poolId, sessionId, fence, agentKey: task.key, id, kind, text,
+        ...(kind === 'message' && message?.peer?.incoming && !message.peer.answered && { peerRequest: message.peer.squadId }) };
       if (placed) {
         const port = machines();
         if (!port) throw new Error('The worker machine is offline');
@@ -251,6 +252,7 @@ export function createWorkerAccess({ store, wake, status, changed, postSynthetic
           const sent = current.messages.find(m => m.id === message.id);
           if (!sent) return;
           sent.pending = sent.pending.filter(key => key !== task.key);
+          if (sent.peer?.incoming) sent.peer.deliveredAttempt = task.attempts;
         }
         if (claim.updates?.length === attempt.updates?.length && claim.parked) {
           claim.parked = false;

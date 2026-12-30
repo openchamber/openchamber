@@ -508,6 +508,25 @@ describe('workflow agents run for a hub', () => {
     realSessions.stop();
   });
 
+  it('returns the final text part of a coordinated member through the machine outbox', async () => {
+    const opencode = createFakeOpenCode();
+    const realSessions = createWorkflowAgentSessions({ ...opencode.options, pollMs: 5 });
+    const { agents, wrote, written } = await setup({ realSessions });
+    try {
+      const input = { ...startRequest.input, runId: 'pool_1', schema: undefined, handoff: true };
+      await agents.execute({ action: 'workflow-agent.start', input }, HUB);
+      opencode.endTurn('Earlier');
+      opencode.state.records[1].content.push({ type: 'text', text: '  Delivered  ' });
+      await wrote.promise;
+      const received = vi.fn(async () => true);
+      await expect(workflowAgentResults(received)(written[0], { id: 'node' })).resolves.toBe('delivered');
+      expect(received.mock.calls[0][0].outcome).toMatchObject({ state: 'completed', text: 'Delivered', idleId: 'idle_1' });
+    } finally {
+      agents.close();
+      realSessions.stop();
+    }
+  });
+
   it('keeps a pool worker on its claim across a restart while its command runs, and sends only the report', async () => {
     const opencode = createFakeOpenCode({ metadata: { openchamber: { kind: 'workflow-agent', poolId: 'pool_1' } } });
     opencode.state.jobs = [opencode.job()];

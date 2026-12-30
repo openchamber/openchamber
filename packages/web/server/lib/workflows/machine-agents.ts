@@ -10,14 +10,15 @@ import { reply, workerNotice } from '../pools/mailbox.js';
 import type { JsonValue } from '../shared/json-values.js';
 import { WORKFLOW_PARKED, WorkflowAgentStopped } from './agent-session.js';
 import { isWorkflowSchema } from './contracts.js';
-import type { AgentPlacement, WorkflowAgentSessions, WorkflowSchema, WorkflowTurnOutcome } from './contracts.js';
+import type { AgentPlacement, TurnAddress, WorkflowAgentSessions, WorkflowSchema, WorkflowTurnOutcome } from './contracts.js';
 
 export const MACHINE_AGENT_PATH = '/api/openchamber/node/workflow-agent';
 export const REARM_MS = 60_000;
 export const MACHINE_RETRY_MS = 10_000;
 
 const idSchema = z.string().min(1).max(200);
-const addressSchema = z.object({ runId: idSchema, agentKey: idSchema, directory: z.string().min(1), schema: z.custom<WorkflowSchema>(isWorkflowSchema).optional() });
+const addressSchema = z.object({ runId: idSchema, agentKey: idSchema, directory: z.string().min(1), schema: z.custom<WorkflowSchema>(isWorkflowSchema).optional(),
+  handoff: z.boolean().optional(), peerRequests: z.array(idSchema).optional() });
 const sessionTargetSchema = z.object({ directory: z.string().min(1), sessionId: idSchema });
 const admissionSchema = addressSchema.extend({
   coordinator: z.boolean().optional(),
@@ -89,9 +90,11 @@ const ADMISSION_REFUSALS = new Set([
   'hub_only', 'node_refused', 'node_removed', 'refused_by_policy', 'enterprise_mode', 'agents_off', 'workflow_session_gone',
 ]);
 
-const addressOf = ({ runId, agentKey, schema }: { runId?: string | undefined; agentKey?: string | undefined; schema?: WorkflowSchema | undefined }, directory: string) => {
+const addressOf = ({ runId, agentKey, schema, handoff, coordinator, peerRequests }: TurnAddress, directory: string) => {
   if (!runId || !agentKey) throw new Error('An agent on another machine needs its run and key');
-  return schema ? { runId, agentKey, directory, schema } : { runId, agentKey, directory };
+  const requests = coordinator && peerRequests?.();
+  return { runId, agentKey, directory, ...(schema && { schema }), ...(handoff && { handoff }),
+    ...(coordinator && { coordinator }), ...(requests && requests.length && { peerRequests: requests }) };
 };
 
 const admissionIdOf = (input: { requestId?: string | undefined }) => {

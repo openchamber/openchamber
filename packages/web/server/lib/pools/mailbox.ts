@@ -9,6 +9,7 @@ import { areRemoteMachineFilesBlocked } from '../enterprise-mode.js';
 import { OpenChamberControlError } from '../openchamber-control/error.js';
 import { formatSyntheticConflictWarning, sendSyntheticWithConflictRecovery } from '../opencode/synthetic-conflict.js';
 import { knowledgeInput, readWorkerReport } from './contracts.js';
+import { storedId } from './names.js';
 import { captureArtifacts, capturedArtifacts, discardStagedArtifacts } from './artifacts.js';
 import type { createPoolRuntime } from './runtime.js';
 
@@ -25,6 +26,7 @@ export const reply = z.object({
   chunk: z.object({ index: z.number().int().nonnegative(), last: z.boolean(), text: z.string().max(120000) }).optional(),
 });
 export const workerNotice = address.extend({
+  peerRequest: z.string().optional(),
   runId: z.string(), agentKey: z.string(), sessionId: z.string(),
   id: z.string().regex(/^msg_[a-zA-Z0-9]{8,64}$/), kind: z.enum(['message', 'knowledge']), text: z.string().max(64000),
 });
@@ -33,6 +35,7 @@ export function noticeBody({ id, text, kind, runId }: z.infer<typeof workerNotic
     delivery: 'steer', resume: kind === 'message' };
 }
 export interface Route {
+  peerRequests?: string[];
   coordinator?: boolean | undefined;
   runId: string;
   agentKey: string;
@@ -66,11 +69,13 @@ export function createPoolMailbox(post: (session: string, message: SyntheticMess
       onConflict: (event) => console.warn(formatSyntheticConflictWarning('pools-mailbox', { sessionID: input.sessionId, entityId: input.runId }, event)),
     });
     if (outcome === 'aborted') throw new OpenChamberControlError('No current claim for this squad', 403);
+    if (input.peerRequest) (route.peerRequests ??= []).push(input.peerRequest);
   }
   async function exchange(session: string, poolId: string, input: JsonValue, action: string, poolFence?: string, reportId?: string) {
     const claim = claims.get(session);
     if (!claim) throw new Error('No current claim for this squad');
-    if (claim.route.runId !== poolId) {
+    const peer = claim.route.runId !== poolId;
+    if (peer) {
       if (action !== 'squad.message' || !claim.route.coordinator) throw new Error('Members do not message other squads. Tell your coordinator what you need from that squad; if you cannot go on without it, report state:"waiting" with that in the summary.');
       input = { ...z.record(z.string(), z.json()).parse(input), peer: poolId };
     }
@@ -99,6 +104,7 @@ export function createPoolMailbox(post: (session: string, message: SyntheticMess
       if (report?.artifacts?.length && z.object({ accepted: z.literal(true) }).safeParse(result.page).success) {
         discardStagedArtifacts(requestId, report.artifacts);
       }
+      if (peer && claim.route.peerRequests) claim.route.peerRequests = claim.route.peerRequests.filter(id => storedId(id) !== poolId);
       return result.page;
     } finally {
       clearTimeout(timeout);

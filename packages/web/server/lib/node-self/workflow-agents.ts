@@ -41,7 +41,9 @@ type TurnFile = Awaited<ReturnType<typeof openMachineWorkflowTurn>>;
 type Sessions = Pick<ReturnType<typeof createWorkflowAgentSessions>, 'start' | 'followUp' | 'attach' | 'interrupt' | 'readUsage' | 'sessionGone' | 'hasPrompt'>;
 
 interface Turn {
+  peerRequests?: string[];
   coordinator?: boolean | undefined;
+  handoff?: boolean | undefined;
   hub: string;
   runId: string;
   agentKey: string;
@@ -171,10 +173,12 @@ export function createNodeWorkflowAgents({ dataDir, sessions, holdAnswer, outbox
   });
 
   const observations = (turn: Turn, session: () => string | undefined) => {
-    if (!turn.runId.startsWith('pool_') || !poolMailbox) return {};
+    const delivery = { handoff: !!turn.handoff, peerRequests: () => turn.peerRequests ?? [] };
+    if (!turn.runId.startsWith('pool_') || !poolMailbox) return delivery;
     let previous: string | undefined;
     let checked: { keys: string; parked: boolean } | undefined;
     return {
+      ...delivery,
       observe(activity: 'active' | 'idle' | 'job') {
         const id = session();
         if (!id || previous === activity) return;
@@ -211,7 +215,7 @@ export function createNodeWorkflowAgents({ dataDir, sessions, holdAnswer, outbox
     const file = await openMachineWorkflowTurn(dataDir, key);
     const prior = file.saved;
     const turn: Turn = {
-      hub: caller.hub, runId: input.runId, agentKey: input.agentKey, directory: input.directory, coordinator: input.coordinator,
+      hub: caller.hub, runId: input.runId, agentKey: input.agentKey, directory: input.directory, coordinator: input.coordinator, handoff: input.handoff, peerRequests: input.peerRequests ?? [],
       title: request.action === 'workflow-agent.start' ? request.input.title : '', schema: input.schema, requestId: input.requestId,
     };
     const promptId = `msg_${key}`;
@@ -307,7 +311,8 @@ export function createNodeWorkflowAgents({ dataDir, sessions, holdAnswer, outbox
     const file = input.requestId ? await openMachineWorkflowTurn(dataDir, storageKey(caller.hub, input.requestId)) : null;
     if (input.runId.startsWith('pool_') && file?.saved && (file.saved.delivered ||
         file.saved.sessionId !== input.sessionId || file.saved.afterIdleId !== input.afterIdleId)) return { armed: false };
-    const turn: Turn = { hub: caller.hub, runId: input.runId, agentKey: input.agentKey, coordinator: input.coordinator, directory: input.directory, title: '', schema: input.schema, requestId: input.requestId };
+    const turn: Turn = { hub: caller.hub, runId: input.runId, agentKey: input.agentKey, coordinator: input.coordinator, handoff: input.handoff,
+      peerRequests: input.peerRequests ?? [], directory: input.directory, title: '', schema: input.schema, requestId: input.requestId };
     if (lifetime.signal.aborted) throw new WorkflowAgentStopped();
     if (gone || agentsOff) {
       const key = agentTurnKey(input.sessionId, input.afterIdleId);

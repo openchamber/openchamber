@@ -151,6 +151,7 @@ const savedResolution = z.object({
   decision: z.preprocess((value) => (value === 'limit' ? 'retry' : value), resolutionDecision), reason: text,
 });
 const attempt = z.object({
+  silentEnd: z.object({ idleId: z.string().optional(), context: contextLine, usage: usage.nullable().optional() }).optional(),
   idleSince: time, parked: z.boolean().optional(), jobRunning: z.boolean().optional(),
   questionAnswered: z.literal(true).optional(),
   requestedHelp: z.literal(true).optional(),
@@ -166,6 +167,8 @@ const attempt = z.object({
   resolution: savedResolution.optional(),
 });
 export const itemSchema = task.strip().extend({
+  silentEnds: z.number().int().nonnegative().optional(),
+  awaitingVerdict: z.literal(true).optional(),
   providerRetry: z.enum(['resume', 'fresh']).optional(),
   continuation: z.string().optional(),
   batch: z.number().int().positive().optional(),
@@ -193,7 +196,9 @@ export const messageInput = z.strictObject({
   text: z.string().trim().min(1).max(4000),
 });
 export const poolMessage = messageInput.extend({
+  fallbackFor: z.number().int().positive().optional(),
   peer: z.object({ squadId: key, title: text, incoming: z.boolean(), answered: z.boolean().optional(), seen: z.boolean().optional(),
+    deliveredAttempt: z.number().int().positive().optional(),
     sourceId: z.number().int().positive().optional(), leadReceipt: text.optional() }).optional(),
   id: z.number().int().positive(), at: z.number(), from: key, recipients: z.array(key),
   senderTask: key.optional(), senderAttempt: z.number().optional(), pending: z.array(key),

@@ -4,6 +4,7 @@ import { parked } from './member-wait.js';
 import { z } from 'zod';
 import { providerFailure } from '../watch/provider.js';
 import { parkCoordinator, resumeStopped, stopSquad } from './resume.js';
+import { acceptText, holdText, validateReport } from './reports.js';
 import { canAnalyze, dependenciesFor, dependencyMet, verifierOf } from './dependencies.js';
 import { resumeStep } from '../watch/continuation.js';
 import { coordinatorTitle, deriveTitle, squadTitle, taskTitle, titleInstruction } from './titles.js';
@@ -92,6 +93,7 @@ export function enqueue(pool: Pool, tasks: Task[], source?: string) {
 
 function requeue(task: Item) {
   rememberEnding(task);
+  delete task.awaitingVerdict;
   task.state = 'queued';
   task.queuedAt = Date.now();
   task.accepted = false;
@@ -184,6 +186,11 @@ export function mutate(pool: Pool, action: string, raw: JsonValue | undefined, e
     }
     if (resolution?.decision === 'cancel' && (item.state === 'queued' || item.state === 'blocked')) {
       dropWaiting(pool, item, reason);
+      return;
+    }
+    if (action === 'squad.accept' && item.state === 'blocked' && item.awaitingVerdict) {
+      acceptText(item);
+      completeResult(pool, item);
       return;
     }
     if (item.state !== 'done') throw new Error(`Choose a completed task. ${wayOut(item)}`);
@@ -420,6 +427,7 @@ function closeResult(pool: Pool, item: Item, { attempt, reason, dependents }: z.
     item.outcome = outcome ?? (report?.outcome === 'partial' ? 'partial' : report?.state === 'failed' || report?.outcome === 'fail' ? 'fail' : 'blocked');
     item.finishedAt ??= Date.now();
     delete item.continueAfterQuestion;
+    delete item.awaitingVerdict;
     readdressPending(pool, item);
   }
   item.closed = reason;
@@ -647,26 +655,6 @@ function requestCorrection(pool: Pool, item: Item, acceptance = false) {
   ask(pool, item, `${resultLabel(item)}: ${item.summary ?? 'Work requires review.'}`, advice + instruction + closing);
 }
 
-export function validateReport(item: Item, result: Report) {
-  if (item.replyTo && (result.tasks.length || (result.question && result.target && result.target !== 'owner'))) {
-    throw new Error('A read-only reply cannot assign tasks or request another role. Ask the owner instead.');
-  }
-  if (result.state === 'progress' || result.state === 'waiting') return;
-  if (result.state === 'needs-decision' && !result.question) throw new Error('Include the question for the owner');
-  if (result.decisions?.length) return;
-  if (result.question || result.state === 'failed' || result.outcome === 'blocked') return;
-  const more = (item.phaseIndex ?? 0) + 1 < (item.phases?.length ?? 0);
-  if (result.outcome === 'ready' && !more) throw new Error('This is the final phase. Report pass, fail or partial');
-  if (more && (!result.outcome || result.outcome === 'pass')) throw new Error('Report ready when this phase is complete');
-  if ((item.verifies || (item.legacyVerify && item.attempt?.reportRequired)) && !result.outcome) throw new Error('Verification needs an explicit outcome');
-  if ((item.verifies || item.legacyVerify) && result.outcome === 'pass' && result.findings?.length) throw new Error('Report open verification findings as fail or partial');
-  if (item.attempt?.reportRequired && !result.tasks.length && !result.evidence.length && !result.artifacts?.length &&
-    !result.findings?.length && result.outcome !== 'fail' && result.outcome !== 'partial') {
-    throw new Error('Provide evidence for completed work');
-  }
-  if ((item.verifies || item.requireAcceptance || item.legacyVerify) && result.outcome === 'pass' && !result.evidence.length && !result.artifacts?.length) throw new Error('Verification needs evidence');
-}
-
 export function settle(pool: Pool, item: Item, text: string, failure?: string, usage?: Usage | null, idleId?: string, context?: string) {
   const resolution = pool.state === 'stopping' ? undefined : item.attempt?.resolution;
   if (resolution && resolution.decision !== 'finish') {
@@ -709,6 +697,7 @@ export function settle(pool: Pool, item: Item, text: string, failure?: string, u
   }
   delete item.providerRetry;
   delete item.continuation;
+  if (!result && !failure && text && holdText(pool, item, text, usage, idleId, context)) return;
   if (!result && item.attempt?.reportRequired) failure ??= 'The worker ended without submitting a final report. What should it retry?';
   if (!failure && pool.state !== 'stopping') {
     if (!result) {
@@ -766,6 +755,10 @@ export function settle(pool: Pool, item: Item, text: string, failure?: string, u
     askBlocked(pool, item, failure);
     return;
   }
+  completeResult(pool, item, result);
+}
+
+function completeResult(pool: Pool, item: Item, result?: Report) {
   if (item.outcome === 'ready') {
     item.phaseIndex = (item.phaseIndex ?? 0) + 1;
     requeue(item);

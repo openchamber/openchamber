@@ -194,9 +194,9 @@ dispatch, recovery, stopping, ownership or delivery need a full record.
 Older squads use their authoritative body until their first write or detail
 read builds the projection.
 
-A claim without a final report can outlive the worker's turn. A
-completed turn without a valid report settles only once the session has had no
-running job for 30 seconds, counted again for each turn. A final report skips
+A claim without a final report can outlive the worker's turn. After a running
+job disappears, the worker has 30 seconds for the turn it wakes. Except for
+a coordinator with a delivered, unanswered peer request, a final report skips
 the grace period once the worker is idle. The closed report lists commands
 left running and the scheduler can start dependents immediately. A failed
 job read keeps an unfinished claim. An OpenCode without the job list (before 2.2.6)
@@ -300,16 +300,33 @@ the action list before the tool runs, so the generated plugin renames it in
 `execute.before`. The server renames it again for an attached OpenCode whose
 plugin predates the rename. No text an agent reads mentions the old names.
 
-### Why a turn without a report holds the claim
+### Turns without a report
 
 A worker ends its turn while a long command runs, and OpenCode wakes it with the
 result. Settling on that turn blocked the task with a parse error and ended
 its claim while the command was running, so a second writer could
 start. The wait lives in `../workflows/agent-session.ts`, which local and remote
 workers share, and each machine reads its own jobs. The 30 seconds cover the gap
-between the end of a command and the turn it wakes. They also delay the question
-to the owner when a worker simply answers in plain text: the job list does not
-say when a job ended, so the two cases look the same.
+between the end of an observed command and the turn it wakes.
+
+When a coordinated member ends a successful turn with text and no report,
+question, wait or running job, the hub saves the final assistant text part
+in attempt history and blocks the task for the coordinator. It trims the
+text and limits it to 2,000 characters including a trailing ellipsis when cut.
+Empty text, interruptions, errors and provider stalls keep their existing
+paths. Manual squads and decisions reserved for the lead keep owner review.
+The machine running the worker reads its transcript. A remote worker sends
+the text in the existing turn outbox, keyed by session and idle boundary.
+
+The coordinator receives the words with the calls for accepting the result
+or sending the member on. Acceptance applies the normal phase, check and
+dependency rules. A direct message resumes the member with the saved session
+binding. The first two consecutive endings without a report go to the
+coordinator. On the third the claim stays active and the lead immediately
+gets the silence alert with the last words. Any accepted member report,
+including progress or waiting, resets this task's count. The existing six empty passes cover inaction
+even when other tasks are queued. Saving the blocked task and scheduling
+the coordinator share one transaction. Recovery reuses the prompt ID.
 
 ### Why a restart wakes the worker before the owner
 
@@ -577,8 +594,17 @@ goes to the coordinator once. The coordinator can forward instructions to
 individual running or queued tasks with `squad.message {squadId,to:{task:"key"},text}`.
 The prompt supplies the public squad ID. With a peer's ID or exact title
 and no `to`, the message goes to that squad's coordinator. Both squads
-list the exchange in `squad.status`. After ten minutes without a reply
-or a receiver pass, `lead.board` shows up to three such messages. Earlier unaddressed
+list the exchange in `squad.status`. After ten minutes without a reply,
+`lead.board` shows up to three such messages. If a
+coordinator ends the turn that received a request without replying, its
+last words go to the asking coordinator with the first 300 characters of
+the request. The receiver waits for its own background jobs and subagents
+to finish before handing over text. For both members and coordinators only
+assistant text after the last incoming message counts. Without such text
+the request stays open on the board. The hub marks both copies answered and queues the notice in
+one transaction. A pending request stays pending. The notice is an answer
+and cannot trigger another automatic reply. Once delivered, it lets the
+asker repeat even the same request in the same turn. Earlier unaddressed
 instructions remain visible only to the coordinator. Manual squads still
 apply unaddressed instructions to current and future attempts. A sender cannot wake
 itself, and repeating a message to the same address in one attempt returns

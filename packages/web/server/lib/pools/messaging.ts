@@ -33,8 +33,31 @@ export function appendTeamContext(store: Store, pool: Pool, item: Item) {
   if (facts.length) attempt.prompt += `\nTeam facts:\n${facts.join('\n')}`;
 }
 
-export function peerPrompt({ peer, text }: Message) {
+export function peerPrompt({ peer, text, fallbackFor }: Message) {
+  if (fallbackFor) return text;
   return peer?.incoming ? `From the coordinator of "${peer.title}" (${peer.squadId}), a peer squad of your team:\n${text}\nReply with squad.message {squadId:"${peer.squadId}", text}.` : '';
+}
+
+export function finishPeerRequests(store: Store, pool: Pool, words: string, save: (pool: Pool) => void) {
+  const source = shownId(pool.poolId);
+  for (const message of pool.messages) {
+    const peer = message.peer;
+    if (!peer?.incoming || peer.leadReceipt || peer.seen || message.pending.length) continue;
+    if (!words || peer.answered || (peer.deliveredAttempt && peer.deliveredAttempt !== coordinatorTask(pool)?.attempts)) continue;
+    const asker = store.get(storedId(peer.squadId));
+    const manager = asker && coordinatorTask(asker);
+    if (!asker || !manager || asker.owner !== pool.owner || !['running', 'paused'].includes(asker.state)) continue;
+    const request = asker.messages.find(m => m.id === peer.sourceId && m.peer?.squadId === source && !m.peer.incoming);
+    if (!request?.peer || request.peer.answered || request.peer.leadReceipt) continue;
+    const title = pool.title ?? pool.goal;
+    const question = Array.from(message.text).slice(0, 300).join('');
+    const text = `"${title}" ended its turn without answering your request ("${question}"). Its last words: "${words}". If that does not answer it, ask again with squad.message {squadId:"${source}", text}.`;
+    peer.seen = peer.answered = request.peer.answered = true;
+    asker.messages.push({ id: asker.messages.length + 1, at: Date.now(), from: source, text, fallbackFor: request.id,
+      to: { task: manager.key }, recipients: [manager.key], pending: [manager.key],
+      peer: { incoming: true, answered: true, title, squadId: source } });
+    save(asker);
+  }
 }
 
 export class PeerCheck {
@@ -91,8 +114,10 @@ export function peerMessage(store: Store, pool: Pool, sender: Item | undefined, 
   const name = pool.title ?? pool.goal;
   const receiver = coordinatorTask(target);
   if (!receiver) throw new Error(`"${title}" has no coordinator to message. Ask the lead with openchamber_report {state:"needs-decision",summary,question}.`);
-  const duplicate = pool.messages.find(m => m.peer?.squadId === squadId && !m.peer.incoming && m.senderAttempt === sender.attempts && m.text === text);
-  if (duplicate) return duplicate.peer?.leadReceipt ?? publicMessage(duplicate);
+  const duplicate = pool.messages.findLast(m => m.peer?.squadId === squadId && !m.peer.incoming && m.senderAttempt === sender.attempts && m.text === text);
+  if (duplicate && !pool.messages.some(m => m.fallbackFor === duplicate.id && !m.pending.length)) {
+    return duplicate.peer?.leadReceipt ?? publicMessage(duplicate);
+  }
   if (pool.messages.length >= 1000) throw new Error('This squad has reached its message limit');
   const outgoing: Message = { id: pool.messages.length + 1, at: Date.now(), text, from: sender.key, to: { agent: squadId }, recipients: [squadId],
     senderTask: sender.key, senderAttempt: sender.attempts, pending: [], peer: { squadId, title, incoming: false } };
@@ -198,6 +223,16 @@ export function sendMessage(pool: Pool, { to, text }: z.infer<typeof messageInpu
   if ('agent' in to) candidates.sort((a, b) => (b.finishedAt ?? 0) - (a.finishedAt ?? 0));
   for (const task of candidates) {
     if (sender?.replyTo && (!task.attempt || task.attempt.report || task.attempt.delivered)) continue;
+    if (task.awaitingVerdict && task.state === 'blocked' && ('task' in to || 'tasks' in to)) {
+      task.state = 'queued';
+      task.queuedAt = Date.now();
+      task.continueAfterQuestion = true;
+      delete task.awaitingVerdict;
+      delete task.finishedAt;
+      recipients.set(task.key, task.key);
+      addressed.push({ key: task.key, attempt: task.attempts + 1 });
+      continue;
+    }
     const worker = nameOf(pool, task);
     if (worker && worker === name) continue;
     const recipient = 'tasks' in to ? task.key : worker ?? task.key;
@@ -229,7 +264,10 @@ export function messagePrompt(pool: Pool, item: Item) {
     m.addressed?.some(address => address.key === source.key && address.attempt === item.replyAttempt) ||
     (!m.addressed && 'task' in m.to && m.to.task === source.key)
   )) : [];
-  for (const message of pending) message.pending = message.pending.filter(key => key !== item.key);
+  for (const message of pending) {
+    message.pending = message.pending.filter(key => key !== item.key);
+    if (message.peer?.incoming) message.peer.deliveredAttempt = item.attempts + 1;
+  }
   return [
     ...pending.filter(m => m.peer).map(peerPrompt),
     ...(agreements.length ? [`Saved agreements for ${item.replyTo} (${agreements.length}, last 4 shown): ${JSON.stringify(agreements.slice(-4).map(publicMessage))}`] : []),

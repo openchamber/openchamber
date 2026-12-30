@@ -2,6 +2,7 @@ import { rememberFollowUps } from '../work-board/squad-items.js';
 import { automaticTargetError } from '../nodes/agent-target.js';
 import { z } from 'zod';
 import { createMessageId } from '../dispatch-results/runtime.js';
+import { lastReplyExcerpt } from '../dispatch-results/result-text.js';
 import { parseNodeKey } from '../nodes/paths.js';
 import { OpenChamberControlError } from '../openchamber-control/error.js';
 import { formatSyntheticConflictWarning, sendSyntheticWithConflictRecovery } from '../opencode/synthetic-conflict.js';
@@ -12,14 +13,15 @@ import type { DeliveredTurn, SyntheticMessage, WorkflowAgentSessions, WorkflowTu
 import { agentTurnKey, createWorkflowAgentRouter, type MachineAgentPort } from '../workflows/machine-agents.js';
 import { createInput, enqueueInput, readWorkerReport, type Attempt, type Item, type Pool, type Report, type Usage } from './contracts.js';
 import { allParked, checkWait, observeMember } from './member-wait.js';
-import { claim, create, eligibleTasks, enqueue, heldResources, mutate, projection, remember, resourcesFor, settle, validateReport } from './queue.js';
+import { claim, create, eligibleTasks, enqueue, heldResources, mutate, projection, remember, resourcesFor, settle } from './queue.js';
+import { validateReport } from './reports.js';
 import { parseSquadInput } from './input.js';
 import { batchId, batchResult, rememberEndings, taskEnding } from './task-ending.js';
 import { checkPlan, coordinatorTask, currentRequest, members, missingConclusion, NoCoordinatorProgress, reservedForLead, resultText, startRequest } from './coordinator.js';
 import { decideForSquad } from './coordinator-decisions.js';
 import { assignment } from './contracts.js';
 import { createWorkerAccess } from './worker-access.js';
-import { appendTeamContext } from './messaging.js';
+import { appendTeamContext, finishPeerRequests } from './messaging.js';
 import { captureArtifacts, capturedArtifacts, discardStagedArtifacts } from './artifacts.js';
 import type { SquadNote } from '../watch/contracts.js';
 import type { WorkSnapshot } from '../watch/attention.js';
@@ -87,11 +89,11 @@ export function createPoolRuntime(options: Options) {
     retry.unref?.();
   }
 
-  function update(id: string, change: (pool: Pool) => boolean) {
+  function update(id: string, change: (pool: Pool, save: (pool: Pool) => void) => boolean) {
     if (closed) return false;
     const owner = store.transaction(save => {
       const pool = store.get(id);
-      if (!pool || !change(pool)) return;
+      if (!pool || !change(pool, save)) return;
       supervision.checkpoint(pool);
       rememberEndings(pool);
       save(pool);
@@ -118,9 +120,10 @@ export function createPoolRuntime(options: Options) {
         const { kind } = note;
         const task = kind === 'question' ? pool.tasks.find(t => t.key === note.key) : undefined;
         const report = task?.history?.at(-1)?.report;
-        const category = pool.requests ? kind : task?.state === 'blocked' && !report ? 'missing'
+        const repeated = kind === 'stall' && pool.tasks.some(t => t.key === note.key && t.attempt?.silentEnd);
+        const category = repeated ? 'question' : pool.requests ? kind : task?.state === 'blocked' && !report ? 'missing'
           : task?.state === 'blocked' && report?.state === 'failed' && !report.question ? 'failed' : kind;
-        const stall = kind === 'stall' ? coordinatorTask(pool)?.attempt?.stallAt : undefined;
+        const stall = kind === 'stall' && !repeated ? coordinatorTask(pool)?.attempt?.stallAt : undefined;
         const collected = await options.collect?.(pool.owner, {
           id: note.id, squad: shownId(pool.poolId), kind: category, key: pool.requests ? undefined : note.key, text: shownNote(note.text),
           ...(stall !== undefined && { silence: { poolId: pool.poolId, at: stall } }),
@@ -193,16 +196,17 @@ export function createPoolRuntime(options: Options) {
       Object.assign(attempt, patch);
       supervision.watch(poolId, attempt);
     };
-    const complete = (text: string, error?: string, idleId?: string, context?: string, leftRunning?: string[]) => update(poolId, state => {
+    const complete = (text: string, error?: string, idleId?: string, context?: string, leftRunning?: string[]) => update(poolId, (state, save) => {
       const task = current(state);
       if (!task) return false;
       const delivered = task.attempt?.delivered;
       if (task.attempt?.report && leftRunning?.length) task.attempt.report.leftRunning = leftRunning;
       state.outbox = state.outbox.filter(note => note.kind !== 'stall' || note.key !== task.key);
-      settle(state, task, text, error, delivered ? delivered.usage : usage, idleId, context);
-      if (!error && task === coordinatorTask(state)) for (const message of state.messages) {
-        if (message.peer?.incoming && !message.peer.leadReceipt && !message.pending.length) message.peer.seen = true;
-      }
+      const clean = !error && !task.attempt?.providerStall && !task.attempt?.resolution && state.state !== 'stopping';
+      const words = clean ? lastReplyExcerpt(text.trim()) : '';
+      const manager = task === coordinatorTask(state);
+      settle(state, task, manager || !state.requests ? text : words, error, delivered ? delivered.usage : usage, idleId, context);
+      if (manager && words && !leftRunning?.length) finishPeerRequests(store, state, words, save);
       if (!error) checkLinks(state);
       return true;
     });
@@ -244,6 +248,10 @@ export function createPoolRuntime(options: Options) {
           })) wake();
         },
         coordinator: item === coordinatorTask(pool),
+        handoff: Boolean(pool.requests && !item.replyTo),
+        peerRequests: () => store.get(poolId)?.messages.flatMap(m =>
+          m.peer?.incoming && !m.peer.seen && !m.peer.answered && !m.peer.leadReceipt && !m.pending.length &&
+          m.peer.deliveredAttempt === item.attempts ? [m.peer.squadId] : []) ?? [],
         runId: poolId, agentKey: item.key, requestId: fence, signal,
         readDelivered(sessionId: string, idle: string | null) {
           const state = store.get(poolId);
@@ -367,6 +375,16 @@ export function createPoolRuntime(options: Options) {
         const attempt = item.attempt;
         if (!attempt) continue;
         const stopping = pool.state === 'stopping' || Boolean(attempt.resolution);
+        if (attempt.silentEnd) {
+          if (stopping && update(pool.poolId, state => {
+            const task = state.tasks.find(t => t.attempt?.fence === attempt.fence);
+            const end = task?.attempt?.silentEnd;
+            if (!task || !end) return false;
+            settle(state, task, '', undefined, end.usage, end.idleId, end.context);
+            return true;
+          })) wake();
+          continue;
+        }
         if (!live.has(attempt.fence) && (enabled || attempt.admitted || stopping)) {
           run(pool, item, attempt);
           started = true;
@@ -415,6 +433,7 @@ export function createPoolRuntime(options: Options) {
     const fence = remote?.fence ?? z.string().min(1).parse(poolFence);
     const reportId = z.string().min(1).max(512).optional().parse(remote?.reportId ?? poolReportId);
     let duplicate = false;
+    let resumeSilent = false;
     const accepted = update(id, pool => {
       const task = pool.tasks.find(t => t.state === 'running' && t.attempt?.fence === fence);
       const attempt = task?.attempt;
@@ -455,6 +474,9 @@ export function createPoolRuntime(options: Options) {
           delete request.passPending;
         }
       }
+      delete task.silentEnds;
+      resumeSilent = Boolean(attempt.silentEnd);
+      delete attempt.silentEnd;
       recordReport(attempt, report);
       delete attempt.parked;
       delete attempt.jobRunning;
@@ -492,7 +514,7 @@ export function createPoolRuntime(options: Options) {
     if (duplicate) return { accepted: true };
     if (!accepted) throw new OpenChamberControlError('Only the active worker may report for this attempt', 403);
     supervision.reported(fence);
-    if (body.state === 'needs-decision' || body.state === 'waiting') wake();
+    if (resumeSilent || body.state === 'needs-decision' || body.state === 'waiting') wake();
     if (!remote && artifacts?.length) discardStagedArtifacts(fence, artifacts);
     return { accepted: true };
   }

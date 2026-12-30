@@ -1,7 +1,7 @@
 import { createMessageId } from '../dispatch-results/message.js';
 import type { GlobalMessageStreamHub } from '../event-stream/global-hub.js';
 import { isRecord, isString } from '../shared/object-guards.js';
-import type { Attempt, Pool, Report } from './contracts.js';
+import type { Attempt, Item, Pool, Report } from './contracts.js';
 import { shownId } from './names.js';
 import { coordinatorTask } from './coordinator.js';
 import { progressEvents, PROVIDER_TIMEOUT, type Probe } from '../watch/provider.js';
@@ -9,6 +9,14 @@ import { progressEvents, PROVIDER_TIMEOUT, type Probe } from '../watch/provider.
 const MINUTE = 60_000;
 const QUIET = 15 * MINUTE;
 const quietFor = (stalls = 0) => QUIET * 2 ** Math.min(stalls, 3);
+
+export function memberStall(pool: Pool, item: Item, attempt: Attempt, since: number, now: number, words?: string) {
+  const where = attempt.placed?.name ?? (attempt.sessionId ? 'local' : 'pending placement');
+  const worker = attempt.sessionId ?? 'awaiting admission';
+  const resolve = attempt.report ? '' : ` If the worker cannot continue, squad.resolve with squad:{key:"${item.key}",attempt:${item.attempts},decision:"retry" or "cancel",reason} stops it.`;
+  pool.outbox.push({ id: createMessageId(now), key: item.key, kind: 'stall',
+    text: `Squad ${shownId(pool.poolId)}, task ${item.key} on ${where} (${worker}): no observed progress for ${Math.floor((now - since) / MINUTE)} minutes. Check squad.status and the worker before intervening. A long command or lost connection can explain the silence. The claim remains active.${resolve}${words ? ` Its last words: "${words}".` : ''}` });
+}
 
 export type PoolEvents = Pick<GlobalMessageStreamHub, 'subscribeEvent'>;
 interface Options {
@@ -107,17 +115,13 @@ export function createSupervision({ events, update, wake, runsCommand, unanswere
         attempt.stallAt = now;
         attempt.stalls = (attempt.stalls ?? 0) + 1;
         attempt.progressAt = entry.at;
-        const where = attempt.placed?.name ?? (attempt.sessionId ? 'local' : 'pending placement');
-        const worker = attempt.sessionId ?? 'awaiting admission';
         if (item === coordinatorTask(pool)) {
+          const where = attempt.placed?.name ?? (attempt.sessionId ? 'local' : 'pending placement');
           pool.outbox.push({ id: createMessageId(now), key: item.key, kind: 'stall',
             text: `Squad ${shownId(pool.poolId)}: coordinator silent on ${where} for ${Math.floor((now - entry.at) / MINUTE)} minutes. The claim remains active. Check squad.status before intervening.` });
           return true;
         }
-        pool.outbox.push({ id: createMessageId(now), key: item.key, kind: 'stall',
-          text: `Squad ${shownId(pool.poolId)}, task ${item.key} on ${where} (${worker}): no observed progress for ${Math.floor((now - entry.at) / MINUTE)} minutes. Check squad.status and the worker before intervening. A long command or lost connection can explain the silence. The claim remains active.${attempt.report
-            ? ''
-            : ` If the worker cannot continue, squad.resolve with squad:{key:"${item.key}",attempt:${item.attempts},decision:"retry" or "cancel",reason} stops it.`}` });
+        memberStall(pool, item, attempt, entry.at, now);
         return true;
       });
       if (changed && directory && entry.local) {
@@ -199,6 +203,7 @@ export function createSupervision({ events, update, wake, runsCommand, unanswere
     pool.outbox = pool.outbox.filter(note => {
       if (note.kind !== 'stall') return true;
       const attempt = pool.tasks.find(task => task.key === note.key)?.attempt;
+      if (attempt?.silentEnd) return true;
       return attempt && !waiting(attempt) && !attempt.delivered && attempt.stallAt !== undefined && attempt.stallAt >= (attempt.progressAt ?? 0);
     });
     return before !== pool.outbox.length;

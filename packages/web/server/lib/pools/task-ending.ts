@@ -4,6 +4,7 @@ import { shownId } from './names.js';
 export const batchId = (poolId: string, batch: number) => `${shownId(poolId)}#${batch}`;
 
 function ending(task: Item): Item['firstEnding'] {
+  if (task.state === 'blocked' && task.awaitingVerdict) return;
   const report = task.history?.at(-1)?.report;
   if (task.state === 'cancelled') return { state: 'stopped', reason: task.reason ?? 'cancelled by owner' };
   if (task.state === 'blocked' && !report?.question && report?.state !== 'needs-decision' && report?.outcome !== 'blocked') {
