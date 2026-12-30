@@ -67,6 +67,29 @@ describe('theme look', () => {
     expect(css).toContain('color-mix(in srgb, #14283c 75%, var(--oc-shell-default))');
   });
 
+  test('paints sidebar and header gradients over the shared window surface', () => {
+    const css = look({
+      parts: {
+        sidebar: { gradient: { kind: 'linear', angle: 180, stops: [{ color: '#f59e0b58' }, { color: '#f59e0b00', position: 90 }] } },
+        header: { gradient: { kind: 'radial', geometry: 'circle', position: 'top-left', stops: [{ color: '#10b98140', position: 0 }, { color: '#10b98100', position: 100 }] } },
+      },
+    });
+    expect(css).toContain(':root [data-theme-part="sidebar"] {\n  --sidebar: transparent !important;');
+    expect(css).toContain('background-image: linear-gradient(180deg, #f59e0b58, #f59e0b00 90%) !important;');
+    expect(css).toContain(':root [data-theme-part="header"] {\n  background-image: radial-gradient(circle at left top, #10b98140 0%, #10b98100 100%) !important;');
+    expect(css).toContain('background-repeat: no-repeat !important;');
+    expect(css).toContain('background-size: 100% 100% !important;');
+  });
+
+  test('a state can replace a part gradient under its attribute and defaults linear angle', () => {
+    const css = look({
+      parts: { sidebar: { gradient: { kind: 'linear', stops: [{ color: '#f59e0b58' }, { color: '#f59e0b00', position: 90 }] } } },
+      states: { activity: { busy: { parts: { header: { gradient: { kind: 'linear', angle: 90, stops: [{ color: '#10b98140' }, { color: '#10b98100', position: 50 }] } } } } } },
+    });
+    expect(css).toContain('background-image: linear-gradient(180deg, #f59e0b58, #f59e0b00 90%) !important;');
+    expect(css).toContain(':root[data-oc-activity="busy"] [data-theme-part="header"] {\n  background-image: linear-gradient(90deg, #10b98140, #10b98100 50%) !important;');
+  });
+
   test('keeps custom chat backgrounds visible through the scrolling layer', () => {
     expect(look({ parts: { chat: { background: '#112233' } } })).toContain('--oc-transcript-fill: transparent;');
     expect(look({ states: { activity: { busy: { background: { dim: 0.5 } } } } }))

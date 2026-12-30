@@ -82,6 +82,10 @@ mkdir -p ~/.config/openchamber/themes
 
 `"corners": 0` ですべての角が四角になり、`1` で OpenChamber 本来の角のまま、`2` で丸みが 2 倍になります。
 
+### サイドバーとヘッダーのグラデーション
+
+`parts.sidebar.gradient` と `parts.header.gradient` は、チャットやカードの色を変えずにサイドバーまたはヘッダーへ線形または放射グラデーションを描きます。グラデーションは `{ "kind": "linear", "angle": 180, "stops": [{ "color": "#f59e0b33", "position": 0 }, { "color": "#f59e0b00", "position": 90 }] }` または `{ "kind": "radial", "geometry": "circle", "position": "top-left", "stops": [...] }` の形式です。`angle` は 0〜360 度（既定 180）、`geometry` は `circle` または `ellipse`（既定 `ellipse`）、`position` は背景位置の名前を使います。`stops` は 2〜16 色で、0〜100 の省略可能な `position` を指定できます。半透明の位置はウィンドウ背景へ溶け込みます。
+
 ### 各部分
 
 `parts` はアプリの各部分にオプションを設定します。

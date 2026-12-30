@@ -77,6 +77,8 @@ Replacing the image file updates open windows. Remove `image` and the file to dr
 
 `windowTint` sets the shared color behind the header, sidebar, icon rail and panel gaps. Use `"windowTint": "#18406080"` for blue at 50% opacity over native blur or the solid window background. The last byte is opacity (`00` clear, `ff` opaque). Omit it for automatic tinting. A state can override it.
 
+`parts.sidebar.gradient` and `parts.header.gradient` paint a gradient behind the sidebar or header: `{ "kind": "linear", "angle": 180, "stops": [{ "color": "#f59e0b33", "position": 0 }, { "color": "#f59e0b00", "position": 90 }] }` or `{ "kind": "radial", "geometry": "circle", "position": "top-left", "stops": [...] }`. `angle` is 0 to 360 degrees (default 180); radial `geometry` is `circle` or `ellipse` (default `ellipse`) and `position` takes the `background.position` names; `stops` has 2 to 16 `{ "color", "position" }` entries with `position` 0 to 100 percent (optional). Translucent stops fade to the window background behind the part, leaving the chat and cards unchanged.
+
 ## Parts
 
 `parts` sets options on parts of the app; every option is optional. An edge is `{ "color": "...", "width": 1 }` (width 0 to 4 pixels). A shadow is `{ "color": "...", "x": 0, "y": 0, "blur": 0, "spread": 0 }` in pixels (`x`, `y` -32 to 32, `blur` 0 to 64, `spread` -16 to 16).
@@ -84,6 +86,8 @@ Replacing the image file updates open windows. Remove `image` and the file to dr
 - `chat`: `background`, the chat column behind the messages and the composer.
 - `contextPanel`: `background`, the open side or bottom card. The gaps around it use `windowTint`.
 - `workStatus`: `background` of the floating panel and mobile pane. The docked column stays transparent between cards.
+- `sidebar`: `gradient`, described above.
+- `header`: `gradient`, described above.
 - `userMessage`: `background`, `foreground`, `border`, `accentEdge` (a stronger edge where the text starts), `corners`: `round` or `square`.
 - `composer`: `background`, `border`, `shadow`; `focusBorderColor` and `focusShadow` while the user types.
 - `sessionRow`: `selectedBackground`, `selectedForeground`, `selectedEdge` for the open session's row; `busy`, `waiting`, `failed`, each `{ "background", "foreground" }`, for rows whose session is in that state.
@@ -94,7 +98,7 @@ Keep what floats over the scrolling chat opaque (the composer, the work status p
 
 ## States
 
-`states` changes the theme while something holds. Each state takes `colors` (any color role except `syntax`, merged over the theme's own), `background` (`dim`, `dimColor`, `pattern`), `windowTint` and `parts`, all optional.
+`states` changes the theme while something holds. Each state takes `colors` (any color role except `syntax`, merged over the theme's own), `background` (`dim`, `dimColor`, `pattern`), `windowTint` and `parts` (including sidebar and header gradients), all optional.
 
 - `activity`: the open session. `busy` while the agent works, `waiting` while a permission or a question waits on the user, `failed` after a run that ended in an error, `idle` otherwise.
 - `agent`: the agent the composer has selected, by name, such as `build` or `plan`.

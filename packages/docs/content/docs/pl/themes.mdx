@@ -82,6 +82,10 @@ Obraz stoi w miejscu za czatem, gdy panele się otwierają i zamykają. `dim`, o
 
 `"corners": 0` robi wszystkie rogi kwadratowe, `1` zostawia rogi OpenChamber, a `2` zaokrągla je dwa razy mocniej.
 
+### Gradienty paska bocznego i nagłówka
+
+`parts.sidebar.gradient` i `parts.header.gradient` rysują liniowy lub promienisty gradient na pasku bocznym albo nagłówku, pozostawiając kolory czatu i kart bez zmian. Gradient to `{ "kind": "linear", "angle": 180, "stops": [{ "color": "#f59e0b33", "position": 0 }, { "color": "#f59e0b00", "position": 90 }] }` lub `{ "kind": "radial", "geometry": "circle", "position": "top-left", "stops": [...] }`. `angle` mieści się w zakresie 0–360 stopni (domyślnie 180), `geometry` to `circle` lub `ellipse` (domyślnie `ellipse`), a `position` przyjmuje nazwy pozycji tła. `stops` zawiera 2–16 kolorów z opcjonalnym `position` od 0 do 100; półprzezroczyste punkty przechodzą w tło okna.
+
 ### Części
 
 `parts` ustawia opcje dla części aplikacji:

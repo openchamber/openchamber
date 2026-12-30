@@ -160,14 +160,25 @@ export interface ThemePattern {
   size?: number;
 }
 
+type ThemePosition = 'center' | 'top' | 'bottom' | 'left' | 'right' | 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right';
+
 export interface ThemeBackground {
   image?: string;
   fit?: 'cover' | 'contain' | 'tile';
-  position?: 'center' | 'top' | 'bottom' | 'left' | 'right' | 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right';
+  position?: ThemePosition;
   dim?: number;
   dimColor?: string;
   pattern?: ThemePattern;
 }
+
+export interface ThemeGradientStop {
+  color: string;
+  position?: number;
+}
+
+export type ThemeGradient =
+  | { kind: 'linear'; angle?: number; stops: ThemeGradientStop[] }
+  | { kind: 'radial'; geometry?: 'circle' | 'ellipse'; position?: ThemePosition; stops: ThemeGradientStop[] };
 
 export interface ThemeRowLook {
   background?: string;
@@ -178,6 +189,8 @@ export interface ThemeParts {
   chat?: { background?: string };
   contextPanel?: { background?: string };
   workStatus?: { background?: string };
+  sidebar?: { gradient?: ThemeGradient };
+  header?: { gradient?: ThemeGradient };
   userMessage?: {
     background?: string;
     foreground?: string;

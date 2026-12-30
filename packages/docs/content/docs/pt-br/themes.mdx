@@ -82,6 +82,10 @@ A imagem fica parada atrás do chat enquanto os painéis abrem e fecham. `dim`, 
 
 `"corners": 0` deixa todos os cantos retos, `1` mantém os cantos do próprio OpenChamber e `2` os deixa duas vezes mais arredondados.
 
+### Gradientes na barra lateral e no cabeçalho
+
+`parts.sidebar.gradient` e `parts.header.gradient` pintam um gradiente linear ou radial na barra lateral ou no cabeçalho enquanto o chat e os cartões mantêm suas cores. Um gradiente é `{ "kind": "linear", "angle": 180, "stops": [{ "color": "#f59e0b33", "position": 0 }, { "color": "#f59e0b00", "position": 90 }] }` ou `{ "kind": "radial", "geometry": "circle", "position": "top-left", "stops": [...] }`. `angle` vai de 0 a 360 graus (padrão 180), `geometry` é `circle` ou `ellipse` (padrão `ellipse`) e `position` usa os nomes das posições do fundo. `stops` contém de 2 a 16 cores com uma `position` opcional de 0 a 100; paradas translúcidas se dissolvem no fundo da janela.
+
 ### Partes
 
 `parts` define opções para partes do app:

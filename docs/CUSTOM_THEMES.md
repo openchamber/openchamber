@@ -164,6 +164,45 @@ The icon rail shares the window background. Older themes still load, but OpenCha
 
 Set `"windowTint": "#18406080"` at the top level to tint the header, sidebar, icon rail and gaps between panels blue at 50% opacity. The last two hex digits set opacity: `00` leaves the blur clear, `ff` hides it. Without blur, the tint goes over the solid window background. You can also use `rgba(24, 64, 96, 0.5)` or `transparent`, or override `windowTint` in a state. Omit it for the automatic tint. OpenChamber ignores separate header, sidebar and icon rail fills in older themes.
 
+`parts.sidebar.gradient` and `parts.header.gradient` paint a gradient behind the sidebar or header instead of a flat fill:
+
+```json
+{
+  "parts": {
+    "sidebar": {
+      "gradient": {
+        "kind": "linear",
+        "angle": 180,
+        "stops": [
+          { "color": "#f59e0b33", "position": 0 },
+          { "color": "#f59e0b00", "position": 90 }
+        ]
+      }
+    },
+    "header": {
+      "gradient": {
+        "kind": "linear",
+        "angle": 90,
+        "stops": [
+          { "color": "#f59e0b26", "position": 0 },
+          { "color": "#f59e0b00", "position": 35 }
+        ]
+      }
+    }
+  }
+}
+```
+
+| Field | Value |
+|---|---|
+| `kind` | `linear` or `radial` |
+| `angle` | Linear only: 0 to 360 degrees, default 180 (top to bottom) |
+| `geometry` | Radial only: `circle` or `ellipse` (default `ellipse`) |
+| `position` | Radial only: `center` (default), `top`, `bottom`, `left`, `right` or a corner such as `top-left` |
+| `stops` | 2 to 16 `{ "color": "...", "position": 0 }` entries; `position` is 0 to 100 percent and optional |
+
+Stop colours may be translucent: they fade to the window background behind the part, while the chat, cards and composer keep their own colors. The sidebar's section headers inherit the painted gradient. `parts.sidebar` and `parts.header` accept only `gradient`; older solid `background` fills on those parts and `parts.iconRail.background` are still ignored.
+
 ### The hairline edge
 
 Panels, cards, the composer and menus have a hairline edge. `colors.surface.edge` colors it everywhere at once.
@@ -177,6 +216,8 @@ Panels, cards, the composer and menus have a hairline edge. `colors.surface.edge
 | `chat` | `background`: the chat column behind the messages and the composer |
 | `contextPanel` | `background`: the open side or bottom card, excluding the gaps around it |
 | `workStatus` | `background` of the floating panel and mobile pane. The docked column stays transparent between cards. |
+| `sidebar` | `gradient`: a linear or radial gradient behind the sidebar |
+| `header` | `gradient`: a linear or radial gradient behind the header |
 | `userMessage` | `background`, `foreground` (its text), `border`, `accentEdge` (a stronger edge where the text starts), `corners`: `round` or `square` |
 | `composer` | `background`, `border`, `shadow`; `focusBorderColor` and `focusShadow` while you type in it |
 | `sessionRow` | `selectedBackground`, `selectedForeground`, `selectedEdge` (an edge where the open session's row starts); `busy`, `waiting` and `failed`, each with `background` and `foreground`, for rows whose session is in that state |
@@ -200,7 +241,7 @@ Keep what floats over the scrolling chat opaque, such as the composer and the wo
 
 ### Change with what the app is doing
 
-`states` changes the theme while something holds. Each state takes `colors` (any color role except `syntax`, merged over the theme's own; states fill in the derived colors the same way), `background` (`dim`, `dimColor`, `pattern`), `windowTint` and `parts`, all optional.
+`states` changes the theme while something holds. Each state takes `colors` (any color role except `syntax`, merged over the theme's own; states fill in the derived colors the same way), `background` (`dim`, `dimColor`, `pattern`), `windowTint` and `parts` (including sidebar and header gradients), all optional.
 
 | Group | States |
 |---|---|

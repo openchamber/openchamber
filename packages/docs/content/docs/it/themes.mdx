@@ -82,6 +82,10 @@ L'immagine resta ferma dietro la chat mentre i pannelli si aprono e si chiudono.
 
 `"corners": 0` rende squadrati tutti gli angoli, `1` mantiene gli angoli di OpenChamber, e `2` li rende due volte più arrotondati.
 
+### Sfumature di barra laterale e intestazione
+
+`parts.sidebar.gradient` e `parts.header.gradient` disegnano una sfumatura lineare o radiale su barra laterale o intestazione mentre chat e schede mantengono i propri colori. Una sfumatura è `{ "kind": "linear", "angle": 180, "stops": [{ "color": "#f59e0b33", "position": 0 }, { "color": "#f59e0b00", "position": 90 }] }` oppure `{ "kind": "radial", "geometry": "circle", "position": "top-left", "stops": [...] }`. `angle` va da 0 a 360 gradi (predefinito 180), `geometry` è `circle` o `ellipse` (predefinito `ellipse`) e `position` usa i nomi delle posizioni dello sfondo. `stops` contiene da 2 a 16 colori con una `position` facoltativa da 0 a 100; le fermate traslucide sfumano nello sfondo della finestra.
+
 ### Parti
 
 `parts` imposta opzioni su singole parti dell'app:

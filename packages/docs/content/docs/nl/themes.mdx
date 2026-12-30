@@ -82,6 +82,10 @@ De afbeelding blijft stil achter de chat staan terwijl panelen open- en dichtgaa
 
 `"corners": 0` maakt alle hoeken recht, `1` houdt de eigen hoeken van OpenChamber, en `2` maakt ze twee keer zo rond.
 
+### Verlopen voor zijbalk en kopbalk
+
+`parts.sidebar.gradient` en `parts.header.gradient` schilderen een lineair of radiaal verloop achter de zijbalk of kopbalk terwijl chat en kaarten hun eigen kleuren houden. Een verloop is `{ "kind": "linear", "angle": 180, "stops": [{ "color": "#f59e0b33", "position": 0 }, { "color": "#f59e0b00", "position": 90 }] }` of `{ "kind": "radial", "geometry": "circle", "position": "top-left", "stops": [...] }`. `angle` loopt van 0 tot 360 graden (standaard 180), `geometry` is `circle` of `ellipse` (standaard `ellipse`) en `position` gebruikt de namen van de achtergrondposities. `stops` bevat 2 tot 16 kleuren met een optionele `position` van 0 tot 100 procent; doorschijnende stops vloeien over in de vensterachtergrond.
+
 ### Onderdelen
 
 `parts` stelt opties in voor onderdelen van de app:

@@ -1,4 +1,4 @@
-import type { Theme, ThemeBackground, ThemeEdge, ThemeParts, ThemeShadow, ThemeStateVariant } from '@/types/theme';
+import type { Theme, ThemeBackground, ThemeEdge, ThemeGradient, ThemeParts, ThemeShadow, ThemeStateVariant } from '@/types/theme';
 import { colorAlpha, opaqueColor } from './color';
 import { themes } from './themes';
 
@@ -11,6 +11,12 @@ const part = (name: string) => `[data-theme-part="${name}"]`;
 const px = (value: number | undefined) => `${value ?? 0}px`;
 const edgeLine = (edge: ThemeEdge) => `${px(edge.width ?? 1)} solid ${edge.color}`;
 const shadowValue = (shadow: ThemeShadow) => `${px(shadow.x)} ${px(shadow.y)} ${px(shadow.blur)} ${px(shadow.spread)} ${shadow.color}`;
+
+function gradientCss(gradient: ThemeGradient): string {
+  const stops = gradient.stops.map(({ color, position }) => position === undefined ? color : `${color} ${position}%`).join(', ');
+  if (gradient.kind === 'radial') return `radial-gradient(${gradient.geometry ?? 'ellipse'} at ${POSITIONS[gradient.position ?? 'center']}, ${stops})`;
+  return `linear-gradient(${gradient.angle ?? 180}deg, ${stops})`;
+}
 
 type Rule = [selector: string, declarations: string[]];
 
@@ -51,6 +57,23 @@ function partRules(parts: ThemeParts): Rule[] {
     const list = declarations(entries);
     if (list.length > 0) rules.push([selector, list]);
   };
+  const sidebarGradient = parts.sidebar?.gradient;
+  if (sidebarGradient) {
+    add(part('sidebar'), [
+      ['--sidebar', 'transparent'],
+      ['background-image', gradientCss(sidebarGradient)],
+      ['background-repeat', 'no-repeat'],
+      ['background-size', '100% 100%'],
+    ]);
+  }
+  const headerGradient = parts.header?.gradient;
+  if (headerGradient) {
+    add(part('header'), [
+      ['background-image', gradientCss(headerGradient)],
+      ['background-repeat', 'no-repeat'],
+      ['background-size', '100% 100%'],
+    ]);
+  }
   add(part('chat'), [['background-color', parts.chat?.background]]);
   const panel = parts.contextPanel?.background;
   if (panel) {

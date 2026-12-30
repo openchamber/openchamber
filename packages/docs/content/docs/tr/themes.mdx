@@ -82,6 +82,10 @@ Paneller açılıp kapanırken resim sohbetin arkasında yerinde durur. 0 ile 1 
 
 `"corners": 0` tüm köşeleri keskin yapar, `1` OpenChamber'ın kendi köşelerini korur, `2` ise onları iki kat yuvarlak yapar.
 
+### Kenar çubuğu ve başlık gradyanları
+
+`parts.sidebar.gradient` ve `parts.header.gradient`, sohbet ve kartların renklerini korurken kenar çubuğuna veya başlığa doğrusal ya da radyal bir gradyan çizer. Bir gradyan `{ "kind": "linear", "angle": 180, "stops": [{ "color": "#f59e0b33", "position": 0 }, { "color": "#f59e0b00", "position": 90 }] }` veya `{ "kind": "radial", "geometry": "circle", "position": "top-left", "stops": [...] }` biçimindedir. `angle` 0–360 derece (varsayılan 180), `geometry` `circle` veya `ellipse` (varsayılan `ellipse`) olur ve `position` arka plan konum adlarını kullanır. `stops` 2–16 renk içerir; her renge 0–100 arasında isteğe bağlı bir `position` eklenebilir. Yarı saydam duraklar pencere arka planına karışır.
+
 ### Bölümler
 
 `parts`, uygulamanın bölümleri için seçenekleri ayarlar:

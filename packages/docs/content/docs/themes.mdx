@@ -82,6 +82,10 @@ The picture stays still behind the chat while panels open and close. `dim`, from
 
 `"corners": 0` makes every corner square, `1` keeps OpenChamber's own corners, and `2` makes them twice as round.
 
+### Sidebar and header gradients
+
+`parts.sidebar.gradient` and `parts.header.gradient` paint a linear or radial gradient on the sidebar or header while the chat and cards keep their colors. A gradient is `{ "kind": "linear", "angle": 180, "stops": [{ "color": "#f59e0b33", "position": 0 }, { "color": "#f59e0b00", "position": 90 }] }` or `{ "kind": "radial", "geometry": "circle", "position": "top-left", "stops": [...] }`. `angle` is 0 to 360 degrees (default 180); `geometry` is `circle` or `ellipse` (default `ellipse`) and `position` takes the background position names. `stops` holds 2 to 16 colors with an optional `position` from 0 to 100 percent; translucent stops fade to the window background.
+
 ### Parts
 
 `parts` sets options on parts of the app:
