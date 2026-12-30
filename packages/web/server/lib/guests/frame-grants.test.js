@@ -110,4 +110,41 @@ describe('extension files by grant', () => {
     await request(app).delete('/api/guests/frame-test').expect(204);
     await request(app).get(`/api/guest-files/${grant}/index.html`).expect(404);
   });
+
+  test('a tool-only extension with a frame can mint frame grants, serve assets, and use storage', async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'oc-tool-frame-grant-')); roots.push(root);
+    const packageRoot = path.join(root, 'package');
+    await fs.mkdir(path.join(packageRoot, 'tool'), { recursive: true });
+    await fs.writeFile(path.join(packageRoot, 'package.json'), JSON.stringify({
+      name: 'tool-frame-only',
+      version: '1.0.0',
+      openchamber: {
+        apiVersion: 1,
+        contributes: {
+          panel: { id: 'tool-frame-only', name: 'Tool Frame Only', icon: 'bar-chart-line' },
+          tools: [{ match: 'metrics_*', output: 'frame', frame: { entry: 'tool/index.html', height: 200 } }],
+        },
+      },
+    }));
+    await fs.writeFile(path.join(packageRoot, 'tool', 'index.html'), '<script src="main.js"></script>');
+    await fs.writeFile(path.join(packageRoot, 'tool', 'main.js'), 'void 0;');
+
+    const app = express();
+    registerGuestRoutes(app, { openchamberDataDir: root, resolveGitBinaryForSpawn: () => 'git' });
+    await request(app).post('/api/guests').send({ path: packageRoot }).expect(201);
+
+    const { grant } = (await request(app).post('/api/guests/tool-frame-only/frame-grant').expect(200)).body;
+    expect((await request(app).get(`/api/guest-files/${grant}/tool/index.html`).expect(200)).text).toContain('src="main.js"');
+    expect((await request(app).get(`/api/guest-files/${grant}/tool/main.js`).expect(200)).text).toBe('void 0;');
+
+    await request(app).put('/api/guests/tool-frame-only/capabilities')
+      .send({ granted: ['toolFrames'], toolFrames: ['metrics_*'] })
+      .expect(200);
+    await request(app).post('/api/guests/tool-frame-only/storage')
+      .send({ op: 'set', key: 'view', value: 'compact' })
+      .expect(200);
+    expect((await request(app).post('/api/guests/tool-frame-only/storage')
+      .send({ op: 'get', key: 'view' })
+      .expect(200)).body).toMatchObject({ found: true, value: 'compact' });
+  });
 });

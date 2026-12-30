@@ -872,7 +872,7 @@ export const registerGuestRoutes = (app: Application, {
         return res.status(400).json({ error: 'invalid-request' });
       }
       const granted = parsed.data.granted;
-      const recorded = await recordGuestCapabilityGrants(persistPath, guest.id, granted, { urlSchemes: parsed.data.urlSchemes });
+      const recorded = await recordGuestCapabilityGrants(persistPath, guest.id, granted, { urlSchemes: parsed.data.urlSchemes, toolFrames: parsed.data.toolFrames });
       if (!recorded.ok) {
         return res.status(recorded.status).json(recorded.body);
       }

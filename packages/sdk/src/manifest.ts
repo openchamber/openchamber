@@ -14,7 +14,8 @@ import type { PublicSessionEvents, SessionEventsContribution } from './session-e
 import type { ServiceScheduleEntry } from './service-host.ts';
 import type { WaitContribution } from './waits.ts';
 import type { GuestToolAccent, GuestToolContribution } from './tool-presentation-schemas.ts';
-export type { GuestToolAccent, GuestToolContribution } from './tool-presentation-schemas.ts';
+export type { GuestToolAccent, GuestToolContribution, GuestToolFrame } from './tool-presentation-schemas.ts';
+export { GUEST_TOOL_PAYLOAD_MAX } from './contract.ts';
 import type { OpenCodePluginContribution } from './opencode-plugin.ts';
 
 export const PANEL_ID = /^[a-z][a-z0-9-]*$/;
@@ -109,7 +110,7 @@ export const GUEST_TOOL_CARD_TONES_MAX = 16;
 export const GUEST_TOOL_CARD_TONE_KEY_MAX = 64;
 export const GUEST_TOOL_CARD_URL_MAX = 2048;
 
-export const GUEST_TOOL_OUTPUTS = ['auto', 'text', 'json', 'markdown', 'code', 'table', 'card'] as const;
+export const GUEST_TOOL_OUTPUTS = ['auto', 'text', 'json', 'markdown', 'code', 'table', 'card', 'frame'] as const;
 
 export type GuestToolOutput = (typeof GUEST_TOOL_OUTPUTS)[number];
 

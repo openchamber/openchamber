@@ -15,6 +15,7 @@ import { Icon } from '@/components/icon/Icon';
 import type { IconName } from '@/components/icon/icons';
 import { useI18n, type I18nKey } from '@/lib/i18n';
 import { SESSION_EVENT_LABEL_KEYS } from '@/lib/guests/session-event-labels';
+import { guestToolFrameMatches } from '@/lib/guests/install';
 import type { InstalledGuest } from '@/lib/guests/types';
 import { guestPanelOpensHere } from '@/lib/guests/phone';
 
@@ -44,6 +45,7 @@ const CAPABILITY_ROWS = {
   opencodePlugin: { icon: 'puzzle', titleKey: 'settings.extensions.capability.opencodePlugin', detailKey: 'settings.extensions.capability.opencodePlugin.detail' },
   links: { icon: 'link', titleKey: 'settings.extensions.capability.links', detailKey: 'settings.extensions.capability.links.detail' },
   inlineWidgets: { icon: 'apps', titleKey: 'settings.extensions.capability.inlineWidgets', detailKey: 'settings.extensions.capability.inlineWidgets.detail' },
+  toolFrames: { icon: 'apps', titleKey: 'settings.extensions.capability.toolFrames', detailKey: 'settings.extensions.capability.toolFrames.detail' },
   wake: { icon: 'timer', titleKey: 'settings.extensions.capability.wake', detailKey: 'settings.extensions.capability.wake.detail' },
   marks: { icon: 'flag', titleKey: 'settings.extensions.capability.marks', detailKey: 'settings.extensions.capability.marks.detail' },
 } satisfies Record<GuestCapability, { icon: IconName; titleKey: I18nKey; detailKey: I18nKey }>;
@@ -64,6 +66,7 @@ export const GuestApprovalDialog: React.FC<GuestApprovalDialogProps> = ({ guest,
     if (capability === 'filesystem') return guest?.filesystem ?? [];
     if (capability === 'origins') return guest?.origins ?? [];
     if (capability === 'urlSchemes') return (guest?.urlSchemes ?? []).map((scheme) => `${scheme}:`);
+    if (capability === 'toolFrames') return guestToolFrameMatches(guest);
     return [];
   };
   const serviceExec = guest?.service?.permissions?.exec ?? [];

@@ -1,6 +1,6 @@
 import { describe, expect, spyOn, test } from 'bun:test';
 
-import { installGuest, parseInstallInput, uploadGuestZip } from './install.ts';
+import { approveGuestCapabilities, installGuest, parseInstallInput, uploadGuestZip } from './install.ts';
 
 describe('parseInstallInput', () => {
   test('sends a folder or zip path and an https url', () => {
@@ -80,6 +80,33 @@ describe('installation diagnostics', () => {
         ok: false, code: 'host-too-old', required: '9.0.0', id: 'hello',
         diagnostic: { method: 'POST', path: '/api/guests/upload', kind: 'http', status: 400 },
       });
+    } finally { fetch.mockRestore(); }
+  });
+
+  test('approveGuestCapabilities sends sorted unique toolFrames match patterns and handles 409 stale-approval', async () => {
+    const bodies: string[] = [];
+    const fetch = spyOn(globalThis, 'fetch').mockImplementation(async (_input, init) => {
+      bodies.push(String(init?.body ?? ''));
+      return bodies.length === 1
+        ? Response.json({ ok: true })
+        : Response.json({ error: 'stale-approval' }, { status: 409 });
+    });
+    const guest = {
+      id: 'metrics-viewer',
+      tools: [
+        { match: 'metrics_query', output: 'frame' as const, frame: { entry: 'm.html' } },
+        { match: 'charts_*', output: 'frame' as const, frame: { entry: 'c.html' } },
+        { match: 'metrics_query', output: 'frame' as const, frame: { entry: 'm2.html' } },
+        { match: 'plain_log', output: 'text' as const },
+      ],
+    };
+    try {
+      expect(await approveGuestCapabilities(guest, ['toolFrames'])).toBe('ok');
+      expect(JSON.parse(bodies[0]!)).toEqual({
+        granted: ['toolFrames'],
+        toolFrames: ['charts_*', 'metrics_query'],
+      });
+      expect(await approveGuestCapabilities(guest, ['toolFrames'])).toBe('stale');
     } finally { fetch.mockRestore(); }
   });
 });

@@ -785,3 +785,56 @@ describe('notification channels', () => {
     } finally { await fs.rm(dir, { recursive: true, force: true }); }
   });
 });
+
+describe('tool frame contributions', () => {
+  const writeToolPackage = async (dir, tools) => {
+    await fs.writeFile(path.join(dir, 'package.json'), JSON.stringify({
+      name: 'metrics-view',
+      version: '1.0.0',
+      openchamber: {
+        apiVersion: 1,
+        contributes: {
+          panel: { id: 'metrics-view', name: 'Metrics View', icon: 'bar-chart-line' },
+          tools,
+        },
+      },
+    }));
+  };
+
+  test('validates tool frame entry and built scripts, and enables frame runtime for tool-only packages', async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'oc-tool-frame-'));
+    try {
+      const tools = [
+        { match: 'metrics_*', output: 'frame', frame: { entry: 'tool/index.html', height: 180 } },
+        { match: 'table_query', output: 'json' },
+      ];
+      await writeToolPackage(dir, tools);
+
+      expect(await inspectGuestPackage(dir)).toEqual({ ok: false, code: 'invalid-manifest' });
+
+      await fs.mkdir(path.join(dir, 'tool'), { recursive: true });
+      await fs.writeFile(path.join(dir, 'tool', 'index.html'), '<script src="main.js"></script>');
+      expect(await inspectGuestPackage(dir)).toEqual({ ok: false, code: 'missing-build' });
+
+      await fs.writeFile(path.join(dir, 'tool', 'main.js'), 'void 0;');
+      const inspected = await inspectGuestPackage(dir);
+      expect(inspected.ok).toBe(true);
+      expect(inspected.guest.tools).toEqual(tools);
+      expect(hasGuestFrame(inspected.guest)).toBe(true);
+      expect(await resolveGuestServedFile(dir, 'tool/main.js', { hasRuntime: hasGuestFrame(inspected.guest) })).not.toBeNull();
+      const row = toPublicGuest({ ...inspected.guest, capabilityGrants: [] });
+      expect(row.capabilities).toEqual({ requested: ['toolFrames'], granted: [] });
+    } finally { await fs.rm(dir, { recursive: true, force: true }); }
+  });
+
+  test('tool-only packages without frame output load no frame runtime', async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'oc-tool-no-frame-'));
+    try {
+      await writeToolPackage(dir, [{ match: 'table_query', output: 'json' }]);
+      const inspected = await inspectGuestPackage(dir);
+      expect(inspected.ok).toBe(true);
+      expect(hasGuestFrame(inspected.guest)).toBe(false);
+      expect(toPublicGuest({ ...inspected.guest, capabilityGrants: [] }).capabilities).toEqual({ requested: [], granted: [] });
+    } finally { await fs.rm(dir, { recursive: true, force: true }); }
+  });
+});

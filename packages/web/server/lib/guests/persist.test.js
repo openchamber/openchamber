@@ -504,3 +504,24 @@ describe('links scopes', () => {
     }
   });
 });
+
+describe('toolFrames capability scope', () => {
+  test('round-trips toolFrames scope and drops malformed entries', async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'oc-guest-persist-'));
+    const file = extensionsPersistPath(dir);
+    try {
+      const scope = { toolFrames: ['chart_*', 'metrics_*'] };
+      await writeExtensionStore(file, { paths: ['/a'], sources: {}, gitOrigins: {}, capabilityGrants: { alpha: ['toolFrames'] }, capabilityScopes: { alpha: scope } });
+      expect((await readExtensionStore(file)).capabilityScopes).toEqual({ alpha: scope });
+
+      await fs.writeFile(file, JSON.stringify({
+        paths: ['/a'],
+        capabilityGrants: { alpha: ['toolFrames'], beta: ['toolFrames'] },
+        capabilityScopes: { alpha: { toolFrames: [''] }, beta: scope },
+      }));
+      expect((await readExtensionStore(file)).capabilityScopes).toEqual({ beta: scope });
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  });
+});

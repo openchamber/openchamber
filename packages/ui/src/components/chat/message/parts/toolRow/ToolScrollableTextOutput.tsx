@@ -28,7 +28,7 @@ export const ToolScrollableTextOutput: React.FC<{
     const jsonResult = React.useMemo(() => tryParseJsonOutput(renderedOutput), [renderedOutput]);
     const forcedMode = presentation?.output && presentation.output !== 'auto' ? presentation.output : null;
     const card = React.useMemo(
-        () => (forcedMode === 'card' && presentation && jsonResult.isJson ? resolveGuestToolCard(presentation, jsonResult.data) : null),
+        () => ((forcedMode === 'card' || forcedMode === 'frame') && presentation && jsonResult.isJson ? resolveGuestToolCard(presentation, jsonResult.data) : null),
         [forcedMode, presentation, jsonResult],
     );
 

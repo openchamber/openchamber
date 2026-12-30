@@ -77,7 +77,20 @@ export const START_SESSION_SENT = ['sent', 'no-model', 'skipped', 'failed'] as c
 
 export type StartSessionSent = (typeof START_SESSION_SENT)[number];
 
-export type GuestHostSurface = 'panel' | 'dialog' | 'page' | 'background' | 'status' | 'file' | 'popover' | 'block';
+export type GuestHostSurface = 'panel' | 'dialog' | 'page' | 'background' | 'status' | 'file' | 'popover' | 'block' | 'tool';
+
+export const GUEST_TOOL_CALL_STATUSES = ['completed', 'error'] as const;
+export type GuestToolCallStatus = (typeof GUEST_TOOL_CALL_STATUSES)[number];
+
+export type GuestToolCall = {
+  callId: string;
+  tool: string;
+  status: GuestToolCallStatus;
+  input: JsonValue | null;
+  output: string | null;
+  metadata: JsonValue | null;
+  error: string | null;
+};
 
 export type GuestBlockCall = {
   name: string;
@@ -218,6 +231,7 @@ export type HostReadyContext = {
   settings: GuestSettings;
   item: GuestItem | null;
   block?: GuestBlockCall;
+  tool?: GuestToolCall;
   popover?: GuestPopoverContext;
   features?: GuestSessionLinkFeatures & GuestModelPickerFeatures & GuestNotifyFeatures & GuestOpenCodePluginOptionsFeatures & GuestPageDirtyFeatures & GuestStatusSummaryFeatures & Partial<Record<
     'deviceStorage' | 'statusControls' | 'popovers' | 'lateGenerateResults' | 'microphone' | 'openSessionAnchor' | 'serviceBytes' | 'urlSchemes', true
@@ -318,6 +332,7 @@ export const GUEST_REQUEST_RESPONSE_MAX = 8_000_000;
 export const GUEST_REQUEST_TIMEOUT_MS = 20_000;
 export const GUEST_FILE_PATH_MAX = 1_024;
 export const GUEST_FILE_CONTENT_MAX = 2_000_000;
+export const GUEST_TOOL_PAYLOAD_MAX = 4 * 1024 * 1024;
 export const GUEST_FILE_LIST_MAX = 2_000;
 export const GUEST_GENERATE_PROMPT_MAX = 64_000;
 export const GUEST_GENERATE_SYSTEM_MAX = 8_000;

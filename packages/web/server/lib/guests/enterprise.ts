@@ -2,7 +2,7 @@ import { requestedGuestCapabilities } from '@openchamber/sdk';
 
 import { readEnterprisePolicy } from '../enterprise-mode.js';
 
-const ENTERPRISE_GATED_CAPABILITIES = ['network', 'origins', 'urlSchemes', 'service', 'transcript', 'sessionControl', 'sessionAnswers', 'instructions', 'skills', 'opencodePlugin', 'opencode', 'providerAccounts'];
+const ENTERPRISE_GATED_CAPABILITIES = ['network', 'origins', 'urlSchemes', 'toolFrames', 'service', 'transcript', 'sessionControl', 'sessionAnswers', 'instructions', 'skills', 'opencodePlugin', 'opencode', 'providerAccounts'];
 
 const repositoryKey = (value: string) => {
   const trimmed = String(value).trim().replace(/#.*$/, '');

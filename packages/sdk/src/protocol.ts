@@ -59,6 +59,8 @@ import {
   type HostResultMessage,
   type HostResultPayload,
   GUEST_BLOCK_ANSWER_MAX,
+  GUEST_TOOL_CALL_STATUSES,
+  GUEST_TOOL_PAYLOAD_MAX,
 } from './contract.ts';
 import { GUEST_FILE_EDITOR_CONTENT_MAX, GUEST_FILE_EDITOR_VERSION_MAX } from './file-editor.ts';
 import { GUEST_PAGE_DIRTY_REASON_MAX } from './page-dirty.ts';
@@ -230,6 +232,22 @@ const hostResultPayloadSchema = z.union([
 
 const linkTargetSchema = z.string().min(1).max(1024).optional();
 
+export const guestToolCallSchema = z.object({
+  callId: z.string().min(1),
+  tool: z.string().min(1),
+  status: z.enum(GUEST_TOOL_CALL_STATUSES),
+  input: z.json().nullable(),
+  output: z.string().nullable(),
+  metadata: z.json().nullable(),
+  error: z.string().nullable(),
+}).strict().refine((value) => {
+  try {
+    return new TextEncoder().encode(JSON.stringify(value)).byteLength <= GUEST_TOOL_PAYLOAD_MAX;
+  } catch {
+    return false;
+  }
+});
+
 const readyPayloadSchema = z.object({
   theme: z.object({
     mode: z.enum(['light', 'dark']),
@@ -238,11 +256,12 @@ const readyPayloadSchema = z.object({
   locale: z.string().min(1),
   directory: z.string().nullable(),
   session: sessionSnapshotSchema,
-  surface: z.enum(['panel', 'dialog', 'page', 'background', 'status', 'file', 'popover', 'block']),
+  surface: z.enum(['panel', 'dialog', 'page', 'background', 'status', 'file', 'popover', 'block', 'tool']),
   connection: guestConnectionSchema,
   settings: guestSettingsSchema,
   item: guestItemSchema.nullable(),
   block: z.object({ name: z.string().min(1), args: z.record(z.string(), z.string()), answered: z.string().nullable(), placement: z.literal('popover').optional() }).optional(),
+  tool: guestToolCallSchema.optional(),
   popover: z.object({ id: z.string().min(1).max(80), data: guestPopoverDataSchema }).strict().optional(),
   features: hostFeaturesSchema.optional(),
   device: deviceContextSchema.optional(),

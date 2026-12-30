@@ -89,7 +89,7 @@ You can also add a local `.zip` or an https link to a git repository or a zip fi
 - `{ "mode": "dialog", "entry": "panel/attach.html" }` opens a separate page of yours in the window, so the picker does not have to share code with the rail panel
 - omit it and the extension stays off that menu
 
-Your page can tell where it is from `ctx.surface`: `panel`, `dialog`, `page`, `status`, or `block`. When the user clicks an attached item, its `data` comes back in `ctx.item`. Opening from the rail, the + menu, or a row in the Pages section starts without an item.
+Your page can tell where it is from `ctx.surface`: `panel`, `dialog`, `page`, `status`, `block`, or `tool`. When the user clicks an attached item, its `data` comes back in `ctx.item`. Opening from the rail, the + menu, or a row in the Pages section starts without an item.
 
 `contributes.page: true` makes your panel available full-screen from its own row in the Pages section of the sidebar. Use `{ "entry": "panel/page.html", "title": "Board" }` for separate HTML and an optional title. Ship that HTML and its built scripts. `true` reuses `panel.entry`; a page with its own `entry` needs no rail panel, so an extension can be only a full-screen page. A page uses the same sandbox and permissions, and opens only when the user selects it. Reload, pause, removal, or a server switch closes it.
 
@@ -113,7 +113,7 @@ Drawing a panel and reading the current session need no permission. Anything tha
 | `microphone` | hear the user through their microphone, for calls or voice input (`openMicrophone`) |
 | `notify` | send desktop and phone notifications (`host.notify` from a frame or local service). Starts muted until the user enables the extension in Settings → Notifications. |
 
-Fourteen more are added for you: `network` when you declare an `integration`, `service` when you declare a `service`, `filesystem` when you declare `filesystem` patterns, `origins` when you declare `origins`, `conversation` when a session action asks for the messages (see [Actions, commands, and the badge](#actions-commands-and-the-badge)), `transcript` when `sessionEvents` or `sessionControl` asks for `content` (see [Session events](/sdk/host/#session-events)), `sessionControl` when your service acts on sessions (see [Calling OpenChamber](/sdk/host/#calling-openchamber-from-your-service)), `sessionAnswers` when it answers the agent's permission requests and forms for the user (`sessionControl: { answers: true }`), `instructions` when it adds to what agents read, `skills` when you declare `contributes.skills`, a package folder of skills that reach every agent while the extension is on, `opencodePlugin` when you declare `contributes.opencodePlugin` (see [An OpenCode plugin in your package](#an-opencode-plugin-in-your-package)), `links` when you declare `contributes.links` (see [Links in chat messages](#links-in-chat-messages)), `marks` when you declare `contributes.marks` (see [Marks on sidebar rows](/sdk/host/#marks-on-sidebar-rows)), and `providerAccounts` when you declare `contributes.providerAccounts`.
+Fifteen more are added for you: `network` when you declare an `integration`, `service` when you declare a `service`, `filesystem` when you declare `filesystem` patterns, `origins` when you declare `origins`, `conversation` when a session action asks for the messages (see [Actions, commands, and the badge](#actions-commands-and-the-badge)), `transcript` when `sessionEvents` or `sessionControl` asks for `content` (see [Session events](/sdk/host/#session-events)), `sessionControl` when your service acts on sessions (see [Calling OpenChamber](/sdk/host/#calling-openchamber-from-your-service)), `sessionAnswers` when it answers the agent's permission requests and forms for the user (`sessionControl: { answers: true }`), `instructions` when it adds to what agents read, `skills` when you declare `contributes.skills`, a package folder of skills that reach every agent while the extension is on, `opencodePlugin` when you declare `contributes.opencodePlugin` (see [An OpenCode plugin in your package](#an-opencode-plugin-in-your-package)), `links` when you declare `contributes.links` (see [Links in chat messages](#links-in-chat-messages)), `toolFrames` when any `contributes.tools` rule uses `output: "frame"` (see [An inline frame for a tool call](#an-inline-frame-for-a-tool-call)), `marks` when you declare `contributes.marks` (see [Marks on sidebar rows](/sdk/host/#marks-on-sidebar-rows)), and `providerAccounts` when you declare `contributes.providerAccounts`.
 
 The user sees the full list once, when they install the extension, and approves it or removes the extension. If a new version asks for more, the dialog appears again. A call that needs a capability the user has not approved fails with `NOT_GRANTED`.
 
@@ -347,7 +347,7 @@ When your OpenCode plugin or MCP server adds a tool, the chat shows its calls wi
 ]
 ```
 
-`match` is the tool name as OpenCode reports it; a trailing `*` matches a prefix. `icon` is a Remixicon name or an `.svg` file in your package, like `panel.icon`. `title` and `subtitle` are templates over the call's `input`, `output`, and `metadata`. `output` picks how the body renders: `text`, `json` (a tree), `markdown`, `code` with a `language`, `table` with `columns` (rows come from the output array or `output.items`), `card` with `card` (one item as a card, below), or `auto` for the default. An exact `match` beats a wildcard, and the first installed extension wins a tie. No permission is needed: this only changes how data already in the chat is drawn.
+`match` is the tool name as OpenCode reports it; a trailing `*` matches a prefix. `icon` is a Remixicon name or an `.svg` file in your package, like `panel.icon`. `title` and `subtitle` are templates over the call's `input`, `output`, and `metadata`. `output` picks how the body renders: `text`, `json` (a tree), `markdown`, `code` with a `language`, `table` with `columns` (rows come from the output array or `output.items`), `card` with `card` (one item as a card, below), `frame` with `frame` (a sandboxed page of your own, below), or `auto` for the default. An exact `match` beats a wildcard, and the first installed extension wins a tie. No permission is needed for declarative layouts: they only change how data already in the chat is drawn. Using `output: "frame"` adds the `toolFrames` capability (below).
 
 With OpenCode's Code Mode on, the agent calls tools from a short script instead of one by one. A script that makes a single call shows as that tool's row, and `output` is what the script returned. Write `match` with `_` where the script has a dot: `tools.github.list_issues` in a script is `github_list_issues`. A script that makes several calls keeps its own row.
 
@@ -407,6 +407,33 @@ The link opens only an `https` address. `"{output.url}"` takes the address from 
 
 `card` needs an OpenChamber release newer than 2.7.0. An older one refuses the extension as invalid, and `engines.openchamber` does not change that. `card.open` needs a release newer than 2.9.1, and an older one refuses it the same way.
 
+### An inline frame for a tool call
+
+When a tool's result needs an interactive view such as a chart or a metrics viewer, set `output: "frame"` with a `frame` entry pointing to a package-local HTML page:
+
+```json
+"tools": [
+  {
+    "match": "metrics_*",
+    "name": "Metrics",
+    "title": "{input.query}",
+    "output": "frame",
+    "frame": { "entry": "tool/index.html", "height": 220 },
+    "card": {
+      "title": "{output.title}",
+      "fields": [{ "label": "Points", "value": "{output.count}" }]
+    }
+  }
+]
+```
+
+- `frame` is required when `output` is `"frame"` and rejected on any other `output`. `entry` is an `.html` file inside your package whose built scripts are checked at install. `height` is an optional starting height in pixels from `24` to `960` (`120` by default). An extension whose only frames are tool frames needs no `panel.entry`.
+- `card` is optional beside `output: "frame"`. OpenChamber draws it whenever the call is still running, exceeds the payload limit, cannot load the frame, or lacks approval. Without `card`, running and oversized calls fall back to standard output, and a failed frame keeps its retry notice.
+- Declaring any tool `frame` automatically requests the `toolFrames` capability, scoped to the exact sorted list of framed `match` patterns. The approval dialog lists those patterns, and an update that adds or changes a framed `match` pattern asks for approval again. In [enterprise mode](/security/#enterprise-mode), an extension with `toolFrames` installs only from a Git repository the administrator listed.
+- Older OpenChamber releases do not recognize `output: "frame"` and refuse the manifest as invalid. Declare `engines.openchamber` in your manifest with the minimum host version that supports tool frames so older hosts tell the user to update OpenChamber instead of reporting a broken package.
+
+Tool rows stay collapsed by default. When the user expands a finished (`completed` or `error`) call, OpenChamber mounts the frame with `ctx.surface` set to `"tool"` and delivers a read-only `GuestToolCall` (`{ callId, tool, status, input, output, metadata, error }`) through `ready.tool` and `host.onTool(listener)`. Tool frames are read-only toward the agent (there is no `answerBlock`). Payloads over `GUEST_TOOL_PAYLOAD_MAX` (4 MiB UTF-8 serialized JSON) are never sliced: OpenChamber skips mounting the frame and falls back cleanly. Size your page to its content with `host.setHeight()` (clamped to `24`–`960` px) or keep document overflow hidden so the iframe does not trap timeline wheel or touch scrolling. See [Frames for tool calls](/sdk/host/#frames-for-tool-calls).
+
 ## Your provider's logo
 
 When your OpenCode plugin registers a model provider, the model pickers and Settings usually draw a generic mark for it. Ship the logo in your package and name the provider, with no code:
@@ -426,6 +453,7 @@ The mobile app, and OpenChamber opened in a phone's browser, load the extensions
 Narrow frames show on the phone with nothing more from you, at the phone's width:
 
 - blocks in the chat
+- inline frames for tool calls in the chat
 - your Work Status section, in the workspace's Work status tab
 - your file editor, which fills the Files tab
 - popovers, in a bottom sheet (below)

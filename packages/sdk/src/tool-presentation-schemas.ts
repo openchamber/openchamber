@@ -1,6 +1,8 @@
 import { z } from 'zod';
+import { GUEST_INLINE_FRAME_HEIGHT_MIN, guestHtmlEntrySchema, guestInlineFrameHeightSchema } from './inline-frame-schemas.ts';
 import { isHttpsUrl } from './links.ts';
 import {
+  GUEST_BLOCK_HEIGHT_MAX,
   GUEST_TONES,
   GUEST_TOOLS_MAX,
   GUEST_TOOL_CARD_FIELDS_MAX,
@@ -25,6 +27,11 @@ import {
   type OpenChamberContributes,
 } from './manifest.ts';
 
+export type GuestToolFrame = {
+  entry: string;
+  height?: number;
+};
+
 export type GuestToolContribution = {
   match: string;
   name?: string;
@@ -37,6 +44,7 @@ export type GuestToolContribution = {
   language?: string;
   columns?: string[];
   card?: GuestToolCard;
+  frame?: GuestToolFrame;
 };
 
 const cardPlaceholders = (template: string): { text: string; root: string; path: string }[] => (
@@ -140,6 +148,16 @@ export type GuestToolAccent = z.infer<typeof toolAccent>;
 export const guestToolAccentsSchema = z.array(toolAccent).min(1).max(GUEST_TOOLS_MAX);
 export const toolAccentIssue = `declare 1 to ${GUEST_TOOLS_MAX} tool accents. Each needs a tool match and either an agent path like "input.agent" or a value path like "input.status" with 1 to ${GUEST_TOOL_CARD_TONES_MAX} tones (${GUEST_TONES.join(', ')}).`;
 
+export const guestToolFrameSchema = z.object({
+  entry: guestHtmlEntrySchema,
+  height: guestInlineFrameHeightSchema.optional(),
+}).strict();
+
+type ParsedToolFrame = z.infer<typeof guestToolFrameSchema>;
+const assertFrameParsed: (value: ParsedToolFrame) => GuestToolFrame = (value) => value;
+const assertFrameContract: (value: GuestToolFrame) => ParsedToolFrame = (value) => value;
+void assertFrameParsed; void assertFrameContract;
+
 const toolSchema = z.object({
   match: toolMatch,
   name: z.string().trim().min(1).max(GUEST_TOOL_NAME_MAX).optional(),
@@ -152,12 +170,20 @@ const toolSchema = z.object({
   language: z.string().trim().min(1).max(GUEST_TOOL_LANGUAGE_MAX).optional(),
   columns: z.array(z.string().trim().min(1).max(GUEST_TOOL_COLUMN_MAX)).min(1).max(GUEST_TOOL_COLUMNS_MAX).optional(),
   card: guestToolCardSchema.optional(),
+  frame: guestToolFrameSchema.optional(),
 }).refine((value) => value.output === 'code' || value.language === undefined, { path: ['language'] })
   .refine((value) => (value.output === 'table') === (value.columns !== undefined), { path: ['columns'] })
-  .refine((value) => (value.output === 'card') === (value.card !== undefined), { path: ['card'], message: 'card and output "card" come together: declare both or neither.' });
+  .refine(
+    (value) => (value.output === 'card' ? value.card !== undefined : value.card === undefined || value.output === 'frame'),
+    { path: ['card'], message: 'card requires output "card" or "frame", and output "card" requires card.' },
+  )
+  .refine(
+    (value) => (value.output === 'frame') === (value.frame !== undefined),
+    { path: ['frame'], message: 'frame and output "frame" come together: declare both or neither.' },
+  );
 
 export const guestToolsSchema = z.array(toolSchema).min(1).max(GUEST_TOOLS_MAX);
-export const toolRuleSummary = `contributes.tools lists up to 16 entries with a match of 1 to 128 characters ([A-Za-z0-9_.:-], "*" only at the end), optional name (1 to 40), icon (Remixicon name or package .svg path), title and subtitle templates (1 to 200), output "auto" | "text" | "json" | "markdown" | "code" | "table" | "card", language (code only), columns (table only, 1 to 16), and card (card only): { label?, title?, status?: { value, tones?: up to ${GUEST_TOOL_CARD_TONES_MAX} of "status text": ${GUEST_TONES.map((tone) => `"${tone}"`).join(' | ')} }, fields?: 1 to ${GUEST_TOOL_CARD_FIELDS_MAX} of { label, value }, link?: { label, url }, open?: { label, item } } with no other keys, where label, title, status.value, fields[].value, link.url and open.item are templates (1 to 200) and the other labels are text (1 to 40).`;
+export const toolRuleSummary = `contributes.tools lists up to 16 entries with a match of 1 to 128 characters ([A-Za-z0-9_.:-], "*" only at the end), optional name (1 to 40), icon (Remixicon name or package .svg path), title and subtitle templates (1 to 200), output "auto" | "text" | "json" | "markdown" | "code" | "table" | "card" | "frame", language (code only), columns (table only, 1 to 16), frame (frame only): { entry: "<package .html>", height?: ${GUEST_INLINE_FRAME_HEIGHT_MIN} to ${GUEST_BLOCK_HEIGHT_MAX} }, and card (card or frame): { label?, title?, status?: { value, tones?: up to ${GUEST_TOOL_CARD_TONES_MAX} of "status text": ${GUEST_TONES.map((tone) => `"${tone}"`).join(' | ')} }, fields?: 1 to ${GUEST_TOOL_CARD_FIELDS_MAX} of { label, value }, link?: { label, url }, open?: { label, item } } with no other keys, where label, title, status.value, fields[].value, link.url and open.item are templates (1 to 200) and the other labels are text (1 to 40).`;
 
 export const toolRuleIssues = (
   contributes: Pick<OpenChamberContributes, 'panel' | 'tools' | 'integration'>,

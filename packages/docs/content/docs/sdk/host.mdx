@@ -28,7 +28,8 @@ It is not a one-time mount callback. Mount your UI and register subscriptions on
 | `locale` | the app language tag |
 | `directory` | current project directory, or `null` |
 | `session` | `{ id, title, busy }` or `null`. Title falls back to the session id. `busy` is the live status. `model` and `agent` (the OpenCode agent) appear when the session has them. |
-| `surface` | `panel` on the rail, `dialog` in the attach window, `page` full-screen, `status` in the Work Status panel, `file` as a file editor in Files, `block` in a UI block in the chat |
+| `surface` | `panel` on the rail, `dialog` in the attach window, `page` full-screen, `status` in the Work Status panel, `file` as a file editor in Files, `block` in a UI block in the chat, `tool` in an inline tool frame in the chat |
+| `tool` | optional `GuestToolCall` (`{ callId, tool, status, input, output, metadata, error }`) present when `surface` is `tool`. Read-only terminal call where `status` is `completed` or `error`. |
 | `item` | what this surface was opened for, or `null`: the attached item the user clicked (the same fields you passed to `attach`, including `data`), a message (`kind: "message"`), or a session (`kind: "session"`) from one of your declared actions. A link you claim with `contributes.links` gives `kind: "link"`, and the open button of one of your tool cards gives `kind: "tool"`. See [Actions](/sdk/#actions-commands-and-the-badge). |
 | `connection` | `{ connected, account }` for your integration |
 | `settings` | Public fields from `contributes.settings`, `integration.settings` |
@@ -75,7 +76,8 @@ Declare `contributes.settings` to show options in Settings → Extensions withou
 | `openCommit(sha)` | open the Diff view on that commit of the current project. `sha` is 7 to 64 hex characters; OpenChamber reads the commit itself. |
 | `openWalkthrough({ base })` | open Walkthrough on This branch of the current project, compared with `base`: `main`, `origin/main`, or a full ref. The base becomes the branch's chosen base; the user can still change it and clicks **Generate walkthrough** themselves. A base the repository does not have rejects with `NOT_FOUND` and changes nothing. The phone, Mini Chat and VS Code reject with `UNSUPPORTED`. |
 | `pickModel({ current })` | show OpenChamber's own model picker and get the model the user chose, as `{ providerID, modelID }`, or `null` if they closed it |
-| `setHeight(px)` | set the height of your Work Status section. OpenChamber keeps it between 24 and 480 pixels; taller content scrolls inside your page. Other places ignore it. |
+| `setHeight(px)` | set the height of your Work Status section (clamped to `24`–`480` px) or inline `block` / `tool` frame (clamped to `24`–`960` px). Tool frames should size to content or keep overflow hidden to avoid trapping timeline scroll. Other surfaces ignore it. |
+| `onTool(listener)` | tool frames: receive the read-only terminal tool call (`GuestToolCall`: `{ callId, tool, status, input, output, metadata, error }`). Replays `ready.tool` immediately. |
 | `setStatusSummary(summary)` | set or clear the short plain-text value shown in the Work Status header while your section is collapsed, up to 60 characters after trimming. Pass `null`, `undefined`, or blank text to clear it. A value sent just before the user switches session or project rejects with `HOST_REJECTED`; publish again for the new one. Check `features.statusSummary` in `onReady` first; other surfaces and older hosts reject with `UNSUPPORTED`. |
 | `onFileOpen(listener)` | file editors: get the file to edit, `{ path, name, readOnly }` plus `encoding: "text"` with `content`, or `encoding: "binary"` with `bytes`. Also makes Cmd/Ctrl+S in your page save. |
 | `onFileSnapshot(handler)` | file editors: return `{ content, version }` (or `{ bytes, version }` for a binary editor), the whole edited file. OpenChamber calls it to save and before switching to the source view or fullscreen. |
@@ -466,6 +468,53 @@ button.onclick = () => host.answerBlock('Close this ticket');
 Set `"answers": true` on a component that does this. Agents are told to ask with it instead of the built-in choice when its description fits, and a page that waits for an answer leaves out its Send button. Under such a block OpenChamber offers the same note field as its own forms: the agent reads the note with your answer, and a note on its own is an answer too.
 
 The arguments are written by a model, so text from a web page or a ticket can steer them. Treat them as untrusted, and do nothing with side effects until the user clicks.
+
+## Frames for tool calls
+
+`contributes.tools` with `output: "frame"` renders a matched tool call's result inside a sandboxed inline frame in the chat, using the same sandbox and grants as your panel.
+
+```json
+"tools": [
+  {
+    "match": "metrics_query",
+    "name": "Metrics",
+    "output": "frame",
+    "frame": { "entry": "tool/index.html", "height": 220 },
+    "card": { "title": "{output.title}" }
+  }
+]
+```
+
+Read the call with `host.onTool(listener)` (which replays `ready.tool` immediately), and report your content height with `host.setHeight(px)`:
+
+```ts
+import { connectHost } from "@openchamber/sdk";
+import { applyHostReady } from "@openchamber/sdk/ui";
+
+const host = connectHost();
+const root = document.querySelector("#root")!;
+
+host.onReady((ctx) => {
+  applyHostReady(ctx, document.documentElement);
+});
+
+host.onTool((call) => {
+  // call: { callId, tool, status, input, output, metadata, error }
+  renderChart(root, call);
+  void host.setHeight(Math.ceil(root.scrollHeight));
+});
+
+new ResizeObserver(() => {
+  void host.setHeight(Math.ceil(root.scrollHeight));
+}).observe(root);
+```
+
+- `ready.surface` is `"tool"`. The frame mounts when the user expands a terminal (`"completed"` or `"error"`) call, and receives a `GuestToolCall` (`{ callId, tool, status, input, output, metadata, error }`) where `input` and `metadata` are JSON values or `null` and `output` and `error` are `string | null`.
+- Tool frames are read-only toward the agent: unlike blocks, they do not expose `answerBlock` and cannot reply into the session on their own.
+- `frame.height` sets the initial reserved height in pixels from `24` to `960` (`120` by default), and `host.setHeight(px)` is clamped to the same `24`–`960` range.
+- **Payload limit (`GUEST_TOOL_PAYLOAD_MAX`):** Calls whose UTF-8 serialized JSON payload exceeds 4 MiB (`4,194,304` bytes) are never sliced or truncated. OpenChamber skips mounting the frame and falls back to your optional `card` or the standard tool output.
+- **Avoid scroll trapping:** Size your document to its content via `host.setHeight()` or keep `overflow: hidden` on the document. OpenChamber does not forward wheel or touch scroll events out of the iframe, so an internal scrollable container traps timeline scrolling.
+- **Capability and compatibility:** Declaring any `output: "frame"` rule requests the pattern-scoped `toolFrames` capability (approving the exact matched tool patterns, re-prompting if framed `match` patterns change, and gated in [enterprise mode](/security/#enterprise-mode)). Set `engines.openchamber` in your manifest so older hosts report that a newer OpenChamber is needed instead of rejecting `output: "frame"` as invalid.
 
 ## Notification channels
 

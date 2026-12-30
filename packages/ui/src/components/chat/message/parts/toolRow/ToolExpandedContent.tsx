@@ -10,11 +10,11 @@ import { useUIStore } from '@/stores/useUIStore';
 import { Button } from '@/components/ui/button';
 import type { ToolPopupContent } from '../../types';
 import { PlainDiffFallback } from '../PlainDiffFallback';
-import { formatInputForDisplay, coerceToText } from '../../toolRenderers';
+import { formatInputForDisplay, coerceToText, tryParseJsonOutput } from '../../toolRenderers';
 import { Icon } from '@/components/icon/Icon';
 import { DiffViewToggle, type DiffViewMode } from '../../DiffViewToggle';
 import { useDefaultDiffViewMode } from '../../useDefaultDiffViewMode';
-import { resolveGuestToolInputCode, type GuestToolRule } from '@/lib/guests/tool-presentation';
+import { resolveGuestToolCard, resolveGuestToolInputCode, type GuestToolRule } from '@/lib/guests/tool-presentation';
 import { prepareTaskToolOutput } from '../taskToolModel';
 import { fenceUiBlocks } from '../../../uiBlocks/taggedBlocks';
 import { useProgramCheck } from '../../../uiBlocks/useUiBlockComponent';
@@ -51,8 +51,25 @@ import { questionAnswersForCall } from './questionOutput';
 import { ToolScrollableSection } from './ToolScrollableSection';
 import { CommandOutput } from './CommandOutput';
 import { ToolScrollableTextOutput } from './ToolScrollableTextOutput';
+import { getToolOutputText } from './toolOutputText';
+import { GuestToolCard } from '../GuestToolCard';
+import { ToolExtensionFrame } from '../ToolExtensionFrame';
+import { buildToolFrameCall, type ToolFrameCallResult } from '../toolExtensionFrameModel';
 import { renderPathLikeGitChanges } from './toolPathRendering';
 import { DiffPreview } from './DiffPreview';
+
+const useFrameFailureLatch = (isExpanded: boolean, partId: string) => {
+    const scopeKey = `${partId}:${isExpanded ? '1' : '0'}`;
+    const [failure, setFailure] = React.useState({ key: scopeKey, failed: false });
+    if (failure.key !== scopeKey) {
+        setFailure({ key: scopeKey, failed: false });
+    }
+    const frameFailed = isExpanded && failure.key === scopeKey && failure.failed;
+    const markFrameFailed = React.useCallback(() => {
+        setFailure({ key: scopeKey, failed: true });
+    }, [scopeKey]);
+    return { frameFailed, markFrameFailed };
+};
 
 const RawAnswerToggle: React.FC<{ label: string; onToggle: () => void }> = ({ label, onToggle }) => (
     <QuietAction icon="code-box" label={label} onClick={onToggle} />
@@ -117,6 +134,31 @@ export const ToolExpandedContent: React.FC<ToolExpandedContentProps> = React.mem
         return verb && opencodeCallSucceeded(part) ? parseOpencodeToolResult(verb.tool, rawOutputString) : null;
     }, [part, rawOutputString]);
     const [showRawToolAnswer, setShowRawToolAnswer] = React.useState(false);
+    const { frameFailed, markFrameFailed } = useFrameFailureLatch(isExpanded, part.id);
+    const toolFrame = presentation?.output === 'frame' ? presentation.frame ?? null : null;
+    const stateError = state.status === 'error' && 'error' in state && state.error != null
+        ? coerceToText(state.error)
+        : null;
+    const frameCall = React.useMemo<ToolFrameCallResult | null>(() => {
+        if (!toolFrame) return null;
+        return buildToolFrameCall({
+            sessionId: part.sessionID,
+            messageId: part.messageID,
+            partId: part.id,
+            callId: part.callID,
+            tool: part.tool,
+            status: state.status,
+            input,
+            output: rawOutput,
+            metadata,
+            error: stateError,
+        });
+    }, [input, metadata, part.callID, part.id, part.messageID, part.sessionID, part.tool, rawOutput, state.status, stateError, toolFrame]);
+    const frameFallbackCard = React.useMemo(() => {
+        if (!toolFrame || !presentation?.card || !hasStringOutput) return null;
+        const parsed = tryParseJsonOutput(getToolOutputText(rawOutputString, part, metadata));
+        return parsed.isJson ? resolveGuestToolCard(presentation, parsed.data) : null;
+    }, [hasStringOutput, metadata, part, presentation, rawOutputString, toolFrame]);
     const attachments = stateWithData.attachments;
     const changes = toolChangeMetadata(source);
     const diffEntries = React.useMemo(
@@ -272,7 +314,7 @@ export const ToolExpandedContent: React.FC<ToolExpandedContentProps> = React.mem
             );
         };
 
-        if (presentation?.output && presentation.output !== 'auto' && hasStringOutput && outputString.trim()) {
+        if (presentation?.output && presentation.output !== 'auto' && presentation.output !== 'frame' && hasStringOutput && outputString.trim()) {
             return renderScrollableBlock(
                 <ToolScrollableTextOutput
                     output={coerceToText(outputString)}
@@ -524,16 +566,51 @@ export const ToolExpandedContent: React.FC<ToolExpandedContentProps> = React.mem
     const hasVisibleOutput = outputString.trim().length > 0;
     const shouldRenderResult = (state.status === 'completed' && 'output' in state && (hasVisibleOutput || !readBackgroundSubagentChildID(part)))
         || (isShellTool(part.tool) && hasVisibleOutput);
-    const guestReplacesResult = Boolean(presentation?.output && presentation.output !== 'auto' && hasStringOutput && outputString.trim());
+    const hasFrameCardFallback = Boolean(presentation && frameFallbackCard);
+    const mountToolFrame = Boolean(toolFrame && presentation && frameCall?.kind === 'ready' && !(frameFailed && hasFrameCardFallback));
+    const showFrameFallbackCard = Boolean(toolFrame && presentation && !mountToolFrame && frameFallbackCard);
+    const frameHandlesOutput = mountToolFrame || showFrameFallbackCard;
+    const guestReplacesResult = Boolean(
+        presentation?.output
+        && presentation.output !== 'auto'
+        && (presentation.output === 'frame' ? frameHandlesOutput : hasStringOutput && outputString.trim()),
+    );
     const resultDrawsReportedPatch = isFileChangeTool(part.tool)
         && diffEntries.some((entry) => entry.renderMode === 'diff' || (isToolDiffPreviewOversized(entry.patch) && OVERSIZED_PATCH_HUNK.test(getToolDiffPreviewText(entry.patch))));
     const hidesWriteInputPreview = isWriteLikeTool && shouldRenderResult && !guestReplacesResult && resultDrawsReportedPatch;
 
+    const renderToolFrameSlot = (): React.ReactNode => {
+        if (mountToolFrame && toolFrame && presentation && frameCall?.kind === 'ready') {
+            const fallback = frameFallbackCard
+                ? renderScrollableBlock(<GuestToolCard result={frameFallbackCard} guestId={presentation.guestId} tool={part.tool} />)
+                : shouldRenderResult
+                    ? <div>{renderResultContent()}</div>
+                    : null;
+            return (
+                <ToolExtensionFrame
+                    guestId={presentation.guestId}
+                    frame={toolFrame}
+                    messageId={part.messageID}
+                    partId={part.id}
+                    callKey={frameCall.callKey}
+                    payload={frameCall.call}
+                    onLoadError={markFrameFailed}
+                    fallback={fallback}
+                />
+            );
+        }
+        if (showFrameFallbackCard && presentation && frameFallbackCard) {
+            return renderScrollableBlock(<GuestToolCard result={frameFallbackCard} guestId={presentation.guestId} tool={part.tool} />);
+        }
+        return null;
+    };
+
     if (isExecute) {
+        const frameSlot = renderToolFrameSlot();
         return <>
             <ScriptBody part={source} directory={currentDirectory}
                 changes={diffEntries.length ? renderResultContent(true) : null}
-                result={toolContentShellChars(source) === null && (shouldRenderResult || hasVisibleOutput) ? renderResultContent() : null} />
+                result={frameSlot ?? (toolContentShellChars(source) === null && (shouldRenderResult || hasVisibleOutput) ? renderResultContent() : null)} />
             {executeTruncation ? <div className="typography-meta mt-1 break-words text-muted-foreground">
                 {t('chat.toolPart.outputTruncated')} <bdi>{executeTruncation.outputPath}</bdi>
             </div> : null}
@@ -583,7 +660,9 @@ export const ToolExpandedContent: React.FC<ToolExpandedContentProps> = React.mem
                         }
                     ) : null}
 
-                    {shouldRenderResult && (
+                    {renderToolFrameSlot()}
+
+                    {shouldRenderResult && !frameHandlesOutput && (
                         <div>
                             {renderResultContent()}
                         </div>

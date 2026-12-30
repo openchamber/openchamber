@@ -3,6 +3,7 @@ import { GUEST_REQUEST_TIMEOUT_MS, OPENCHAMBER_SDK_API_VERSION, OPENCHAMBER_SDK_
 
 import { useMobileAppActions } from '@/apps/mobileAppContext';
 import { useChatColumnIdentity } from '@/components/chat/chatColumnSession';
+import { isInlineFrameSurface } from '@/components/layout/inlineFrameSurface';
 import { guestComposerReference } from '@/components/chat/composer/composerReferences';
 import { usePendingComposerReferences } from '@/components/chat/composer/pendingComposerReferences';
 import { usePendingMachineCompose } from '@/components/chat/composer/pendingMachineCompose';
@@ -177,7 +178,7 @@ export const useMachineGuestFrame = ({ nodeId, guestId, invocation, page, isolat
           const origin = guest();
           const sessionId = readyRef.current?.session?.id;
           const directory = readyRef.current?.directory;
-          const draft = !sessionId && readyRef.current?.surface !== 'block' ? machineDraftOf(nodeId) : null;
+          const draft = !sessionId && !(readyRef.current && isInlineFrameSurface(readyRef.current.surface)) ? machineDraftOf(nodeId) : null;
           const sameDraft = () => {
             const now = machineDraftOf(nodeId);
             return draft && now?.workDraftId === draft.workDraftId && now.directory === draft.directory && machinePathOf(now.directory) === directory;

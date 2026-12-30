@@ -1124,11 +1124,16 @@ describe('contributes.tools card', () => {
     expect(withCard({})).toMatchObject({ ok: false, code: 'invalid-tools' });
   });
 
-  test('card and output "card" come together', () => {
+  test('card requires output "card" or "frame", and output "card" requires card', () => {
     const withTool = (tool: { [key: string]: JsonValue }) => parseManifest({ apiVersion: 1, contributes: { panel: validBlock.contributes.panel, tools: [{ match: 'x', ...tool }] } });
-    for (const tool of [{ output: 'card' }, { card: { title: '{output.title}' } }, { output: 'table', columns: ['id'], card: { title: '{output.title}' } }]) {
+    for (const tool of [
+      { output: 'card' },
+      { card: { title: '{output.title}' } },
+      { output: 'text', card: { title: '{output.title}' } },
+      { output: 'table', columns: ['id'], card: { title: '{output.title}' } },
+    ]) {
       expect(withTool(tool)).toMatchObject({
-        ok: false, code: 'invalid-tools', message: 'contributes.tools[0].card: card and output "card" come together: declare both or neither.',
+        ok: false, code: 'invalid-tools', message: 'contributes.tools[0].card: card requires output "card" or "frame", and output "card" requires card.',
       });
     }
   });
@@ -1290,6 +1295,111 @@ describe('contributes.tools card', () => {
       { match: 'd' },
     ])).toEqual(['site', 'space']);
     expect(guestToolLinkSettingIds(undefined)).toEqual([]);
+  });
+});
+
+describe('contributes.tools frame', () => {
+  const frameOnlyPanel = { id: 'demo-tool-frame', name: 'Demo Tool Frame', icon: 'bar-chart-2' };
+  const withTools = (tools: JsonValue, extra: { [key: string]: JsonValue } = {}) => parseManifestJson(JSON.stringify({
+    apiVersion: OPENCHAMBER_SDK_API_VERSION,
+    contributes: { panel: frameOnlyPanel, tools, ...extra },
+  }));
+
+  test('accepts output "frame" with entry, bounded height, and optional fallback card', () => {
+    const tools = [
+      { match: 'metrics_query', output: 'frame', frame: { entry: 'tool/index.html' } },
+      { match: 'chart_*', output: 'frame', frame: { entry: 'frames/chart.HTML', height: 24 } },
+      {
+        match: 'deploy_status',
+        output: 'frame',
+        frame: { entry: 'tool/deploy.html', height: 960 },
+        card: { title: '{output.summary}', status: { value: '{output.state}' } },
+      },
+    ];
+    const result = withTools(tools);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.manifest.contributes.tools).toEqual(tools);
+    expect(requestedGuestCapabilities(result.manifest.contributes)).toEqual(['toolFrames']);
+  });
+
+  test('requests toolFrames capability iff at least one tool declares frame', () => {
+    const nonFrame = withTools([
+      { match: 'metrics_query', output: 'json' },
+      { match: 'deploy_status', output: 'card', card: { title: '{output.summary}' } },
+    ]);
+    expect(nonFrame.ok).toBe(true);
+    if (nonFrame.ok) {
+      expect(requestedGuestCapabilities(nonFrame.manifest.contributes)).toEqual([]);
+    }
+
+    const mixed = withTools([
+      { match: 'metrics_query', output: 'json' },
+      { match: 'chart_render', output: 'frame', frame: { entry: 'tool/chart.html' } },
+    ]);
+    expect(mixed.ok).toBe(true);
+    if (mixed.ok) {
+      expect(requestedGuestCapabilities(mixed.manifest.contributes)).toEqual(['toolFrames']);
+    }
+  });
+
+  test('allows standalone tool-frame packages with frame runtime declarations and refuses panel-only hooks', () => {
+    const standalone = withTools(
+      [{ match: 'metrics_query', output: 'frame', frame: { entry: 'tool/index.html' } }],
+      { capabilities: ['files'], origins: ['https://charts.example.com'] },
+    );
+    expect(standalone.ok).toBe(true);
+    if (standalone.ok) {
+      expect(requestedGuestCapabilities(standalone.manifest.contributes)).toEqual(['files', 'origins', 'toolFrames']);
+    }
+
+    for (const extra of [
+      { attach: 'panel' },
+      { page: true },
+      { actions: [{ id: 'inspect', label: 'Inspect', where: 'message' }] },
+      { commands: [{ name: 'inspect' }] },
+    ]) {
+      expect(withTools(
+        [{ match: 'metrics_query', output: 'frame', frame: { entry: 'tool/index.html' } }],
+        extra,
+      )).toMatchObject({ ok: false, code: 'invalid-panel' });
+    }
+  });
+
+  test('refuses frame without output "frame" and output "frame" without frame', () => {
+    for (const tool of [
+      { match: 'metrics_query', output: 'frame' },
+      { match: 'metrics_query', frame: { entry: 'tool/index.html' } },
+      { match: 'metrics_query', output: 'json', frame: { entry: 'tool/index.html' } },
+      { match: 'metrics_query', output: 'card', card: { title: '{output.title}' }, frame: { entry: 'tool/index.html' } },
+    ]) {
+      expect(withTools([tool])).toMatchObject({
+        ok: false,
+        code: 'invalid-tools',
+        message: 'contributes.tools[0].frame: frame and output "frame" come together: declare both or neither.',
+      });
+    }
+  });
+
+  test('refuses invalid frame entry paths, heights, and unknown keys', () => {
+    const cases: JsonValue[] = [
+      { entry: '../escape.html' },
+      { entry: '/absolute/tool.html' },
+      { entry: 'https://example.com/tool.html' },
+      { entry: 'tool/main.js' },
+      { entry: '' },
+      { entry: 'tool/index.html', height: 23 },
+      { entry: 'tool/index.html', height: 961 },
+      { entry: 'tool/index.html', height: 120.5 },
+      { entry: 'tool/index.html', height: '120' },
+      { entry: 'tool/index.html', extra: true },
+    ];
+    for (const frame of cases) {
+      expect(withTools([{ match: 'metrics_query', output: 'frame', frame }])).toMatchObject({
+        ok: false,
+        code: 'invalid-tools',
+      });
+    }
   });
 });
 
