@@ -173,8 +173,8 @@ function ComposerFooterView(props: ComposerFooterProps) {
         >
             {isMobile ? (
                 <>
-                    <div className="flex w-full items-center justify-between gap-x-1.5">
-                        <div className="composer-mobile-actions flex items-center gap-x-2 ps-1">
+                    <div className="composer-mobile-footer flex w-full items-center gap-x-1.5">
+                        <div className="composer-mobile-actions flex flex-shrink-0 items-center gap-x-2 ps-1">
                             <ComposerAttachmentControls
                                 isVSCode={isVSCode}
                                 footerIconButtonClass={footerIconButtonClass}
@@ -204,11 +204,13 @@ function ComposerFooterView(props: ComposerFooterProps) {
                                 footerIconButtonClass={footerIconButtonClass}
                                 iconSizeClass={iconSizeClass}
                             /> : null}
-                            {!isBtw ? <SessionGoalObjectiveCounter length={messageLength} /> : null}
                         </div>
-                        <div className="flex items-center min-w-0 gap-x-1 justify-end">
-                            {waitingForOpenCode ? <OpenCodeStartupNote /> : null}
-                            <div className="flex items-center gap-x-1 flex-shrink-0">
+                        <div className="composer-mobile-send flex flex-1 items-center min-w-0 gap-x-1" data-dictation={!isBtw && showDictation ? '' : undefined}>
+                            <div className="composer-mobile-counter">
+                                {!isBtw ? <SessionGoalObjectiveCounter length={messageLength} /> : null}
+                            </div>
+                            {waitingForOpenCode ? <OpenCodeStartupNote className="shrink-[999]" /> : null}
+                            <div className="composer-mobile-send-actions flex items-center justify-end gap-x-1 min-w-0">
                                 {!isBtw && showDictation ? <Tooltip><TooltipTrigger asChild><button
                                     type="button"
                                     className={footerIconButtonClass}

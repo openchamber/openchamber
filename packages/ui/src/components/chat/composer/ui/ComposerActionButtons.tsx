@@ -6,7 +6,7 @@ import { Icon } from '@/components/icon/Icon';
 import { StopIcon } from '@/components/icons/StopIcon';
 import { isVSCodeRuntime } from '@/lib/desktop';
 import { useI18n } from '@/lib/i18n';
-import { swallowRepeatTap } from '@/lib/swallowRepeatTap';
+import { swallowRepeatTap, swallowTapsAfterLeaving } from '@/lib/swallowRepeatTap';
 import { cn } from '@/lib/utils';
 import { useMessageQueueStore } from '@/stores/messageQueueStore';
 import { useUIStore } from '@/stores/useUIStore';
@@ -28,14 +28,15 @@ export function AlternateSendButton({ buttonClass, iconSizeClass, disabled = fal
     const steers = useMessageQueueStore((state) => state.followUpBehavior) === 'queue';
     return (
         <button
+            ref={swallowTapsAfterLeaving}
             type="button"
             disabled={disabled}
             onClick={(event) => {
                 swallowRepeatTap(event);
                 onSend();
             }}
-            className={cn(buttonClass, 'ms-[max(var(--spacing-2),calc(12px-var(--spacing-1)))]')}
-            aria-label={t(steers ? 'chat.chatInput.actions.sendNowAria' : 'chat.pendingSteer.action.sendAfterReply')}
+            className={cn(buttonClass, 'composer-alternate-send ms-[max(var(--spacing-2),calc(12px-var(--spacing-1)))]')}
+            aria-label={t(steers ? 'chat.chatInput.actions.sendNowAria' : 'chat.chatInput.actions.queueMessageAria')}
         >
             <span className="oc-action-disc size-7" data-idle="">
                 <Icon name={steers ? 'arrow-up' : 'time'} className={cn(iconSizeClass, !disabled && 'text-foreground')} />

@@ -1,15 +1,17 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { Window } from 'happy-dom';
 
-import { swallowRepeatTap } from './swallowRepeatTap';
+import { swallowLateTap, swallowRepeatTap } from './swallowRepeatTap';
 
 const previousWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
+const previousElement = Object.getOwnPropertyDescriptor(globalThis, 'Element');
 let browser: Window;
 let arrived: number;
 
 beforeEach(() => {
   browser = new Window({ url: 'http://localhost' });
   Object.defineProperty(globalThis, 'window', { configurable: true, value: browser });
+  Object.defineProperty(globalThis, 'Element', { configurable: true, value: browser.Element });
   arrived = 0;
   browser.document.body.addEventListener('click', () => { arrived += 1; });
 });
@@ -19,6 +21,8 @@ const tap = (detail = 1) => swallowRepeatTap({ clientX: 100, clientY: 100, timeS
 afterEach(async () => {
   if (previousWindow) Object.defineProperty(globalThis, 'window', previousWindow);
   else Reflect.deleteProperty(globalThis, 'window');
+  if (previousElement) Object.defineProperty(globalThis, 'Element', previousElement);
+  else Reflect.deleteProperty(globalThis, 'Element');
   await browser.happyDOM.close();
 });
 
@@ -58,4 +62,31 @@ test('lets a key press through and still drops the next tap', () => {
 test('does not start on a key press', () => {
   tap(0);
   expect(click(100, 100, 1100).arrived).toBe(1);
+});
+
+test('drops a tap only inside the place a button just left', () => {
+  const now = performance.now();
+  swallowLateTap({ left: 82, right: 118, top: 82, bottom: 118, width: 36 });
+  expect(click(119, 100, now + 100).arrived).toBe(1);
+  expect(click(118, 100, now + 100)).toEqual({ arrived: 1, prevented: true });
+  expect(click(100, 100, now + 100, 0).arrived).toBe(2);
+  expect(click(100, 100, now + 5000).arrived).toBe(3);
+});
+
+test('lets a tap through when the second button is back in that place', () => {
+  const now = performance.now();
+  const button = browser.document.createElement('button');
+  button.className = 'composer-alternate-send';
+  browser.document.body.append(button);
+  swallowLateTap({ left: 82, right: 118, top: 82, bottom: 118, width: 36 });
+  button.addEventListener('click', () => { arrived += 10; });
+  const tapped = new browser.MouseEvent('click', { bubbles: true, cancelable: true, clientX: 100, clientY: 100, detail: 1 });
+  Object.defineProperty(tapped, 'timeStamp', { value: now + 100 });
+  button.dispatchEvent(tapped);
+  expect(arrived).toBe(11);
+});
+
+test('a button hidden for lack of space leaves no place to guard', () => {
+  swallowLateTap({ left: 0, right: 0, top: 0, bottom: 0, width: 0 });
+  expect(click(0, 0, performance.now()).arrived).toBe(1);
 });

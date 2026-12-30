@@ -593,17 +593,25 @@ glyph in the muted text. Which glyph it shows:
   Ctrl/Cmd+Enter when Enter sends, Ctrl/Cmd+Shift+Enter when Enter inserts a newline.
   On touch a second button does the same for one draft (`AlternateSendButton`,
   in the open footer and the pill): a quiet disc before the main one, "Send now"
-  with the arrow under Queue and "Send after the current reply" with the clock
+  with the arrow under Queue and "Queue message" with the clock
   under Steer. It shows only where the draft could take either way, so not for
   `/compact`, which can queue but not steer, nor during auto review, where
   every submit joins the queue, nor where the action does not queue. Its margin
   plus the row's gap keep 12px to Stop at any interface size and spacing, so a
   slip does not end the reply.
+  Where the open footer runs out of width, container queries and wrapping in
+  `styles/mobile.css` hide the goal counter first, then narrow the end buttons
+  to 36px or their disc, then hide the second button; nothing is measured while
+  typing.
   A send empties the box, which puts Stop under a finger that tapped the main
   button and the microphone under one that tapped the second. So for 400ms after
   a tap on either, `lib/swallowRepeatTap.ts` drops clicks within 36px of it. The
   listener is on the window because the open box can close into the pill in
-  between;
+  between. The turn can also end, or a page can start waiting, while a finger is
+  on its way to the second button; the microphone or Stop then slides into its
+  place, so for 400ms after the button goes, a tap inside its old bounds is
+  dropped too, unless the box opened or closed and the second button is back
+  under the finger;
 - a confirmed outage: the action is disabled. Send keeps the arrow and is
   labelled "Reconnect to send", and Stop is labelled "Reconnect to stop". The
   clock is not shown, because nothing can queue while the server is

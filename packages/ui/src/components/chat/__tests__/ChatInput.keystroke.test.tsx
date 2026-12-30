@@ -957,7 +957,7 @@ const withPhoneFollowUp = async (
     await flushFrames();
     expect(composer.container.querySelector('.cm-content') !== null).toBe(box === 'open');
     await check({
-      secondButton: () => ['Send now', 'Send after the current reply'].find((label) => button(label)),
+      secondButton: () => composer.container.querySelector('.composer-alternate-send')?.getAttribute('aria-label') ?? undefined,
       tap: async (label, msAfterLastTap = 1000) => {
         const target = button(label);
         if (!target) throw new Error(`No "${label}" button to tap`);
@@ -1007,8 +1007,8 @@ for (const box of ['closed', 'open'] as const) {
       expect(phone).toMatchObject({ sent: [{ content: 'Focus on the tests', delivery: 'steer' }], queued: [] });
     });
     await withPhoneFollowUp({ box, followUpBehavior: 'steer' }, async (phone) => {
-      expect(phone.secondButton()).toBe('Send after the current reply');
-      await phone.tap('Send after the current reply');
+      expect(phone.secondButton()).toBe('Queue message');
+      await phone.tap('Queue message');
       expect(phone).toMatchObject({ sent: [], queued: ['Focus on the tests'] });
     });
   });
@@ -1030,6 +1030,27 @@ for (const box of ['closed', 'open'] as const) {
       });
     });
   }
+}
+
+for (const box of ['closed', 'open'] as const) {
+  test(`a tap that reaches the ${box} box just after the turn ended does not start dictation`, async () => {
+    await withPhoneFollowUp({ box }, async (phone) => {
+      const place = { x: 282, y: 782, left: 282, top: 782, right: 318, bottom: 818, width: 36, height: 36, toJSON: () => '' };
+      const second = document.querySelector<HTMLElement>('.composer-alternate-send');
+      if (!second) throw new Error('No second button');
+      second.getBoundingClientRect = () => place;
+      const endedAt = performance.now();
+      await phone.setPhase('idle');
+      expect(phone.secondButton()).toBeUndefined();
+
+      lastTapAt = endedAt;
+      await phone.tap('Start dictation', 200);
+      expect(phone.dictations()).toBe(0);
+      await phone.tap('Start dictation', 5000);
+      expect(phone.dictations()).toBe(1);
+      expect(phone).toMatchObject({ sent: [], queued: [] });
+    });
+  });
 }
 
 test('on desktop a click on Stop right after sending stops the run', async () => {

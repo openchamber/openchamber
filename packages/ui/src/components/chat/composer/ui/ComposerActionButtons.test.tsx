@@ -168,7 +168,7 @@ describe('ComposerActionButtons', () => {
 
     for (const { followUpBehavior, alternate, icon, main } of [
         { followUpBehavior: 'queue', alternate: 'Send now', icon: '#oc-arrow-up', main: 'Queue message' },
-        { followUpBehavior: 'steer', alternate: 'Send after the current reply', icon: '#oc-time', main: 'Send message' },
+        { followUpBehavior: 'steer', alternate: 'Queue message', icon: '#oc-time', main: 'Send message' },
     ] as const) {
         test(`on a phone under ${followUpBehavior}, "${alternate}" beside the main button does the opposite and only that`, async () => {
             const tapped = await renderActions({ ...phoneFollowUp, followUpBehavior, clickLabel: alternate });

@@ -267,6 +267,77 @@
 
 }
 
+/* The open composer's bottom row. The buttons at its end get what the ones at
+   its start leave, and give way in this order: the goal counter hides, touch
+   buttons narrow to their disc or 36px, the second send button hides, all of
+   them narrow to 36px, and the gaps close up. */
+.composer-mobile-footer {
+  container: composer-footer / inline-size;
+}
+
+/* The query below cannot read --padding-scale, so wider spacing takes the
+   width it adds to the buttons off the container instead. */
+.composer-mobile-send {
+  --composer-spacing-extra: max(0px, calc((var(--padding-scale, 1) - 1) * 8.25rem));
+  container: composer-send / inline-size;
+  padding-inline-start: var(--composer-spacing-extra);
+}
+
+/* A counter that does not fit wraps below the empty first item and is clipped. */
+.composer-mobile-counter {
+  display: flex;
+  flex: 1 1 0;
+  flex-wrap: wrap;
+  align-content: flex-start;
+  align-items: center;
+  min-width: 0;
+  height: 1.5rem;
+  margin-inline-start: calc(0.125rem - var(--composer-spacing-extra));
+  overflow: hidden;
+}
+.composer-mobile-counter::before {
+  content: '';
+  height: 100%;
+}
+
+.composer-mobile-send-actions > button {
+  flex-shrink: 1;
+}
+:root.mobile-pointer:not(.desktop-runtime) .composer-mobile-send-actions > button {
+  min-width: max(36px, var(--spacing-7)) !important;
+}
+.composer-mobile-send-actions .oc-action-disc {
+  flex-shrink: 0;
+}
+
+/* Microphone, Stop, second button and Send at their narrowest with their gaps;
+   without the microphone, three buttons. */
+@container composer-send (max-width: 167px) or (max-width: 8.25rem) {
+  .composer-mobile-send[data-dictation] .composer-alternate-send {
+    display: none;
+  }
+  :root.mobile-pointer:not(.desktop-runtime) .composer-mobile-send[data-dictation] .composer-mobile-send-actions > button {
+    min-width: 36px !important;
+  }
+}
+@container composer-send (max-width: 126px) or (max-width: 6.25rem) {
+  .composer-alternate-send {
+    display: none;
+  }
+  :root.mobile-pointer:not(.desktop-runtime) .composer-mobile-send-actions > button {
+    min-width: 36px !important;
+  }
+}
+
+@container composer-footer (max-width: 11.5rem) {
+  .composer-mobile-footer > .composer-mobile-actions {
+    column-gap: 0.25rem;
+  }
+  .composer-mobile-send-actions {
+    column-gap: 0.125rem;
+  }
+}
+
 /* iOS PWA Adaptations */
 
 /* iOS safe area defaults (applies to PWA + Safari) */

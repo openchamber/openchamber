@@ -144,7 +144,7 @@ describe('MobilePillComposer', () => {
 
     for (const { followUpBehavior, tap, main } of [
         { followUpBehavior: 'queue', tap: 'Send now', main: 'Queue message' },
-        { followUpBehavior: 'steer', tap: 'Send after the current reply', main: 'Send message' },
+        { followUpBehavior: 'steer', tap: 'Queue message', main: 'Send message' },
     ] as const) {
         test(`under ${followUpBehavior} the closed box offers "${tap}" between Stop and the main button`, async () => {
             let alternateActions = 0;
