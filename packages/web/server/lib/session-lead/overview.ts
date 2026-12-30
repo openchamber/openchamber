@@ -62,10 +62,11 @@ interface Options extends OverviewSources {
   identity?: (owner: string) => string | undefined;
   now?: () => number;
   generate?: typeof generateSmallModelText;
+  saveRecap?: (owner: string, directory: string, signal: AbortSignal) => Promise<void>;
   readReply: (owner: string, directory: string, id: string, signal: AbortSignal) => Promise<PublishedMessage>;
 }
 
-export function createLeadOverview({ journal, listPools, readWatch, readReply, clock, eligible, identity, now = Date.now, generate = generateSmallModelText }: Options) {
+export function createLeadOverview({ journal, listPools, readWatch, readReply, clock, eligible, identity, saveRecap, now = Date.now, generate = generateSmallModelText }: Options) {
   const flights = new Map<string, { controller: AbortController; done: Promise<void> }>();
   const db = journal.database;
   const fact = (owner: string, value: Evidence) => {
@@ -216,6 +217,7 @@ export function createLeadOverview({ journal, listPools, readWatch, readReply, c
       if (!result.text.trim() || !ownsAttempt()) return;
       db().run('UPDATE lead_summaries SET summary=?,through=?,basis=?,generated=?,error=NULL WHERE owner=? AND attempted=?',
         [result.text.trim().slice(0, 3000), through, changes.basis, attempted, owner, attempted]);
+      await saveRecap?.(owner, directory, signal).catch(() => console.warn('[session-lead] Could not save the team summary to the session'));
       return;
     } catch (cause) {
       if (getTrustRefusal(cause)) failure = 'trust';

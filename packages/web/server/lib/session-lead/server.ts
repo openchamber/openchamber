@@ -39,6 +39,7 @@ import type { createLeadHandover as LeadHandoverFactory } from './handover.js';
 import type { SessionLeadRuntimeOptions } from './runtime.js';
 import type { createOpenChamberControlService } from '../openchamber-control/service.js';
 
+const savedRecap = z.object({ generated: z.number().int().nonnegative(), summary: z.string().min(1) });
 const childrenSchema = z.object({
   sessions: z.array(z.object({ id: z.string(), title: z.string().optional(), status: z.object({ type: z.string() }).optional() })),
 });
@@ -136,8 +137,32 @@ export const createSessionLeadServer = ({
     if (resolved.fallback) console.warn('[session-lead] Unrecognized Overview locale; using English');
     return resolved.language;
   };
+  const saveRecap = async (sessionId: string, directory: string, signal: AbortSignal) => {
+    let synced: number | undefined;
+    await updateMetadata(sessionId, current => {
+      const lead = readLead(current);
+      if (signal.aborted || !lead || !eligible(sessionId)) return null;
+      const row = savedRecap.safeParse(journal.database().get('SELECT generated,summary FROM lead_summaries WHERE owner=?', [sessionId])).data;
+      if (!row || row.generated < lead.at) return null;
+      synced = row.generated;
+      if (lead.summary?.sessionId === sessionId && lead.summary.at === synced && lead.summary.text === row.summary) return null;
+      return { openchamber: { lead: { summary: { sessionId, at: synced, text: row.summary } } } };
+    }, directory);
+    if (!signal.aborted && synced !== undefined) journal.database().run(
+      'INSERT OR REPLACE INTO lead_recap_sync(owner,generated) SELECT owner,generated FROM lead_summaries WHERE owner=? AND generated=?', [sessionId, synced]);
+  };
+  const recoverRecaps = async (signal: AbortSignal, id?: string) => {
+    const pending = journal.database().all(`SELECT s.owner FROM lead_summaries s LEFT JOIN lead_recap_sync r ON r.owner=s.owner
+      WHERE s.generated IS NOT NULL AND s.summary<>'' AND r.generated IS NOT s.generated${id ? ' AND s.owner=?' : ''}`, id ? [id] : []);
+    for (const row of pending) {
+      if (signal.aborted) return;
+      const owner = z.string().parse(row.owner);
+      const directory = indexed(owner)?.leadDirectory;
+      if (directory) await saveRecap(owner, directory, signal).catch(() => console.warn('[session-lead] Could not restore the team summary'));
+    }
+  };
   const overviewOptions: Parameters<typeof createLeadOverview>[0] = {
-    journal, listPools, readWatch, eligible,
+    journal, listPools, readWatch, eligible, saveRecap,
     readReply: async (sessionID, directory, messageID, signal) => chatReplies.get(sessionID, messageID) ?? openCode(directory).session.message.get(
       { sessionID, messageID }, { signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]) }),
     identity: (id) => {
@@ -271,6 +296,7 @@ export const createSessionLeadServer = ({
     if (dormant) return;
     try {
       await team.recover();
+      if (!signal.aborted && complete()) void recoverRecaps(signal).catch(() => console.warn('[session-lead] Could not read saved team summaries'));
       if (!signal.aborted) strategy.recover();
       if (!signal.aborted && roster.hasSnapshot()) publishReady();
     } catch {
@@ -478,6 +504,9 @@ export const createSessionLeadServer = ({
       }
       team.indexChanged(id);
       if (id && dormant && complete() && recovery && !recovery.signal.aborted) void recoverActivity(recovery.signal);
+      else if (id && eligible(id) && complete() && recovery && !recovery.signal.aborted) {
+        void recoverRecaps(recovery.signal, id).catch(() => console.warn('[session-lead] Could not read the restored team summary'));
+      }
       if (!id && complete()) {
         publishReady();
         if (recovery && !recovery.signal.aborted) void recoverActivity(recovery.signal);

@@ -814,6 +814,42 @@ describe('lead history', () => {
     expect(needed(facts('Port it'))).toBe(true);
   });
 
+  it.each([false, true])('copies a saved summary without opening it or calling a model (archived on startup: %s)', async archived => {
+    vi.useFakeTimers();
+    journal.database().run('INSERT INTO lead_summaries(owner,attempted,generated,summary) VALUES(?,?,?,?)', [owner, HOUR, HOUR, 'Saved before restart']);
+    const metadata = { openchamber: { lead: { at: 1 } } };
+    const entry = { id: owner, leadDirectory: archived ? null : dataDir, archived };
+    const other = { id: 'ses_other', leadDirectory: dataDir };
+    const generateOverview = vi.fn();
+    const updateMetadata = vi.fn(async (_id, decide) => {
+      const patch = decide(metadata);
+      if (patch) Object.assign(metadata.openchamber.lead, patch.openchamber.lead);
+      return { changed: !!patch };
+    });
+    const server = createSessionLeadServer({
+      ...localeSources, ...sources, dataDir, createError, generateOverview, updateMetadata,
+      entries: () => [entry, other], complete: () => true, isQuiet: () => false,
+      indexed: id => [entry, other].find(row => row.id === id) ?? null,
+      resolveSessionDirectory: async () => dataDir, readSessionMetadata: async () => metadata,
+    });
+    try {
+      await startOverview(server);
+      if (archived) {
+        expect(updateMetadata).not.toHaveBeenCalled();
+        Object.assign(entry, { archived: false, leadDirectory: dataDir });
+        server.indexChanged(owner);
+        await vi.advanceTimersByTimeAsync(100);
+      }
+      expect(metadata.openchamber.lead.summary).toEqual({ sessionId: owner, text: 'Saved before restart', at: HOUR });
+      server.onStreamStatus({ type: 'connect' });
+      await vi.advanceTimersByTimeAsync(100);
+      expect(updateMetadata).toHaveBeenCalledTimes(1);
+      expect(generateOverview).not.toHaveBeenCalled();
+    } finally {
+      server.stop();
+    }
+  });
+
   it('uses only published Chat text and open cards, and retries the same delta after a failed generation', async () => {
     vi.useFakeTimers();
     vi.setSystemTime(HOUR);
@@ -829,6 +865,12 @@ describe('lead history', () => {
       .mockRejectedValueOnce(new Error('Offline')).mockResolvedValue({ text: 'New settings' });
     const server = createSessionLeadServer({
       ...localeSources, ...sources, dataDir, createError, generateOverview, readOverviewLocale: async () => 'uk',
+      updateMetadata: async (id, decide) => {
+        expect(id).toBe(owner);
+        const patch = decide(metadata);
+        if (patch) Object.assign(metadata.openchamber.lead, patch.openchamber.lead);
+        return { changed: !!patch };
+      },
       entries: () => [{ id: owner, leadDirectory: dataDir }], complete: () => true, isQuiet: () => false,
       indexed: id => id === owner ? { id, leadDirectory: dataDir } : null,
       resolveSessionDirectory: async () => dataDir, readSessionMetadata: async () => metadata,
@@ -839,6 +881,7 @@ describe('lead history', () => {
       expect((await call('lead.overview')).refresh.needed).toBe(true);
       expect(generateOverview).not.toHaveBeenCalled();
       expect((await call('lead.refreshOverview')).summary).toBe('Offline support');
+      expect(metadata.openchamber.lead.summary).toEqual({ sessionId: owner, text: 'Offline support', at: HOUR + 100 });
       const first = generateOverview.mock.calls[0][0];
       expect(first.selection).toBe('configured-only');
       expect(first.system).toContain('Ukrainian');
@@ -853,7 +896,9 @@ describe('lead history', () => {
       vi.setSystemTime(2 * HOUR);
       expect((await call('lead.refreshOverview')).summary).toBe('Offline support');
       vi.setSystemTime(3 * HOUR);
+      expect(metadata.openchamber.lead.summary.text).toBe('Offline support');
       expect((await call('lead.refreshOverview')).summary).toBe('New settings');
+      expect(metadata.openchamber.lead.summary).toEqual({ sessionId: owner, text: 'New settings', at: 3 * HOUR });
       for (const [{ prompt }] of generateOverview.mock.calls.slice(1)) {
         expect(prompt).toContain('Previous summary, still true unless a record contradicts it:\nOffline support');
         expect(prompt).toContain('Public reply two');

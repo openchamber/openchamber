@@ -66,6 +66,7 @@ const leadSchema = z.object({
   openchamber: z.object({
     lead: z.object({
       at: z.number().finite(),
+      summary: z.object({ sessionId: z.string(), text: z.string().trim().min(1), at: z.number().int().nonnegative().max(8640000000000000) }).optional().catch(undefined),
       digest: digestSchema.optional().catch(undefined),
       dismissed: z.array(z.string()).optional().catch(undefined),
       answered: z.array(z.string()).optional().catch(undefined),
@@ -132,6 +133,12 @@ const readLead = (metadata: Metadata | undefined) => parseMetadata(leadSchema, m
 const readSessionLead = (session: Pick<Session, 'metadata' | 'parentID'> | null | undefined) => (session?.parentID ? null : readLead(session?.metadata));
 
 export const isLeadSession = (session: Session | null | undefined): boolean => readSessionLead(session) !== null;
+
+export const getLeadSummary = (session: Session | undefined) => {
+  const lead = readSessionLead(session);
+  const summary = lead?.summary;
+  return summary && summary.sessionId === session?.id && summary.at >= lead.at ? summary : undefined;
+};
 
 export const getLeadMarkAt = (session: Session | null | undefined): number | null => readSessionLead(session)?.at ?? null;
 

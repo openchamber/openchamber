@@ -10,7 +10,7 @@ import { retainSummary, summaryDeadline } from './leadPresentation';
 import { createLeadReader, usePublishLeadRead } from '@/hooks/useLeadReader';
 import { useLatestRef } from '@/hooks/useLatestRef';
 
-type Props = { sessionId: string; directory: string; digestAt?: number; sent: number; recapVisible?: boolean; active?: boolean };
+type Props = { sessionId: string; directory: string; digestAt?: number; sent: number; recapVisible?: boolean; emptyRecap?: boolean; active?: boolean };
 
 const error = z.enum(['unavailable', 'failed', 'trust']);
 const records = z.object({
@@ -59,10 +59,11 @@ async function readOverview(sessionId: string, directory: string, action: 'lead.
 const useOverviewReader = createLeadReader<ReturnType<typeof useOverviewState>>();
 
 export function useOverview(props: Props) {
-  const { visible, summaryRef } = useSummaryVisibility();
+  const { visible, summaryRef } = useSummaryVisibility(props.emptyRecap);
   const { recapVisible, sessionId, directory } = props;
-  const available = props.active !== false && !isVSCodeRuntime() && (recapVisible === undefined || (recapVisible && visible));
-  const { reading, shared, showingSummary, publish } = useOverviewReader(sessionId, directory, available, visible);
+  const inView = visible || (recapVisible === true && props.emptyRecap === true);
+  const available = props.active !== false && !isVSCodeRuntime() && (recapVisible === undefined || (recapVisible && inView));
+  const { reading, shared, showingSummary, publish } = useOverviewReader(sessionId, directory, available, inView);
   const local = useOverviewState(props, reading, showingSummary);
   usePublishLeadRead(reading, publish, local);
   const [settingsOpen, setSettingsOpen] = React.useState(false);

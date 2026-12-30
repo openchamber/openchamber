@@ -124,6 +124,14 @@ entries (`../session-knowledge/`), the control service routes the actions
   owner agent. A failed source marks the projection stale and keeps prior facts.
   New reports and changes to the Squad snapshot emit `openchamber:lead-overview-changed`
   with `properties.sessionId` after storage. Reading the panel never emits it.
+- After a successful generation the server copies the saved text, generation
+  time and session ID to `openchamber.lead.summary` through the session metadata
+  writer. Recap can then paint the latest summary before its first read.
+  `lead_recap_sync` records the generation copied to each session. On recovery
+  the server copies any missing generations, including earlier summaries and
+  interrupted writes, without invoking the model. Restoring an archived lead
+  checks its own pending copy when it rejoins the index. A failed generation leaves
+  the existing text and date intact.
 - Reading or paging `lead.overview` costs no model call. Only a visible Overview
   page or expanded Recap requests `lead.refreshOverview`. Both use the same
   summary row and join the same generation. Changes to board state, decisions, published

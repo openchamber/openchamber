@@ -71,8 +71,8 @@ export function useLeadVisible() {
   return React.useSyncExternalStore(subscribe, visible, () => true) && !paused;
 }
 
-export function useSummaryVisibility() {
-  const [visible, setVisible] = React.useState(false);
+export function useSummaryVisibility(initialVisible = false) {
+  const [visible, setVisible] = React.useState(initialVisible);
   const summaryRef = React.useCallback((node: HTMLElement | null) => {
     if (!node) return;
     if (!globalThis.IntersectionObserver) {

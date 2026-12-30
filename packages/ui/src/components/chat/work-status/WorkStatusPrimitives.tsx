@@ -140,7 +140,7 @@ export const WorkStatusCollapsibleSection: React.FC<{
               ) : null}
               <span className="flex-1" />
               {hasSummary ? (
-                <span id={summaryId} dir="auto" className={cn(SUMMARY_CLASS, SUMMARY_DESKTOP_CLASS)}>{summary}</span>
+                <span id={summaryId} dir="auto" className={cn(SUMMARY_CLASS, SUMMARY_DESKTOP_CLASS, id === 'recap' && 'basis-3/5')}>{summary}</span>
               ) : null}
             </div>
           </div>
@@ -179,7 +179,7 @@ export const WorkStatusCollapsibleSection: React.FC<{
             ) : null}
             <span className="flex-1" />
             {hasSummary ? (
-              <span id={summaryId} dir="auto" className={cn(SUMMARY_CLASS, SUMMARY_TOUCH_CLASS)}>{summary}</span>
+              <span id={summaryId} dir="auto" className={cn(SUMMARY_CLASS, SUMMARY_TOUCH_CLASS, id === 'recap' && 'basis-3/5')}>{summary}</span>
             ) : null}
             <Icon
               name="arrow-right-s"
@@ -315,12 +315,12 @@ const PILL_TOUCH_CLASS = 'px-2 py-0.5 typography-micro';
 
 type WorkStatusTone = 'default' | 'muted' | 'success' | 'error' | 'warning' | 'info';
 
-const TONE_COLOR: Record<Exclude<WorkStatusTone, 'default' | 'muted'>, string> = {
+const TONE_COLOR = {
   success: 'var(--status-success)',
   error: 'var(--status-error)',
   warning: 'var(--status-warning)',
   info: 'var(--status-info)',
-};
+} satisfies Record<Exclude<WorkStatusTone, 'default' | 'muted'>, string>;
 
 export const WorkStatusValue: React.FC<{
   children: React.ReactNode;

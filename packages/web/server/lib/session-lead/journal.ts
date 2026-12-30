@@ -45,6 +45,10 @@ export const createLeadJournal = (dataDir: string, error: (message: string, stat
           SELECT owner,'delivery',advice FROM lead_strategy WHERE enabled=1 AND error IS NOT NULL AND advice IS NOT NULL;
         CREATE TABLE IF NOT EXISTS lead_summary_failures(
         owner TEXT PRIMARY KEY, attempted INTEGER NOT NULL, reason TEXT, choice TEXT, retry INTEGER NOT NULL);
+        CREATE TABLE IF NOT EXISTS lead_recap_sync(owner TEXT PRIMARY KEY, generated INTEGER NOT NULL);
+        CREATE TRIGGER IF NOT EXISTS lead_recap_cleanup AFTER DELETE ON lead_summaries BEGIN
+          DELETE FROM lead_recap_sync WHERE owner=OLD.owner;
+        END;
         CREATE TRIGGER IF NOT EXISTS lead_summary_cleanup AFTER DELETE ON lead_summaries BEGIN
           DELETE FROM lead_summary_failures WHERE owner=OLD.owner;
         END;

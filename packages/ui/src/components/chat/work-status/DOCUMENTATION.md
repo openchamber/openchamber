@@ -823,15 +823,19 @@ The default order is by durability:
 2. **Subagents**, **Tasks** and **Workflows** — what is happening right now;
 3. **MCP** and **Pinned messages** provide supporting material.
 
-For a lead, Recap uses Overview's team summary, date and outdated label.
+Recap uses the same paragraph and inline Markdown cleanup for all sessions.
+For a lead, it reads the team summary and date from `openchamber.lead.summary`
+on the first render. The date uses the section header's trailing metadata slot.
+Only Overview shows an outdated label or a refresh failure.
+The reader mounts only for a lead with a known directory. A change of
+lead mark discards any earlier summary, including a late server response.
 The visible expanded section follows Overview's change signals, language,
 15-minute cooldown and shared server generation. A hidden panel, background
-tab or collapsed section requests no refresh. A saved collapsed section
-keeps its heading so it can be reopened without fetching data first.
-When Recap is the only section, the dock keeps its width through the first
-read and generation so that the section stays in view. If neither returns
-a summary, the empty section takes no space.
-Overview shows the reason for a failure. VS Code keeps the ordinary recap.
+tab or collapsed section requests no refresh. Without a saved summary the
+section takes no space. Its first read depends on the open panel, so even
+a dock with no other sections can show the first result. Once text arrives
+from metadata or Overview, the paragraph must be in view for refreshes. A newer summary
+updates the paragraph and date in place. VS Code keeps the ordinary recap.
 
 Ordinary Recap shows the session's last complete summary throughout a new turn. A fresh
 summary replaces the text in place. Recap starts expanded and keeps the user's

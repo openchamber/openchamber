@@ -125,6 +125,7 @@ export const leadMarkSchema = z.object({
 });
 
 const leadSchema = leadMarkSchema.extend({
+  summary: z.object({ sessionId: z.string(), text: z.string(), at: z.number().finite() }).optional().catch(undefined),
   digest: digestSchema.optional().catch(undefined),
   dismissed: z.array(z.string()).catch([]).optional(),
   answered: z.array(z.string()).catch([]).optional(),
