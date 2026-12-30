@@ -31,9 +31,12 @@ export const readWorktreeOwnBranches = (entries: readonly WorktreeEntry[], runGi
   entry.branch || (entry.prunable ? '' : await readBranchAfterRebaseOrBisect(entry.worktree, runGit))
 )));
 
-export const readBranchConfigRecords = async (repositoryDirectory: string, pattern: string, runGit: RunGit) => {
-  const result = await runGit(repositoryDirectory, ['config', '-z', '--get-regexp', pattern]);
-  if (result.exitCode === NO_MATCHING_CONFIG_KEY_EXIT_CODE) return [];
+export const readBranchSettings = async (repositoryDirectory: string, runGit: RunGit) => {
+  const result = await runGit(repositoryDirectory, ['config', '-z', '--get-regexp', '^branch\\..*\\.(description|openchamberpinned)$']);
+  if (result.exitCode === NO_MATCHING_CONFIG_KEY_EXIT_CODE) return new Map<string, string>();
   if (!result.success) throw new Error(result.message || 'Failed to read branch settings');
-  return String(result.stdout || '').split('\0');
+  return new Map(result.stdout.split('\0').map((record): [string, string] => {
+    const [key = '', ...value] = record.split('\n');
+    return [key, value.join('\n')];
+  }));
 };

@@ -62,7 +62,7 @@ import { patchLinePath } from './patch-paths.js';
 import { decodeDetectedText } from '../fs/text-encoding.js';
 import { RESOLVED_WORKTREE_START_COMMIT } from './service-contracts.js';
 import { assertPathHasNoMergeConflict, readPathDiffShowingConflictAgainstHead } from './conflict-diff.js';
-import { readBranchAfterRebaseOrBisect, readBranchConfigRecords, readWorktreeOwnBranches } from './worktree-branch.js';
+import { readBranchAfterRebaseOrBisect, readBranchSettings, readWorktreeOwnBranches } from './worktree-branch.js';
 import type { SimpleGit, BranchSummary, FileStatusResult, RemoteWithRefs } from 'simple-git';
 import { unpushedCountCandidates } from './unpushed-count-candidates.js';
 import type { ChildProcess } from 'node:child_process';
@@ -73,7 +73,7 @@ import type {
   WorktreeCreateInput, WorktreeServerOptions, WorktreeCandidate, WorktreeProjectContext,
   WorktreeCreateResult, UpstreamConfiguration, WorktreeBootstrapTask, WorktreeRemovalInput,
   WorktreeArchiveInput, IntegratePlanInput, DiffOptions, CommitDiffOptions, RangeOptions,
-  RepositoryGitContext, GitFileContext, DiffStats, WorktreeTopologyEntry, WorktreeTopologyEvent,
+  RepositoryGitContext, CheckoutGitContext, GitFileContext, DiffStats, WorktreeTopologyEntry, WorktreeTopologyEvent,
   StartCommandResult, StartCommandOptions, BranchStart, SnapshotOptions, LogOptions,
   HunkAction, PathDiffResult, CommitFile, PostCheckoutHookAction, RepositoryGitPaths, ErrorFields,
 } from './service-contracts.js';
@@ -1372,6 +1372,28 @@ export async function resolveWorktreeTopLevel(directory: string) {
   return { root: root || directory, prefix: prefixLine.trim().replace(/\/+$/, '') };
 }
 
+export async function readCheckoutGitContext(directory: string): Promise<CheckoutGitContext | null | undefined> {
+  const directoryPath = normalizeDirectoryPath(directory);
+  if (!directoryPath || !await directoryExists(directoryPath)) return undefined;
+  await assertLinkedRepositoryReachable(directoryPath);
+  const result = await runGitCommand(directoryPath, ['rev-parse', '--show-toplevel', '--show-prefix', '--path-format=absolute', '--git-common-dir'], { env: await buildProbeEnv(directoryPath), timeoutMs: GIT_PROBE_TIMEOUT_MS });
+  if (!result.success) {
+    if (!isOutsideAnyRepository(result)) return undefined;
+    await assertRepositoryReachable(directoryPath);
+    return null;
+  }
+  const lines = result.stdout.replace(/\n$/, '').split('\n');
+  if (lines.length !== 3) return undefined;
+  const [topLevel = '', prefix = '', commonDirectory = ''] = lines;
+  const repoRoot = toRepositoryRoot(directoryPath, topLevel);
+  return {
+    repoRoot,
+    git: await createGit(repoRoot),
+    prefix: prefix.trim().replace(/\/+$/, ''),
+    commonDirectory: path.resolve(directoryPath, normalizeGitOutputPath(commonDirectory.trim())),
+  };
+}
+
 export async function getCommitSummaries<Shas>(directory: string, shas: Shas) {
   const commits = Array.isArray(shas)
     ? shas.map((sha) => String(sha || '').trim()).filter(Boolean)
@@ -2197,6 +2219,19 @@ const probeFailureMessage = (result: GitCommandResult) => {
   return result.stderr.trim() || result.message || 'Git could not read this directory.';
 };
 
+const buildProbeEnv = async (directory: string): Promise<NodeJS.ProcessEnv> => ({
+  ...await buildGitEnv(directory),
+  LC_ALL: 'C',
+  GIT_TRACE: '0',
+  GIT_TRACE2: '0',
+  GIT_TRACE2_EVENT: '0',
+  GIT_TRACE2_PERF: '0',
+  GIT_TRACE_PERFORMANCE: '0',
+});
+
+const isOutsideAnyRepository = ({ exitCode, stderr }: GitCommandResult) => exitCode === 128
+  && /^fatal: not a git repository \(or any (?:of the parent directories\):|parent up to mount point [^\r\n]+\))/i.test(stripGitStartupWarnings(stderr));
+
 const probeRepository = async (
   directoryPath: string,
   { strict = false, failOnGitError = strict, withStatusLayout = false }: { strict?: boolean; failOnGitError?: boolean; withStatusLayout?: boolean } = {},
@@ -2210,20 +2245,12 @@ const probeRepository = async (
 
   await assertLinkedRepositoryReachable(directoryPath);
   const options: GitCommandOptions = { timeoutMs: GIT_PROBE_TIMEOUT_MS };
-  if (failOnGitError) options.env = {
-    ...await buildGitEnv(directoryPath),
-    LC_ALL: 'C',
-    GIT_TRACE: '0',
-    GIT_TRACE2: '0',
-    GIT_TRACE2_EVENT: '0',
-    GIT_TRACE2_PERF: '0',
-    GIT_TRACE_PERFORMANCE: '0',
-  };
+  if (failOnGitError) options.env = await buildProbeEnv(directoryPath);
   const { result, statusLayout } = await runRepositoryProbe((args) => runGitCommand(directoryPath, args, options), withStatusLayout);
   const [gitDir = '', topLevel = ''] = result.stdout.split(/\r?\n/).map((line) => line.trim());
   if (!gitDir) await assertRepositoryReachable(directoryPath);
   if (failOnGitError && !result.success) {
-    if (result.exitCode === 128 && !gitDir && /^fatal: not a git repository \(or any (?:of the parent directories\):|parent up to mount point [^\r\n]+\))/i.test(stripGitStartupWarnings(result.stderr))) {
+    if (!gitDir && isOutsideAnyRepository(result)) {
       return notRepository;
     }
     if (!(gitDir && result.exitCode === 128 && /must be run in a work tree/i.test(result.stderr))) {
@@ -4148,29 +4175,26 @@ const resolveWorktreeListingDirectory = async (directoryPath: string) => {
   }
 };
 
-export async function getWorktrees(directory: string) {
+export async function getWorktrees(directory: string, context?: CheckoutGitContext) {
   const directoryPath = normalizeDirectoryPath(directory);
   if (!directoryPath || !await directoryExists(directoryPath)) {
     if (directoryPath) await assertPathReachable(path.resolve(directoryPath));
     return [];
   }
   await assertLinkedRepositoryReachable(directoryPath);
-  const listingDirectory = await resolveWorktreeListingDirectory(directoryPath);
+  const listingDirectory = context?.repoRoot ?? await resolveWorktreeListingDirectory(directoryPath);
   if (listingDirectory === null) return [];
 
-  const entries = await listWorktreeEntries(listingDirectory);
-  const [titles, pins, commonDirectory] = await Promise.all([
-    readBranchTitles(listingDirectory),
-    readBranchPins(listingDirectory),
-    runGitCommandOrThrow(listingDirectory, ['rev-parse', '--git-common-dir'], 'Failed to read the repository'),
-  ]);
+  const commonDirectory = context?.commonDirectory ?? await worktreeRegistry.commonDirectoryOf(listingDirectory);
+  const entries = await listWorktreeEntries(listingDirectory, commonDirectory);
+  const settings = await readBranchSettings(listingDirectory, runGitCommand);
   const listed = entries.filter((entry) => entry.bare !== true);
   const ownBranches = await readWorktreeOwnBranches(listed, runGitCommand);
   const rows = listed
     .map((entry, index) => {
       const ownBranch = ownBranches[index];
-      const title = ownBranch ? titles.get(ownBranch) : undefined;
-      const pin = ownBranch ? pins.get(ownBranch) : undefined;
+      const title = ownBranch ? toTaskTitle(settings.get(`branch.${ownBranch}.description`)) : undefined;
+      const pin = ownBranch ? parseBranchPin(settings.get(`branch.${ownBranch}.openchamberpinned`) ?? '') : undefined;
       return {
         head: entry.head || '',
         name: path.basename(entry.worktree || ''),
@@ -4182,42 +4206,14 @@ export async function getWorktrees(directory: string) {
         pinList: pin?.list,
       };
     });
-  return flagIntegrateCheckouts(listingDirectory, commonDirectory.stdout, rows, () => integration.resumeFinishing(listingDirectory));
+  return flagIntegrateCheckouts(listingDirectory, commonDirectory, rows, () => integration.resumeFinishing(listingDirectory));
 }
 
 const TASK_TITLE_MAX_LENGTH = 120;
-const BRANCH_TITLE_KEY_PATTERN = '^branch\\..*\\.description$';
 
 export const toTaskTitle = (description: string | undefined) => {
   const firstLine = String(description || '').split(/\r?\n/).find((line) => line.trim()) || '';
   return firstLine.trim().slice(0, TASK_TITLE_MAX_LENGTH);
-};
-
-const readBranchTitles = async (repositoryDirectory: string) => {
-  const titles = new Map<string, string>();
-  for (const record of await readBranchConfigRecords(repositoryDirectory, BRANCH_TITLE_KEY_PATTERN, runGitCommand)) {
-    const newline = record.indexOf('\n');
-    if (newline <= 0) continue;
-    const branch = record.slice('branch.'.length, newline - '.description'.length);
-    const title = toTaskTitle(record.slice(newline + 1));
-    if (branch && title) titles.set(branch, title);
-  }
-  return titles;
-};
-
-const BRANCH_PIN_KEY_PATTERN = '^branch\\..*\\.openchamberpinned$';
-const BRANCH_PIN_KEY_SUFFIX = '.openchamberpinned';
-
-const readBranchPins = async (repositoryDirectory: string) => {
-  const pins = new Map<string, NonNullable<ReturnType<typeof parseBranchPin>>>();
-  for (const record of await readBranchConfigRecords(repositoryDirectory, BRANCH_PIN_KEY_PATTERN, runGitCommand)) {
-    const newline = record.indexOf('\n');
-    if (newline <= 0) continue;
-    const branch = record.slice('branch.'.length, newline - BRANCH_PIN_KEY_SUFFIX.length);
-    const pin = parseBranchPin(record.slice(newline + 1));
-    if (branch && pin) pins.set(branch, pin);
-  }
-  return pins;
 };
 
 const parseBranchPin = (value: string) => {
@@ -6476,8 +6472,8 @@ export async function renameBranch(directory: string, oldName: string, newName: 
   }
 }
 
-export async function getRemotes(directory: string) {
-  const { git } = await createRepositoryGitContext(directory);
+export async function getRemotes(directory: string, context?: RepositoryGitContext) {
+  const { git } = context ?? await createRepositoryGitContext(directory);
 
   try {
     const remotes = await git.getRemotes(true);

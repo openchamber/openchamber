@@ -6,6 +6,7 @@ import { directoryReachability, directoryUnreachableError } from '../directory-r
 import { normalizeGitOutputPath } from './output-path.js';
 import { cleanBranchName } from './existing-branch-refs.js';
 import { assertPathReachable } from './reachable-disk.js';
+import { readSinglePathAnswer } from './worktree-type.js';
 import type { WorktreeEntry } from './service-contracts.js';
 
 type RunGit = (directory: string, args: string[], failure: string) => Promise<{ stdout: string }>;
@@ -178,7 +179,7 @@ const assertEnumerableRecords = async (records: WorktreeRecord[]) => {
 export const createWorktreeRegistry = (runGit: RunGit, { listDeadlineMs = LIST_DEADLINE_MS } = {}) => {
   const commonDirectoryOf = async (directory: string) => {
     const { stdout } = await runGit(directory, ['rev-parse', '--path-format=absolute', '--git-common-dir'], LIST_FAILURE);
-    return path.resolve(directory, normalizeGitOutputPath(stdout.trim().split(/\r?\n/).pop() ?? ''));
+    return path.resolve(directory, normalizeGitOutputPath(readSinglePathAnswer(stdout)));
   };
 
   const readHead = async (directory: string, gitDirectory: string, name: string): Promise<WorktreeHead> => {
@@ -237,8 +238,8 @@ export const createWorktreeRegistry = (runGit: RunGit, { listDeadlineMs = LIST_D
     return await settlesBy(running.done, deadline) ? (await listing).stdout : null;
   };
 
-  const readPorcelain = async (directory: string) => {
-    const commonDirectory = await commonDirectoryOf(directory);
+  const readPorcelain = async (directory: string, knownCommonDirectory?: string) => {
+    const commonDirectory = knownCommonDirectory ?? await commonDirectoryOf(directory);
     const records = await readWorktreeRecords(commonDirectory);
     const listed = await anyUnreachable(records) ? null : await listWithGit(directory, commonDirectory);
     const trusted = listed !== null && !(/^prunable/m.test(listed) && await anyUnreachable(records));
@@ -249,7 +250,7 @@ export const createWorktreeRegistry = (runGit: RunGit, { listDeadlineMs = LIST_D
     assertEnumerableRecords(await readWorktreeRecords(await commonDirectoryOf(directory), { skipOffline: true }))
   );
 
-  const list = async (directory: string) => parseWorktreePorcelain(await readPorcelain(directory));
+  const list = async (directory: string, knownCommonDirectory?: string) => parseWorktreePorcelain(await readPorcelain(directory, knownCommonDirectory));
 
   const discardStaged = async (directory: string, staged: string) => {
     const link = await fs.readFile(path.join(staged, '.git'), 'utf8').catch(() => '');
@@ -328,5 +329,5 @@ export const createWorktreeRegistry = (runGit: RunGit, { listDeadlineMs = LIST_D
     await discardRecord(leftover, async () => await readLink(leftover) === null);
   };
 
-  return { readPorcelain, list, add, assertEnumerable, forget };
+  return { commonDirectoryOf, readPorcelain, list, add, assertEnumerable, forget };
 };

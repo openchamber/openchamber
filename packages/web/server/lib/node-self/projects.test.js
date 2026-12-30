@@ -3,6 +3,7 @@ import { createNodeProjectsReader } from './projects.js';
 
 const read = async (readRemotes, readWorktrees = async () => [], readPrefix = async () => '') => (await createNodeProjectsReader({
   readProjects: async () => [{ path: '/home/me/app', label: null, icon: 'rocket', color: '#ff0000' }],
+  readCheckout: async () => undefined,
   readRemotes,
   readPrefix,
   readDefaultBranch: async () => null,

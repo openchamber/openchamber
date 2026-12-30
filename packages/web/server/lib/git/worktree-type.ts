@@ -6,7 +6,7 @@ const PATH_FORMAT_FLAG = '--path-format=absolute';
 export const GIT_DIR_ARGS = ['rev-parse', PATH_FORMAT_FLAG, '--git-dir'];
 export const GIT_COMMON_DIR_ARGS = ['rev-parse', PATH_FORMAT_FLAG, '--git-common-dir'];
 
-const readSinglePathAnswer = (output: string) => {
+export const readSinglePathAnswer = (output: string) => {
   const echoedFlagOfGitBefore231 = output.match(/^--path-format=absolute\r?\n/);
   const answer = echoedFlagOfGitBefore231 ? output.slice(echoedFlagOfGitBefore231[0].length) : output;
   return answer.replace(/\r?\n$/, '');

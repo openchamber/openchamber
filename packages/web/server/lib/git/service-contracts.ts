@@ -233,6 +233,10 @@ export interface RepositoryGitContext {
   repoRoot: string;
   git: SimpleGit;
 }
+export interface CheckoutGitContext extends RepositoryGitContext {
+  prefix: string;
+  commonDirectory: string;
+}
 export type RepositoryGitPaths = { supported: false; reason: string } | {
   supported: true;
   gitDirectory: string;
