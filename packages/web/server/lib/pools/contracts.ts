@@ -199,7 +199,6 @@ export const poolSchema = config.extend({
     batch: z.number().int().positive(), result: unitResult.optional(),
     emptyPasses: z.number().int().nonnegative().optional(), passPending: z.boolean().optional(),
     rejected: z.number().int().nonnegative().optional(),
-    // Squads stored before the empty-pass count carry the old total; it is read and ignored.
     passes: z.number().optional(),
   })).optional(),
   batches: z.array(z.object({ batch: z.number(), outcome: text, authority: text.optional(), result: unitResult.optional() })).optional(),

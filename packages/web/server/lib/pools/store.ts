@@ -139,7 +139,14 @@ export function createPoolStore(dataDir: string) {
     return withLegacyVerify(pool);
   };
   const exists = () => Boolean(connection) || hasOrchestrator(dataDir, 'pools');
-  const active = () => !exists() ? [] : open().all('SELECT body FROM pools WHERE active=1 ORDER BY rowid').map(value => decode(row.parse(value).body));
+  const active = () => !exists() ? [] : open().all('SELECT body FROM pools WHERE active=1 ORDER BY rowid').flatMap(value => {
+    try {
+      return [decode(row.parse(value).body)];
+    } catch (error) {
+      console.warn('[pools] skipping a stored squad that cannot be read:', error instanceof Error ? error.message.slice(0, 300) : error);
+      return [];
+    }
+  });
   const legacyTotals = new Map<string, ReturnType<typeof taskTotals> & { revision: number }>();
   const owned = (owner: string, overview = false) => !exists() ? [] : open().all('SELECT summary AS body FROM pools WHERE owner=? ORDER BY rowid DESC', [owner])
     .map(value => {

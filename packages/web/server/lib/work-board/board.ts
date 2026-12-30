@@ -14,7 +14,7 @@ import { activeBatches, showWakes, type Wakes } from './wakes.js';
 export interface BoardSources {
   readLastReply?: (sessionId: string, assignmentId: string) => Promise<string | null>;
   readTeam: (owner: string) => Promise<Team>;
-  readSquads: (owner: string, id?: string) => { squads: Squad[]; closedTasks: number; followUps: ReadonlySet<string> };
+  readSquads: (owner: string, id?: string) => { squads: Squad[]; closedTasks: number; followUps: ReadonlySet<string>; unread?: string[] };
   readRuns: (owner: string) => Promise<readonly Run[]>;
 }
 interface Options extends BoardSources {
@@ -56,6 +56,7 @@ export const createWorkBoard = ({ readTeam, readSquads, readRuns, readLastReply,
       Promise.resolve().then(() => readSquads(owner)).catch(failed('squads')),
       readRuns(owner).catch(failed('workflow runs')),
     ]);
+    for (const title of squads?.unread ?? []) unread.push(`squad "${title}"`);
     return { team, ...squads ?? NO_SQUADS, runs: runs ?? [], unread };
   };
 

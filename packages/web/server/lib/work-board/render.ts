@@ -72,7 +72,7 @@ const section = (title: string, items: BoardItem[], now: number, room: number, {
 
 const gaps = ({ complete, unread }: Board) => [
   ...(complete ? [] : ['The server is still reading sessions, so some states may be missing. Read the board again in a minute.']),
-  ...unread.map((what) => `Could not read ${what}. They are missing here, not finished.`),
+  ...unread.map((what) => `Could not read ${what}: missing here, not finished.`),
 ];
 
 const wakeLines = (lines: string[] = []) => {

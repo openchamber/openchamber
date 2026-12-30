@@ -68,7 +68,16 @@ export function createPoolRuntime(options: Options) {
   let retry: ReturnType<typeof setTimeout> | undefined;
   let settleTimer: ReturnType<typeof setTimeout> | undefined;
   const list = store.owned;
-  const followUpsIn = rememberFollowUps(store.get);
+  const readable = (poolId: string, failed?: () => void) => {
+    try {
+      return store.get(poolId);
+    } catch (error) {
+      console.warn(`[pools] could not read squad ${poolId}:`, error instanceof Error ? error.message.slice(0, 300) : error);
+      failed?.();
+      return null;
+    }
+  };
+  const followUpsIn = rememberFollowUps(poolId => readable(poolId));
   function later() {
     if (retry || closed) return;
     retry = setTimeout(() => { retry = undefined; wake(); }, 10000);
@@ -272,10 +281,10 @@ export function createPoolRuntime(options: Options) {
     return poolStatus(pool, plans, options.usageOf ?? (() => null), Date.now());
   };
   const access = createWorkerAccess({ store, wake, status, enabled: options.enabled, changed: options.changed, postSynthetic: options.postSynthetic, machines: options.machines });
-  function withStatus(squads: ReturnType<typeof list>) {
+  function withStatus(squads: ReturnType<typeof list>, unread?: string[]) {
     const plans = squads.length ? store.plans() : [];
-    return squads.flatMap(({ poolId }) => {
-      const pool = store.get(poolId);
+    return squads.flatMap(({ poolId, title }) => {
+      const pool = readable(poolId, () => unread?.push(title ?? shownId(poolId)));
       return pool ? [{ pool, status: status(pool, plans) }] : [];
     });
   }
@@ -283,7 +292,8 @@ export function createPoolRuntime(options: Options) {
   function squads(owner: string, id?: string) {
     const all = list(owner);
     const wanted = all.filter(({ poolId, closedAt }) => (id ? poolId === id : closedAt === undefined));
-    return { squads: withStatus(wanted), followUps: new Set(all.flatMap(followUpsIn)), closedTasks: all.reduce((sum, { done, closedAt }) => sum + (closedAt === undefined ? 0 : done), 0) };
+    const unread: string[] = [];
+    return { squads: withStatus(wanted, unread), unread, followUps: new Set(all.flatMap(followUpsIn)), closedTasks: all.reduce((sum, { done, closedAt }) => sum + (closedAt === undefined ? 0 : done), 0) };
   }
 
   function schedule(enabled: boolean) {

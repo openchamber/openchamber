@@ -7,6 +7,7 @@ import { captureArtifacts } from './artifacts.js';
 import { sendMessage } from './messaging.js';
 import { claim, create, remember } from './queue.js';
 import { createPoolStore } from './store.js';
+import { createPoolRuntime } from './runtime.js';
 
 const model = 'provider/approved';
 const goal = { title: 'Release', goal: 'Test release', approvedModels: [model] };
@@ -245,4 +246,18 @@ it('reads a squad saved with area maps, budgets and landing, and runs a task sto
     expect(reopened.active()).toHaveLength(1);
     expect(reopened.details('owner', pool.poolId, undefined, 'build').details.key).toBe('build');
   } finally { reopened.close(); }
+});
+
+it('keeps readable squads on the board when one stored record cannot be read', () => {
+  const good = create('owner', dir, { goal: 'Ship the installer', approvedModels: [model], tasks: [{ key: 'pack', brief: 'Pack it.' }] });
+  const broken = create('owner', dir, { goal: 'Move the settings', approvedModels: [model], tasks: [{ key: 'move', brief: 'Move it.' }] });
+  store.transaction(save => { save(good); save(broken); });
+  const db = openOrchestrator(dir);
+  try { db.run(`UPDATE pools SET body=json_set(body,'$.limit',99) WHERE id=?`, [broken.poolId]); } finally { db.close(); }
+  const runtime = createPoolRuntime({ dataDir: dir, changed() {}, machines: () => null, local: {} });
+  try {
+    const read = runtime.squads('owner');
+    expect(read.squads.map(({ pool }) => pool.poolId)).toEqual([good.poolId]);
+    expect(read.unread).toEqual(['Move the settings']);
+  } finally { runtime.shutdown(); }
 });

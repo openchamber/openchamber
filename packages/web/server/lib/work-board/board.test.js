@@ -413,3 +413,11 @@ it('keeps a live wait working, preserves both dates after a long label and shows
   const { item } = await work.execute(owner, { item: 'ses_build' });
   expect(item).toContain(`sh_1: Build, last output ${new Date(NOW - MINUTE).toISOString()}\n- sh_2: Tests`);
 });
+
+it('names a squad whose record cannot be read and still shows the others', async () => {
+  const pool = squad([{ key: 'pack', title: 'Pack the installer' }], { title: 'Installer' });
+  const work = board({ readSquads: () => ({ squads: [{ pool, status: poolStatus(pool, [], () => null, Date.now()) }], unread: ['Settings'], closedTasks: 0, followUps: new Set() }) });
+  const text = (await work.execute(owner, {})).board;
+  expect(text).toContain('Could not read squad "Settings": missing here, not finished.');
+  expect(text).toContain('Installer');
+});
