@@ -412,6 +412,7 @@ export const settingsDict = {
   'settings.remoteInstances.direct.import.placeholder': 'openchamber://connect?...',
   'settings.remoteInstances.direct.import.action': 'リンクをインポート',
   'settings.remoteInstances.direct.error.invalidConnectLink': '無効な OpenChamber 接続リンクです。',
+  'settings.remoteInstances.direct.error.addressAlreadySaved': 'このアドレスはすでに保存されています。',
   'settings.remoteInstances.direct.state.empty': 'まだ他のサーバーが追加されていません。',
   "settings.remoteInstances.clientAuth.description": "デバイスがアクセスを得た方法を確認し、取り消せます。",
   'settings.remoteInstances.clientAuth.field.labelPlaceholder': 'デバイス名 — 例: My iPhone',

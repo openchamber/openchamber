@@ -216,15 +216,9 @@ export const desktopPairingRedeemRequest = async (payload: PairingConnectionPayl
   payload.headers,
 );
 
-const comparableAddress = (address: string): string => {
-  const url = new URL(address);
-  url.pathname = url.pathname.replace(/\/+$/, '');
-  return url.href;
-};
-
 const sameAddress = (saved: string, url: string): boolean => {
-  const address = normalizeHostUrl(saved);
-  return address !== null && comparableAddress(address) === comparableAddress(url);
+  const address = comparableAddress(saved);
+  return address !== null && address === comparableAddress(url);
 };
 
 export const upsertRedeemedHost = async (
@@ -416,6 +410,20 @@ export const resolveDesktopHostUrl = (raw: string): DesktopHostUrlResolution | n
     redeemUrl: null,
     kind: 'normal-host',
   };
+};
+
+const comparableAddress = (raw: string): string | null => {
+  const normalized = normalizeHostUrl(raw);
+  if (!normalized) return null;
+  const url = new URL(normalized);
+  url.pathname = url.pathname.replace(/\/+$/, '');
+  return url.toString();
+};
+
+export const findDesktopHostByAddress = (hosts: DesktopHost[], address: string): DesktopHost | undefined => {
+  const wanted = comparableAddress(address);
+  if (!wanted) return undefined;
+  return hosts.find((host) => normalizeHostUrl(host.url) && comparableAddress(host.apiUrl || host.url) === wanted);
 };
 
 export const redactSensitiveUrl = (raw: string): string => {

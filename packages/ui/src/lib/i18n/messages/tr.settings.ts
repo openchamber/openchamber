@@ -388,6 +388,7 @@ export const settingsDict = {
   'settings.remoteInstances.direct.import.placeholder': 'openchamber://connect?...',
   'settings.remoteInstances.direct.import.action': 'Link\'i içe aktar',
   'settings.remoteInstances.direct.error.invalidConnectLink': 'Geçersiz OpenChamber bağlantı linki.',
+  'settings.remoteInstances.direct.error.addressAlreadySaved': 'Bu adres zaten kayıtlı.',
   'settings.remoteInstances.direct.state.empty': 'Henüz başka sunucu eklenmedi.',
   "settings.remoteInstances.clientAuth.description": "Cihazların nasıl erişim aldığını görün ve erişimi iptal edin.",
   'settings.remoteInstances.clientAuth.field.labelPlaceholder': 'Cihaz adı — örn. iPhone\'um',

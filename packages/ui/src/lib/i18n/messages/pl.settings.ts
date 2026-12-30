@@ -2133,6 +2133,7 @@ export const settingsDict = {
   'settings.remoteInstances.direct.import.placeholder': 'openchamber://connect?...',
   'settings.remoteInstances.direct.import.action': 'Importuj link',
   'settings.remoteInstances.direct.error.invalidConnectLink': 'Nieprawidłowy link połączenia OpenChamber.',
+  'settings.remoteInstances.direct.error.addressAlreadySaved': 'Ten adres jest już zapisany.',
   'settings.remoteInstances.direct.state.empty': 'Nie dodano jeszcze innych serwerów.',
   "settings.remoteInstances.clientAuth.description": "Sprawdź, jak urządzenia uzyskały dostęp, i w razie potrzeby go cofnij.",
   'settings.remoteInstances.clientAuth.field.labelPlaceholder': 'Nazwa urządzenia — np. Mój iPhone',

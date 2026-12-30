@@ -412,6 +412,7 @@ export const settingsDict = {
   "settings.remoteInstances.direct.import.placeholder": "openchamber://connect?...",
   "settings.remoteInstances.direct.import.action": "Імпортувати посилання",
   "settings.remoteInstances.direct.error.invalidConnectLink": "Недійсне посилання підключення OpenChamber.",
+  "settings.remoteInstances.direct.error.addressAlreadySaved": "Цю адресу вже збережено.",
   "settings.remoteInstances.direct.state.empty": "Інших серверів ще не додано.",
   "settings.remoteInstances.clientAuth.description": "Перегляньте, як пристрої отримали доступ до цього комп’ютера, і відкличте його за потреби.",
   "settings.remoteInstances.clientAuth.field.labelPlaceholder": "Назва пристрою — напр. Мій iPhone",
