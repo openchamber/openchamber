@@ -42,12 +42,18 @@ export function isPathSpec(spec: string) {
     || path.win32.isAbsolute(spec);
 }
 
-export function isGitSpec(spec: string) {
+function isUnnamedGitSpec(spec: string) {
   if (/^(?:github|gitlab|bitbucket|gist):[^\s]+$/i.test(spec)) return true;
   if (/^git\+(?:https?|ssh|file):\/\/[^\s]+$/i.test(spec)) return true;
   if (/^git:\/\/[^\s]+$/i.test(spec)) return true;
   if (/^[\w.-]+@[\w-]+(?:\.[\w-]+)+:\S+$/.test(spec)) return true;
   return /^\w[\w.-]*\/[\w.-]+(?:#\S+)?$/.test(spec);
+}
+
+const packageNamePrefix = /^(?:@[^\s/@]+\/)?[^\s/@:]+@/;
+
+export function isGitSpec(spec: string) {
+  return isUnnamedGitSpec(spec) || isUnnamedGitSpec(spec.replace(packageNamePrefix, ''));
 }
 
 export function isPluginControlSpec(spec: string) {
