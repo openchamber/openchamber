@@ -370,6 +370,13 @@ so it survives the sidebar closing and reopening. A folder change remounts the t
   to the entry URL or, for relay documents, no network frame at all. The shell
   accepts one hello and stops forwarding on a second child load. A sandboxed
   frame's origin and contentWindow alone cannot distinguish a remote successor.
+  A chat block reconnects through its shell window after a page move. The host
+  remembers which window of the block's shell iframe said hello. Moving the
+  iframe in the page gives it a new window, so the fresh shell connects again;
+  another hello from the same window stays refused. Other extension surfaces
+  keep the element rule, so their second hello after a move gets no answer, as
+  before; later requests still work. A missing window is never treated as
+  connected.
   Payloads cannot choose another guest, overlay entry or directory;
   overlay children inherit their owner's actual directory. Paused or unapproved
   guests keep frames and effects down, including teardown toasts.

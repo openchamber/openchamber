@@ -53,28 +53,36 @@ const withOwnProviderId = (message: GuestMessage, guestId: string): GuestMessage
   return message;
 };
 
-export const useGuestFrameShell = (iframeRef: React.RefObject<HTMLIFrameElement | null>, src: string, srcDoc?: string) => {
+export const useGuestFrameShell = (iframeRef: React.RefObject<HTMLIFrameElement | null>, src: string, srcDoc: string | undefined, reconnectBlocks: boolean) => {
   const shell = React.useMemo(() => src || srcDoc ? guestFrameShell(src, srcDoc) : undefined, [src, srcDoc]);
+  // A chat block reconnects through its shell window after a page move. Other surfaces
+  // keep the element rule, so their second hello gets no answer. A missing window never
+  // counts as connected.
+  const connectedWindow = React.useRef<Window | null>(null);
   const connectedFrame = React.useRef<HTMLIFrameElement | null>(null);
   const retiredFrame = React.useRef<HTMLIFrameElement | null>(null);
   const frameDocumentRef = React.useRef(Symbol());
 
   const postToGuest = React.useCallback((message: HostMessage, transfer?: Transferable[]) => {
     const frame = iframeRef.current;
-    if (frame && frame === connectedFrame.current && frame !== retiredFrame.current) {
-      frame.contentWindow?.postMessage(message, OPAQUE_FRAME_TARGET_ORIGIN, transfer);
+    const frameWindow = frame?.contentWindow ?? null;
+    if (frame && frameWindow && frame !== retiredFrame.current
+      && (reconnectBlocks ? frameWindow === connectedWindow.current : frame === connectedFrame.current)) {
+      frameWindow.postMessage(message, OPAQUE_FRAME_TARGET_ORIGIN, transfer);
     }
-  }, [iframeRef]);
+  }, [iframeRef, reconnectBlocks]);
 
   const acceptMessage = React.useCallback((frame: HTMLIFrameElement, message: GuestMessage, guestId: string) => {
-    const connected = connectedFrame.current === frame;
+    const frameWindow = frame.contentWindow;
+    if (frameWindow === null) return null;
+    const connected = reconnectBlocks ? connectedWindow.current === frameWindow : connectedFrame.current === frame;
     if (message.type === 'hello' && connected) {
       frameDocumentRef.current = Symbol();
       return null;
     }
     if (message.type !== 'hello' && !connected) return null;
     return withOwnProviderId(message, guestId);
-  }, []);
+  }, [reconnectBlocks]);
 
-  return { shell, connectedFrame, retiredFrame, frameDocumentRef, postToGuest, acceptMessage };
+  return { shell, connectedWindow, connectedFrame, retiredFrame, frameDocumentRef, postToGuest, acceptMessage };
 };

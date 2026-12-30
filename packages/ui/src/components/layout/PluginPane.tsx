@@ -288,7 +288,7 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
   const oauthPollRef = React.useRef<number | null>(null);
   const resolveWaitersRef = React.useRef(new Map<string, (outcome: GuestResolveOutcome) => void>());
   const resolveIdsRef = React.useRef(0);
-  const { shell, connectedFrame, retiredFrame, frameDocumentRef, postToGuest, acceptMessage } = useGuestFrameShell(iframeRef, src, srcDoc);
+  const { shell, connectedWindow, connectedFrame, retiredFrame, frameDocumentRef, postToGuest, acceptMessage } = useGuestFrameShell(iframeRef, src, srcDoc, surface === 'block');
   const pageDirty = useGuestPageDirtyToken({ enabled: canUsePageDirtyGuard, guestEnabled, guestId, frameKey, src, srcDoc });
   const pageDirtyRef = React.useRef(pageDirty); pageDirtyRef.current = pageDirty;
 
@@ -481,7 +481,8 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
     const requireShells = () => { if (!guestMay(currentGuest(), 'shells')) throw new HostRequestError('NOT_GRANTED', NOT_GRANTED_MESSAGE); };
     const onMessage = (event: MessageEvent) => {
       const frame = iframeRef.current;
-      if (!frame || frame !== ownerFrame || frame === retiredFrame.current || event.source !== frame.contentWindow) return;
+      const frameWindow = frame?.contentWindow ?? null;
+      if (!frame || frame !== ownerFrame || !frameWindow || frame === retiredFrame.current || event.source !== frameWindow) return;
       if (event.data === 'oc:guest-retired') {
         retiredFrame.current = frame;
         disposed = true;
@@ -521,6 +522,7 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
       if (!ownsFrame()) return;
 
       if (message.type === 'hello') {
+        connectedWindow.current = frame.contentWindow;
         connectedFrame.current = frame;
         frameDocumentRef.current = Symbol();
         pageDirtyRef.current.handleHello();
@@ -933,7 +935,7 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
       unsubscribeEvents?.();
       window.removeEventListener('message', onMessage);
     };
-  }, [acceptMessage, acknowledgeHandshake, backgroundAction, clearPopoverCloseTimer, closeActivePopover, connectedFrame, connectFileChannel, frameDocumentRef, frameKey, guestEnabled, guestEntry, headless, popover, postToGuest, pushHostState, refreshOauth, registerResolver, retiredFrame, schedulePopoverClose, sendBackgroundAction, setOauthStatus, src, srcDoc, stopOauthPoll, surface, tracker.read]);
+  }, [acceptMessage, acknowledgeHandshake, backgroundAction, clearPopoverCloseTimer, closeActivePopover, connectedFrame, connectedWindow, connectFileChannel, frameDocumentRef, frameKey, guestEnabled, guestEntry, headless, popover, postToGuest, pushHostState, refreshOauth, registerResolver, retiredFrame, schedulePopoverClose, sendBackgroundAction, setOauthStatus, src, srcDoc, stopOauthPoll, surface, tracker.read]);
   React.useLayoutEffect(() => { statusControlsRef.current?.retire(); }, [statusContextKey]);
 
   React.useEffect(() => {

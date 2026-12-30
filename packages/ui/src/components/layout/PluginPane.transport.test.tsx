@@ -32,13 +32,20 @@ const lockedState = JSON.stringify({ locked: true });
 
 async function withStatusFrame(run: (fixture: {
   send: (message: GuestMessage) => Promise<void>;
+  sendFrom: (source: Window | null, message: GuestMessage) => Promise<void>;
+  retire: () => Promise<void>;
+  hideWindow: () => Promise<void>;
   result: (id: string) => HostMessage | undefined;
   messages: HostMessage[];
   switchToRelay: () => Promise<void>;
   switchServer: (outgoing: GuestMessage) => Promise<void>;
   calls: string[];
   finishWrite: () => void;
-}) => Promise<void>) {
+  helloAgain: () => Promise<HostMessage[]>;
+  moveFrame: () => Promise<HostMessage[]>;
+  moveFrameOnly: () => Promise<{ old: Window; window: Window; received: HostMessage[] }>;
+  receivedOf: (window: Window) => HostMessage[];
+}) => Promise<void>, options: { surface?: 'status' | 'block'; initialHello?: boolean } = {}) {
   const dom = new Window({ url: 'http://guest.test', settings: { disableIframePageLoading: true } });
   const guestWindow = new Window();
   const originals = new Map<string, PropertyDescriptor | undefined>();
@@ -92,10 +99,14 @@ async function withStatusFrame(run: (fixture: {
   const previousProjects = useProjectsStore.getState();
   const previousShells = useBackgroundShellsStore.getState();
   const messages: HostMessage[] = [];
+  const movedWindows: Window[] = [];
+  const movedMessages = new Map<Window, HostMessage[]>();
   const post = spyOn(guestWindow, 'postMessage').mockImplementation((data) => { messages.push(hostMessageSchema.parse(data)); });
+  const surface = options.surface ?? 'status';
+  const block = surface === 'block' ? { call: { name: 'Status fixture', args: {}, answered: null }, entry: 'status.html' } : undefined;
   const render = () => root.render(
     <I18nProvider><ThemeSystemContext.Provider value={themeContext}>
-      <SyncProvider sdk={sdk()} directory="/visible"><PluginPane mode="plugin:status-fixture" surface="status" /></SyncProvider>
+      <SyncProvider sdk={sdk()} directory="/visible"><PluginPane mode="plugin:status-fixture" surface={surface} block={block} /></SyncProvider>
     </ThemeSystemContext.Provider></I18nProvider>,
   );
   try {
@@ -108,10 +119,16 @@ async function withStatusFrame(run: (fixture: {
     if (!frame) throw new Error('Status frame did not mount');
     Object.defineProperty(frame, 'contentWindow', { configurable: true, value: guestWindow });
     const source = frame.contentWindow;
-    const dispatch = (data: GuestMessage) => window.dispatchEvent(new MessageEvent('message', { source, data }));
+    const dispatchFrom = (from: unknown, data: GuestMessage | string) => window.dispatchEvent(new MessageEvent('message', { source: from as MessageEventSource | null, data }));
+    const dispatch = (data: GuestMessage) => dispatchFrom(source, data);
     const send = async (message: GuestMessage) => { await act(async () => { dispatch(message); }); };
-    await send({ ...envelope, type: 'hello' });
-    expect(messages.some((message) => message.type === 'ready')).toBe(true);
+    const sendFrom = async (from: Window | null, message: GuestMessage) => { await act(async () => { dispatchFrom(from, message); }); };
+    const retire = async () => { await act(async () => { dispatchFrom(source, 'oc:guest-retired'); }); };
+    const hideWindow = async () => { Object.defineProperty(frame, 'contentWindow', { configurable: true, value: null }); };
+    if (options.initialHello !== false) {
+      await send({ ...envelope, type: 'hello' });
+      expect(messages.some((message) => message.type === 'ready')).toBe(true);
+    }
     const switchToRelay = async () => {
       await act(async () => {
         adoptRelayTunnel(relay, {
@@ -126,8 +143,31 @@ async function withStatusFrame(run: (fixture: {
         render();
       });
     };
+    // Each returns what the host posted in answer to one `hello`.
+    const helloAgain = async () => {
+      const before = messages.length;
+      await send({ ...envelope, type: 'hello' });
+      return messages.slice(before);
+    };
+    const moveFrameOnly = async () => {
+      // Moving an iframe in the page discards its window and loads it again in a new one.
+      const old = guestWindow;
+      const movedWindow = new Window();
+      movedWindows.push(movedWindow);
+      const received: HostMessage[] = [];
+      movedMessages.set(movedWindow, received);
+      spyOn(movedWindow, 'postMessage').mockImplementation((data) => { received.push(hostMessageSchema.parse(data)); });
+      Object.defineProperty(frame, 'contentWindow', { configurable: true, value: movedWindow });
+      return { old, window: movedWindow, received };
+    };
+    const moveFrame = async () => {
+      const moved = await moveFrameOnly();
+      await sendFrom(moved.window, { ...envelope, type: 'hello' });
+      return moved.received;
+    };
+    const receivedOf = (window: Window) => movedMessages.get(window) ?? [];
     await run({
-      send, messages, calls, finishWrite, switchToRelay,
+      send, sendFrom, retire, hideWindow, messages, calls, finishWrite, switchToRelay, helloAgain, moveFrame, moveFrameOnly, receivedOf,
       result: (id) => messages.find((message) => message.type === 'result' && message.id === id),
       switchServer: async (outgoing) => {
         await act(async () => {
@@ -156,6 +196,7 @@ async function withStatusFrame(run: (fixture: {
     fetch.mockRestore();
     post.mockRestore();
     await guestWindow.happyDOM.close();
+    for (const movedWindow of movedWindows) await movedWindow.happyDOM.close();
     await dom.happyDOM.close();
     for (const [key, descriptor] of originals) {
       if (descriptor) Object.defineProperty(globalThis, key, descriptor);
@@ -198,6 +239,54 @@ test('switching to relay never resends an in-flight write', async () => {
     expect(calls).toEqual(['direct POST /unlock']);
     expect(result('write')).toMatchObject({ ok: true, payload: { status: 204 } });
   });
+});
+
+test('a moved chat block frame reconnects, and only its new window may connect', async () => {
+  await withStatusFrame(async ({ helloAgain, moveFrameOnly, sendFrom, calls, receivedOf }) => {
+    expect(await helloAgain()).toEqual([]);
+    const read = (id: string): GuestMessage => ({ ...envelope, id, type: 'service-request', payload: { method: 'GET', path: '/state' } });
+    const moved = await moveFrameOnly();
+    await sendFrom(moved.window, read('before-hello'));
+    expect(calls).toEqual([]);
+    expect(receivedOf(moved.window)).toEqual([]);
+    await sendFrom(moved.old, read('old-window'));
+    expect(calls).toEqual([]);
+    expect(receivedOf(moved.window)).toEqual([]);
+    await sendFrom(moved.window, { ...envelope, type: 'hello' });
+    expect(receivedOf(moved.window).map((message) => message.type)).toContain('ready');
+    const before = receivedOf(moved.window).length;
+    await sendFrom(moved.window, read('after-hello'));
+    expect(receivedOf(moved.window).slice(before)).toMatchObject([{ id: 'after-hello', ok: true }]);
+    expect(calls).toEqual(['direct GET /state']);
+    const after = receivedOf(moved.window).length;
+    await sendFrom(moved.window, { ...envelope, type: 'hello' });
+    expect(receivedOf(moved.window).slice(after)).toEqual([]);
+  }, { surface: 'block' });
+});
+
+test('a moved frame on another surface does not reconnect, and later requests still work', async () => {
+  await withStatusFrame(async ({ moveFrameOnly, sendFrom, receivedOf }) => {
+    const moved = await moveFrameOnly();
+    await sendFrom(moved.window, { ...envelope, type: 'hello' });
+    expect(receivedOf(moved.window)).toEqual([]);
+    await sendFrom(moved.window, { ...envelope, id: 'later', type: 'service-request', payload: { method: 'GET', path: '/state' } });
+    expect(receivedOf(moved.window)).toMatchObject([{ id: 'later', ok: true }]);
+  });
+});
+
+test('a retired frame stays refused when it is moved', async () => {
+  await withStatusFrame(async ({ retire, moveFrame }) => {
+    await retire();
+    expect(await moveFrame()).toEqual([]);
+  }, { surface: 'block' });
+});
+
+test('a frame with no window never counts as connected', async () => {
+  await withStatusFrame(async ({ hideWindow, sendFrom, calls }) => {
+    await hideWindow();
+    await sendFrom(null, { ...envelope, id: 'ghost', type: 'service-request', payload: { method: 'GET', path: '/state' } });
+    expect(calls).toEqual([]);
+  }, { initialHello: false, surface: 'block' });
 });
 
 test('the outgoing frame cannot call the same guest ID on another server', async () => {

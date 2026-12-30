@@ -107,3 +107,39 @@ test('parts arriving inside an already-moving ancestor skip wrapping', () => {
         ancestor.remove();
     }
 });
+
+test('a part is moved into its box and back with moveBefore, so a frame in it keeps running', () => {
+    const prototype = dom.window.HTMLElement.prototype as unknown as { moveBefore?: (node: Node, child: Node | null) => void };
+    const moved: Node[] = [];
+    prototype.moveBefore = function moveBefore(this: HTMLElement, node: Node, child: Node | null) {
+        // The browser refuses a state-keeping move unless both ends are in the document.
+        if (!this.isConnected || !node.isConnected) throw new Error('HierarchyRequestError');
+        moved.push(node);
+        this.insertBefore(node, child);
+    };
+    const content = document.createElement('div');
+    document.body.append(content);
+    const end = document.createComment('');
+    content.append(end);
+    const motions = partMotion.createPartMotions<{ node: ChildNode; dispose(): void }>();
+    try {
+        motions.settle();
+        const [first, second] = [document.createElement('div'), document.createElement('div')];
+        motions.enter(first);
+        domModule.patchChildren(content, motions.arrange([first]), end);
+        motions.settle();
+        motions.enter(second);
+        domModule.patchChildren(content, motions.arrange([first, second]), end);
+        motions.settle();
+        expect(moved).toEqual([first, second]);
+
+        moved.length = 0;
+        motions.dispose();
+        expect(moved).toEqual([first, second]);
+        expect([...content.children]).toEqual([first, second]);
+    } finally {
+        motions.dispose();
+        content.remove();
+        delete prototype.moveBefore;
+    }
+});
