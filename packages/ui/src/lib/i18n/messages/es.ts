@@ -3543,8 +3543,6 @@ export const dict: Record<I18nKey, string> = {
   'layout.notifications.time.hoursAgo': '{count} h',
   'layout.notifications.time.daysAgo': '{count} d',
   'toast.action.ok': 'OK',
-  'chat.workStatus.mcp.authorizeOpenFailed': 'No se pudo abrir la página de autorización',
-  'chat.workStatus.mcp.authorizeFailed': 'Error de autorización',
   'header.services.tooltip.currentInstance': 'Máquina actual: {current} ({toggle})',
   'header.workStatusPanel.showOverlay': 'Mostrar estado sobre el chat',
   'settings.mcp.page.connection.title': 'Cómo conectarse',

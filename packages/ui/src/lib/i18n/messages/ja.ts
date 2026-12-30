@@ -3551,8 +3551,6 @@ export const dict: Record<I18nKey, string> = {
   'layout.notifications.time.hoursAgo': '{count}時間',
   'layout.notifications.time.daysAgo': '{count}日',
   'toast.action.ok': 'OK',
-  'chat.workStatus.mcp.authorizeOpenFailed': '認証ページを開けませんでした',
-  'chat.workStatus.mcp.authorizeFailed': '認証に失敗しました',
   'header.services.tooltip.currentInstance': '現在のマシン: {current}（{toggle}）',
   'header.workStatusPanel.showOverlay': 'チャットの上に作業状況を表示',
   'settings.mcp.page.connection.title': '接続方法',

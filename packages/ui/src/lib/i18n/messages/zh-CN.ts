@@ -3552,8 +3552,6 @@ export const dict: Record<I18nKey, string> = {
   'layout.notifications.time.hoursAgo': '{count} 小时',
   'layout.notifications.time.daysAgo': '{count} 天',
   'toast.action.ok': '确定',
-  'chat.workStatus.mcp.authorizeOpenFailed': '无法打开授权页面',
-  'chat.workStatus.mcp.authorizeFailed': '授权失败',
   'header.services.tooltip.currentInstance': '当前机器：{current}（{toggle}）',
   'header.workStatusPanel.showOverlay': '在聊天上方显示工作状态',
   'settings.mcp.page.connection.title': '如何连接',

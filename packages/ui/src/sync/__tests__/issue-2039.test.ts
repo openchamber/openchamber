@@ -115,6 +115,7 @@ mock.module("@/stores/utils/safeStorage", () => ({
 
 mock.module("@/lib/opencode/client", () => ({
   OpencodeApiError: Error,
+  isOpencodeNotFound: () => false,
   opencodeClient: {
     getDirectory: () => null,
     getFilesystemHome: mock(async () => "/home/test"),
@@ -170,6 +171,7 @@ mock.module("@/stores/useProjectsStore", () => ({
 
 mock.module("@/stores/useDirectoryStore", () => ({
   isDirectoryUnknown: () => false,
+  isDirectoryOfAnotherRuntime: () => false,
   useDirectoryStore: {
     getState: () => ({
       currentDirectory: null,
@@ -337,6 +339,7 @@ mock.module("../sync-refs", () => ({
   getSyncParts: () => [],
   getAllSyncSessions: () => [],
   getAllSyncSessionMap: () => new Map(),
+  getSyncSession: () => undefined,
   getSyncSessionDirectory: (sessionId: string) => sessionDirectoryRegistry.get(sessionId) ?? null,
   registerSessionDirectory: (sessionId: string, directory: string) => {
     sessionDirectoryRegistry.set(sessionId, directory)

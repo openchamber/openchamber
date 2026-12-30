@@ -3356,8 +3356,6 @@ export const dict = {
   'layout.notifications.time.hoursAgo': '{count} sa',
   'layout.notifications.time.daysAgo': '{count} g',
   'toast.action.ok': 'Tamam',
-  'chat.workStatus.mcp.authorizeOpenFailed': 'Yetkilendirme sayfası açılamadı',
-  'chat.workStatus.mcp.authorizeFailed': 'Yetkilendirme başarısız',
   'header.services.tooltip.currentInstance': 'Geçerli makine: {current} ({toggle})',
   'header.workStatusPanel.showOverlay': 'Çalışma durumunu sohbet üzerinde göster',
   'settings.mcp.page.connection.title': 'Nasıl erişilir',

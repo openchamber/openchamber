@@ -12,7 +12,7 @@ function closeWebPushSessionNotifications(sessionId: string) {
         if (notification.data?.sessionId === sessionId) notification.close();
       }
     })
-    .catch(() => { /* a browser without push notifications has nothing to close */ });
+    .catch(() => {});
 }
 
 function clearSessionNotifications(sessionId: string, { clearNativeBanners = true } = {}) {
@@ -20,7 +20,7 @@ function clearSessionNotifications(sessionId: string, { clearNativeBanners = tru
   closeWebPushSessionNotifications(sessionId);
   if (clearNativeBanners && nativeSessionBannersAvailable()) void clearNativeSessionNotifications(getSessionFamilyIds(sessionId));
   runtimeFetch(`/api/sessions/${encodeURIComponent(sessionId)}/view`, { method: "POST" })
-    .catch(() => { /* the phones drop them with the next push */ });
+    .catch(() => {});
 }
 
 export function markSessionViewed(sessionId: string): void {

@@ -1,5 +1,6 @@
 import { Children, isValidElement, type ReactNode } from 'react';
 import { redactSensitiveUrl } from '@/lib/hostUrl';
+import { isRecord } from '@/lib/utils';
 import { generateUuid } from '@/lib/uuid';
 import type { NotificationInboxKind } from '@/lib/notificationInboxFilter';
 import { isSessionIdentityLabel } from './notification-session-context';
@@ -146,26 +147,28 @@ export const inboxKindOf = (notification: NotificationRecord): NotificationInbox
   return 'info';
 };
 
-const isPlainObject = (value: unknown): value is Record<string, unknown> => (
-  value != null && !Array.isArray(value) && Object(value) === value
+type FieldReader = ReadonlyMap<string, unknown>;
+
+const fieldsOf = (value: unknown): FieldReader | null => (
+  isRecord(value) && !Array.isArray(value) ? new Map(Object.entries(value)) : null
 );
 
-const readTrimmedString = (source: Record<string, unknown>, key: string): string | undefined => {
-  const value = source[key];
+const readTrimmedString = (source: FieldReader, key: string): string | undefined => {
+  const value = source.get(key);
   const text = String(value);
   if (value !== text) return undefined;
   return nonempty(text);
 };
 
-const readFiniteNumber = (source: Record<string, unknown>, key: string): number | null => {
-  const value = source[key];
+const readFiniteNumber = (source: FieldReader, key: string): number | null => {
+  const value = source.get(key);
   const numeric = Number(value);
   if (value !== numeric || !Number.isFinite(numeric)) return null;
   return numeric;
 };
 
-const readBoolean = (source: Record<string, unknown>, key: string): boolean | undefined => {
-  const value = source[key];
+const readBoolean = (source: FieldReader, key: string): boolean | undefined => {
+  const value = source.get(key);
   if (value === true) return true;
   if (value === false) return false;
   return undefined;
@@ -188,19 +191,20 @@ const parseSource = (value: unknown): NotificationSource | null => {
 };
 
 const parseAction = (value: unknown): NotificationAction | undefined => {
-  if (!isPlainObject(value)) return undefined;
-  if (value.type !== 'open-session') return undefined;
-  const sessionId = readTrimmedString(value, 'sessionId');
-  const directory = readTrimmedString(value, 'directory');
+  const fields = fieldsOf(value);
+  if (!fields || fields.get('type') !== 'open-session') return undefined;
+  const sessionId = readTrimmedString(fields, 'sessionId');
+  const directory = readTrimmedString(fields, 'directory');
   if (!sessionId || !directory) return undefined;
   return { type: 'open-session', sessionId, directory };
 };
 
 const parseSessionError = (value: unknown): NotificationSessionError | undefined => {
-  if (!isPlainObject(value)) return undefined;
-  const name = sanitizeNotificationText(readTrimmedString(value, 'name') ?? '') || null;
-  const message = sanitizeNotificationText(readTrimmedString(value, 'message') ?? '')
-    || sanitizeNotificationText(readTrimmedString(value, 'code') ?? '')
+  const fields = fieldsOf(value);
+  if (!fields) return undefined;
+  const name = sanitizeNotificationText(readTrimmedString(fields, 'name') ?? '') || null;
+  const message = sanitizeNotificationText(readTrimmedString(fields, 'message') ?? '')
+    || sanitizeNotificationText(readTrimmedString(fields, 'code') ?? '')
     || null;
   if (!name && !message) return undefined;
   return { name, message };
@@ -221,47 +225,48 @@ const attachOptionalIdentity = (
 };
 
 export const parseNotificationRecord = (value: unknown, fallbackRuntimeKey: string): NotificationRecord | null => {
-  if (!isPlainObject(value)) return null;
+  const fields = fieldsOf(value);
+  if (!fields) return null;
 
-  const legacyTypeValue = value.type;
+  const legacyTypeValue = fields.get('type');
   const legacyType = legacyTypeValue === 'turn-complete' || legacyTypeValue === 'error' ? legacyTypeValue : null;
-  const source = parseSource(value.source) ?? (legacyType ? 'session' : null);
+  const source = parseSource(fields.get('source')) ?? (legacyType ? 'session' : null);
   if (!source) return null;
 
-  const time = readFiniteNumber(value, 'time');
+  const time = readFiniteNumber(fields, 'time');
   if (time == null) return null;
 
-  const severity = parseSeverity(value.severity)
+  const severity = parseSeverity(fields.get('severity'))
     ?? (legacyType === 'error' ? 'error' : 'info');
 
-  const error = parseSessionError(value.error);
-  const title = sanitizeNotificationText(readTrimmedString(value, 'title') ?? '')
+  const error = parseSessionError(fields.get('error'));
+  const title = sanitizeNotificationText(readTrimmedString(fields, 'title') ?? '')
     || (legacyType === 'error' ? 'Session error' : '')
     || (legacyType === 'turn-complete' ? 'Session finished' : '');
-  const body = sanitizeNotificationText(readTrimmedString(value, 'body') ?? '')
+  const body = sanitizeNotificationText(readTrimmedString(fields, 'body') ?? '')
     || sanitizeNotificationText(error?.message ?? '');
 
-  const countValue = readFiniteNumber(value, 'count');
+  const countValue = readFiniteNumber(fields, 'count');
   const count = countValue != null && Number.isSafeInteger(countValue) && countValue > 0 ? countValue : 1;
-  const session = readTrimmedString(value, 'session');
-  const directory = readTrimmedString(value, 'directory');
-  const action = parseAction(value.action)
+  const session = readTrimmedString(fields, 'session');
+  const directory = readTrimmedString(fields, 'directory');
+  const action = parseAction(fields.get('action'))
     ?? ((source === 'session' || source === 'subtask') && session && directory
       ? { type: 'open-session' as const, sessionId: session, directory }
       : undefined);
-  const read = readBoolean(value, 'read') ?? readBoolean(value, 'viewed') ?? false;
+  const read = readBoolean(fields, 'read') ?? readBoolean(fields, 'viewed') ?? false;
   if (!title && !body) return null;
 
   return attachOptionalIdentity({
-    id: readTrimmedString(value, 'id') ?? createNotificationId(),
-    runtimeKey: readTrimmedString(value, 'runtimeKey') ?? fallbackRuntimeKey,
+    id: readTrimmedString(fields, 'id') ?? createNotificationId(),
+    runtimeKey: readTrimmedString(fields, 'runtimeKey') ?? fallbackRuntimeKey,
     time,
     read,
     title,
     body,
     severity,
     source,
-    dedupeKey: readTrimmedString(value, 'dedupeKey')
+    dedupeKey: readTrimmedString(fields, 'dedupeKey')
       ?? `${source}:${severity}:${session ?? ''}:${directory ?? ''}:${title}:${body}`,
     count,
   }, session, directory, action, error);
@@ -386,10 +391,10 @@ const parseNotificationListsByRuntime = (
   value: unknown,
   fallbackRuntimeKey: string,
 ) => {
-  if (!isPlainObject(value)) return {};
+  const fields = fieldsOf(value);
+  if (!fields) return {};
   const entries: Array<[string, NotificationRecord[]]> = [];
-  for (const runtimeKey of Object.keys(value)) {
-    const list = value[runtimeKey];
+  for (const [runtimeKey, list] of fields) {
     if (!runtimeKey || !Array.isArray(list)) continue;
     const parsed = list
       .map((item) => parseNotificationRecord(item, runtimeKey || fallbackRuntimeKey))
@@ -404,14 +409,15 @@ export const parseNotificationPersistState = (
   runtimeKey: string,
 ) => {
   const listsByRuntime: Record<string, NotificationRecord[]> = {};
-  if (!isPlainObject(persisted)) {
+  const fields = fieldsOf(persisted);
+  if (!fields) {
     return { listsByRuntime, list: [] };
   }
 
-  const fromMap = parseNotificationListsByRuntime(persisted.listsByRuntime, runtimeKey);
+  const fromMap = parseNotificationListsByRuntime(fields.get('listsByRuntime'), runtimeKey);
   Object.assign(listsByRuntime, fromMap);
   if (Object.keys(listsByRuntime).length === 0) {
-    const legacyList = persisted.list;
+    const legacyList = fields.get('list');
     if (Array.isArray(legacyList)) {
       listsByRuntime[runtimeKey] = pruneNotifications(
         legacyList

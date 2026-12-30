@@ -3549,8 +3549,6 @@ export const dict = {
   'layout.notifications.time.hoursAgo': '{count} Std.',
   'layout.notifications.time.daysAgo': '{count} T.',
   'toast.action.ok': 'OK',
-  'chat.workStatus.mcp.authorizeOpenFailed': 'Autorisierungsseite konnte nicht geöffnet werden',
-  'chat.workStatus.mcp.authorizeFailed': 'Autorisierung fehlgeschlagen',
   'header.services.tooltip.currentInstance': 'Aktuelle Maschine: {current} ({toggle})',
   'header.workStatusPanel.showOverlay': 'Arbeitsstatus über dem Chat anzeigen',
   'settings.mcp.page.connection.title': 'Wie erreichbar',

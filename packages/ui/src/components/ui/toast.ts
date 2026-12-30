@@ -125,6 +125,15 @@ const withCountdown = (data?: ExternalToast): ExternalToast => {
   }
 }
 
+const toastIdsByNotification = new Map<string, Set<string>>();
+
+const registerToastId = (notificationId: string, toastId: string | number): void => {
+  const key = String(toastId);
+  const ids = toastIdsByNotification.get(notificationId);
+  if (ids) ids.add(key);
+  else toastIdsByNotification.set(notificationId, new Set([key]));
+};
+
 const showRecordedToast = (
   severity: NotificationSeverity,
   show: (message: string | ReactNode, data?: ExternalToast) => string | number,
@@ -148,8 +157,9 @@ const showRecordedToast = (
       data?.onDismiss?.(toastItem)
     },
   }
-  if (notificationId) toastData.id = notificationId
-  return show(message, withCountdown(toastData))
+  const toastId = show(message, withCountdown(toastData))
+  if (notificationId && toastId != null) registerToastId(notificationId, toastId)
+  return toastId
 }
 
 type ToastWithAction = (message: string | ReactNode, data?: OpenChamberToastOptions) => string | number
@@ -164,6 +174,14 @@ type AppToast = Omit<typeof sonnerToast, 'success' | 'info' | 'error' | 'warning
 
 export const toast: AppToast = {
   ...sonnerToast,
+  dismiss: (id) => {
+    if (id == null) return sonnerToast.dismiss(id)
+    const toastIds = toastIdsByNotification.get(String(id))
+    if (!toastIds) return sonnerToast.dismiss(id)
+    toastIdsByNotification.delete(String(id))
+    for (const toastId of toastIds) sonnerToast.dismiss(toastId)
+    return id
+  },
   success: (message: string | ReactNode, data?: OpenChamberToastOptions) => showRecordedToast(
     'success',
     sonnerToast.success,

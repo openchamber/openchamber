@@ -1,5 +1,6 @@
 import { isDeepStrictEqual } from 'node:util';
 import { isBoolean, isRecord } from '../shared/object-guards.js';
+import type { SettingsDocument } from './settings-helpers.js';
 
 export const DEFAULT_NOTIFICATION_SWITCHES = {
   notifyOnSubtasks: true,
@@ -60,6 +61,47 @@ export const normalizeNotificationInboxFilter = (
     found = true;
   }
   return found ? next : null;
+};
+
+export type NotificationInboxSanitizedSettings = {
+  nativeNotificationsEnabled?: boolean;
+  notificationSoundEnabled?: boolean;
+  notificationInboxEnabled?: boolean;
+  notificationInboxFilter?: NotificationInboxFilter;
+};
+
+export const sanitizeNotificationInboxSettings = (candidate: SettingsDocument): NotificationInboxSanitizedSettings => {
+  const result: NotificationInboxSanitizedSettings = {};
+  if (isBoolean(candidate.nativeNotificationsEnabled)) result.nativeNotificationsEnabled = candidate.nativeNotificationsEnabled;
+  if (isBoolean(candidate.notificationSoundEnabled)) result.notificationSoundEnabled = candidate.notificationSoundEnabled;
+  if (isBoolean(candidate.notificationInboxEnabled)) result.notificationInboxEnabled = candidate.notificationInboxEnabled;
+  const inboxFilter = isNotificationInboxFilterRecord(candidate.notificationInboxFilter)
+    ? normalizeNotificationInboxFilter(candidate.notificationInboxFilter)
+    : null;
+  if (inboxFilter) result.notificationInboxFilter = inboxFilter;
+  return result;
+};
+
+export const migrateNotificationInboxDefaults = (settings: SettingsDocument, next: SettingsDocument): boolean => {
+  let changed = false;
+  for (const [key, enabled] of Object.entries(DEFAULT_NOTIFICATION_SWITCHES)) {
+    if (isBoolean(settings[key])) continue;
+    next[key] = enabled;
+    changed = true;
+  }
+  for (const key of ['notificationSoundEnabled', 'notificationInboxEnabled'] as const) {
+    if (isBoolean(settings[key])) continue;
+    next[key] = true;
+    changed = true;
+  }
+  const inboxFilter = (isNotificationInboxFilterRecord(settings.notificationInboxFilter)
+    ? normalizeNotificationInboxFilter(settings.notificationInboxFilter)
+    : null) ?? { ...DEFAULT_NOTIFICATION_INBOX_FILTER };
+  if (!isDeepStrictEqual(inboxFilter, settings.notificationInboxFilter)) {
+    next.notificationInboxFilter = inboxFilter;
+    changed = true;
+  }
+  return changed;
 };
 
 export const EMPTY_NOTIFICATION_TEMPLATES = {

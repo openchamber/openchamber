@@ -3551,8 +3551,6 @@ export const dict: LocaleDictionary = {
   'layout.notifications.time.hoursAgo': '{count} h',
   'layout.notifications.time.daysAgo': '{count} j',
   'toast.action.ok': 'OK',
-  'chat.workStatus.mcp.authorizeOpenFailed': 'Impossible d\'ouvrir la page d\'autorisation',
-  'chat.workStatus.mcp.authorizeFailed': 'Échec de l\'autorisation',
   'header.services.tooltip.currentInstance': 'Machine actuelle : {current} ({toggle})',
   'header.workStatusPanel.showOverlay': 'Afficher l\'état par-dessus le chat',
   'settings.mcp.page.connection.title': 'Comment le joindre',

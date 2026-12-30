@@ -38,6 +38,18 @@ describe('toast write path', () => {
     expect(useNotificationStore.getState().list).toEqual([]);
   });
 
+  test('a repeated error shows a fresh toast while the inbox row dedupes', () => {
+    const historyStart = sonnerToast.getHistory().length;
+    toast.error('Failed to fetch');
+    toast.error('Failed to fetch');
+    const shown = sonnerToast.getHistory().slice(historyStart);
+    expect(shown).toHaveLength(2);
+    const ids = shown.map((entry) => ('id' in entry ? entry.id : undefined));
+    expect(new Set(ids).size).toBe(2);
+    expect(useNotificationStore.getState().list).toHaveLength(1);
+    expect(useNotificationStore.getState().list[0]?.count).toBe(2);
+  });
+
   test('timeout leaves unread while dismiss keeps the row as read', () => {
     toast.info('Still here');
     const id = useNotificationStore.getState().list[0]?.id;

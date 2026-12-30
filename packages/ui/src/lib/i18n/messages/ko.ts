@@ -3551,8 +3551,6 @@ export const dict: Record<I18nKey, string> = {
   'layout.notifications.time.hoursAgo': '{count}시간',
   'layout.notifications.time.daysAgo': '{count}일',
   'toast.action.ok': '확인',
-  'chat.workStatus.mcp.authorizeOpenFailed': '인증 페이지를 열지 못했습니다',
-  'chat.workStatus.mcp.authorizeFailed': '인증에 실패했습니다',
   'header.services.tooltip.currentInstance': '현재 머신: {current} ({toggle})',
   'header.workStatusPanel.showOverlay': '채팅 위에 작업 상태 표시',
   'settings.mcp.page.connection.title': '연결 방법',

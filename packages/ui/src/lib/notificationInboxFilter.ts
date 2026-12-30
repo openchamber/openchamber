@@ -1,3 +1,5 @@
+import { isRecord } from '@/lib/utils';
+
 const NOTIFICATION_INBOX_KIND_KEYS = [
   'sessionFinished',
   'sessionError',
@@ -30,25 +32,14 @@ export const DEFAULT_NOTIFICATION_INBOX_FILTER = {
   success: false,
 } satisfies NotificationInboxFilter;
 
-const isPlainObject = (value: unknown): value is Record<string, unknown> => (
-  value != null && !Array.isArray(value) && Object(value) === value
-);
-
-const readBoolean = (source: Record<string, unknown>, key: NotificationInboxKind): boolean | undefined => {
-  const value = source[key];
-  if (value === true) return true;
-  if (value === false) return false;
-  return undefined;
-};
-
 export const parseNotificationInboxFilter = (value: unknown): NotificationInboxFilter | null => {
-  if (!isPlainObject(value)) return null;
+  if (!isRecord(value) || Array.isArray(value)) return null;
   let found = false;
-  let next: NotificationInboxFilter = { ...DEFAULT_NOTIFICATION_INBOX_FILTER };
+  const next: NotificationInboxFilter = { ...DEFAULT_NOTIFICATION_INBOX_FILTER };
   for (const key of NOTIFICATION_INBOX_KIND_KEYS) {
-    const parsed = readBoolean(value, key);
-    if (parsed == null) continue;
-    next = { ...next, [key]: parsed };
+    const parsed = value[key];
+    if (parsed !== true && parsed !== false) continue;
+    next[key] = parsed;
     found = true;
   }
   return found ? next : null;

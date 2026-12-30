@@ -25,6 +25,7 @@ import { stabilizeInboxOrder, useInboxNotifications, useInboxUnreadCount } from 
 import { displaySessionNotificationBody, usableSessionNotificationTitle } from '@/sync/notification-session-context';
 import { getAllSyncSessionMap } from '@/sync/sync-refs';
 import { toast } from '@/components/ui/toast';
+import { useNotificationOpenState, useRestoreListScroll } from '@/hooks/useNotificationCenter';
 
 const severityIcon = {
   error: 'error-warning',
@@ -145,13 +146,7 @@ const NotificationList = ({
   }, [items]);
   const unreadIds = displayItems.filter((item) => !item.read).map((item) => item.id);
 
-  React.useLayoutEffect(() => {
-    const scrollTop = pendingScrollTopRef.current;
-    const listEl = listRef.current;
-    if (scrollTop == null || !listEl) return;
-    listEl.scrollTop = scrollTop;
-    pendingScrollTopRef.current = null;
-  });
+  useRestoreListScroll(listRef, pendingScrollTopRef);
 
   const handleMarkAllRead = (event: React.MouseEvent<HTMLButtonElement>) => {
     event.preventDefault();
@@ -302,14 +297,10 @@ export const NotificationCenter: React.FC<NotificationCenterProps> = ({
   iconClassName,
   onOpenSettings,
 }) => {
-  const [open, setOpen] = React.useState(false);
   const unreadCount = useInboxUnreadCount();
   const inboxEnabled = useUIStore((state) => state.notificationInboxEnabled !== false);
+  const { open, setOpen } = useNotificationOpenState(inboxEnabled);
   const { t } = useI18n();
-
-  React.useEffect(() => {
-    if (!inboxEnabled) setOpen(false);
-  }, [inboxEnabled]);
 
   if (!inboxEnabled) return null;
   const trigger = (

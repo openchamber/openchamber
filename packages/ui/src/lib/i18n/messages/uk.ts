@@ -3543,8 +3543,6 @@ export const dict: Record<I18nKey, string> = {
   'layout.notifications.time.hoursAgo': '{count} год',
   'layout.notifications.time.daysAgo': '{count} д',
   'toast.action.ok': 'OK',
-  'chat.workStatus.mcp.authorizeOpenFailed': 'Не вдалося відкрити сторінку авторизації',
-  'chat.workStatus.mcp.authorizeFailed': 'Авторизація не вдалася',
   'header.services.tooltip.currentInstance': 'Поточна машина: {current} ({toggle})',
   'header.workStatusPanel.showOverlay': 'Показати стан роботи поверх чату',
   'settings.mcp.page.connection.title': 'Як під’єднатись',
