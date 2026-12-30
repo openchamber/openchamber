@@ -119,7 +119,7 @@ function editOutputChanges(part: ToolPart): Metadata | undefined {
     const file = metadata?.truncated === true || hasReportedChanges(metadata) ? undefined : toolInputPath(state.input);
     const stats = file && !isToolDiffPreviewOversized(state.output) ? countPatch(state.output, true) : undefined;
     const changes = file && stats && (stats.additions || stats.deletions)
-        ? { ...metadata, files: [{ file, patch: state.output, ...stats }] }
+        ? { ...metadata, files: [{ file, patch: restoreBlankContext(state.output), ...stats }] }
         : undefined;
     outputChanges.set(state, changes);
     return changes;

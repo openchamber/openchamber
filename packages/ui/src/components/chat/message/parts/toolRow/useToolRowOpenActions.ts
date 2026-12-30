@@ -94,7 +94,7 @@ export const createToolRowOpenActions = (
             const absolutePath = toAbsoluteFilePath(currentDirectory, filePath);
             if (runtime.runtime.isVSCode && toolDiff && (isEditTool(normalizedPartTool) || isPatchTool(normalizedPartTool))) {
                 const label = `${getRelativePath(absolutePath, currentDirectory)} (changes)`;
-                void runtime.editor.openDiff('', absolutePath, label, { line: targetLine, patch: toolDiff });
+                void runtime.editor.openDiff('', absolutePath, label, { line: targetLine, patch: toolEditorPatch(part, toolDiff) });
                 return;
             }
             runtime.editor.openFile(absolutePath, targetLine);
