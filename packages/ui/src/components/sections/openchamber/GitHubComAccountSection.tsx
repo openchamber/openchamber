@@ -261,7 +261,7 @@ export const GitHubComAccountSection: React.FC = () => {
                   <ButtonFeedback state={pendingFor(`reauthenticate:${account.id}`)}>{t('settings.sourceControl.actions.reauthenticate')}</ButtonFeedback>
                 </Button>
               ) : null}
-              {account.source === 'cli' && !account.current ? (
+              {account.status === 'valid' && !account.current ? (
                 <Button size="sm" variant="outline" onClick={() => void press(`use:${account.id}`, () => switchToAccount(account.id))} disabled={isBusy} aria-busy={pendingFor(`use:${account.id}`) === 'pending'}>
                   <ButtonFeedback state={pendingFor(`use:${account.id}`)}>{t('settings.sourceControl.actions.use')}</ButtonFeedback>
                 </Button>

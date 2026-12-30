@@ -35,6 +35,12 @@ const ProviderMark: React.FC<{ provider: string }> = ({ provider }) => (
   <ProviderIcon descriptor={useSourceControlProvider(provider)} variant="fill" className="size-4 text-muted-foreground" />
 );
 
+const InUsePill: React.FC<{ label: string }> = ({ label }) => (
+  <span className="shrink-0 rounded-full bg-[var(--interactive-selection)] px-2 py-px text-[0.625rem] font-medium text-[var(--interactive-selection-foreground)]">
+    {label}
+  </span>
+);
+
 type SourceControlAccountListProps = {
   accounts: SourceControlAuthAccount[];
   avatarAlt: (username: string) => string;
@@ -55,6 +61,8 @@ export const SourceControlAccountList: React.FC<SourceControlAccountListProps> =
   <div className="divide-y divide-[var(--surface-subtle)]">
     {groupSourceControlAccounts(accounts).map((group) => {
       const user = group.accounts[0].user;
+      const inUse = accounts.length > 1 ? group.accounts.find((account) => account.current) : undefined;
+      const marksName = group.accounts.length === 1;
       return (
         <div key={group.key} className="py-3 first:pt-0 last:pb-0">
           <div className="flex min-w-0 items-center gap-3">
@@ -72,8 +80,9 @@ export const SourceControlAccountList: React.FC<SourceControlAccountListProps> =
               </div>
             )}
             <div className="min-w-0">
-              <div className="truncate typography-ui-label text-foreground">
-                {user.name?.trim() || user.username}
+              <div className="flex min-w-0 items-center gap-2">
+                <span className="truncate typography-ui-label text-foreground">{user.name?.trim() || user.username}</span>
+                {inUse && marksName ? <InUsePill label={currentLabel} /> : null}
               </div>
               <div className="truncate font-mono typography-micro text-muted-foreground">
                 {user.username}
@@ -101,8 +110,7 @@ export const SourceControlAccountList: React.FC<SourceControlAccountListProps> =
                       <span aria-hidden="true">·</span>
                       <span className="font-mono">{handle}</span>
                     </> : null}
-                    {group.accounts.length > 1 && account.current
-                      ? <span className="oc-tile-inset rounded-full px-1.5">{currentLabel}</span> : null}
+                    {account === inUse && !marksName ? <InUsePill label={currentLabel} /> : null}
                   </div>
                   <div className="ms-auto flex flex-wrap justify-end gap-2">{renderActions(account)}</div>
                 </div>

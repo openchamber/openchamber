@@ -157,6 +157,7 @@ let cliDisabledValues: boolean[] = [];
 let activatedAccounts: string[] = [];
 let disconnectAuth: () => Promise<void> = async () => undefined;
 let setCliDisabledAuth: () => Promise<void> = async () => undefined;
+let activateAuth: () => Promise<void> = async () => undefined;
 const translate = (key: string) => key;
 
 type CompletionResult =
@@ -233,6 +234,7 @@ const sourceControl = {
   },
   authActivate: async (identity: SourceControlIdentity, accountId: string) => {
     activatedAccounts.push(`${identity.provider}:${accountId}`);
+    await activateAuth();
     return { status: 'disconnected' as const, connected: false };
   },
   authSetCliDisabled: async (_identity: SourceControlIdentity, disabled: boolean) => {
@@ -536,6 +538,7 @@ beforeEach(() => {
   activatedAccounts = [];
   disconnectAuth = async () => undefined;
   setCliDisabledAuth = async () => undefined;
+  activateAuth = async () => undefined;
   completeAuth = async () => ({ status: 'pending' });
   effectiveDirectory = '/workspace/project';
   bindingRead = async () => missingBinding;
@@ -902,6 +905,52 @@ describe('source-control account presentation', () => {
 
     gitLabAuthEntry.status = { ...gitLabAuthEntry.status, accounts: [oauth, { ...cli, current: true }] };
     expect(findButton(await renderSettled(GitLabSettingsHarness), 'settings.sourceControl.cli.use')).toBeNull();
+  });
+
+  describe('switching between signed-in accounts', () => {
+    const inUse = { ...connectedStatus.accounts[0], current: true };
+    const other = {
+      ...inUse,
+      id: 'account-two',
+      credentialId: 'account-two',
+      providerUserId: 'github.com#user-two',
+      user: { ...inUse.user, id: 'user-two', username: 'hubot' },
+      current: false,
+    };
+    const sameUser = { ...inUse, id: 'account-three', credentialId: 'account-three', current: false };
+    const showAccounts = async (accounts: typeof connectedStatus.accounts) => {
+      authStoreState.entries.github.status = { ...connectedStatus, accounts };
+      gitLabAuthEntry.status = { ...connectedStatus, ...gitLabIdentity, accounts };
+      return [await renderSettled(GitLabSettingsHarness), await renderSettled(GitHubSettingsHarness)];
+    };
+    const inUseLabels = (tree: TestNode) => collectText(tree).match(/settings\.sourceControl\.accounts\.inUse/g)?.length ?? 0;
+
+    test('a saved account that is not in use can be switched to', async () => {
+      for (const tree of await showAccounts([inUse, other])) await click(tree, 'settings.sourceControl.actions.use');
+      expect(activatedAccounts).toEqual(['gitlab:account-two', 'github:account-two']);
+    });
+
+    test('offers no switch to an expired account or to the only account', async () => {
+      for (const accounts of [[inUse, { ...other, status: 'invalid' as const }], [inUse]]) {
+        for (const tree of await showAccounts(accounts)) {
+          expect(findButton(tree, 'settings.sourceControl.actions.use')).toBeNull();
+        }
+      }
+    });
+
+    test('a failed switch reports the error and keeps the account in use', async () => {
+      activateAuth = async () => { throw new Error('refused'); };
+      for (const tree of await showAccounts([inUse, other])) await click(tree, 'settings.sourceControl.actions.use');
+      expect(setStatusCalls).toBe(0);
+      expect(errorMessages).toEqual(['settings.github.page.toast.switchFailed']);
+      expect(collectText(await renderSettled(GitLabSettingsHarness))).toContain('settings.sourceControl.instance.status.operationFailed');
+    });
+
+    test('marks the one account in use once the host has several', async () => {
+      for (const tree of await showAccounts([inUse, other])) expect(inUseLabels(tree)).toBe(1);
+      for (const tree of await showAccounts([inUse, sameUser])) expect(inUseLabels(tree)).toBe(1);
+      for (const tree of await showAccounts([inUse])) expect(inUseLabels(tree)).toBe(0);
+    });
   });
 
   test('groups credentials that belong to the same provider user', async () => {

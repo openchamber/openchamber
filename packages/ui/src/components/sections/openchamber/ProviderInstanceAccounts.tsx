@@ -497,9 +497,9 @@ export const ProviderInstanceAccounts: React.FC<ProviderInstanceAccountsProps> =
                     {t('settings.sourceControl.actions.reauthenticate')}
                   </Button>
                 ) : null}
-                {account.source === 'cli' && !account.current ? (
+                {account.status === 'valid' && !account.current ? (
                   <Button size="sm" variant="outline" onClick={() => void press(`use:${account.id}`, () => switchToAccount(account.id))} disabled={busy} aria-busy={pendingFor(`use:${account.id}`) === 'pending'}>
-                    <ButtonFeedback state={pendingFor(`use:${account.id}`)}>{t(copy.useCli, { cli: cliName })}</ButtonFeedback>
+                    <ButtonFeedback state={pendingFor(`use:${account.id}`)}>{account.source === 'cli' ? t(copy.useCli, { cli: cliName }) : t('settings.sourceControl.actions.use')}</ButtonFeedback>
                   </Button>
                 ) : null}
                 <Button
