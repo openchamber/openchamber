@@ -11,7 +11,10 @@ import { usePreviewFramesIsolated } from '@/hooks/usePreviewFramesIsolated';
 import { guestSessionModelId, toGuestSessionSnapshot } from '@/lib/guests/host-bridge';
 import { useHostDevice } from '@/lib/guests/useHostDevice';
 import type { MachineInvocation } from '@/lib/guests/machine-invocation';
+import type { GuestStatusControlBinding } from '@/lib/guests/status-controls';
+import type { GuestStatusSummaryHandler } from '@/lib/guests/status-summary';
 import { useHostTheme } from '@/lib/guests/useHostTheme';
+import { useGuestStatusSummary } from '@/hooks/useGuestStatusSummary';
 import { useI18n } from '@/lib/i18n';
 import { machinePathOf, nodeIdOfLocation } from '@/lib/locations/location';
 import { isNodeUnreachable, useNodeMark } from '@/lib/locations/nodes-store';
@@ -26,10 +29,15 @@ type MachinePluginPaneProps = {
   nodeId: string;
   guestId: string;
   panelOpen: boolean;
+  surface?: 'panel' | 'status';
   invocation?: MachineInvocation;
   block?: { call: GuestBlockCall; entry: string; answer?: (text: string) => Promise<void> };
   onResize?: (height: number) => void;
   onPopoverClosed?: (reason: 'closed' | 'escape') => void;
+  statusDirectory?: string | null;
+  statusSessionId?: string | null;
+  onStatusControls?: (binding: GuestStatusControlBinding | null) => void;
+  onStatusSummary?: GuestStatusSummaryHandler;
   pinnedDirectory?: string;
   pinnedSessionId?: string;
 };
@@ -37,57 +45,83 @@ type MachinePluginPaneProps = {
 const NO_SETTINGS: HostReadyContext['settings'] = {};
 const NO_FEATURES: HostReadyContext['features'] = {};
 
-export const MachinePluginPane: React.FC<MachinePluginPaneProps> = ({ nodeId, guestId, panelOpen, invocation, block, onResize, onPopoverClosed, pinnedDirectory, pinnedSessionId }) => {
+export const MachinePluginPane: React.FC<MachinePluginPaneProps> = ({
+  nodeId, guestId, panelOpen, surface = 'panel', invocation, block, onResize, onPopoverClosed,
+  statusDirectory, statusSessionId, onStatusControls, onStatusSummary, pinnedDirectory, pinnedSessionId,
+}) => {
   const { t, locale } = useI18n();
   const { currentTheme } = useThemeSystem();
   const mark = useNodeMark(nodeId);
   const offline = isNodeUnreachable(mark);
   const isolated = usePreviewFramesIsolated();
-  const { guest, key, html, failed, tookKeyboard, retry, drop, closeForKeyboard } = useMachinePage(nodeId, guestId, offline, isolated, invocation?.entry ?? block?.entry);
+  const { guest, key, html, failed, tookKeyboard, retry, drop, closeForKeyboard } = useMachinePage(nodeId, guestId, offline, isolated, invocation?.entry ?? block?.entry, surface);
   const theme = useHostTheme();
   const device = useHostDevice();
   const windowFolder = useEffectiveDirectory() ?? null;
   const transcriptFolder = useChatTranscriptDirectory();
   const boundToAction = invocation === undefined && (pinnedDirectory !== undefined || pinnedSessionId !== undefined);
-  const folder = invocation?.directory ?? pinnedDirectory ?? (block ? transcriptFolder : windowFolder);
-  const here = nodeIdOfLocation(folder) === nodeId;
+  const folder = invocation?.directory ?? pinnedDirectory ?? (
+    block ? transcriptFolder
+      : surface === 'status' && statusDirectory !== undefined ? statusDirectory
+        : windowFolder
+  );
+  const hasFolder = folder !== null && folder !== '';
+  const here = surface === 'status' && !hasFolder ? true : nodeIdOfLocation(folder) === nodeId;
   const bindingKey = boundToAction ? JSON.stringify([pinnedDirectory ?? null, pinnedSessionId ?? null]) : null;
   const { item: panelItem, postItem } = usePanelItem({
     guestId: pluginIdFromMode(machinePluginMode(nodeId, guestId)),
     guest,
     directory: folder ?? undefined,
-    surface: block ? 'block' : 'panel',
+    surface: block ? 'block' : surface,
     headless: Boolean(invocation),
     itemProp: undefined,
     panelOpen,
     bindingKey,
   });
   const { sessionId: selectedSession } = useChatSessionSelection();
-  const sessionId = invocation ? invocation.sessionId : pinnedSessionId !== undefined ? pinnedSessionId : selectedSession;
+  const sessionId = invocation
+    ? invocation.sessionId
+    : surface === 'status' && statusSessionId !== undefined
+      ? statusSessionId
+      : pinnedSessionId !== undefined ? pinnedSessionId : selectedSession;
   const item = panelItem && 'sessionId' in panelItem && panelItem.sessionId !== sessionId ? null : panelItem;
   const session = useGlobalSessionsStore((state) => (sessionId ? state.entityById.get(sessionId) : undefined));
   const status = useSessionStatus(sessionId ?? '', session?.directory);
   const busy = status?.type === 'busy' || status?.type === 'retry';
-  const ready = React.useMemo<HostReadyContext | null>(() => (here && folder ? {
-    theme,
-    locale,
-    device,
-    directory: machinePathOf(folder),
-    session: session && nodeIdOfLocation(session.directory) === nodeId
-      ? toGuestSessionSnapshot({ id: session.id, title: session.title, busy, model: guestSessionModelId(session.model), agent: session.agent })
-      : null,
-    surface: invocation?.request.type === 'action' ? 'background' : block ? 'block' : 'panel',
-    block: block?.call,
-    connection: EMPTY_GUEST_CONNECTION,
-    settings: NO_SETTINGS,
-    item,
-    features: NO_FEATURES,
-  } : null), [block, busy, device, folder, here, invocation, item, locale, nodeId, session, theme]);
+  const { hasStatusSummary, statusScope } = useGuestStatusSummary(onStatusSummary, folder ?? undefined, sessionId);
+  const statusFeatures = React.useMemo<NonNullable<HostReadyContext['features']>>(() => {
+    if (surface !== 'status') return NO_FEATURES;
+    const features: NonNullable<HostReadyContext['features']> = {};
+    if (onStatusControls) features.statusControls = true;
+    if (hasStatusSummary) features.statusSummary = true;
+    return features;
+  }, [hasStatusSummary, onStatusControls, surface]);
+  const ready = React.useMemo<HostReadyContext | null>(() => {
+    if (!here) return null;
+    const context: HostReadyContext = {
+      theme,
+      locale,
+      device,
+      directory: hasFolder ? machinePathOf(folder) : null,
+      session: session && nodeIdOfLocation(session.directory) === nodeId
+        ? toGuestSessionSnapshot({ id: session.id, title: session.title, busy, model: guestSessionModelId(session.model), agent: session.agent })
+        : null,
+      surface: invocation?.request.type === 'action' ? 'background' : block ? 'block' : surface,
+      block: block?.call,
+      connection: EMPTY_GUEST_CONNECTION,
+      settings: NO_SETTINGS,
+      item,
+      features: statusFeatures,
+    };
+    if (hasStatusSummary) context.statusScope = statusScope;
+    return context;
+  }, [block, busy, device, folder, hasFolder, hasStatusSummary, here, invocation, item, locale, nodeId, session, statusFeatures, statusScope, surface, theme]);
 
   const { iframeRef, pushState, dialog } = useMachineGuestFrame({
     nodeId, guestId, invocation, page: html, isolated, ready, postItem,
     answerBlock: block?.answer, resize: onResize, onKeyboardTaken: closeForKeyboard,
     popoverBlock: block?.call.placement === 'popover' ? block.call.name : null, closePopoverBlock: onPopoverClosed,
+    onStatusControls, onStatusSummary,
   });
   const loadedRef = React.useRef<Window | null>(null);
   const onLoad = () => {

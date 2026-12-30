@@ -20,6 +20,8 @@ import { buildSessionMessage, errorResult, okResult, pushGuestHostState } from '
 import { answerMachineGuest } from '@/lib/guests/machine-bridge';
 import { allowMachineGuestChat, MACHINE_FRAME_PRESS_CHECK, machineFrameMessageSchema, machineFramePressReplySchema, machineGuestChatRequest } from '@/lib/guests/machine-client';
 import { machineGuestOfMode } from '@/lib/guests/machine-store';
+import { createGuestStatusControls, type GuestStatusControlBinding } from '@/lib/guests/status-controls';
+import { createGuestStatusSummary, type GuestStatusSummaryHandler } from '@/lib/guests/status-summary';
 import { machinePathOf, nodeDirectoryKey } from '@/lib/locations/location';
 import { subscribeOpenchamberEvents } from '@/lib/openchamberEvents';
 import { getRuntimeKey, subscribeRuntimeEndpointWillChange } from '@/lib/runtime-switch';
@@ -47,9 +49,11 @@ type MachineGuestFrame = {
   closePopoverBlock?: (reason: 'closed' | 'escape') => void;
   resize?: (height: number) => void;
   onKeyboardTaken: () => void;
+  onStatusControls?: (binding: GuestStatusControlBinding | null) => void;
+  onStatusSummary?: GuestStatusSummaryHandler;
 };
 
-export const useMachineGuestFrame = ({ nodeId, guestId, invocation, page, isolated, ready, postItem, answerBlock, popoverBlock, closePopoverBlock, resize, onKeyboardTaken }: MachineGuestFrame) => {
+export const useMachineGuestFrame = ({ nodeId, guestId, invocation, page, isolated, ready, postItem, answerBlock, popoverBlock, closePopoverBlock, resize, onKeyboardTaken, onStatusControls, onStatusSummary }: MachineGuestFrame) => {
   const columnId = useChatColumnIdentity();
   const { choose, dialog } = useConfirmDialog();
   const { t } = useI18n();
@@ -69,6 +73,15 @@ export const useMachineGuestFrame = ({ nodeId, guestId, invocation, page, isolat
   showChatRef.current = showChat;
   const onKeyboardTakenRef = React.useRef(onKeyboardTaken);
   onKeyboardTakenRef.current = onKeyboardTaken;
+  const onStatusControlsRef = React.useRef(onStatusControls);
+  onStatusControlsRef.current = onStatusControls;
+  const onStatusSummaryRef = React.useRef(onStatusSummary);
+  onStatusSummaryRef.current = onStatusSummary;
+  const statusControlsRef = React.useRef<ReturnType<typeof createGuestStatusControls> | null>(null);
+  const statusContextKey = ready?.surface === 'status' ? ready.directory : null;
+  React.useLayoutEffect(() => {
+    statusControlsRef.current?.retire();
+  }, [statusContextKey]);
   const blockRef = React.useRef({ answerBlock, popoverBlock, closePopoverBlock, resize });
   blockRef.current = { answerBlock, popoverBlock, closePopoverBlock, resize };
 
@@ -96,13 +109,6 @@ export const useMachineGuestFrame = ({ nodeId, guestId, invocation, page, isolat
     const post: PostMessage = (message, transfer) => {
       if (open) frame.contentWindow?.postMessage(message, '*', transfer);
     };
-    const close = () => {
-      open = false;
-      listening.current = false;
-      pushed.current = null;
-      postRef.current = null;
-      subscriptions.clearSubscriptions();
-    };
     postRef.current = post;
     const guard = () => guardKeyboard(frame, (check) => {
       frame.contentWindow?.postMessage({ type: MACHINE_FRAME_PRESS_CHECK, ...check }, '*');
@@ -119,6 +125,32 @@ export const useMachineGuestFrame = ({ nodeId, guestId, invocation, page, isolat
       return copied;
     };
     const guest = () => machineGuestOfMode(machinePluginMode(nodeId, guestId));
+    const statusControls = createGuestStatusControls({
+      isActive: () => {
+        if (!open || readyRef.current?.surface !== 'status') return false;
+        const current = guest();
+        return current !== null && isGuestActive(current);
+      },
+      getContext: () => readyRef.current?.directory ?? null,
+      onChange: (binding) => onStatusControlsRef.current?.(binding),
+      post: (payload) => post({ channel: OPENCHAMBER_SDK_CHANNEL, v: OPENCHAMBER_SDK_API_VERSION, type: 'status-control-event', payload }),
+    });
+    statusControlsRef.current = statusControls;
+    const statusSummary = createGuestStatusSummary({
+      isActive: () => open && readyRef.current?.surface === 'status' && readyRef.current.features?.statusSummary === true,
+      getOwner: () => onStatusSummaryRef.current,
+      getScope: () => readyRef.current?.statusScope ?? 0,
+    });
+    const close = () => {
+      open = false;
+      listening.current = false;
+      pushed.current = null;
+      postRef.current = null;
+      subscriptions.clearSubscriptions();
+      statusControls.dispose();
+      statusSummary.dispose();
+      if (statusControlsRef.current === statusControls) statusControlsRef.current = null;
+    };
     const onMessage = (event: MessageEvent) => {
       if (!open || event.source !== frame.contentWindow) return;
       const answered = machineFramePressReplySchema.safeParse(event.data);
@@ -134,6 +166,7 @@ export const useMachineGuestFrame = ({ nodeId, guestId, invocation, page, isolat
         pushed.current = null;
         subscriptions.clearSubscriptions();
         documentRef.current = Symbol();
+        statusSummary.reset();
         pushState();
         if (invocation) {
           const origin = guest();
@@ -171,6 +204,12 @@ export const useMachineGuestFrame = ({ nodeId, guestId, invocation, page, isolat
         },
         copy,
         ...blockRef.current,
+        setStatusControls: readyRef.current?.surface === 'status' && onStatusControlsRef.current
+          ? (controls) => statusControls.set(controls)
+          : undefined,
+        setStatusSummary: readyRef.current?.surface === 'status' && onStatusSummaryRef.current
+          ? (summary, scope) => statusSummary.set(summary, scope)
+          : undefined,
         clicked,
         chatRequest: async (message) => {
           const dispatchBy = performance.now() + GUEST_REQUEST_TIMEOUT_MS;

@@ -36,7 +36,8 @@ export type ExtensionSectionId = `ext:${string}`;
 
 export type WorkStatusPanelSectionId = WorkStatusSectionId | ExtensionSectionId;
 
-const EXTENSION_SECTION_ID = /^ext:[a-z][a-z0-9-]*$/;
+const EXTENSION_ID_PART = '(?:node:[0-9a-f]{12}:)?[a-z][a-z0-9-]*';
+const EXTENSION_SECTION_ID = new RegExp(`^ext:${EXTENSION_ID_PART}$`);
 
 export const extensionSectionId = (guestId: string): ExtensionSectionId => `ext:${guestId}`;
 
@@ -44,7 +45,7 @@ export const isExtensionSectionId = (value: string): value is ExtensionSectionId
 
 const storedSectionIdSchema = z.union([
   z.enum(WORK_STATUS_SECTION_IDS),
-  z.templateLiteral(['ext:', z.string().regex(/^[a-z][a-z0-9-]*$/)]),
+  z.templateLiteral(['ext:', z.string().regex(new RegExp(`^${EXTENSION_ID_PART}$`))]),
 ]);
 
 const readStoredSectionId = (value: unknown): WorkStatusPanelSectionId | null => {

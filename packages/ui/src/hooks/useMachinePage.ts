@@ -10,10 +10,10 @@ type Page = { key: string; html: string } | { key: string; html: null; tookKeybo
 
 const keptAs = (nodeId: string, key: string): string => JSON.stringify([machineGuestReads(nodeId), key]);
 
-export const useMachinePage = (nodeId: string, guestId: string, offline: boolean, isolated: boolean | null, blockEntry?: string) => {
+export const useMachinePage = (nodeId: string, guestId: string, offline: boolean, isolated: boolean | null, blockEntry?: string, surface: 'panel' | 'status' = 'panel') => {
   const guest = useMachineGuest(nodeId, guestId);
   const [attempt, setAttempt] = React.useState(0);
-  const entry = guest ? blockEntry ?? guest.entry : undefined;
+  const entry = guest ? blockEntry ?? (surface === 'status' ? guest.statusEntry : guest.entry) : undefined;
   const key = JSON.stringify([getRuntimeKey(), nodeId, guestId, guest?.storageId, entry, guest?.version, guest?.revision, attempt]);
   const [page, setPage] = React.useState<Page | null>(() => {
     const html = blockEntry && keptGuestDocument(keptAs(nodeId, key));

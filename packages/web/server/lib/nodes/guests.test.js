@@ -178,6 +178,21 @@ describe('a machine\'s extensions on the hub', () => {
     expect(hub.wanted).toEqual([NODE]);
   });
 
+  it('lists Work Status section fields a machine extension contributes, dropping invalid values', async () => {
+    const statusGuest = {
+      ...ROW, id: 'quota', statusEntry: 'status/index.html', statusSource: { path: '/status', interval: 5000 },
+      statusTitle: 'Quotas', statusHeight: 160, statusDefaultExpanded: false, statusRequiresProject: true,
+    };
+    const hub = await startHub({ body: { guests: [
+      statusGuest,
+      {
+        ...ROW, id: 'bad-status', statusEntry: '../escape.html', statusSource: { path: 'https://evil.test', interval: 1 },
+        statusTitle: 'x'.repeat(61), statusHeight: 999, statusDefaultExpanded: 'yes', statusRequiresProject: 1,
+      },
+    ] } });
+    expect((await (await hub.ask(ROUTE)).json()).guests).toEqual([statusGuest, { ...ROW, id: 'bad-status' }]);
+  });
+
   it('lists the rules of links, tool cards and logos, and drops those no extension could declare', async () => {
     const links = {
       action: 'open', keys: ['DEMO'],

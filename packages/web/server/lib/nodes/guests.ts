@@ -1,7 +1,8 @@
 import {
   GUEST_BLOCKS_MAX, GUEST_INLINE_WIDGETS_MAX, GUEST_BLOCK_ARGS_MAX, GUEST_BLOCK_ARG_NAME, GUEST_BLOCK_DESCRIPTION_MAX, GUEST_BLOCK_HEIGHT_MAX, GUEST_BLOCK_NAME,
-  GUEST_PROVIDER_LOGO_BYTES_MAX, GUEST_REQUEST_RESPONSE_MAX, isOpenChamberLocale,
+  GUEST_PROVIDER_LOGO_BYTES_MAX, GUEST_REQUEST_RESPONSE_MAX, isGuestRequestPath, isOpenChamberLocale,
   GUEST_GENERATE_TIMEOUT_MS, GUEST_GENERATE_PROMPT_MAX, GUEST_GENERATE_SYSTEM_MAX, GUEST_GENERATE_OUTPUT_TOKENS_MAX,
+  GUEST_STATUS_SECTION_HEIGHT_MAX, GUEST_STATUS_SECTION_HEIGHT_MIN, GUEST_STATUS_SECTION_TITLE_MAX, GUEST_STATUS_SOURCE_INTERVAL_MAX, GUEST_STATUS_SOURCE_INTERVAL_MIN,
 } from '@openchamber/sdk';
 import { actionsSchema, commandsSchema, guestBlockArgNamesSchema, guestIconPacksSchema, guestMessageSchema, guestProviderLogosSchema, guestToolsSchema } from '@openchamber/sdk/schemas';
 import { z } from 'zod';
@@ -94,6 +95,15 @@ const guestSchema = z.object({
   iconPacks: guestIconPacksSchema.optional().catch(undefined),
   blocks: z.array(blockSchema).max(GUEST_BLOCKS_MAX).optional().catch(undefined),
   inlineWidgets: z.array(inlineWidgetSchema).max(GUEST_INLINE_WIDGETS_MAX).optional().catch(undefined),
+  statusEntry: z.string().max(500).regex(PACKAGE_FILE).optional().catch(undefined),
+  statusSource: z.object({
+    path: z.string().max(500).refine(isGuestRequestPath),
+    interval: z.number().int().min(GUEST_STATUS_SOURCE_INTERVAL_MIN).max(GUEST_STATUS_SOURCE_INTERVAL_MAX),
+  }).strict().optional().catch(undefined),
+  statusTitle: z.string().trim().min(1).max(GUEST_STATUS_SECTION_TITLE_MAX).optional().catch(undefined),
+  statusHeight: z.number().int().min(GUEST_STATUS_SECTION_HEIGHT_MIN).max(GUEST_STATUS_SECTION_HEIGHT_MAX).optional().catch(undefined),
+  statusDefaultExpanded: z.boolean().optional().catch(undefined),
+  statusRequiresProject: z.boolean().optional().catch(undefined),
   capabilities: z.object({ requested: z.array(text).max(64), granted: z.array(text).max(64) }),
 }).transform((guest) => (guest.entry ? guest : { ...guest, links: undefined }));
 

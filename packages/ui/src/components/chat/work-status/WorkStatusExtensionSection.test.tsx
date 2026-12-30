@@ -6,6 +6,7 @@ import { OpenCode } from '@opencode/client';
 import { Window } from 'happy-dom';
 import { hostMessageSchema } from '@openchamber/sdk/schemas';
 import type { GuestMessage, GuestStatusView, HostMessage } from '@openchamber/sdk';
+import { z } from 'zod';
 
 import { ThemeSystemContext, type ThemeContextValue } from '@/contexts/theme-system-context';
 import { getDefaultTheme } from '@/lib/theme/themes';
@@ -14,6 +15,7 @@ import { opencodeClient } from '@/lib/opencode/client';
 import { getRuntimeKey } from '@/lib/runtime-switch';
 import { configureRuntimeUrlResolver, getRuntimeUrlResolver, setRuntimeUrlResolver } from '@/lib/runtime-url';
 import { useGuestsStore } from '@/lib/guests/store';
+import type { MachineGuest } from '@/lib/guests/machine-store';
 import type { InstalledGuest } from '@/lib/guests/types';
 import { SyncProvider } from '@/sync/sync-context';
 import { useProjectsStore } from '@/stores/useProjectsStore';
@@ -22,6 +24,8 @@ import { useInputStore } from '@/sync/input-store';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import { WorkStatusExtensionSection } from './WorkStatusExtensionSection';
 import { PresenceContext } from './presenceContext';
+
+const NODE = 'a1b2c3d4e5f6';
 
 // The entry a guest frame loads: the src of the iframe inside its sandboxed shell.
 const shellEntry = (frame: HTMLIFrameElement) => new window.DOMParser().parseFromString(frame.srcdoc, 'text/html').querySelector('iframe')?.getAttribute('src') ?? '';
@@ -608,6 +612,94 @@ test('a project-required status section reports absent without the actual Work S
     expect(presence.some(([, present]) => !present)).toBe(true);
   } finally {
     await act(async () => root.unmount());
+    await dom.happyDOM.close();
+    for (const [key, descriptor] of originals) {
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+      else Reflect.deleteProperty(globalThis, key);
+    }
+  }
+});
+
+test('a machine source section reads and acts through its machine with that machine\'s directory', async () => {
+  const dom = new Window({ url: 'http://status.test' });
+  const originals = new Map<string, PropertyDescriptor | undefined>();
+  for (const [key, value] of Object.entries({
+    window: dom, document: dom.document, navigator: dom.navigator, localStorage: dom.localStorage,
+    Event: dom.Event, Element: dom.Element, HTMLElement: dom.HTMLElement, Node: dom.Node,
+    getComputedStyle: dom.getComputedStyle.bind(dom), IS_REACT_ACT_ENVIRONMENT: true,
+  })) {
+    originals.set(key, Object.getOwnPropertyDescriptor(globalThis, key));
+    Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
+  }
+  const resolver = getRuntimeUrlResolver();
+  configureRuntimeUrlResolver({ apiBaseUrl: 'http://status.test' });
+  const previousExpanded = useUIStore.getState().workStatusExpandedSections;
+  useUIStore.setState({ workStatusExpandedSections: {} });
+  const view: GuestStatusView = {
+    rows: [{ kind: 'line', id: 'zone', label: 'Zone', value: 'UTC' }],
+    controls: [{ kind: 'button', id: 'refresh', label: 'Refresh' }],
+  };
+  const serviceCallSchema = z.object({
+    call: z.string(),
+    payload: z.object({
+      method: z.string(),
+      path: z.string(),
+      query: z.record(z.string(), z.string()).optional(),
+      body: z.string().optional(),
+    }),
+  });
+  const requests: Array<{ url: string; body: z.infer<typeof serviceCallSchema> }> = [];
+  const fetch = spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+    const url = String(input instanceof Request ? input.url : input);
+    if (!url.includes(`/api/openchamber/nodes/${NODE}/guests/clock/call`)) return Response.json({});
+    const body = serviceCallSchema.parse(JSON.parse(String(init?.body ?? '{}')));
+    requests.push({ url, body });
+    if (body.payload.method === 'POST') return Response.json({ status: 204, body: '' });
+    return Response.json({ status: 200, body: JSON.stringify(view) });
+  });
+  const guest: MachineGuest = {
+    id: `node:${NODE}:clock`, name: 'Clock', icon: 'time', statusTitle: 'Clock · Shop',
+    statusSource: { path: '/clock', interval: 60_000 },
+    capabilities: { requested: ['service'], granted: ['service'] },
+  };
+  const container = document.createElement('div');
+  document.body.append(container);
+  const root = createRoot(container);
+  const settle = async () => {
+    for (let round = 0; round < 30; round += 1) await act(async () => { await Promise.resolve(); });
+  };
+  try {
+    await act(async () => root.render(
+      <I18nProvider><WorkStatusExtensionSection guest={guest} directory={`/nodes/${NODE}/repo`} sessionId="ses_machine" /></I18nProvider>,
+    ));
+    for (let round = 0; round < 100 && !container.textContent?.includes('Zone'); round += 1) await settle();
+    expect(container.textContent).toContain('Clock · Shop');
+    expect(container.querySelector(`[data-guest-status-body="node:${NODE}:clock"]`)).not.toBeNull();
+    expect(requests).toHaveLength(1);
+    expect(requests[0]?.url).toContain(`/api/openchamber/nodes/${NODE}/guests/clock/call`);
+    expect(requests[0]?.body).toEqual({
+      call: 'service',
+      payload: { method: 'GET', path: '/clock', query: { locale: 'en', directory: '/repo', sessionId: 'ses_machine' } },
+    });
+
+    const refresh = container.querySelector<HTMLButtonElement>('button[aria-label="Refresh"]');
+    if (!refresh) throw new Error('Refresh control missing');
+    await act(async () => refresh.click());
+    await settle();
+    expect(requests).toHaveLength(3);
+    expect(requests[1]?.body).toMatchObject({
+      call: 'service',
+      payload: { method: 'POST', path: '/clock', query: { locale: 'en', directory: '/repo', sessionId: 'ses_machine' }, body: JSON.stringify({ id: 'refresh' }) },
+    });
+    expect(requests[2]?.body).toMatchObject({
+      call: 'service',
+      payload: { method: 'GET', path: '/clock', query: { locale: 'en', directory: '/repo', sessionId: 'ses_machine' } },
+    });
+  } finally {
+    await act(async () => root.unmount());
+    fetch.mockRestore();
+    setRuntimeUrlResolver(resolver);
+    useUIStore.setState({ workStatusExpandedSections: previousExpanded });
     await dom.happyDOM.close();
     for (const [key, descriptor] of originals) {
       if (descriptor) Object.defineProperty(globalThis, key, descriptor);

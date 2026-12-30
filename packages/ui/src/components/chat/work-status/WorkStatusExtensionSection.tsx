@@ -4,10 +4,10 @@ import { GUEST_STATUS_SECTION_HEIGHT_DEFAULT, clampStatusSectionHeight } from '@
 import { GuestIcon } from '@/components/layout/GuestRailIcon';
 import { ErrorBoundary } from '@/components/ui/ErrorBoundary';
 import { guestPackageIconSrc, resolveGuestIconName } from '@/lib/guests/icon';
+import { machineIconSrc, type MachineGuest } from '@/lib/guests/machine-store';
 import { useI18n } from '@/lib/i18n';
-import type { InstalledGuest } from '@/lib/guests/types';
 import { getRuntimeUrlResolver } from '@/lib/runtime-url';
-import { pluginModeFromId } from '@/lib/surfaces/modes';
+import { machinePluginOf, pluginModeFromId } from '@/lib/surfaces/modes';
 import type { GuestStatusControlBinding } from '@/lib/guests/status-controls';
 import { useUIStore } from '@/stores/useUIStore';
 import { WorkStatusCollapsibleSection } from './WorkStatusPrimitives';
@@ -15,12 +15,12 @@ import { StatusHeaderControls } from './StatusHeaderControls';
 import { GuestStatusViewBody } from './WorkStatusGuestView';
 import { useReportWorkStatusPresence } from './presenceContext';
 import { extensionSectionId } from './sections';
-import { LazyPluginPaneWithOwnFallback } from '@/components/layout/LazyPluginPane';
+import { LazyMachinePluginPaneWithOwnFallback, LazyPluginPaneWithOwnFallback } from '@/components/layout/LazyPluginPane';
 
 const rememberedHeights = new Map<string, number>();
 
 type SectionProps = {
-  guest: InstalledGuest;
+  guest: MachineGuest;
   directory: string | null;
   sessionId: string | null;
 };
@@ -40,6 +40,7 @@ export const WorkStatusExtensionSection: React.FC<SectionProps> = (props) => {
 
 const ExtensionSectionContent: React.FC<SectionProps & { sectionId: string }> = ({ guest, directory, sessionId, sectionId }) => {
   const { t } = useI18n();
+  const machine = machinePluginOf(pluginModeFromId(guest.id));
   const defaultExpanded = guest.statusDefaultExpanded ?? true;
   const storedExpanded = useUIStore(React.useCallback((state) => state.workStatusExpandedSections[sectionId], [sectionId]));
   const expanded = storedExpanded ?? defaultExpanded;
@@ -52,7 +53,7 @@ const ExtensionSectionContent: React.FC<SectionProps & { sectionId: string }> = 
     rememberedHeights.set(heightKey, clamped);
     setHeight((current) => (current === clamped ? current : clamped));
   }, [heightKey]);
-  const iconSrc = guestPackageIconSrc(guest.id, guest.icon, getRuntimeUrlResolver().authenticatedAsset);
+  const iconSrc = machine ? machineIconSrc(guest, guest.icon) : guestPackageIconSrc(guest.id, guest.icon, getRuntimeUrlResolver().authenticatedAsset);
   const [statusControls, setStatusControls] = React.useState<GuestStatusControlBinding | null>(null);
   const summaryScope = JSON.stringify([guest.id, guest.storageId, guest.version, guest.revision, guest.statusSource?.path ?? guest.statusEntry ?? null, directory, sessionId]);
   const [summaryState, setSummaryState] = React.useState<{ scope: string; text: string | undefined }>({ scope: summaryScope, text: undefined });
@@ -91,7 +92,8 @@ const ExtensionSectionContent: React.FC<SectionProps & { sectionId: string }> = 
         <div data-guest-status-body={guest.id}>
           <ErrorBoundary fallback={<div className="px-1 text-xs text-muted-foreground">{t('contextPanel.plugin.loadFailed')}</div>}>
             <GuestStatusViewBody
-              guestId={guest.id}
+              guestId={machine ? machine.guestId : guest.id}
+              machineNodeId={machine?.nodeId ?? null}
               source={guest.statusSource}
               directory={directory}
               sessionId={sessionId}
@@ -104,16 +106,30 @@ const ExtensionSectionContent: React.FC<SectionProps & { sectionId: string }> = 
         <div data-guest-status-body={guest.id} className="mx-1 overflow-hidden rounded-md" style={{ height }}>
           <ErrorBoundary fallback={<div className="px-1 text-xs text-muted-foreground">{t('contextPanel.plugin.loadFailed')}</div>}>
             <React.Suspense fallback={null}>
-              <LazyPluginPaneWithOwnFallback
-                mode={pluginModeFromId(guest.id)}
-                surface="status"
-                item={null}
-                onResize={handleResize}
-                statusDirectory={directory}
-                statusSessionId={sessionId}
-                onStatusControls={setStatusControls}
-                onStatusSummary={rememberSummary}
-              />
+              {machine ? (
+                <LazyMachinePluginPaneWithOwnFallback
+                  nodeId={machine.nodeId}
+                  guestId={machine.guestId}
+                  panelOpen
+                  surface="status"
+                  statusDirectory={directory}
+                  statusSessionId={sessionId}
+                  onResize={handleResize}
+                  onStatusControls={setStatusControls}
+                  onStatusSummary={rememberSummary}
+                />
+              ) : (
+                <LazyPluginPaneWithOwnFallback
+                  mode={pluginModeFromId(guest.id)}
+                  surface="status"
+                  item={null}
+                  onResize={handleResize}
+                  statusDirectory={directory}
+                  statusSessionId={sessionId}
+                  onStatusControls={setStatusControls}
+                  onStatusSummary={rememberSummary}
+                />
+              )}
             </React.Suspense>
           </ErrorBoundary>
         </div>

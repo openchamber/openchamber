@@ -883,7 +883,11 @@ An installed extension can add its own section (`contributes.statusSection`,
 see `packages/sdk/DOCUMENTATION.md`). `WorkStatusExtensionSection` draws the
 header from the extension's `statusTitle` (else its name) and panel icon, and
 its body is a `PluginPane` with `surface="status"`: the same sandboxed iframe,
-guest-scoped token, context, grants and pause gates as a rail panel.
+guest-scoped token, context, grants and pause gates as a rail panel. A paired
+machine's section uses `MachinePluginPane` with `surface="status"` for its
+`statusEntry` or runs its `statusSource` against the machine's service with the
+machine's own directory path; its title and icon carry the machine's identity
+like a machine panel.
 
 Cost is bounded by mounting. The frame exists only while the panel's content is
 mounted, the section is visible, and the section is expanded; the collapsible
@@ -924,7 +928,7 @@ A failed read keeps the last view on screen, faded, under an error note; before 
 
 #### Why the summary stays with the header
 
-The folded header can show the latest summary supplied while the section body was open, either from a source-backed `GuestStatusView.summary` or from an expanded status iframe calling `host.setStatusSummary`. The section records the value when it arrives, even if source rows have yet to render, and ignores deliveries after a fold. Keeping only that text lets folding unmount the iframe or stop source reads. A source view without `summary`, or `setStatusSummary(null)` / blank text, clears it; a failed source read leaves the last successful value. An unopened section has no sample. Changing project, session, or extension installation/revision clears the remembered summary without remounting an open iframe, so subscriptions and in-flight requests survive the switch while no stale reading carries across work. `PluginPane` numbers each project and session switch (`useGuestStatusSummary`) and refuses a summary sent under an earlier number, since a message from the still-open iframe can arrive after the switch. A language change keeps the sample until the next update, and an expanded source section keeps its pending actions while it reads in the new locale.
+The folded header can show the latest summary supplied while the section body was open, either from a source-backed `GuestStatusView.summary` or from an expanded status iframe calling `host.setStatusSummary`. The section records the value when it arrives, even if source rows have yet to render, and ignores deliveries after a fold. Keeping only that text lets folding unmount the iframe or stop source reads. A source view without `summary`, or `setStatusSummary(null)` / blank text, clears it; a failed source read leaves the last successful value. An unopened section has no sample. Changing project, session, or extension installation/revision clears the remembered summary without remounting an open iframe, so subscriptions and in-flight requests survive the switch while no stale reading carries across work. `PluginPane` and `MachinePluginPane` number each project and session switch (`useGuestStatusSummary`) and refuse a summary sent under an earlier number, since a message from the still-open iframe can arrive after the switch. A language change keeps the sample until the next update, and an expanded source section keeps its pending actions while it reads in the new locale.
 
 #### Why the host polls and not the service pushing
 
@@ -941,18 +945,25 @@ The section sits among the app's own sections and follows the theme, light and d
 `useWorkStatusExtensionSections` lists active guests with a `statusEntry` or `statusSource` from
 the catalog store (`useGuestStatusSections`), for the desktop panel and the
 phone's Status tab alike: a section is a narrow frame or the app's own rows,
-so it needs no phone opt-in. It is empty on VS Code, which loads no guests;
+so it needs no phone opt-in. On a paired machine's session the list is that
+machine's catalog instead, with each guest's id rewritten to
+`node:<machine>:<id>` and its title carrying the machine name; the hub's own
+sections are absent. Machine `statusSource` reads and actions go through the
+hub's machine call route with the machine path as `directory`, and link clicks
+use the machine URL rules. It is empty on VS Code, which loads no guests;
 the panel is hidden there anyway, but the empty list is explicit rather than
 an accident of visibility. The rail, or the mobile shell, owns loading the
 catalog. On the phone an extension's controls (header buttons and selects,
 row actions in a `source` section) keep the desktop's `xs` button grown to the
 36px touch floor (`TOUCH_CONTROL_CLASS`).
 
-Section ids are `ext:<extension id>` and share the persisted order and hidden
-lists with built-in ids. Sanitizing keeps well-formed `ext:` ids even when that
-extension is not installed, because settings load before the catalog and a
-paused or reinstalled extension should come back where the user put it.
-`resolveWorkStatusSectionOrder` drops unavailable extension ids from what the
+Section ids are `ext:<extension id>` for this computer's extensions and
+`ext:node:<machine>:<extension id>` for a paired machine's, so the same
+extension on two computers has its own saved position and visibility. They
+share the persisted order and hidden lists with built-in ids. Sanitizing keeps
+well-formed ids even when the extension is not installed, because settings
+load before the catalog and a paused or reinstalled extension should come back
+where the user put it. `resolveWorkStatusSectionOrder` drops unavailable extension ids from what the
 panel and the dialog show and appends available ones the saved order does not
 know. A drag in the dialog writes the shown order followed by the saved ids it
 did not show. "All hidden" and "Show all" count only sections that can

@@ -1,6 +1,6 @@
 import React, { act } from 'react';
 import { afterAll, afterEach, beforeEach, expect, spyOn, test } from 'bun:test';
-import { OPENCHAMBER_SDK_API_VERSION, OPENCHAMBER_SDK_CHANNEL, type HostMessage, type HostReadyContext } from '@openchamber/sdk';
+import { OPENCHAMBER_SDK_API_VERSION, OPENCHAMBER_SDK_CHANNEL, type GuestMessage, type HostMessage, type HostReadyContext } from '@openchamber/sdk';
 import { Window } from 'happy-dom';
 
 const NODE = 'a1b2c3d4e5f6';
@@ -25,7 +25,7 @@ for (const [name, value] of Object.entries({
 })) Object.defineProperty(globalThis, name, { configurable: true, writable: true, value });
 
 const machineGuest = {
-  id: 'desk', name: 'Desk', icon: 'apps', version: '1.0.0', entry: 'machine.html',
+  id: 'desk', name: 'Desk', icon: 'apps', version: '1.0.0', entry: 'machine.html', statusEntry: 'status.html',
   capabilities: { requested: [], granted: [] },
   commands: [{ name: 'task', description: 'Open a task' }],
   actions: [
@@ -33,11 +33,15 @@ const machineGuest = {
     { id: 'openact', label: 'Open act', where: 'message', mode: 'open' },
   ],
 };
-spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+const machineFiles: string[] = [];
+spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
   const address = input instanceof Request ? input.url : String(input);
   const { pathname } = new URL(address, 'http://machine.test');
   if (pathname.endsWith('/guests')) return Response.json({ guests: [machineGuest] });
-  if (pathname.endsWith('/file')) return new Response('<html><head></head><body>Desk</body></html>', { headers: { 'x-openchamber-file-type': 'text/html' } });
+  if (pathname.endsWith('/file')) {
+    machineFiles.push(String(init?.body ?? ''));
+    return new Response('<html><head></head><body>Desk</body></html>', { headers: { 'x-openchamber-file-type': 'text/html' } });
+  }
   if (pathname === '/api/fs/home') return Response.json({ home: '/home/test', chatsRoot: '/chats', canonicalChatsRoot: '/chats', canonicalLegacyChatsRoot: '/home/test/.config/openchamber/chats' });
   if (pathname === '/api/location') return Response.json({ directory: WINDOW_DIRECTORY, project: { directory: WINDOW_DIRECTORY } });
   if (pathname === '/api/fs/stat') return Response.json({ exists: false });
@@ -230,7 +234,17 @@ const paneReadyFacts = (payload: HostReadyContext) => ({
   surface: payload.surface,
 });
 
-type PaneProps = { pinnedDirectory?: string; pinnedSessionId?: string; panelOpen?: boolean };
+type PaneProps = {
+  pinnedDirectory?: string;
+  pinnedSessionId?: string;
+  panelOpen?: boolean;
+  surface?: 'panel' | 'status';
+  statusDirectory?: string | null;
+  statusSessionId?: string | null;
+  onStatusControls?: (binding: import('@/lib/guests/status-controls').GuestStatusControlBinding | null) => void;
+  onStatusSummary?: (summary: string | undefined) => void;
+  onResize?: (height: number) => void;
+};
 const mountMachinePane = async (initial: PaneProps) => {
   const container = document.body.appendChild(document.createElement('div'));
   const paneRoot = createRoot(container);
@@ -244,7 +258,12 @@ const mountMachinePane = async (initial: PaneProps) => {
   const render = async () => act(async () => paneRoot.render(
     <I18nProvider><ThemeSystemContext.Provider value={themeContext}><SyncRuntimeContext.Provider value={sync}>
       <Watch />
-      <MachinePluginPane nodeId={NODE} guestId="desk" panelOpen={props.panelOpen ?? true} pinnedDirectory={props.pinnedDirectory} pinnedSessionId={props.pinnedSessionId} />
+      <MachinePluginPane
+        nodeId={NODE} guestId="desk" panelOpen={props.panelOpen ?? true} surface={props.surface}
+        pinnedDirectory={props.pinnedDirectory} pinnedSessionId={props.pinnedSessionId}
+        statusDirectory={props.statusDirectory} statusSessionId={props.statusSessionId}
+        onStatusControls={props.onStatusControls} onStatusSummary={props.onStatusSummary} onResize={props.onResize}
+      />
     </SyncRuntimeContext.Provider></ThemeSystemContext.Provider></I18nProvider>,
   ));
   await render();
@@ -256,14 +275,17 @@ const mountMachinePane = async (initial: PaneProps) => {
   if (!frame) throw new Error('MachinePluginPane did not mount its frame');
   Object.defineProperty(frame, 'contentWindow', { configurable: true, value: guestWindow });
   await flush();
-  const hello = async () => {
+  const send = async (message: GuestMessage) => {
     const event = new dom.Event('message');
     Object.defineProperties(event, {
-      data: { value: { message: { channel: OPENCHAMBER_SDK_CHANNEL, v: OPENCHAMBER_SDK_API_VERSION, type: 'hello' }, clicked: false } },
+      data: { value: { message, clicked: false } },
       source: { value: guestWindow },
     });
     await act(async () => { dom.dispatchEvent(event); });
     await flush();
+  };
+  const hello = async () => {
+    await send({ channel: OPENCHAMBER_SDK_CHANNEL, v: OPENCHAMBER_SDK_API_VERSION, type: 'hello' });
   };
   await hello();
   const ready = (): HostReadyContext => {
@@ -275,9 +297,12 @@ const mountMachinePane = async (initial: PaneProps) => {
   };
   return {
     ready: () => paneReadyFacts(ready()),
+    readyMessage: () => ready(),
     readyCount: () => posted.filter((message) => message.type === 'ready').length,
+    sent: () => posted,
     frame: () => frame,
     hello,
+    send,
     update: async (next: PaneProps, options?: { hello?: boolean }) => {
       props = { ...props, ...next };
       await render();
@@ -480,6 +505,60 @@ test('ordinary open on a hidden panel resets a pinned binding and drops its unde
   const pane = await mountMachinePane({ pinnedDirectory: tab?.targetDirectory ?? undefined, pinnedSessionId: tab?.targetSessionId ?? undefined });
   try {
     expect(pane.ready()).toEqual({ directory: '/window', session: { id: 'ses_window' }, item: null, surface: 'panel' });
+  } finally {
+    await pane.unmount();
+  }
+});
+
+test('a machine status frame loads its status entry and exchanges header controls and summary with the host', async () => {
+  useGlobalSessionsStore.setState({ entityById: new Map([
+    ['ses_status', session('ses_status', DIRECTORY)],
+  ]) });
+  useSessionUIStore.setState({ currentSessionId: 'ses_status', currentSessionDirectory: DIRECTORY });
+  setGuestScopePaths([DIRECTORY]);
+  const before = machineFiles.length;
+  const controls: Array<import('@/lib/guests/status-controls').GuestStatusControlBinding | null> = [];
+  const summaries: Array<string | undefined> = [];
+  let resized: number | null = null;
+  const pane = await mountMachinePane({
+    surface: 'status',
+    statusDirectory: DIRECTORY,
+    statusSessionId: 'ses_status',
+    onStatusControls: (binding) => controls.push(binding),
+    onStatusSummary: (summary) => summaries.push(summary),
+    onResize: (height) => { resized = height; },
+  });
+  try {
+    const ready = pane.readyMessage();
+    expect(pane.ready()).toEqual({ directory: '/repo', session: { id: 'ses_status' }, item: null, surface: 'status' });
+    expect(ready.features).toEqual({ statusControls: true, statusSummary: true });
+    expect(ready.statusScope).toBe(1);
+    expect(machineFiles.slice(before)).toContain(JSON.stringify({ path: 'status.html' }));
+
+    const headerControls = [{ kind: 'button' as const, id: 'refresh', label: 'Refresh' }];
+    await pane.send({
+      channel: OPENCHAMBER_SDK_CHANNEL, v: OPENCHAMBER_SDK_API_VERSION, type: 'status-controls', id: 'controls-1',
+      payload: { controls: headerControls },
+    });
+    expect(controls.at(-1)?.controls).toEqual(headerControls);
+    await act(async () => { controls.at(-1)?.dispatch({ id: 'refresh' }); });
+    expect(pane.sent().some((message) => message.type === 'status-control-event' && message.payload.id === 'refresh')).toBe(true);
+
+    await pane.send({
+      channel: OPENCHAMBER_SDK_CHANNEL, v: OPENCHAMBER_SDK_API_VERSION, type: 'status-summary', id: 'summary-1',
+      payload: { summary: '75% remaining', scope: 1 },
+    });
+    expect(summaries).toEqual(['75% remaining']);
+    await pane.send({
+      channel: OPENCHAMBER_SDK_CHANNEL, v: OPENCHAMBER_SDK_API_VERSION, type: 'status-summary', id: 'summary-2',
+      payload: { summary: 'stale', scope: 99 },
+    });
+    expect(summaries).toEqual(['75% remaining']);
+    await pane.send({
+      channel: OPENCHAMBER_SDK_CHANNEL, v: OPENCHAMBER_SDK_API_VERSION, type: 'resize', id: 'resize-1',
+      payload: { height: 164 },
+    });
+    expect(resized).toBe(164);
   } finally {
     await pane.unmount();
   }
