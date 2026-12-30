@@ -122,17 +122,6 @@ const restartSchema = z.object({ notice: z.literal("restart") })
 const instructionsLoadedSchema = z.object({ instruction: z.object({ paths: z.array(z.string()) }) })
 const failedCommandSchema = z.object({ source: z.literal("shell"), state: z.literal("error") })
 
-const instructionsUpdatedSchema = z.object({ notice: z.literal("instructions"), instructionSources: z.array(z.string()) })
-const ENVIRONMENT_SOURCE = "core/environment"
-const WORKING_DIRECTORY_LINE = /^\s*Working directory: (.+)$/m
-
-const readMove = (message: Extract<Message, { role: "system" }>): SessionNotice | undefined => {
-  const parsed = instructionsUpdatedSchema.safeParse(message.metadata ?? {})
-  if (!parsed.success || !parsed.data.instructionSources.includes(ENVIRONMENT_SOURCE)) return undefined
-  const folder = message.text.match(WORKING_DIRECTORY_LINE)?.[1]?.trim() || null
-  return { kind: "moved", folder, text: message.text }
-}
-
 const pullRequestWakeSchema = pullRequestNoticeSchema.pick({ url: true, events: true, queueRemovalReason: true }).extend({
   source: z.literal("openchamber-pr-watch"),
   failedChecks: z.array(z.string()).default([]),
@@ -344,7 +333,10 @@ const readCodemodeWake = (text: string, metadata: Metadata): CodemodeNotice | un
 }
 
 export function readSessionNotice(message: Message): SessionNotice | undefined {
-  if (message.role === "system") return readMove(message)
+  if (message.role === "location-switched") {
+    if (message.previous === message.directory) return undefined
+    return { kind: "moved", folder: message.directory, text: fencedBlock(message.directory, "text") }
+  }
   if (message.role !== "synthetic") return undefined
   if (message.metadata?.source === "generate_video") {
     const video = videoWakeSchema.safeParse(message.metadata)

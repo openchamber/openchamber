@@ -21,6 +21,7 @@ import { acknowledgeOptimisticEcho, isPendingInboxMessage, isUnechoedOptimistic 
 import {
   findMessageIndex,
   insertMessageInEventOrder,
+  previousMoveDirectory,
   replaceMessageInEventOrder,
   findSettledCompactionTwin,
 } from "./message-ordering"
@@ -487,6 +488,10 @@ export function applyDirectoryEvent(
         if (twin) info = { ...twin, ...info, id: twin.id, time: { ...twin.time } }
       }
       const messageIndex = findMessageIndex(messages, info.id)
+      if (info.role === "location-switched" && info.previous === undefined) {
+        const previous = previousMoveDirectory(messages, messageIndex)
+        if (previous !== undefined) info = { ...info, previous }
+      }
       if (messageIndex >= 0) {
         const existing = messages[messageIndex]
         if (isPendingInboxMessage(info) && existing.role === info.role && isHeldAsDelivered(existing)) return sessionChanged

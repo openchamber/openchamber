@@ -211,6 +211,25 @@ describe('attachSyntheticContext', () => {
         expect(result.map((message) => message.info.id)).toEqual(['u1', 'a1', 's1', 'a2']);
     });
 
+    test('folds only the actual move into Activity when the environment refreshes around it', () => {
+        const refresh = (id: string, folder: string) => entry({
+            id, sessionID: SESSION, role: 'system', time: { created: 1 },
+            text: `# Code Mode\nWorking directory: ${folder}`,
+            metadata: { notice: 'instructions', instructionSources: ['core/codemode', 'core/environment'] },
+        });
+        const result = attachSyntheticContext([
+            userMessage('u1', 'go'), step('a1', 'tool-calls'),
+            refresh('s1', '/repo'),
+            entry({ id: 'move', sessionID: SESSION, role: 'location-switched', time: { created: 1 }, directory: '/repo/work' }),
+            refresh('s2', '/repo/work'), refresh('s3', '/repo/work'), step('a2', 'stop'),
+        ]);
+
+        expect(result.map(({ info }) => info.id)).toEqual(['u1', 'a1', 'a2']);
+        const notices = result[1].parts.flatMap((part) => part.type === 'tool' ? [readSessionNoticePart(part)] : []);
+        expect(notices).toHaveLength(1);
+        expect(notices[0]).toMatchObject({ kind: 'moved', folder: '/repo/work' });
+    });
+
     test('puts a notice that lands mid-run on the step it followed', () => {
         const working = step('a1', 'tool-calls');
         const result = attachSyntheticContext([userMessage('u1', 'go'), working, pluginNotice('n1'), step('a2')]);

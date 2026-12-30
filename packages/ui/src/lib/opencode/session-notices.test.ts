@@ -62,14 +62,13 @@ describe("readSessionNotice: shown", () => {
     })
   })
 
-  test("a move reads the new working folder from the text", () => {
-    const text = "The environment you are running in is now:\n<env>\n  Working directory: /repo/.worktrees/fix-login\n</env>"
-    expect(readSessionNotice(instructionsUpdate(["core/environment", "core/skill-guidance"], text))).toEqual({
-      kind: "moved",
-      folder: "/repo/.worktrees/fix-login",
-      text,
-    })
-    expect(readSessionNotice(instructionsUpdate(["core/environment"]))).toEqual({ kind: "moved", folder: null, text: "updated" })
+  test("a folder switch shows the destination with or without the previous location", () => {
+    const directory = "/repo/.worktrees/fix-login"
+    const move: Message = { id: "msg_1", sessionID: "ses_1", role: "location-switched", time: { created: 5 }, directory }
+    const notice = readSessionNotice(move)
+    expect(notice).toMatchObject({ kind: "moved", folder: directory })
+    expect(notice?.text).toContain(directory)
+    expect(readSessionNotice({ ...move, previous: "/repo" })).toEqual(notice)
   })
 
   test("a plugin's notice reads its description as it is", () => {
@@ -332,7 +331,21 @@ describe("readSessionNotice: hidden", () => {
     expect(readSessionNotice(synthetic("  "))).toBeUndefined()
   })
 
-  test("the rest about the session's instructions", () => {
+  test("environment updates can repeat the current folder without a move", () => {
+    const text = "# Code Mode\n<env>\n  Working directory: /repo\n</env>"
+    expect(readSessionNotice(instructionsUpdate(["core/codemode", "core/environment"], text))).toBeUndefined()
+    expect(readSessionNotice(instructionsUpdate(["core/environment"], text))).toBeUndefined()
+    expect(readSessionNotice(instructionsUpdate(["core/environment"]))).toBeUndefined()
+  })
+
+  test("moving a session to its current directory is silent", () => {
+    expect(readSessionNotice({
+      id: "msg_1", sessionID: "ses_1", role: "location-switched", time: { created: 5 },
+      previous: "/repo/work", directory: "/repo/work",
+    })).toBeUndefined()
+  })
+
+  test("other instruction updates", () => {
     expect(readSessionNotice(instructionsUpdate(["core/mcp-guidance", "core/skill-guidance", "core/date"]))).toBeUndefined()
     expect(readSessionNotice(synthetic("Loaded packages/ui/AGENTS.md", { instruction: { paths: ["/repo/packages/ui/AGENTS.md"] } }))).toBeUndefined()
   })

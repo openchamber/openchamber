@@ -5,6 +5,17 @@ export const findMessageIndex = (messages: readonly Message[], messageID: string
   messages.findIndex((message) => message.id === messageID)
 )
 
+export function previousMoveDirectory(messages: readonly Message[], index: number): string | undefined {
+  if (index >= 0) {
+    const existing = messages[index]
+    return existing.role === "location-switched" ? existing.previous : undefined
+  }
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const message = messages[i]
+    if (message.role === "location-switched") return message.directory
+  }
+}
+
 type Compaction = Extract<Message, { role: "compaction" }>
 
 const settlement = ({ status, reason, summary, model, cost, tokens, error }: Compaction) => JSON.stringify([

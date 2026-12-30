@@ -322,6 +322,27 @@ describe("compaction events", () => {
 })
 
 describe("message events", () => {
+  test("live moves use the preceding destination and keep it when the event replays", () => {
+    const draft = state()
+    const move = (id: string, directory: string): SyncEvent => ({
+      type: "message.updated",
+      properties: { info: { id, sessionID: "ses_1", role: "location-switched", time: { created: 20 }, directory } },
+    })
+    const first = move("msg_first", "/work")
+    const repeated = move("msg_again", "/work")
+    apply(draft, first)
+    apply(draft, repeated)
+    apply(draft, move("msg_back", "/repo"))
+
+    expect(draft.message.ses_1.slice(1)).toMatchObject([
+      { id: "msg_first", directory: "/work" },
+      { id: "msg_again", previous: "/work", directory: "/work" },
+      { id: "msg_back", previous: "/work", directory: "/repo" },
+    ])
+    expect(apply(draft, repeated)).toBe(false)
+    expect(apply(draft, first)).toBe(false)
+  })
+
   test("an assistant message backfills missing agent and model on the session without overwriting existing values", () => {
     const draft = state()
     draft.session = [{ ...draft.session[0], agent: undefined, model: undefined }]
