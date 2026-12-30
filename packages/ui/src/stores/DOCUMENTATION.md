@@ -948,8 +948,8 @@ the stored session model.
 
 ### Why only a pick moves an open session to another model
 
-The unsent model pick (`useSelectionStore.pickSessionModel`, held per runtime
-and session for the page's life) and an unsent agent pick, which brings its model, are what
+The unsent model pick (`useSelectionStore.pickSessionModel`, persisted per runtime
+and session) and an unsent agent pick, which brings its model, are what
 a send from the composer, a queued message, `/compact` and a form reply switch
 the session to. Choosing an effort makes a model pick too, because the effort is
 part of the model sent. The model the composer merely keeps, such as one saved

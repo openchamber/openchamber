@@ -113,6 +113,16 @@ export function useComposerQueueActions({
     const { setLinkedReferencesFor, updateLinkedReferencesFor, updateLinkedReferences } = referenceDrafts;
     const { isMobile } = preferences;
     const { holdSend } = mobile.mobileShell;
+    const liveEditSelectionRef = React.useRef({
+        sessionId: messageQueueTarget?.sessionId ?? null,
+        providerId: currentProviderId,
+        modelId: currentModelId,
+    });
+    liveEditSelectionRef.current = {
+        sessionId: messageQueueTarget?.sessionId ?? null,
+        providerId: currentProviderId,
+        modelId: currentModelId,
+    };
 
     const queueComposerRef = React.useRef<(startedInDraft: string | null | undefined, endPreparation: () => void, panelAsked?: boolean) => Promise<void>>(async () => {});
     const queueComposer = React.useCallback(async (startedInDraft: string | null | undefined, endPreparation: () => void, panelAsked = false) => {
@@ -200,9 +210,6 @@ export function useComposerQueueActions({
         const queueSessionId = currentSessionId;
         const keepSessionAgent = !(currentAgentName && useSelectionStore.getState().getSessionAgentPick(queueSessionId) === currentAgentName);
         const keepSessionModel = keepSessionAgent && !(currentProviderId && currentModelId && isSessionModelChosen(queueSessionId, currentProviderId, currentModelId));
-        const settleModelPick = useSelectionStore.getState().captureSessionModelPickSettlement(
-            queueSessionId, currentProviderId, currentModelId, queueRuntimeKey,
-        );
         const resumeAfterQueue = prepareUserMessageResume(queueSessionId, queueRuntimeKey);
         const messageToQueue = withoutShareLinkKeys(inputSnapshot.message.replace(/^\n+|\n+$/g, ''));
         if (!(await readSessionMentionsBeforeSend(messageToQueue))) return;
@@ -331,7 +338,6 @@ export function useComposerQueueActions({
         if (queueSessionId && currentAgentName) {
             useSelectionStore.getState().settleSessionAgentPick(queueSessionId, currentAgentName);
         }
-        if (inputMode !== 'shell') settleModelPick();
         void resumeAfterQueue().catch(console.warn);
         recordLinkedReferences(queueSessionId, queueTarget.directory, linkedToQueue);
         if (currentSessionId) actionsNote?.commit(currentSessionId);
@@ -485,6 +491,8 @@ export function useComposerQueueActions({
     const handleQueuedMessageEdit = React.useCallback((messageId: string) => {
         if (!messageQueueTarget) return;
         const editRuntimeKey = getRuntimeKey();
+        const editSessionId = messageQueueTarget.sessionId;
+        const editPick = useSelectionStore.getState().getSessionModelPick(editSessionId);
         void popQueuedToInput(messageQueueTarget, messageId, queueActionScope.current ?? undefined).then((queued) => {
             if (!queued) return;
             const shownDraft = currentChatDraftIdentityRef.current;
@@ -501,6 +509,17 @@ export function useComposerQueueActions({
             setMessage(draft.trim() ? `${draft}\n\n${queuedText}` : queuedText);
             if (queued.goal) useSessionGoalArmStore.getState().setArmed(true, queued.goal.objective ?? null);
             restoreQueuedContext(queued.context ?? []);
+            const sendConfig = queued.sendConfig;
+            const liveSelection = liveEditSelectionRef.current;
+            const currentPick = useSelectionStore.getState().getSessionModelPick(editSessionId);
+            if (sendConfig && sendConfig.keepSessionModel !== true && sendConfig.providerID && sendConfig.modelID
+                && getRuntimeKey() === editRuntimeKey
+                && liveSelection.sessionId === editSessionId
+                && currentPick === editPick
+                && sendConfig.providerID === liveSelection.providerId
+                && sendConfig.modelID === liveSelection.modelId) {
+                useSelectionStore.getState().pickSessionModel(editSessionId, sendConfig.providerID, sendConfig.modelID);
+            }
             setTimeout(() => {
                 composerRef.current?.focus();
             }, 0);

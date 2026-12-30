@@ -144,7 +144,13 @@ const sdk = OpenCode.make({
 // object's identity here; no runtime API method is invoked.
 const runtimeAPIs = { runtime: { platform: 'web', isDesktop: false, isVSCode: false }, sourceControl: {} } as RuntimeAPIs;
 
-type SentMessage = { content: string; synthetic: string[]; attachments: AttachedFile[] };
+type SentMessage = {
+  content: string;
+  synthetic: string[];
+  attachments: AttachedFile[];
+  keepSessionModel?: boolean;
+  shownModelFallback?: boolean;
+};
 let sent: SentMessage[] = [];
 
 beforeEach(() => {
@@ -152,13 +158,20 @@ beforeEach(() => {
   promptReads = [];
   promptsStatus = 200;
   sent = [];
+  useSelectionStore.setState({ sessionPickedModels: new Map(), sessionPickedAgents: new Map() });
   useMessageQueueStore.setState({ queuedMessages: {}, sendingIds: {} });
   useDirectoryStore.setState({ currentDirectory: WORKTREE });
   useSessionUIStore.setState({
     currentSessionId: 'ses_feature',
     currentSessionDirectory: WORKTREE,
-    sendMessage: async (content, _providerID, _modelID, _agent, attachments, _agentMention, additionalParts) => {
-      sent.push({ content, attachments: attachments ?? [], synthetic: (additionalParts ?? []).filter((part) => part.synthetic).map((part) => part.text) });
+    sendMessage: async (content, _providerID, _modelID, _agent, attachments, _agentMention, additionalParts, _variant, _inputMode, options) => {
+      sent.push({
+        content,
+        attachments: attachments ?? [],
+        synthetic: (additionalParts ?? []).filter((part) => part.synthetic).map((part) => part.text),
+        keepSessionModel: options?.keepSessionModel,
+        shownModelFallback: options?.shownModelFallback,
+      });
     },
   });
   useConfigStore.setState({
@@ -347,7 +360,8 @@ for (const queue of [false, true]) {
       expect(attachments?.[1]?.dataUrl).toBe(`file://${path}`);
       if (queue) {
         expect(sent).toEqual([]);
-        expect(useSelectionStore.getState().getSessionModelPick('ses_feature')).toBeNull();
+        expect(add.mock.calls[0]?.[1].sendConfig?.keepSessionModel).toBeUndefined();
+        expect(useSelectionStore.getState().getSessionModelPick('ses_feature')).toEqual({ providerId: 'provider', modelId: 'model' });
       }
     } finally {
       add.mockRestore();
@@ -357,7 +371,7 @@ for (const queue of [false, true]) {
 }
 
 for (const outcome of ['runtime switch', 'newer pick', 'failure']) {
-  test(`queue acceptance keeps model intent scoped through ${outcome}`, async () => {
+  test(`queue acceptance preserves model intent through ${outcome}`, async () => {
     const apiBaseUrl = getRuntimeApiBaseUrl();
     const runtimeKey = getRuntimeKey();
     const selection = useSelectionStore.getState();
@@ -379,8 +393,7 @@ for (const outcome of ['runtime switch', 'newer pick', 'failure']) {
       expect(add.mock.calls).toHaveLength(1);
       expect(selection.getSessionModelPick('ses_feature')).toEqual({ providerId: 'provider', modelId: 'model' });
       switchRuntimeEndpoint({ apiBaseUrl, runtimeKey });
-      expect(selection.getSessionModelPick('ses_feature')).toEqual(outcome === 'runtime switch'
-        ? null : { providerId: 'provider', modelId: 'model' });
+      expect(selection.getSessionModelPick('ses_feature')).toEqual({ providerId: 'provider', modelId: 'model' });
     } finally {
       add.mockRestore();
       switchRuntimeEndpoint({ apiBaseUrl, runtimeKey });
@@ -437,6 +450,80 @@ test('busy Queue captures and settles an explicit /compact model pick', async ()
   }
 });
 
+test('direct send while a queued message holds the model switch preserves keepSessionModel false', async () => {
+  const target = createMessageQueueTarget('ses_feature', WORKTREE, getRuntimeKey());
+  if (!target) throw new Error('Expected queue target');
+  const queueKey = getMessageQueueKey(target);
+  const queuedItem = {
+    id: 'q-switch',
+    content: 'Queued first',
+    text: 'Queued first',
+    createdAt: 1,
+    sendConfig: { providerID: 'provider', modelID: 'model' },
+  };
+  useMessageQueueStore.setState({ queuedMessages: { [queueKey]: [queuedItem] } });
+  const take = spyOn(useMessageQueueStore.getState(), 'takeForSend').mockResolvedValue([queuedItem]);
+  try {
+    await submitInComposer('Direct follow-up');
+    expect(take).toHaveBeenCalledTimes(1);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]?.keepSessionModel).toBe(false);
+    expect(sent[0]?.shownModelFallback).toBeUndefined();
+  } finally {
+    take.mockRestore();
+  }
+});
+
+test('direct send merging a queued message with a different variant keeps keepSessionModel true', async () => {
+  const target = createMessageQueueTarget('ses_feature', WORKTREE, getRuntimeKey());
+  if (!target) throw new Error('Expected queue target');
+  const queueKey = getMessageQueueKey(target);
+  const queuedItem = {
+    id: 'q-variant-diff',
+    content: 'Queued low',
+    text: 'Queued low',
+    createdAt: 1,
+    sendConfig: { providerID: 'provider', modelID: 'model', variant: 'low' },
+  };
+  useConfigStore.setState({ currentVariant: 'high' });
+  useMessageQueueStore.setState({ queuedMessages: { [queueKey]: [queuedItem] } });
+  const take = spyOn(useMessageQueueStore.getState(), 'takeForSend').mockResolvedValue([queuedItem]);
+  try {
+    await submitInComposer('Direct high');
+    expect(sent).toHaveLength(1);
+    expect(sent[0]?.keepSessionModel).toBe(true);
+    expect(sent[0]?.shownModelFallback).toBe(true);
+  } finally {
+    take.mockRestore();
+    useConfigStore.setState({ currentVariant: undefined });
+  }
+});
+
+test('direct send merging a queued message with a matching normalized variant sets keepSessionModel false', async () => {
+  const target = createMessageQueueTarget('ses_feature', WORKTREE, getRuntimeKey());
+  if (!target) throw new Error('Expected queue target');
+  const queueKey = getMessageQueueKey(target);
+  const queuedItem = {
+    id: 'q-variant-same',
+    content: 'Queued low',
+    text: 'Queued low',
+    createdAt: 1,
+    sendConfig: { providerID: 'provider', modelID: 'model', variant: ' low ' },
+  };
+  useConfigStore.setState({ currentVariant: 'low' });
+  useMessageQueueStore.setState({ queuedMessages: { [queueKey]: [queuedItem] } });
+  const take = spyOn(useMessageQueueStore.getState(), 'takeForSend').mockResolvedValue([queuedItem]);
+  try {
+    await submitInComposer('Direct low');
+    expect(sent).toHaveLength(1);
+    expect(sent[0]?.keepSessionModel).toBe(false);
+    expect(sent[0]?.shownModelFallback).toBeUndefined();
+  } finally {
+    take.mockRestore();
+    useConfigStore.setState({ currentVariant: undefined });
+  }
+});
+
 // The draft fields the composer routes a first send by.
 type DraftTarget = { target: 'chat' | 'project'; directoryOverride: string | null; preparedChatDirectory?: string };
 
@@ -481,6 +568,7 @@ const setupBtwCompaction = () => {
     }],
   });
   const selection = useSelectionStore.getState();
+  selection.pickSessionModel('ses_feature', 'provider', 'model');
   selection.saveSessionAgentSelection('ses_btw', 'plan');
   selection.saveSessionModelSelection('ses_btw', 'btw-provider', 'btw-model');
   selection.saveAgentModelVariantForSession('ses_btw', 'plan', 'btw-provider', 'btw-model', 'low');

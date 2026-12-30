@@ -5,6 +5,7 @@ import { useSelectionStore } from '@/sync/selection-store';
 import { modelForSpaceOffer, spaceOfferAllows, useSpaceModelOffer } from '@/lib/spaces/space-model-offer';
 import { selectProvidersForDirectory, useConfigStore } from '@/stores/useConfigStore';
 import { useSession } from '@/sync/sync-context';
+import { useFollowSessionRecordModel } from '@/hooks/useFollowSessionRecordModel';
 
 const isNoEffort = (variant: string) => variant === 'default';
 
@@ -44,11 +45,14 @@ export const usePinnedComposerSelection = ({ enabled, sessionId, directory }: {
     const savedAgent = useSelectionStore((state) => (key ? state.sessionAgentSelections.get(key) ?? null : null));
     const savedModel = useSelectionStore((state) => (key ? state.sessionModelSelections.get(key) ?? null : null));
     const pickedModel = useSelectionStore((state) => (key ? state.getSessionModelPick(key) : null));
-    const base = resolvePinnedComposerSelection({ savedAgent, savedModel, pickedModel, savedVariant: undefined, record });
+    const recordSwitched = useFollowSessionRecordModel(key, record);
+    const activePickedModel = recordSwitched ? null : pickedModel;
+
+    const base = resolvePinnedComposerSelection({ savedAgent, savedModel, pickedModel: activePickedModel, savedVariant: undefined, record });
     const savedVariant = useSelectionStore((state) => (key && base.agent && base.model
         ? state.getAgentModelVariantForSession(key, base.agent, base.model.providerId, base.model.modelId)
         : undefined));
-    const { agent, model, variant } = resolvePinnedComposerSelection({ savedAgent, savedModel, pickedModel, savedVariant, record });
+    const { agent, model, variant } = resolvePinnedComposerSelection({ savedAgent, savedModel, pickedModel: activePickedModel, savedVariant, record });
     const target = React.useMemo(() => (key && directory ? { requestId: null, directory } : null), [directory, key]);
     const offer = useSpaceModelOffer(target);
     const catalog = useConfigStore((state) => selectProvidersForDirectory(state, directory));

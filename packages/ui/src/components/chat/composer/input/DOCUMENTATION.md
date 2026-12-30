@@ -204,12 +204,17 @@ preferences are inputs to these owners.
   worse. A preset's send took the composer text it started from, kept across
   the waits it restarts after.
 - Editing a queued message removes it from the queue and restores its complete
-  content from the owner, including attachments and armed goal. Text already in
+  content from the owner, including attachments, armed goal, and an explicit
+  model switch when the composer still shows that model. Text already in
   the composer stays, with the queued text after it following a blank line. Hidden
   context keeps its ids. When the composer shows another draft by the time the
   message arrives, the whole message goes back to the draft it was queued from,
   the way a failed queued send does. Scheduled or
   already-delivering items stay outside manual delivery to prevent duplicates.
+- Enqueuing a message does not settle `sessionPickedModels` because the server
+  has not switched the session model yet; settlement waits for an actual send
+  or a session record switch, and a direct send that merges queued items
+  preserves an explicit queued model switch for the model being sent.
 - Send and Edit waiting for a queued row's server ID belong to the composer that started them. Leaving that session or runtime cancels the wait quietly. The phone's collapsed and expanded composer share the same scope. Send captures the pending receipt and model at the click, because the optimistic row may be replaced while Send prepares.
 - A queued goal travels with its captured message. A queued-only send leaves
   the normal composer's armed goal and remembered effort unchanged. When it

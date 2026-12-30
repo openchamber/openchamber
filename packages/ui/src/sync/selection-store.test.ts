@@ -1,6 +1,9 @@
 import { beforeEach, expect, test } from 'bun:test';
+import { z } from 'zod';
 import { useSelectionStore } from './selection-store';
+import { isSessionModelChosen } from './session-selection';
 import { getRuntimeApiBaseUrl, getRuntimeKey, switchRuntimeEndpoint } from '@/lib/runtime-switch';
+import { flushDeferredStorage, getSafeStorage } from '@/stores/utils/safeStorage';
 
 beforeEach(() => {
   useSelectionStore.setState({
@@ -194,4 +197,93 @@ test('a session model switch counts only against a model already reconciled', ()
   expect(store.isSessionModelSwitched('one', 'p/b#')).toBe(true);
   store.clearSessionSelections('one');
   expect(store.isSessionModelSwitched('one', 'p/b#')).toBe(false);
+});
+
+test('an unsent model pick survives the persisted round trip and stays scoped to its runtime', () => {
+  const runtimeKey = getRuntimeKey();
+  const apiBaseUrl = getRuntimeApiBaseUrl();
+  const store = useSelectionStore.getState();
+  try {
+    store.pickSessionModel('one', 'p', 'picked');
+    expect(isSessionModelChosen('one', 'p', 'picked')).toBe(true);
+    const { partialize, merge } = useSelectionStore.persist.getOptions();
+    if (!partialize || !merge) throw new Error('Expected persisted selection options');
+    const saved = JSON.parse(JSON.stringify(partialize(useSelectionStore.getState())));
+    useSelectionStore.setState({ sessionPickedModels: new Map() });
+    expect(isSessionModelChosen('one', 'p', 'picked')).toBe(false);
+    useSelectionStore.setState(merge(saved, useSelectionStore.getState()));
+    expect(store.getSessionModelPick('one')).toEqual({ providerId: 'p', modelId: 'picked' });
+    expect(isSessionModelChosen('one', 'p', 'picked')).toBe(true);
+
+    switchRuntimeEndpoint({ apiBaseUrl: 'https://pick-other.test', runtimeKey: 'pick-other' });
+    expect(isSessionModelChosen('one', 'p', 'picked')).toBe(false);
+    switchRuntimeEndpoint({ apiBaseUrl, runtimeKey });
+    expect(isSessionModelChosen('one', 'p', 'picked')).toBe(true);
+
+    for (const bad of [{}, { sessionPickedModels: [['one', 42]] }]) {
+      useSelectionStore.setState(merge(bad, useSelectionStore.getState()));
+      expect(store.getSessionModelPick('one')).toEqual({ providerId: 'p', modelId: 'picked' });
+    }
+    store.clearSessionSelections('one');
+    expect(store.getSessionModelPick('one')).toBeNull();
+  } finally {
+    switchRuntimeEndpoint({ apiBaseUrl, runtimeKey });
+  }
+});
+
+test('persisting model picks merges per runtime and session across tabs without resurrecting cleared picks', async () => {
+  const storage = getSafeStorage();
+  storage.removeItem('selection-store');
+  const runtimeKey = getRuntimeKey();
+  const keyA = JSON.stringify([runtimeKey, 'ses_tab_a']);
+  const keyB = JSON.stringify([runtimeKey, 'ses_tab_b']);
+
+  const persistedPicksSchema = z.object({
+    state: z.object({
+      sessionPickedModels: z.array(z.tuple([z.string(), z.object({ providerId: z.string(), modelId: z.string() })])).optional(),
+    }).optional(),
+  });
+  const readPersistedPicks = () => {
+    const raw = storage.getItem('selection-store');
+    if (!raw) return new Map<string, { providerId: string; modelId: string }>();
+    const parsed = persistedPicksSchema.parse(JSON.parse(raw));
+    return new Map(parsed.state?.sessionPickedModels ?? []);
+  };
+
+  // Start from an empty persisted baseline in this tab (Tab B).
+  storage.setItem('selection-store', JSON.stringify({ state: { sessionPickedModels: [] }, version: 1 }));
+  await useSelectionStore.persist.rehydrate();
+
+  // Tab A writes an unsent pick for ses_tab_a directly into shared storage.
+  storage.setItem('selection-store', JSON.stringify({
+    state: { sessionPickedModels: [[keyA, { providerId: 'openai', modelId: 'gpt-a' }]] },
+    version: 1,
+  }));
+
+  // Tab B picks a model for ses_tab_b and flushes: Tab A's unsent pick must survive.
+  useSelectionStore.getState().pickSessionModel('ses_tab_b', 'anthropic', 'claude-b');
+  flushDeferredStorage();
+  expect(readPersistedPicks()).toEqual(new Map([
+    [keyA, { providerId: 'openai', modelId: 'gpt-a' }],
+    [keyB, { providerId: 'anthropic', modelId: 'claude-b' }],
+  ]));
+
+  // Tab B hydrates both picks; then Tab A settles ses_tab_a in shared storage.
+  await useSelectionStore.persist.rehydrate();
+  storage.setItem('selection-store', JSON.stringify({
+    state: { sessionPickedModels: [[keyB, { providerId: 'anthropic', modelId: 'claude-b' }]] },
+    version: 1,
+  }));
+
+  // Tab B touches another session and flushes: Tab B must not resurrect ses_tab_a.
+  useSelectionStore.getState().saveSessionModelSelection('ses_tab_c', 'openai', 'gpt-c');
+  flushDeferredStorage();
+  expect(readPersistedPicks()).toEqual(new Map([
+    [keyB, { providerId: 'anthropic', modelId: 'claude-b' }],
+  ]));
+
+  // Tab B settles ses_tab_b and flushes: the clear is persisted.
+  useSelectionStore.getState().captureSessionModelPickSettlement('ses_tab_b', 'anthropic', 'claude-b')();
+  flushDeferredStorage();
+  expect(readPersistedPicks()).toEqual(new Map());
 });

@@ -408,7 +408,7 @@ Providers accept PNG, JPEG, GIF and WebP image parts. A raw HEIC image part make
 
 `resolveSendSelection` reads the session through the runtime-aware SDK before comparing the requested model and agent, on every send it resolves. A directory sync record can miss a switch and already match the picker while the server still runs another model or agent, and the composer then shows the cached model while the turn runs on the server's (#6035, #6501). The server read makes that send recover and skips switch records when the server already matches. The model must also match the current sync record after the read, so a switch event received during it remains visible; a directory store without the record falls through to every store, so an unchanged model held elsewhere adds no switch record. A runtime instance change discards the response, including a switch away and back.
 
-A send from the composer, `/compact` and a form reply carry the model the composer shows, and that is not always a choice: a restored selection, or one this tab kept while another client switched the session, differs from the server's model without anyone picking it (#7456). These sends ask for a switch only when the model is the session's unsent pick (`isSessionModelChosen`), comes with an unsent agent pick, or is Auto; otherwise `keepSessionModel` makes `resolveSendSelection` switch only a session that has no model, and the message runs on the session's own model. The composer decides at Send and hands `sendMessage` the answer, so a pick made while attachments are still being prepared stays for the next message. A queued message records the same answer at queue time (`sendConfig.keepSessionModel`, and `keepSessionAgent` for an agent that was no unsent pick), so delivery does not undo a model or agent switch made after it was queued (#7550), and a recovered form answer always keeps the session's model, because the turn that asked the question may have run on a model the session has since left. A send that keeps the session's model leaves the followed-model baseline alone, so the composer still sees a later switch as new. Resuming a goal (`setSessionGoalStatus(..., 'active')`, or saving an edit to a paused/blocked/budget-limited goal) flushes an unsent composer model/effort pick via `applyModelPickToRetry` before writing the edited objective or the goal metadata, so a failed switch leaves the goal as it was and the server's continuation prompt runs on the newly picked model while an untouched session keeps its stored model. Plans, todos, `/btw`, multi-run, reviews and extensions name their model as part of the gesture and keep switching to it.
+A send from the composer, `/compact` and a form reply carry the model the composer shows, and that is not always a choice: a restored selection, or one this tab kept while another client switched the session, differs from the server's model without anyone picking it (#7456). These sends ask for a switch only when the model is the session's unsent pick (`isSessionModelChosen`), comes with an unsent agent pick, or is Auto; otherwise `keepSessionModel` makes `resolveSendSelection` switch only a session that has no model, and the message runs on the session's own model. The composer decides at Send and hands `sendMessage` the answer, so a pick made while attachments are still being prepared stays for the next message. A queued message records the same answer at queue time (`sendConfig.keepSessionModel`, and `keepSessionAgent` for an agent that was no unsent pick), so delivery does not undo a model or agent switch made after it was queued (#7550); when a direct composer send merges and drains a queued item whose `sendConfig` carried an explicit model switch matching the composer's shown model, it preserves that explicit switch (`keepSessionModel: false`) rather than keeping the recorded model, and a recovered form answer always keeps the session's model, because the turn that asked the question may have run on a model the session has since left. A send that keeps the session's model leaves the followed-model baseline alone, so the composer still sees a later switch as new. Resuming a goal (`setSessionGoalStatus(..., 'active')`, or saving an edit to a paused/blocked/budget-limited goal) flushes an unsent composer model/effort pick via `applyModelPickToRetry` before writing the edited objective or the goal metadata, so a failed switch leaves the goal as it was and the server's continuation prompt runs on the newly picked model while an untouched session keeps its stored model. Plans, todos, `/btw`, multi-run, reviews and extensions name their model as part of the gesture and keep switching to it.
 
 A direct composer Send (`shownModelFallback`) runs on the model the composer shows when the session's recorded model is gone (#7826). That takes current evidence: when the directory's held catalog does not list the recorded model, the send reads the catalog fresh for the session's server-confirmed directory, and switches only when that read's chat models lack the recorded model and list the shown one, and a second session read shows the session still on the recorded model (another client's switch during the catalog read stays); an effort the shown model does not list falls back to Default. A failed read keeps the recorded model and the send still goes out. A listing with only built-in `opencode` models can be OpenCode reloading its providers, so it retires an external recorded model only when the user disabled that provider (`/api/provider/disabled`). Queue delivery, Send now on a queued item, a Send with an empty composer that only drains the queue, `/compact` and form replies keep the recorded model as described above. The fallback is an ordinary model switch, so it takes an Auto session off Auto.
 
@@ -1022,15 +1022,18 @@ check the runtime, draft identity, target revision, and manual-selection state
 before applying defaults again.
 
 The runtime/session-keyed `sessionPickedModels` map in `selection-store.ts`
-tracks explicit model picks until a matching successful send, accepted queue
-item, or manual compaction carries them. Each operation captures settlement
-before waiting, including review-flow sends. Success settles the captured
-runtime/session pick even after a runtime switch; a newer pick, including a
-repeat of the same model, survives the older operation. Failure retains the pick.
-History restores never create that intent. This map is
-memory-only; session deletion clears it, and runtime keys isolate server picks.
-An agent switch that brings another model drops the pick: the picked model
-stays saved for the agent it was picked for.
+tracks explicit model picks until a matching successful send, manual compaction,
+or a session-record model update to the picked model settles them (enqueueing a
+message leaves the pick pending so a later direct send or queued delivery still
+carries it). Each operation captures settlement before waiting, including
+review-flow sends. Success settles the captured runtime/session pick even after
+a runtime switch; a newer pick, including a repeat of the same model, survives
+the older operation. Failure retains the pick. History restores never create
+that intent. This map is persisted per runtime/session with the same
+150-session persistence bound as the other selection maps, so unsent picks
+survive reload; session deletion clears them, and runtime keys isolate server
+picks. An agent switch that brings another model drops the pick: the picked
+model stays saved for the agent it was picked for.
 
 `selection-store.ts` persists runtime/session-keyed effort overrides alongside model and
 agent choices. Both a named effort and explicit `Default` survive reload, with
@@ -1051,8 +1054,8 @@ followed; a different record value is a newer switch and replaces the saved sele
 Extension prompts sent into an existing session use its current composer selection
 when it is active, including an unsent agent pick. For another target they use
 its saved selection and follow newer switches on the loaded session record,
-then fall back to loaded message history and app send defaults. The same memory-only
-pending model tracker used by the composer gives an unsent pick priority over
+then fall back to loaded message history and app send defaults. The same persisted
+pending model tracker (`sessionPickedModels`) used by the composer gives an unsent pick priority over
 external record switches and per-agent models, with its saved effort. Successful
 extension sends settle that pick through the shared `sendMessage` settlement;
 failed sends retain it. Once consumed, later external switches apply again.
