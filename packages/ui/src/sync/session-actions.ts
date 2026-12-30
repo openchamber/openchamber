@@ -1,6 +1,6 @@
 
-import { compact, partIds, type FilePart, type FormRequest, type Message, type Metadata, type ModelSelection, type Part, type PermissionRequest, type Session, type SyntheticMessage, type TextPart, type UserMessage } from "@/lib/opencode/model"
-import { compactHistoryFile, historyFilesForDraft } from "@/lib/opencode/history-image"
+import { compact, type FilePart, type FormRequest, type Message, type Metadata, type ModelRef, type ModelSelection, type Part, type PermissionRequest, type Session, type SyntheticMessage, type TextPart } from "@/lib/opencode/model"
+import { historyFilesForDraft } from "@/lib/opencode/history-image"
 import { assertRevertRestoresSafe, clearWithoutFileRestore, clearDescendantReverts, descendantRevertCutoff, planRevertTree, readRevertMode, revertTurns, stageDescendantReverts, stageRevertRemovingFolders, type RevertTurn } from "./revert-stage"
 import { attachmentBasename, withMissingCitations } from "@/lib/attachmentIdentity"
 import { isAutoModel } from "@/lib/routing/autoModel"
@@ -87,7 +87,7 @@ import { watchLiveReconnection } from "./live-reconnection"
 import { noteSessionMoveEvent, requestSessionMove } from "./session-move-confirmation"
 import { promoteRestoredSessionOrdering } from "./session-ordering"
 import { normalizePath } from "@/lib/pathNormalization"
-import { createOptimisticRollbackPatch, createOptimisticUserMessage, isUnechoedOptimistic, mergeMessages, shouldMarkBusyFromIdle } from "./optimistic"
+import { createOptimisticRollbackPatch, createOptimisticUserMessage, isUnechoedOptimistic, mergeMessages, optimisticPromptParts, shouldMarkBusyFromIdle } from "./optimistic"
 import { trackPromptAdmission, type OptimisticConfirmInput } from "./prompt-admission"
 import { messagesBefore, messagesFrom } from "./message-ordering"
 import { deleteChatDirectory } from "@/lib/chatDirectories"
@@ -1567,6 +1567,7 @@ export async function optimisticSend(input: Pick<SendMessageOptions, "messageIds
   onOptimisticInsert?: (messageID: string) => void
   markBusy?: boolean
   steer?: boolean
+  model?: ModelRef
   send: (messageID: string, context: SyntheticContextInput[], commitRevert?: () => Promise<void>) => Promise<void>
 }): Promise<void> {
   if (!_optimisticAdd || !_optimisticRemove) {
@@ -1629,25 +1630,11 @@ export async function optimisticSend(input: Pick<SendMessageOptions, "messageIds
   const newContext = context.filter((item) => !messagesBeforeSend.some((message) => message.id === item.id))
   const optimisticIDs = [...newContext.map((item) => item.id), messageID]
 
-  const optimisticParts: Part[] = input.content.length > 0
-    ? [{ id: partIds.userText(messageID), sessionID: input.sessionId, messageID, type: "text", text: input.content }]
-    : []
-  if (input.files) {
-    input.files.forEach((file, index) => {
-      optimisticParts.push(compactHistoryFile({
-        id: partIds.userFile(messageID, index),
-        sessionID: input.sessionId,
-        messageID,
-        type: "file",
-        mime: file.mime,
-        url: file.url,
-        filename: file.filename,
-      }))
-    })
-  }
-
+  const optimisticParts = optimisticPromptParts(input.sessionId, messageID, input.content, input.files)
   const created = Date.now()
-  const optimisticMessage: UserMessage = createOptimisticUserMessage(input.sessionId, messageID, created, input.steer)
+  const optimisticMessage = createOptimisticUserMessage(
+    input.sessionId, messageID, created, input.steer, input.model, sessionBeforeSend?.model,
+  )
 
   const addSyntheticContext = (item: SyntheticContextInput & { id: string }) => {
     const synthetic: SyntheticMessage = compact({

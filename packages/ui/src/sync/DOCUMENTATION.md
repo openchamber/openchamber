@@ -404,6 +404,10 @@ Send and Queue filter the inputs before encoding held media. Parallel runs prepa
 
 Providers accept PNG, JPEG, GIF and WebP image parts. A raw HEIC image part makes the provider refuse the request, and the whole send fails with it, so the bytes go where the agent's tools can read them and the message carries only the path. A newer decoder would read the gain-map photos in the browser, but it is a new dependency for one class of file that the agent's tools already convert.
 
+### Why the working pill follows the optimistic prompt
+
+The optimistic user row carries the model requested by that send until the server echoes the row or the session model changes. The row owns the temporary model, so rollback, eviction and runtime changes cannot leave it attached to another prompt. The composer pick can change independently and a queued send carries its own choice. Sends that keep the session model use the record while the server checks for a fallback. Waiting steer rows do not name the next turn.
+
 ### Why sends read the server's selection
 
 `resolveSendSelection` reads the session through the runtime-aware SDK before comparing the requested model and agent, on every send it resolves. A directory sync record can miss a switch and already match the picker while the server still runs another model or agent, and the composer then shows the cached model while the turn runs on the server's (#6035, #6501). The server read makes that send recover and skips switch records when the server already matches. The model must also match the current sync record after the read, so a switch event received during it remains visible; a directory store without the record falls through to every store, so an unchanged model held elsewhere adds no switch record. A runtime instance change discards the response, including a switch away and back.

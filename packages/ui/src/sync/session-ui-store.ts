@@ -217,7 +217,7 @@ export async function routeMessage(params: Pick<SendMessageOptions, "isCurrentRu
 
   await optimisticSend({
     runtimeKey: params.runtimeKey,
-    sessionId: params.sessionId,
+    sessionId: params.sessionId, model: params.keepSessionModel ? undefined : { providerID: params.providerID, id: params.modelID },
     content: promptContent,
     directory: requestDirectory,
     files: sendFiles,

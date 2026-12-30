@@ -1,6 +1,7 @@
 import { ensureChatsRootDirectory } from '@/lib/chatDirectories';
 import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import * as gitHttp from '@/lib/gitApiHttp';
+import { getActiveAssistantContext } from '@/hooks/useAssistantStatus';
 import { opencodeClient } from '@/lib/opencode/client';
 import { isWaitingSteer } from '@/lib/opencode/model';
 import { useProjectsStore } from '@/stores/useProjectsStore';
@@ -768,6 +769,43 @@ describe('sendMessage captured target', () => {
     await sendFromComposer(false);
     expect(calls.at(-1).model).toEqual({ providerID: 'provider-a', id: 'model-a' });
     expect(selection.getSessionModelPick('session-captured')).toBeNull();
+  });
+
+  test('shows the sent model on its optimistic prompt and removes the row on rollback', async () => {
+    const previous = { id: 'previous', sessionID: 'session-captured', role: 'assistant', agent: 'build', providerID: 'provider-a', modelID: 'old', time: { created: 1, completed: 2 } };
+    const messages = [previous];
+    const record = { providerID: 'provider-a', id: 'old' };
+    const childStores = new ChildStoreManager();
+    const directory = '/captured/project';
+    childStores.ensureChild(directory, { bootstrap: false }).setState({
+      session: [{ id: 'session-captured', model: record }],
+    });
+    setActionRefs(childStores, () => directory);
+    setOptimisticRefs(
+      ({ message }) => messages.push(message),
+      ({ messageID }) => messages.splice(messages.findIndex((message) => message.id === messageID), 1),
+    );
+
+    const send = (keepSessionModel) => useSessionUIStore.getState().sendMessage(
+      'message', 'provider-a', 'model-a', 'build', undefined, undefined, undefined, undefined, 'normal',
+      { target: { runtimeKey: getRuntimeKey(), sessionId: 'session-captured', directory: '/captured/project' }, keepSessionModel },
+    );
+
+    opencodeClient.sendMessage = async ({ messageId }) => {
+      expect(messages.at(-1)?.id).toBe(messageId);
+      expect(getActiveAssistantContext(messages, record).model?.modelId).toBe('old');
+      return messageId;
+    };
+    await send(true);
+    messages.pop();
+
+    opencodeClient.sendMessage = async ({ messageId }) => {
+      expect(messages.at(-1)?.id).toBe(messageId);
+      expect(getActiveAssistantContext(messages, record).model?.modelId).toBe('model-a');
+      throw new Error('offline');
+    };
+    await expect(send(false)).rejects.toThrow('offline');
+    expect(messages).toEqual([previous]);
   });
 
   test('the send that switches the session to a picked agent settles the pick; a failed one gives it back', async () => {

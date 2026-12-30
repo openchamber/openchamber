@@ -164,6 +164,7 @@ const sendPlainMessage = async (
     content: text,
     directory,
     context,
+    model: { providerID: resolved.providerID, id: resolved.modelID },
     onOptimisticInsert: () => requestChatForceScrollBottom(sessionID),
     send: async (messageID, context, commitRevert) => {
       const selection = await resolveSendSelection(sessionID, directory, resolved);

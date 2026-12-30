@@ -23,6 +23,8 @@ import { useDirectorySync, useSession, useSessionMessages, useSessionPermissions
 import { useSessionActivity } from './useSessionActivity';
 import type { AgentStatus } from '@/lib/agentStatus';
 import type { I18nKey } from '@/lib/i18n';
+import { isAutoModel } from '@/lib/routing/autoModel';
+import { isPendingInboxMessage, optimisticPromptModel } from '@/sync/optimistic';
 
 type AssistantActivity = 'idle' | 'streaming' | 'tooling' | 'cooldown' | 'permission';
 
@@ -468,21 +470,13 @@ const countRunningToolCalls = (parts: readonly Part[]): Map<string, number> => {
     return counts;
 };
 
-const hasNewerPrompt = (messages: Message[], index: number): boolean => {
-    for (let cursor = messages.length - 1; cursor > index; cursor -= 1) {
-        if (messages[cursor]?.role === 'user') return true;
-    }
-    return false;
-};
-
 export const getActiveAssistantContext = (messages: Message[], sessionModel?: ModelRef | null): ActiveAssistantContext => {
-    const sessionProviderId = sessionModel?.providerID.trim() ?? '';
-    const sessionModelId = sessionModel?.id.trim() ?? '';
-    const nextTurnModel = sessionProviderId && sessionModelId ? { providerId: sessionProviderId, modelId: sessionModelId } : null;
+    let nextPrompt: Extract<Message, { role: 'user' }> | undefined;
     // external: https://github.com/anomalyco/opencode/issues/65550 session.compaction.started carries no model, and the compactor can differ from the thread's.
     let newestCompaction: 'running' | 'settled' | null = null;
     for (let index = messages.length - 1; index >= 0; index -= 1) {
         const message = messages[index];
+        if (message?.role === 'user' && !isPendingInboxMessage(message)) nextPrompt = message;
         if (message?.role === 'compaction' && newestCompaction === null) {
             newestCompaction = message.status === 'running' ? 'running' : 'settled';
         }
@@ -490,8 +484,15 @@ export const getActiveAssistantContext = (messages: Message[], sessionModel?: Mo
 
         if (newestCompaction === 'running') return { assistantId: message.id, model: null };
 
-        if (message.time.completed !== undefined && hasNewerPrompt(messages, index)) {
-            return { assistantId: message.id, model: nextTurnModel };
+        if (message.time.completed !== undefined && nextPrompt) {
+            const pending = optimisticPromptModel(nextPrompt, sessionModel);
+            const nextModel = pending ?? sessionModel;
+            const providerId = nextModel?.providerID.trim();
+            const modelId = nextModel?.id.trim();
+            const model = providerId && modelId && !(pending && isAutoModel(providerId, modelId))
+                ? { providerId, modelId }
+                : null;
+            return { assistantId: message.id, model };
         }
 
         const providerId = message.providerID.trim();

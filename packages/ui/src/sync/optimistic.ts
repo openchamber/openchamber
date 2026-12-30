@@ -1,5 +1,6 @@
-import type { Message, Part, Session, SessionStatus, UserMessage } from "@/lib/opencode/model"
+import { partIds, type FilePart, type Message, type ModelRef, type Part, type Session, type SessionStatus, type UserMessage } from "@/lib/opencode/model"
 import { isSentMessage, noteSentMessage } from "@/lib/opencode/prompt-resend"
+import { compactHistoryFile } from "@/lib/opencode/history-image"
 
 export type OptimisticItem = {
   message: Message
@@ -10,6 +11,13 @@ export type OptimisticItem = {
 const localRows = new WeakMap<Message, "unechoed" | "echoed">()
 const queuedUntilEcho = new WeakSet<Message>()
 const heldAboveAnswer = new WeakSet<Message>()
+const promptModels = new WeakMap<Message, { selected: ModelRef; previous: ModelRef | undefined }>()
+
+export function optimisticPromptModel(message: UserMessage, sessionModel?: ModelRef | null): ModelRef | undefined {
+  const pending = promptModels.get(message)
+  if (!pending || sessionModel?.providerID !== pending.previous?.providerID || sessionModel?.id !== pending.previous?.id) return
+  return pending.selected
+}
 
 export const isUnechoedOptimistic = (message: Message): boolean => localRows.get(message) === "unechoed"
 
@@ -18,6 +26,7 @@ export function queueUntilEcho(message: Message): void {
 }
 
 export function acknowledgeOptimisticEcho(message: Message): void {
+  promptModels.delete(message)
   if (isUnechoedOptimistic(message)) localRows.set(message, "echoed")
 }
 
@@ -33,13 +42,40 @@ export const createOptimisticUserMessage = (
   id: string,
   created: number,
   steer?: boolean,
+  selected?: ModelRef,
+  previous?: ModelRef,
 ): UserMessage => {
   const message: UserMessage = { id, role: "user", sessionID, time: { created } }
   if (steer) {
     message.pending = true
     message.steer = true
+  } else if (selected?.providerID && selected.id) {
+    promptModels.set(message, { selected, previous })
   }
   return message
+}
+
+export function optimisticPromptParts(
+  sessionID: string,
+  messageID: string,
+  content: string,
+  files: readonly Pick<FilePart, "mime" | "url" | "filename">[] = [],
+): Part[] {
+  const parts: Part[] = content.length > 0
+    ? [{ id: partIds.userText(messageID), sessionID, messageID, type: "text", text: content }]
+    : []
+  files.forEach((file, index) => {
+    parts.push(compactHistoryFile({
+      id: partIds.userFile(messageID, index),
+      sessionID,
+      messageID,
+      type: "file",
+      mime: file.mime,
+      url: file.url,
+      filename: file.filename,
+    }))
+  })
+  return parts
 }
 
 export const shouldMarkBusyFromIdle = (status: SessionStatus | undefined, markBusy?: boolean): boolean => (
