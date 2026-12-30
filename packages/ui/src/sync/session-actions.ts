@@ -1,5 +1,5 @@
 
-import { compact, partIds, type FilePart, type FormRequest, type Message, type Metadata, type ModelSelection, type Part, type PermissionRequest, type Session, type SyntheticMessage, type TextPart, type UserMessage } from "@/lib/opencode/model"
+import { compact, isWaitingSteer, partIds, type FilePart, type FormRequest, type Message, type Metadata, type ModelSelection, type Part, type PermissionRequest, type Session, type SyntheticMessage, type TextPart, type UserMessage } from "@/lib/opencode/model"
 import { compactHistoryFile, historyFilesForDraft } from "@/lib/opencode/history-image"
 import { assertRevertRestoresSafe, clearWithoutFileRestore, clearDescendantReverts, descendantRevertCutoff, planRevertTree, readRevertMode, revertTurns, stageDescendantReverts, stageRevertRemovingFolders, type RevertTurn } from "./revert-stage"
 import { attachmentBasename, withMissingCitations } from "@/lib/attachmentIdentity"
@@ -1684,6 +1684,17 @@ export async function optimisticSend(input: Pick<SendMessageOptions, "messageIds
     : undefined
 
   const releasePrompt = trackPromptInFlight(input.sessionId, markedBusyFromIdle)
+  const backgroundAfterSteer = () => {
+    if (!input.steer || markedBusyFromIdle || !isSendRuntimeCurrent()) return
+    const state = store.getState()
+    if (state.session_status[input.sessionId]?.type !== "busy") return
+    const prompt = state.message[input.sessionId]?.find((message) => message.id === messageID)
+    if (prompt && !isWaitingSteer(prompt)) return
+    // Tool events can lag admission. OpenCode moves only jobs still blocking this session.
+    void opencodeClient.backgroundSessionWork(input.sessionId, targetDirectory).catch(() => {
+      // The steer was accepted. The manual action and later steers can retry.
+    })
+  }
   let requestSent = false
   const background = watchAppBackground()
   try {
@@ -1693,6 +1704,7 @@ export async function optimisticSend(input: Pick<SendMessageOptions, "messageIds
     await input.send(messageID, context, commitRevert)
     for (const id of optimisticIDs) _optimisticAdmit?.({ sessionID: input.sessionId, directory: targetDirectory, messageID: id })
     releasePrompt(true)
+    backgroundAfterSteer()
   } catch (error) {
     const status = getErrorStatus(error)
     const ambiguousFailure = requestSent && isAmbiguousSendFailure(error)
@@ -1704,6 +1716,7 @@ export async function optimisticSend(input: Pick<SendMessageOptions, "messageIds
       if (confirmation.kind === "tail") {
         materializeConfirmedSendRecords(store, input.sessionId, optimisticIDs, confirmation.records)
         for (const id of optimisticIDs) optimisticConfirm?.({ sessionID: input.sessionId, directory: targetDirectory, messageID: id })
+        if (confirmation.records.some(({ info }) => info.id === messageID && isWaitingSteer(info))) backgroundAfterSteer()
       } else {
         const rows = store.getState().message[input.sessionId] ?? []
         for (const id of optimisticIDs) {
