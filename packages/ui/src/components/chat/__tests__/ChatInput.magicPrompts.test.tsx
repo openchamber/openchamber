@@ -122,7 +122,8 @@ const { SyncProvider } = await import('@/sync/sync-context');
 const { useDirectoryStore, ensureHomeDirectoryResolved } = await import('@/stores/useDirectoryStore');
 const { updateDesktopSettings } = await import('@/lib/persistence');
 const { useConfigStore } = await import('@/stores/useConfigStore');
-const { useSessionUIStore } = await import('@/sync/session-ui-store');
+const { DraftSendError, useSessionUIStore } = await import('@/sync/session-ui-store');
+const { readChatDraft } = await import('@/lib/chatDraftPersistence');
 const { useSelectionStore } = await import('@/sync/selection-store');
 const { useInputStore } = await import('@/sync/input-store');
 const { useConnectionRecoveryStore } = await import('@/components/connection/connectionRecovery');
@@ -463,6 +464,36 @@ test('a new chat, which has no folder yet, reads the global prompts', async () =
 
 test('a project draft reads the prompts of the folder it opens in', async () => {
   expect(await promptDirectoryForDraft({ target: 'project', directoryOverride: '/repo' })).toBe('/repo');
+});
+
+for (const target of ['project', 'chat'] as const) test(`failed /debug restores the attachment to its confirmed ${target} session`, async () => {
+  const directory = target === 'chat' ? '/chats/prepared' : '/repo';
+  const sessionId = `ses_confirmed_${target}`;
+  const identity = { runtimeKey: getRuntimeKey(), sessionId, directory };
+  const attachment: AttachedFile = {
+    id: 'local', file: new File(['test'], 'clip.mp4', { type: 'video/mp4' }), filename: 'clip.mp4',
+    mimeType: 'video/mp4', size: 4, dataUrl: 'data:video/mp4;base64,dGVzdA==', source: 'local',
+  };
+  const draftId = 99;
+  const text = '/debug [clip.mp4]';
+  const previous = useSessionUIStore.getState();
+  useSessionUIStore.setState({ currentSessionId: null, currentSessionDirectory: null,
+    newSessionDraft: { draftId, target, open: true, parentID: null, directoryOverride: target === 'chat' ? null : directory,
+      selectedProjectId: target === 'chat' ? null : PROJECTS[1].id, preparedChatDirectory: target === 'chat' ? directory : null },
+    sendMessage: async (_text, _provider, _model, _agent, _files, _mention, _parts, _variant, _mode, options) => {
+      options?.onDraftAccepted?.(sessionId, directory);
+      throw new DraftSendError(sessionId, directory, true, new Error('prompt rejected'));
+    },
+  });
+  try {
+    await submitInComposer(text, { attachment, queue: false });
+    expect(readChatDraft(identity).text).toBe(text);
+    expect(useInputStore.getState().getAttachedFiles(identity).map(file => file.id)).toEqual([attachment.id]);
+    if (target === 'chat') expect(useInputStore.getState().attachedFiles).toEqual([]);
+  } finally {
+    useInputStore.getState().clearAttachedFiles(identity);
+    useSessionUIStore.setState(previous, true);
+  }
 });
 
 const setupBtwCompaction = () => {

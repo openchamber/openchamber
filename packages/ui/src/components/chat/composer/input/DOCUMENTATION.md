@@ -53,6 +53,15 @@ preferences are inputs to these owners.
   session during the wait never sends that session's unfinished draft. The
   first draft keeps its text; nothing is sent until the user presses Enter
   again (#8013).
+- Send and Queue capture the current mode before waiting. Switching modes
+  cancels preparation even when the user switches back. It prevents the next upload. An upload
+  already in flight can finish so a deliberate retry reuses the saved file.
+  Start and Send also checks the space, draft, model and unchanged input.
+- A queued row's Send always delivers its captured prompt, files and context.
+  A shell command uses only the live command text. If Send, a magic prompt
+  or Queue fails while its draft is in shell mode, restore the prompt and
+  files once when the shell closes or the user leaves that draft. The queue
+  owns recovery of a queued row's files.
 - A draft has one send or queue write in preparation at a time. A second Enter
   or Send in it is ignored from before the pending-input, attachment and
   held-file waits until the draft is taken (#8939). Waits resume through
@@ -73,6 +82,11 @@ preferences are inputs to these owners.
 
 - New Chat text keys on its Chats bucket while its prepared directory changes,
   so the first keystroke's directory preparation cannot clear or strand text.
+  Inline comments use the managed Chats root through preparation, consumption
+  and retry. A separate work slot keeps its own comment key. Ordinary No
+  project drafts share the existing unsent composer on the same runtime.
+  Returning to that composer shows its current contents. Each new visit
+  needs a fresh Send and validates its own destination and upload.
   VS Code's sidebar chat keeps per-folder drafts. Native editor drafts use the
   tab's own id for text and comments, so two draft tabs in one folder stay
   independent when VS Code restores them.
@@ -102,7 +116,11 @@ preferences are inputs to these owners.
   when present; recalling a copy would queue it twice. Shell mode leaves the
   queue alone and recalls the session's shell commands, and a shell submission
   sends only the typed command without taking queued prompts, so Enter never
-  runs a queued prompt as a command. Local and extension action commands
+  runs a queued prompt as a command. Shell mode treats file mentions as
+  literal text. Direct Send, automatic review and permission fallbacks to
+  Queue, and parallel launches in shell mode skip file reads, conversion
+  and uploads.
+  Local and extension action commands
   execute before attached context or queue items are consumed. `/compact` is
   the one queued action: Queue follow-up captures it without consuming attached
   context, while Steer and idle submission keep the direct action path. Typed
@@ -142,6 +160,12 @@ preferences are inputs to these owners.
   the reason, never the model.
 - A click on a video chip plays the held `File`, which works before the upload
   has a data URL. The preview drops that file once its close finishes.
+- An existing worktree draft keeps its attachment slot at the checkout root.
+  Its start folder stays on the draft after resolution. A null folder means
+  resolution is pending. Ordinary Send uploads to the resolved root or project
+  subfolder. Parallel runs share the active project's upload location. Check
+  the original draft, checkout and resolved folder throughout preparation,
+  and the actual project destination for a parallel launch.
 - Mentioned documents and images convert at send or queue time because later
   queue delivery cannot read those sources. Queue capture resolves confirmed
   mentions, snippets and context against what the user saw when typing.
@@ -164,6 +188,20 @@ preferences are inputs to these owners.
 - The outgoing send captures identity, selections, effort revision and recovery
   context before any asynchronous preparation. A later session switch cannot
   redirect either the send or its bookkeeping.
+- A first Send from No project keeps the original text, files, comments
+  and hidden parts in the draft until the store selects its pending session.
+  The send prepares path notes privately. It gives hidden
+  parts their IDs early so they stay with the original composer on a switch.
+  A changed visit or changed input stops preparation. A late response must
+  leave the live draft alone, including anything the user removed. A failed
+  send after selection restores the originals under the reopened draft or
+  the confirmed session. A retry keeps the hidden part IDs and their order.
+- A guest command that fails or returns no item restores its input under the
+  original draft identity, even after a visit change. Preserve newer text and
+  never repeat the command. A successful stale result cannot add a reference.
+- After session creation, a failed first prompt restores its inline comments
+  with the text and files in the confirmed session and directory. Failure
+  before creation keeps them under the original draft.
 - Every failed send restores consumed text and context under its captured owner
   while preserving newly typed content and new attachments. That includes the
   queued messages the send took, with their files and context, the inline

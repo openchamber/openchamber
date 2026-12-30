@@ -31,6 +31,7 @@ const fail = (error: Error) => {
     allAttachments: [attachment],
     submitRuntimeKey: 'local',
     restoreConsumedContext: () => {},
+    recoverInput: (_, restore) => restore(),
     restoreComposerText: (target) => { restoredText.push(target); },
   });
   return { restoredText, restoredFiles };

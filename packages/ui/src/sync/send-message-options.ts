@@ -4,7 +4,7 @@ import type { QueuedMessageGoal } from "@/stores/messageQueueStore"
 import type { InputHistorySubmission } from "@/stores/useInputHistoryStore"
 import type { NewSessionDraftState } from "./session-ui-store"
 
-export type SentMessage = { route: 'command' | 'prompt' | 'shell'; sessionId: string }
+export type SentMessage = { route: 'command' | 'prompt' | 'shell'; sessionId: string; createdDirectory?: string }
 
 type CapturedSendTarget = {
   runtimeKey: string
@@ -30,6 +30,8 @@ export type SendMessageOptions = {
   directory?: string
   historySubmissions?: InputHistorySubmission[]
   draftSnapshot?: NewSessionDraftState
+  isCurrentDraft?: () => boolean
+  onDraftAccepted?: (id: string, directory: string) => void
   delivery?: 'steer'
   skills?: SkillMentions
   metadata?: Metadata

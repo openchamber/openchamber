@@ -342,7 +342,12 @@ mock.module("../session-actions", () => ({
     directory: string | null,
     metadata?: unknown,
     selectionTransition?: "submitted-draft",
+    _selection?: import("../session-actions").SessionCreateSelection,
+    navigation?: "open" | "preserve" | import("../draft-creation").DraftHandoff,
   ) => {
+    const draft = navigation === "open" || navigation === "preserve" ? null : navigation
+    if (draft && !draft.current()) return null
+    draft?.dispatch()
     createSessionCalls.push({ title, directory, metadata })
     const session = { id: "ses_issue_2039", directory: createdSessionDirectory ?? directory }
     const sessionDirectory = session.directory ?? null
@@ -350,7 +355,11 @@ mock.module("../session-actions", () => ({
       sessionDirectoryRegistry.set(session.id, sessionDirectory)
     }
     const { useSessionUIStore: store } = await import("../session-ui-store")
-    store.getState().setCurrentSession(session.id, sessionDirectory, { transition: selectionTransition })
+    if (draft) {
+      if (!await draft.select(session.id, sessionDirectory, draft.current)) return null
+    } else if (navigation !== "preserve") {
+      store.getState().setCurrentSession(session.id, sessionDirectory, { transition: selectionTransition })
+    }
     store.getState().markSessionAsOpenChamberCreated(session.id)
     return session
   }),
@@ -358,7 +367,7 @@ mock.module("../session-actions", () => ({
   applyModelPickToRetry: mock(async () => undefined),
   adoptSessionMove: () => undefined,
   markSessionStatus: () => undefined,
-  openPendingSessionTranscript: () => undefined,
+  initializeSessionTranscript: () => undefined,
   deleteSession: mock(async () => true),
   deleteSessions: mock(async () => ({ deletedIds: [], failedIds: [] })),
   archiveSession: mock(async () => true),
@@ -542,6 +551,7 @@ describe("issue 2039 draft auto-accept", () => {
   })
 
   test("leaves the default to the host's server outside a space, and writes nothing for ask", async () => {
+    projectsState.projects = [{ id: "repo", path: "/repo" }]
     useUIStore.setState({ permissionDefaultMode: "auto" })
     useSessionUIStore.getState().openNewSessionDraft({ target: "project", directoryOverride: "/repo" })
     await materializeOpenDraftSession({ providerID: "provider", modelID: "model" })
@@ -769,12 +779,13 @@ describe("issue 2039 draft auto-accept", () => {
   })
 
   test("starting a chat brings back a hidden Chats section; a project session leaves it hidden", async () => {
+    projectsState.projects = [{ id: "repo", path: "/repo" }]
     useSessionDisplayStore.getState().setShowChatsSection(false)
     useSessionUIStore.getState().openNewSessionDraft({ target: "project", directoryOverride: "/repo" })
     await materializeOpenDraftSession({ providerID: "provider", modelID: "model" })
     expect(useSessionDisplayStore.getState().showChatsSection).toBe(false)
 
-    useSessionUIStore.getState().openNewSessionDraft()
+    useSessionUIStore.getState().openNewSessionDraft({ target: "chat" })
     await materializeOpenDraftSession({ providerID: "provider", modelID: "model" })
     expect(useSessionDisplayStore.getState().showChatsSection).toBe(true)
   })
@@ -836,6 +847,7 @@ describe("issue 2039 draft auto-accept", () => {
   })
 
   test("routes the session by the canonical directory, not the requested worktree path", async () => {
+    projectsState.projects = [{ id: "canonical", path: "/canonical/worktree" }]
     createdSessionDirectory = "/canonical/worktree"
     useSessionUIStore.getState().openNewSessionDraft({
       directoryOverride: "/requested/worktree",

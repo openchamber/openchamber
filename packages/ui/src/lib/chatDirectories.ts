@@ -2,7 +2,7 @@ import { opencodeClient } from '@/lib/opencode/client';
 import { normalizePath } from '@/lib/pathNormalization';
 import { runtimeFetch } from '@/lib/runtime-fetch';
 import { captureRuntimeCleanup } from '@/lib/runtime-cleanup';
-import { getRuntimeKey } from '@/lib/runtime-switch';
+import { captureRuntimeInstance, getRuntimeKey } from '@/lib/runtime-switch';
 import { getSafeStorage } from '@/stores/utils/safeStorage';
 import { nodeIdOfLocation } from '@/lib/locations/location';
 import { useNodesStore } from '@/lib/locations/nodes-store';
@@ -184,10 +184,11 @@ export function warmChatsRootDirectory(): Promise<void> {
   return ensureChatsRootDirectory().catch(() => undefined);
 }
 
-export async function createChatDirectory(now = new Date()): Promise<string> {
+export async function createChatDirectory(now = new Date(), current?: () => boolean): Promise<string> {
   const runtimeKey = getRuntimeKey();
   const roots = await getChatRoots();
   if (getRuntimeKey() !== runtimeKey) throw new Error('Runtime changed while preparing chat directory');
+  if (current?.() === false) throw new Error('Chat draft changed');
   const date = [now.getFullYear(), String(now.getMonth() + 1).padStart(2, '0'), String(now.getDate()).padStart(2, '0')].join('-');
   const id = globalThis.crypto?.randomUUID?.() ?? `${now.getTime()}-${Math.random().toString(36).slice(2)}`;
   const directory = joinPath(roots.configured, date, `session-${id}`);
@@ -211,21 +212,26 @@ async function deleteChatDirectoryWithTransport(directory: string, roots: ChatRo
   }
 }
 
-export async function deleteChatDirectory(directory: string): Promise<void> {
+export type ChatFolderCleanupGuard = { current: () => boolean; done: () => void };
+
+export async function deleteChatDirectory(directory: string, guard?: ChatFolderCleanupGuard): Promise<void> {
   if (!normalizePath(directory)) return;
   const runtimeKey = getRuntimeKey();
+  const visit = guard && captureRuntimeInstance();
   const roots = await getChatRoots();
   if (getRuntimeKey() !== runtimeKey) throw new Error('Runtime changed while deleting chat directory');
-  await deleteChatDirectoryWithTransport(directory, roots, runtimeFetch);
+  const isCurrentVisit = guard && visit ? () => visit() && guard.current() : undefined;
+  await deleteChatDirectoryWithTransport(directory, roots, (input, init) => runtimeFetch(input, { ...init, isCurrentVisit }));
 }
 
-export async function captureChatDirectoryCleanup(runtimeKey: string): Promise<(directory: string) => Promise<void>> {
+export async function captureChatDirectoryCleanup(runtimeKey: string) {
   const cleanup = await captureRuntimeCleanup(runtimeKey);
   const roots = await getChatRoots();
   if (getRuntimeKey() !== runtimeKey) throw new Error('Runtime changed while preparing chat cleanup');
-  return async (directory) => {
+  return async (directory: string, guard?: ChatFolderCleanupGuard) => {
     await cleanup(async ({ fetch }) => {
-      await deleteChatDirectoryWithTransport(directory, roots, fetch);
+      if (guard?.current() !== false) await deleteChatDirectoryWithTransport(directory, roots, fetch);
+      guard?.done();
     });
   };
 }

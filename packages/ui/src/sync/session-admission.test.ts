@@ -8,7 +8,7 @@ import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
 import type { Session } from '@/lib/opencode/model';
 import type { RuntimeAPIs } from '@/lib/api/types';
 import { registerRuntimeAPIs } from '@/contexts/runtimeAPIRegistry';
-import { useSessionUIStore } from './session-ui-store';
+import { materializeOpenDraftSession, useSessionUIStore } from './session-ui-store';
 import { admitSession, isSessionAdmitted, nestedLineageProject, subscribeSessionAdmission, withAdmittedLineage } from './session-admission';
 import { applySessionEventsToGlobalSessions } from './session-event-router';
 import type { SyncEvent } from '@/lib/opencode/events';
@@ -1032,6 +1032,47 @@ describe('session admission', () => {
     await settle();
     expect(useSessionUIStore.getState().currentSessionId).toBeNull();
   });
+
+  for (const choice of ['accept', 'decline', 'replace', 'retarget']) {
+    test(`draft materialization waits for folder admission: ${choice}`, async () => {
+      const priorCreate = opencodeClient.createSession;
+      const capture = opencodeClient.captureSessionCleanup;
+      const removed: string[] = [];
+      const directory = `/verified-${choice}`;
+      const created = session(`ses_${choice}`, directory);
+      const { prompt, unsubscribe } = watchTrustPrompt();
+      const ui = useSessionUIStore.getState();
+      try {
+        opencodeClient.captureSessionCleanup = async () => async id => { removed.push(id); };
+        opencodeClient.createSession = async () => created;
+        ui.openNewSessionDraft({ target: 'project', selectedProjectId: 'kept', directoryOverride: '/kept' });
+        const first = useSessionUIStore.getState().newSessionDraft;
+        const action = materializeOpenDraftSession({ providerID: 'fixture', modelID: 'test' });
+        const result = action.then(value => value?.sessionId, () => 'cancelled');
+        expect(await Promise.race([prompt, result])).toBe(directory);
+        expect(useSessionUIStore.getState().newSessionDraft).toBe(first);
+        if (choice === 'replace') ui.openNewSessionDraft({ target: 'chat' });
+        if (choice === 'retarget') ui.setNewSessionDraftTarget({ projectId: 'kept', directoryOverride: '/kept/other' });
+        const live = useSessionUIStore.getState().newSessionDraft;
+        await settleOpenCodeTrust(choice === 'decline' ? 'skip' : 'trust');
+        if (choice === 'accept') {
+          expect(await result).toBe(created.id);
+          expect(useSessionUIStore.getState().materializedDraftSessionId).toBe(created.id);
+          expect(useSessionUIStore.getState().currentSessionId).toBe(created.id);
+          expect(useSessionUIStore.getState().newSessionDraft.open).toBe(false);
+        } else {
+          expect(await result).toBe('cancelled');
+          expect(useSessionUIStore.getState().newSessionDraft).toBe(live);
+          expect(useSessionUIStore.getState().currentSessionId).toBeNull();
+        }
+        expect(removed).toEqual([]);
+      } finally {
+        unsubscribe();
+        opencodeClient.createSession = priorCreate;
+        opencodeClient.captureSessionCleanup = capture;
+      }
+    });
+  }
 
   test('admission preserves submitted-draft and project-picker selection options', async () => {
     const selected = new Promise<void>((resolve) => {

@@ -9,6 +9,7 @@ import type { useComposerDraftText } from './useComposerDraftText';
 import type { ComposerSendHandlers } from './composerSendHandlers';
 import React from 'react';
 import { isChatActionUnavailable } from '@/components/connection/connectionRecovery';
+import { captureChatDraftVisit } from '@/sync/draft-creation';
 import { getChatDraftIdentityKey } from '@/lib/chatDraftPersistence';
 import type { ResolvedStarter } from '../../useDraftStarters';
 import type { useComposerLanguage } from './useComposerLanguage';
@@ -21,7 +22,7 @@ type Dependencies = {
     language: Pick<ReturnType<typeof useComposerLanguage>, 'guestCommands'>;
     sendAvailability: Pick<ReturnType<typeof useComposerSendAvailability>, 'pendingFirstSend' | 'getCurrentInputSnapshot' | 'isPageWaiting'>;
     sendHandlers: Pick<ComposerSendHandlers, 'handleSubmitRef'>;
-    sessionScope: Pick<ReturnType<typeof useComposerSessionScope>, 'isBtwActive' | 'inputMode' | 'currentSessionId'>;
+    sessionScope: Pick<ReturnType<typeof useComposerSessionScope>, 'isBtwActive' | 'inputMode' | 'currentSessionId' | 'newSessionDraftOpen' | 'newSessionDraft'>;
     sessionLifecycle: Pick<ReturnType<typeof useComposerSessionLifecycle>, 'currentSessionPhase' | 'autoReviewRunning'>;
     queueState: Pick<ReturnType<typeof useComposerQueueState>, 'followUpBehavior'>;
     queueActions: Pick<ReturnType<typeof useComposerQueueActions>, 'handleQueueMessage'>;
@@ -38,6 +39,7 @@ export function useComposerSendActions({
     const { handleSubmitRef } = sendHandlers;
     const { isBtwActive, inputMode, currentSessionId } = sessionScope;
     const { currentSessionPhase, autoReviewRunning } = sessionLifecycle;
+    const chatDraft = sessionScope.newSessionDraftOpen && sessionScope.newSessionDraft.target === 'chat';
     const { followUpBehavior } = queueState;
     const { handleQueueMessage } = queueActions;
     const { composerRef } = editorState;
@@ -65,8 +67,9 @@ export function useComposerSendActions({
     const submitPresetPrompt = React.useCallback(async (text: string, type: 'command' | 'skill') => {
         const shownDraftKey = () => (currentChatDraftIdentityRef.current ? getChatDraftIdentityKey(currentChatDraftIdentityRef.current) : null);
         const startedInDraft = shownDraftKey();
+        const isCurrentDraft = chatDraft ? captureChatDraftVisit() : undefined;
         const input = await composerRef.current?.waitForPendingInput();
-        if (input === 'gone' || (input === 'read' && shownDraftKey() !== startedInDraft)) return;
+        if (input === 'gone' || isCurrentDraft?.() === false || (input === 'read' && shownDraftKey() !== startedInDraft)) return;
         const draft = composerRef.current?.getSettledValue() ?? composerText.get();
         if (isChatActionUnavailable()) {
             setMessage(draft ? `${text}${type === 'command' ? ' ' : '\n'}${draft}` : text);
@@ -74,7 +77,7 @@ export function useComposerSendActions({
         }
         const presetText = draft.trim() ? `${text}${type === 'command' ? ' ' : '\n'}${draft.trim()}` : text;
         void handleSubmitRef.current({ presetText });
-    }, [composerText, composerRef, currentChatDraftIdentityRef, handleSubmitRef, setMessage]);
+    }, [chatDraft, composerText, composerRef, currentChatDraftIdentityRef, handleSubmitRef, setMessage]);
 
     const handlePresetChipSubmit = React.useCallback((starter: ResolvedStarter) => {
         void submitPresetPrompt(starter.submitText, starter.ref.type);

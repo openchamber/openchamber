@@ -22,8 +22,26 @@ const draftTarget = (draft: NewSessionDraftState): string | null => resolveDraft
   useProjectsStore.getState().projects.find((project) => project.id === draft.selectedProjectId),
 )
 
+export const targetsWorktreeRoot = (draft: NewSessionDraftState, root: string): boolean =>
+  draft.target === "project" && draftTarget(draft) === root
+
+export const retargetDraft = (draft: NewSessionDraftState, changes: Partial<NewSessionDraftState>): NewSessionDraftState => {
+  const next = { ...draft, ...changes }
+  const start = draft.worktreeStartDirectory
+  if (!start) return next
+  if (!targetsWorktreeRoot(next, start.worktreeRoot)) {
+    next.worktreeStartDirectory = null
+  } else if (next.selectedProjectId !== draft.selectedProjectId) {
+    const projects = useProjectsStore.getState().projects
+    const previous = projects.find(project => project.id === draft.selectedProjectId)
+      ?? projects.find(project => normalizePath(project.path) === start.worktreeRoot)
+    if (!previous || previous.id !== next.selectedProjectId) next.worktreeStartDirectory = null
+  }
+  return next
+}
+
 const draftStartFolder = (draft: NewSessionDraftState): string | null => (
-  draft.worktreeStartDirectory?.worktreeRoot === draftTarget(draft) ? draft.worktreeStartDirectory?.directory ?? null : null
+  draft.worktreeStartDirectory && targetsWorktreeRoot(draft, draft.worktreeStartDirectory.worktreeRoot) ? draft.worktreeStartDirectory.directory : null
 )
 
 export const enterDraftDirectory = (directory: string): void => {

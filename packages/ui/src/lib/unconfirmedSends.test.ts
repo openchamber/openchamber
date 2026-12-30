@@ -20,6 +20,7 @@ const {
   draftRestoreTarget,
   recoverUnconfirmedSends,
   trackPreparedChatFolder,
+  releasePreparedChatFolder,
   trackUnconfirmedSend,
 } = await import('./unconfirmedSends');
 
@@ -320,6 +321,23 @@ describe('unconfirmedSends', () => {
       expect(stored()).toHaveLength(1);
     });
 
+    test('first Send ownership: dispatch retires both cleanup records without losing prompt recovery', async () => {
+      const runtime = nextRuntime();
+      const own = trackUnconfirmedSend({ identity: chatDraft(runtime), text: 'still pending', confirmedMentions: [], attachmentNames: [] });
+      trackPreparedChatFolder(runtime, folder);
+      own.progress.sessionMinted('ses_pending', folder);
+      releasePreparedChatFolder(runtime, folder);
+      expect(folders()).toEqual([]);
+      const [record] = stored();
+      expect(record).toMatchObject({ sessionId: 'ses_pending', chatDirectory: null, left: false });
+      store({ ...record, pageId: 'dead-page' });
+      const { server, deleted } = fakeServer();
+      expect((await recoverInto(runtime, server)).map(entry => entry.text)).toEqual(['still pending']);
+      await nextStart(server);
+      expect(deleted).toEqual([]);
+    });
+
+
     test('a send that failed live before its session existed keeps only the folder to remove', async () => {
       const runtime = nextRuntime();
       const own = trackUnconfirmedSend({ identity: chatDraft(runtime), text: 'failed live', confirmedMentions: [], attachmentNames: [] });
@@ -368,6 +386,35 @@ describe('unconfirmedSends', () => {
       `${PREPARED_CHAT_FOLDER_KEY_PREFIX}dead-${runtime}`,
       JSON.stringify({ id: `dead-${runtime}`, pageId: 'dead-page', runtimeKey: runtime, directory: folder, seen }),
     );
+
+    test('dispatch retires only the exact prepared folder of this page and runtime', () => {
+      const runtime = nextRuntime();
+      const other = nextRuntime();
+      trackPreparedChatFolder(runtime, folder);
+      trackPreparedChatFolder(runtime, `${folder}-other`);
+      trackPreparedChatFolder(other, folder);
+      deadFolder(runtime, true);
+      releasePreparedChatFolder(runtime, folder);
+      const remaining = folders();
+      expect(remaining).toHaveLength(3);
+      expect(remaining.some(item => item.runtimeKey === runtime && item.directory === folder && item.pageId === 'dead-page')).toBe(true);
+      expect(remaining.some(item => item.runtimeKey === runtime && item.directory === `${folder}-other`)).toBe(true);
+      expect(remaining.some(item => item.runtimeKey === other && item.directory === folder)).toBe(true);
+    });
+
+    test('a dispatched folder is absent from both recovery passes even with an empty session list', async () => {
+      const runtime = nextRuntime();
+      trackPreparedChatFolder(runtime, folder);
+      releasePreparedChatFolder(runtime, folder);
+      const { server, deleted } = fakeServer();
+      for (let i = 0; i < 2; i += 1) {
+        const next = nextRuntime();
+        for (const entry of folders()) storage.setItem(`${PREPARED_CHAT_FOLDER_KEY_PREFIX}${entry.id}`, JSON.stringify({ ...entry, pageId: 'departed', runtimeKey: next }));
+        await recoverInto(next, server);
+      }
+      expect(deleted).toEqual([]);
+      expect(folders()).toEqual([]);
+    });
 
     test('of a dead page is marked on the first start and removed on the next one', async () => {
       const runtime = nextRuntime();

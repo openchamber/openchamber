@@ -1,6 +1,8 @@
 import React from 'react';
 
 import { getChatDraftIdentityKey, type ChatDraftIdentity } from '@/lib/chatDraftPersistence';
+import { CHAT_DRAFT_PROJECT_ID } from '@/lib/chatDirectories';
+import { captureChatDraftVisit } from '@/sync/draft-creation';
 import type { ComposerDraftControls } from './useComposerDraft';
 
 export type DictationOrigin = { newSessionDraftId: number | null; identity: ChatDraftIdentity | null };
@@ -36,7 +38,7 @@ export function followMovedNewSessionDraft(originRef: React.RefObject<DictationO
 
 export function useDictationOrigin(options: DictationOriginOptions): DictationOriginControls {
     const { originRef, newSessionDraftId, identity, restoreDraft, onKeptForOrigin } = options;
-    const sendTargetRef = React.useRef<{ origin: DictationOrigin | null; identity: ChatDraftIdentity } | null>(null);
+    const sendTargetRef = React.useRef<{ origin: DictationOrigin | null; identity: ChatDraftIdentity; visit?: () => boolean } | null>(null);
     const onKeptForOriginRef = React.useRef(onKeptForOrigin);
     onKeptForOriginRef.current = onKeptForOrigin;
 
@@ -46,8 +48,9 @@ export function useDictationOrigin(options: DictationOriginOptions): DictationOr
     }, [identity, newSessionDraftId, originRef]);
 
     const markDictationSendConfirmed = React.useCallback(() => {
-        sendTargetRef.current = identity && { origin: originRef.current, identity };
-    }, [identity, originRef]);
+        const visit = newSessionDraftId !== null && identity?.directory === CHAT_DRAFT_PROJECT_ID ? captureChatDraftVisit() : undefined;
+        sendTargetRef.current = identity && { origin: originRef.current, identity, visit };
+    }, [identity, newSessionDraftId, originRef]);
 
     const keepTranscriptForOrigin = React.useCallback((text: string) => {
         const origin = originRef.current;
@@ -64,7 +67,7 @@ export function useDictationOrigin(options: DictationOriginOptions): DictationOr
 
     const hasSendTargetMoved = React.useCallback(() => (
         sendTargetRef.current !== null
-        && (sendTargetRef.current.origin !== originRef.current || !isSameIdentity(sendTargetRef.current.identity, identity))
+        && (sendTargetRef.current.visit?.() === false || sendTargetRef.current.origin !== originRef.current || !isSameIdentity(sendTargetRef.current.identity, identity))
     ), [identity, originRef]);
 
     return { markDictationStart, markDictationSendConfirmed, keepTranscriptForOrigin, hasSendTargetMoved };

@@ -1,4 +1,8 @@
-import { afterEach, beforeEach, expect, test } from "bun:test"
+import { afterEach, beforeEach, expect, spyOn, test } from "bun:test"
+import * as gitHttp from "@/lib/gitApiHttp"
+import { CHAT_DRAFT_PROJECT_ID } from "@/lib/chatDirectories"
+import { opencodeClient } from "@/lib/opencode/client"
+import { createProjectIdFromPath } from "@/lib/projectId"
 import type { Model } from "@/lib/opencode/model"
 import { useConfigStore } from "@/stores/useConfigStore"
 import { createEmptyDirectoryScopedConfig } from "@/stores/config/directorySnapshots"
@@ -150,6 +154,7 @@ test("a draft moved from a worktree to its project keeps the model picked there"
   await waitForStartFolder()
   useSessionUIStore.getState().setNewSessionDraftTarget({ projectId: "repo", directoryOverride: DIRECTORY })
   await settle()
+  expect(useSessionUIStore.getState().newSessionDraft.worktreeStartDirectory ?? null).toBeNull()
   pick("qwen")
   useSessionUIStore.getState().closeNewSessionDraft()
   pick("claude")
@@ -157,6 +162,107 @@ test("a draft moved from a worktree to its project keeps the model picked there"
   await settle()
   expect(shown().model).toBe("qwen")
 })
+
+for (const prefix of ["", "app"]) test(`selecting the same worktree keeps its resolved ${prefix || 'root'} folder`, async () => {
+  const read = spyOn(gitHttp, "resolveGitRepositoryPrefix").mockResolvedValue(prefix)
+  const validate = spyOn(gitHttp, "validateWorktreeDirectory").mockImplementation(async (resolvedCwd, resolvedWorktreeRoot) =>
+    ({ valid: true, insideWorktreeRoot: true, resolvedCwd, resolvedWorktreeRoot }))
+  try {
+    openWorktreeDraft("work")
+    await waitForStartFolder()
+    const ui = useSessionUIStore.getState()
+    const start = ui.newSessionDraft.worktreeStartDirectory
+    expect(start?.directory).toBe(prefix ? `${WORKTREE}/${prefix}` : WORKTREE)
+    ui.setNewSessionDraftTarget({ projectId: "repo", directoryOverride: WORKTREE })
+    ui.overrideNewSessionDraftTarget({ directoryOverride: WORKTREE, preserveDirectoryOverride: true })
+    expect(useSessionUIStore.getState().newSessionDraft.worktreeStartDirectory).toEqual(start)
+    expect(read).toHaveBeenCalledTimes(1)
+  } finally { read.mockRestore(); validate.mockRestore() }
+})
+
+test("identifying the existing project keeps its start folder during discovery", () => {
+  const ui = useSessionUIStore.getState()
+  ui.openNewSessionDraft({ target: "project", directoryOverride: DIRECTORY })
+  const draft = useSessionUIStore.getState().newSessionDraft
+  useSessionUIStore.setState({ newSessionDraft: { ...draft, selectedProjectId: null } })
+  ui.setDraftWorktreeStartDirectory(draft.draftId, DIRECTORY, null)
+  ui.setNewSessionDraftTarget({ projectId: "repo", directoryOverride: DIRECTORY })
+  expect(useSessionUIStore.getState().newSessionDraft.worktreeStartDirectory).toEqual({ worktreeRoot: DIRECTORY, directory: null })
+  const id = createProjectIdFromPath(DIRECTORY)
+  useProjectsStore.setState({ projects: [{ ...useProjectsStore.getState().projects[0], id }], activeProjectId: id })
+  ui.setNewSessionDraftTarget({ projectId: id, directoryOverride: DIRECTORY })
+  expect(useSessionUIStore.getState().newSessionDraft.worktreeStartDirectory).toEqual({ worktreeRoot: DIRECTORY, directory: null })
+})
+
+test("changing project within the same checkout resolves the new project's own folder", async () => {
+  const read = spyOn(gitHttp, "resolveGitRepositoryPrefix").mockImplementation(async path => path === DIRECTORY ? "" : "app")
+  const validate = spyOn(gitHttp, "validateWorktreeDirectory").mockImplementation(async (resolvedCwd, resolvedWorktreeRoot) =>
+    ({ valid: true, insideWorktreeRoot: true, resolvedCwd, resolvedWorktreeRoot }))
+  try {
+    const projects = useProjectsStore.getState().projects
+    useProjectsStore.setState({ projects: [...projects, { ...projects[0], id: 'app', path: `${DIRECTORY}/app` }] })
+    openWorktreeDraft('work')
+    await waitForStartFolder()
+    const ui = useSessionUIStore.getState()
+    expect(ui.newSessionDraft.worktreeStartDirectory?.directory).toBe(WORKTREE)
+    ui.setNewSessionDraftTarget({ projectId: 'app', directoryOverride: WORKTREE })
+    expect(useSessionUIStore.getState().newSessionDraft.worktreeStartDirectory?.directory).toBeNull()
+    await waitForStartFolder()
+    expect(useSessionUIStore.getState().newSessionDraft.worktreeStartDirectory?.directory).toBe(`${WORKTREE}/app`)
+  } finally { read.mockRestore(); validate.mockRestore() }
+})
+
+for (const target of ["primary", "chat", "override", "request", "other worktree", "recovery"]) {
+  test(`a late start folder cannot follow a draft to ${target}`, async () => {
+    const other = "/repo-worktrees/second"
+    let finish!: (prefix: string) => void
+    const first = new Promise<string>(resolve => { finish = resolve })
+    const read = spyOn(gitHttp, "resolveGitRepositoryPrefix").mockImplementationOnce(() => first).mockResolvedValue("")
+    const availability = spyOn(opencodeClient, "getDirectoryAvailability").mockResolvedValue(target === "recovery" ? "missing" : "available")
+    const active: Array<string | null | undefined> = []
+    useConfigStore.setState({ activateDirectory: async directory => { active.push(directory) } })
+    const seen: string[] = []
+    const stop = useSessionUIStore.subscribe(({ newSessionDraft: draft }) => {
+      if (draft.worktreeStartDirectory && draft.worktreeStartDirectory.worktreeRoot !== draft.directoryOverride) seen.push(draft.worktreeStartDirectory.worktreeRoot)
+    })
+    try {
+      useSessionUIStore.setState({ availableWorktreesByProject: new Map([[DIRECTORY,
+        [WORKTREE, other].map(path => ({ path, projectDirectory: DIRECTORY, branch: 'topic', label: 'topic' }))]]) })
+      const ui = useSessionUIStore.getState()
+      ui.openNewSessionDraft({ selectedProjectId: 'repo', directoryOverride: WORKTREE, workDraftId: 'work' })
+      const pending = useSessionUIStore.getState().newSessionDraft
+      expect(pending.worktreeStartDirectory).toEqual({ worktreeRoot: WORKTREE, directory: null })
+      if (target === 'chat') ui.setNewSessionDraftTarget({ projectId: CHAT_DRAFT_PROJECT_ID, directoryOverride: null })
+      if (target === 'primary') ui.setNewSessionDraftTarget({ projectId: 'repo', directoryOverride: DIRECTORY })
+      if (target === 'other worktree') ui.setNewSessionDraftTarget({ projectId: 'repo', directoryOverride: other })
+      if (target === 'override') ui.overrideNewSessionDraftTarget({ directoryOverride: DIRECTORY })
+      if (target === 'request') {
+        ui.setPendingDraftWorktreeRequest('creating')
+        ui.resolvePendingDraftWorktreeTarget('creating', DIRECTORY)
+      }
+      await settle()
+      const next = useSessionUIStore.getState().newSessionDraft
+      expect(next.draftId).toBe(pending.draftId)
+      expect(next.directoryOverride).toBe(target === 'chat' ? null : target === 'other worktree' ? other : DIRECTORY)
+      active.length = 0
+      finish("")
+      await settle()
+      expect(active).not.toContain(WORKTREE)
+      expect(useSessionUIStore.getState().newSessionDraft.worktreeStartDirectory ?? null).toEqual(
+        target === 'other worktree' ? { worktreeRoot: other, directory: other } : null)
+      const selected = useSessionUIStore.getState().newSessionDraft
+      ui.setDraftWorktreeStartDirectory(pending.draftId, WORKTREE, `${WORKTREE}/late`)
+      expect(useSessionUIStore.getState().newSessionDraft).toBe(selected)
+      expect(seen).toEqual([])
+    } finally {
+      finish("")
+      await settle()
+      stop()
+      read.mockRestore()
+      availability.mockRestore()
+    }
+  })
+}
 
 test("a draft open across a server switch returns with its model", async () => {
   openDraft("draft-a")

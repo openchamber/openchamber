@@ -73,9 +73,9 @@ const removeAfterRestoredDraft = (id: string): void => {
   storage.removeItem(keyOf(id));
 };
 
-const readRecord = (key: string): UnconfirmedSend | null => {
+const readRecord = (key: string, source = storage): UnconfirmedSend | null => {
   try {
-    const record = recordSchema.safeParse(JSON.parse(storage.getItem(key) ?? 'null'));
+    const record = recordSchema.safeParse(JSON.parse(source.getItem(key) ?? 'null'));
     return record.success ? record.data : null;
   } catch {
     return null;
@@ -86,11 +86,12 @@ const readRecords = (): UnconfirmedSend[] => listStorageKeys(storage)
   .filter((key) => key.startsWith(UNCONFIRMED_SEND_KEY_PREFIX))
   .flatMap((key) => readRecord(key) ?? []);
 
-const readFolders = (): PreparedChatFolder[] => listStorageKeys(storage)
+const readFolders = (source = storage): PreparedChatFolder[] => listStorageKeys(source)
   .filter((key) => key.startsWith(PREPARED_CHAT_FOLDER_KEY_PREFIX))
   .flatMap((key) => {
+    const value = source.getItem(key);
     try {
-      const folder = folderSchema.safeParse(JSON.parse(storage.getItem(key) ?? 'null'));
+      const folder = folderSchema.safeParse(JSON.parse(value ?? 'null'));
       return folder.success ? [folder.data] : [];
     } catch {
       return [];
@@ -126,6 +127,30 @@ export const trackPreparedChatFolder = (runtimeKey: string, directory: string): 
   if (!sharedAcrossPages) return;
   holdPageLock();
   writeFolder({ id: `${pageId}-${randomPart()}`, pageId, runtimeKey, directory, seen: false });
+};
+
+const persistentFolders = (() => {
+  if (!sharedAcrossPages) return null;
+  try { return globalThis.window?.localStorage; } catch { return null; }
+})();
+
+export const releasePreparedChatFolder = (runtimeKey: string, directory: string): void => {
+  if (!sharedAcrossPages) return;
+  for (const source of persistentFolders ? [persistentFolders, storage] : [storage]) {
+    for (const key of listStorageKeys(source)) {
+      if (!key.startsWith(UNCONFIRMED_SEND_KEY_PREFIX)) continue;
+      const record = readRecord(key, source);
+      if (record?.pageId !== pageId || record.identity.runtimeKey !== runtimeKey || record.chatDirectory !== directory) continue;
+      source.setItem(key, JSON.stringify({ ...record, chatDirectory: null }));
+      if (readRecord(key, source)?.chatDirectory !== null) throw new Error('Could not retire pending folder cleanup');
+    }
+    for (const folder of readFolders(source)) {
+      if (folder.pageId !== pageId || folder.runtimeKey !== runtimeKey || folder.directory !== directory) continue;
+      const key = `${PREPARED_CHAT_FOLDER_KEY_PREFIX}${folder.id}`;
+      source.removeItem(key);
+      if (source.getItem(key) !== null) throw new Error('Could not retire prepared folder cleanup');
+    }
+  }
 };
 
 export const trackUnconfirmedSend = (input: {

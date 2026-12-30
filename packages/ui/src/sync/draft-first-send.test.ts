@@ -1,4 +1,5 @@
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test"
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, spyOn, test } from "bun:test"
+import { getDeferredSafeStorage } from "@/stores/utils/safeStorage"
 import type { ModelSelection, Session, SessionStatus } from "@/lib/opencode/model"
 import { opencodeClient } from "@/lib/opencode/client"
 import type { MessagePage } from "@/lib/opencode/client"
@@ -15,7 +16,7 @@ import { handleEvent } from "./sync-event-dispatch"
 import { sendRecoveredFormAnswer, setActionRefs, setOptimisticRefs } from "./session-actions"
 import { resetRecoverableQuestions } from "./recoverable-questions"
 import { SessionMessageLoader, setImperativeSessionMessageLoader, type SessionMessagePageSource } from "./session-message-loader"
-import { DraftSendError, useSessionUIStore, type NewSessionDraftState, type PendingDraftSend } from "./session-ui-store"
+import { DraftSendError, useSessionUIStore, type NewSessionDraftState, type PendingDraftSend, type SentMessage } from "./session-ui-store"
 import { readLastActiveSession } from "./last-session-cache"
 import { setSyncRefs } from "./sync-refs"
 import { useSelectionStore } from "./selection-store"
@@ -68,6 +69,7 @@ const openDraft = (draftId: number): NewSessionDraftState => ({
 })
 
 const originalClient = {
+  getFilesystemHomeInfo: opencodeClient.getFilesystemHomeInfo,
   createSession: opencodeClient.createSession,
   getSession: opencodeClient.getSession,
   sendMessage: opencodeClient.sendMessage,
@@ -225,6 +227,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  opencodeClient.getFilesystemHomeInfo = originalClient.getFilesystemHomeInfo
   opencodeClient.createSession = originalClient.createSession
   opencodeClient.getSession = originalClient.getSession
   opencodeClient.sendMessage = originalClient.sendMessage
@@ -249,6 +252,177 @@ const startDraftSend = async (draftId: number, content = "hello", inputMode: "no
 }
 
 describe("the first message of a draft", () => {
+  for (const [index, phase] of ["lost reply", "runtime switch", "before dispatch", "runtime round trip"].entries()) {
+    test(`first Send ownership: Chat cleanup, ${phase}`, async () => {
+      const chat = await import("@/lib/chatDirectories")
+      const runtime = { apiBaseUrl: getRuntimeApiBaseUrl(), runtimeKey: getRuntimeKey() }
+      const folder = `/chats/${phase.replaceAll(" ", "-")}`
+      const draft = { ...openDraft(780 + index), target: "chat" as const, directoryOverride: null, preparedChatDirectory: folder }
+      const removed: string[] = []
+      const folders = spyOn(chat, "captureChatDirectoryCleanup").mockResolvedValue(async (path, guard) => {
+        if (guard?.current() !== false) removed.push(path)
+        guard?.done()
+      })
+      const sessions = spyOn(opencodeClient, "captureSessionCleanup").mockImplementation(async () => {
+        if (phase === "before dispatch") throw new Error("preparation failed")
+        return async id => { removed.push(id) }
+      })
+      const ui = useSessionUIStore.getState()
+      opencodeClient.getFilesystemHomeInfo = async () => ({ home: "/home", chatsRoot: "/chats" })
+      useSessionUIStore.setState({ newSessionDraft: draft, currentSessionId: null, currentSessionDirectory: null })
+      const result = send("original", "normal", draft).catch(error => error)
+      try {
+        await flush()
+        expect(createSessionCalls).toHaveLength(phase === "before dispatch" ? 0 : 1)
+        if (phase === "runtime switch" || phase === "runtime round trip") {
+          ui.prepareForRuntimeSwitch(runtime.runtimeKey)
+          switchRuntimeEndpoint({ apiBaseUrl: "", runtimeKey: "away" })
+          if (phase === "runtime round trip") {
+            switchRuntimeEndpoint(runtime)
+            ui.restoreForRuntimeSwitch(runtime.runtimeKey, "away")
+          }
+        }
+        if (phase === "lost reply") creation.reject(new Error("reply lost"))
+        else creation.resolve()
+        expect(await result).toBeInstanceOf(DraftSendError)
+        expect(sendCalls).toEqual([])
+        expect(removed).toEqual(phase === "before dispatch" ? [folder] : [])
+      } finally {
+        creation.resolve()
+        if (getRuntimeKey() !== runtime.runtimeKey) {
+          switchRuntimeEndpoint(runtime)
+          ui.restoreForRuntimeSwitch(runtime.runtimeKey, "away")
+        }
+        folders.mockRestore()
+        sessions.mockRestore()
+      }
+    })
+  }
+
+  test("first Send ownership: replacing a project in a selection observer cancels the handoff", async () => {
+    const draft = openDraft(747)
+    const replacement = openDraft(748)
+    useSessionUIStore.setState({ newSessionDraft: draft, currentSessionId: null, currentSessionDirectory: null, materializedDraftSessionId: null })
+    const stop = useSessionUIStore.subscribe((state, previous) => {
+      if (state.materializedDraftSessionId && !previous.materializedDraftSessionId) useSessionUIStore.setState({ newSessionDraft: replacement })
+    })
+    try {
+      creation.resolve()
+      const result = await send("old", "normal", draft).catch(error => error)
+      expect(createSessionCalls).toEqual([])
+      expect(sendCalls).toEqual([])
+      expect(result).toBeInstanceOf(Error)
+      expect(useSessionUIStore.getState().newSessionDraft).toBe(replacement)
+      expect(useSessionUIStore.getState().materializedDraftSessionId).toBeNull()
+    } finally {
+      stop()
+    }
+  })
+
+  for (const change of ["replacement", "round trip"]) {
+    test(`first Send ownership: worktree wait stops on draft ${change}`, async () => {
+      const requestId = createPendingDraftWorktreeRequest()
+      const draft = { ...openDraft(change === "replacement" ? 731 : 733), pendingWorktreeRequestId: requestId }
+      const replacement = openDraft(732)
+      useSessionUIStore.setState({ newSessionDraft: draft, currentSessionId: null, currentSessionDirectory: null })
+      const pending = send("old", "normal", draft).catch(error => error)
+      await flush()
+      expect(createSessionCalls).toEqual([])
+      useSessionUIStore.setState({ newSessionDraft: replacement })
+      if (change === "round trip") useSessionUIStore.setState({ newSessionDraft: draft })
+      const current = useSessionUIStore.getState().newSessionDraft
+      resolvePendingDraftWorktreeRequest(requestId, DIRECTORY)
+      creation.resolve()
+      const result = await pending
+      expect(createSessionCalls).toEqual([])
+      expect(sendCalls).toEqual([])
+      expect(result).toBeInstanceOf(Error)
+      expect(useSessionUIStore.getState().newSessionDraft).toBe(current)
+      expect(useSessionUIStore.getState().currentSessionId).toBeNull()
+    })
+  }
+
+  for (const [index, outcome] of ["admitted", "denied", "replaced"].entries()) {
+    test(`first Send ownership: project waits for admission when ${outcome}`, async () => {
+      const opening = await import("./session-opening")
+      const directory = `/pending-${outcome}`
+      const draft = { ...openDraft(760 + index), directoryOverride: directory, preserveDirectoryOverride: true }
+      const release = deferred<void>()
+      const admit = spyOn(opening, "openSessionOnceAdmitted").mockImplementation(async request => {
+        await release.promise
+        if (outcome === "denied" || !request.stillSelected()) return
+        useProjectsStore.setState({ projects: [{ id: "accepted", path: directory }] })
+        await request.select(directory)
+      })
+      useSessionUIStore.setState({ newSessionDraft: draft, currentSessionId: null, currentSessionDirectory: null })
+      const pending = send("await admission", "normal", draft).catch(error => error)
+      try {
+        await flush()
+        expect(admit).toHaveBeenCalledTimes(1)
+        const early = createSessionCalls.slice()
+        if (outcome === "replaced") useSessionUIStore.setState({ newSessionDraft: openDraft(741) })
+        const current = useSessionUIStore.getState().newSessionDraft
+        release.resolve()
+        creation.resolve()
+        const result = await pending
+        expect(early).toEqual([])
+        if (outcome === "admitted") {
+          expect(sendCalls.map(call => call.text)).toEqual(["await admission"])
+          expect(useSessionUIStore.getState().currentSessionId).toBe(createSessionCalls[0].id ?? null)
+        } else {
+          expect(result).toBeInstanceOf(Error)
+          expect(createSessionCalls).toEqual([])
+          expect(sendCalls).toEqual([])
+          expect(useSessionUIStore.getState().newSessionDraft).toBe(current)
+        }
+      } finally {
+        release.resolve()
+        creation.resolve()
+        await pending
+        admit.mockRestore()
+      }
+    })
+  }
+
+
+  test("an old folder wait cannot block a fresh Send on the returning Chat visit", async () => {
+    const draft = { ...openDraft(314), target: "chat" as const, directoryOverride: null }
+    const returned = { ...draft, preparedChatDirectory: "/chats/return" }
+    const started = deferred<void>()
+    const release = deferred<void>()
+    const ui = useSessionUIStore.getState()
+    const prepare = ui.prepareChatDraftDirectory
+    opencodeClient.getFilesystemHomeInfo = async () => ({ home: "/home", chatsRoot: "/chats" })
+    useSessionUIStore.setState({ newSessionDraft: draft, currentSessionId: null, currentSessionDirectory: null,
+      prepareChatDraftDirectory: async () => { started.resolve(); await release.promise; return returned.preparedChatDirectory },
+    })
+    const old = send("old", "normal", draft)
+    try {
+      await started.promise
+      useSessionUIStore.setState({ newSessionDraft: openDraft(draft.draftId), prepareChatDraftDirectory: prepare })
+      useSessionUIStore.setState({ newSessionDraft: returned })
+      creation.resolve()
+      await send("fresh", "normal", returned)
+    } finally {
+      release.resolve()
+      await expect(old).rejects.toThrow("Chat draft changed")
+    }
+    expect(createSessionCalls.map(call => call.directory)).toEqual([returned.preparedChatDirectory])
+    expect(sendCalls.map(call => call.text)).toEqual(["fresh"])
+    expect(useSessionUIStore.getState().currentSessionId).toBe(createSessionCalls[0].id)
+  })
+
+  test("an old chat cannot claim the prepared folder of a newer draft", async () => {
+    opencodeClient.getFilesystemHomeInfo = async () => ({ home: "/home", chatsRoot: "/chats" })
+    const stale = { ...openDraft(310), target: "chat" as const, directoryOverride: null }
+    const live = { ...stale, draftId: 311, preparedChatDirectory: "/chats/live" }
+    useSessionUIStore.setState({ newSessionDraft: live, currentSessionId: null, currentSessionDirectory: null })
+    await expect(send("old", "normal", stale)).rejects.toThrow("Chat draft changed")
+    expect(useSessionUIStore.getState().newSessionDraft).toEqual(live)
+    expect(createSessionCalls).toEqual([])
+    expect(sendCalls).toEqual([])
+  })
+
   test("shows in the selected session before the server answers, then goes out on the session's own model", async () => {
     const { sending, sessionId } = await startDraftSend(1)
     const state = useSessionUIStore.getState()
@@ -381,7 +555,8 @@ describe("the first message of a draft", () => {
 
   test("a draft that waited for a new worktree reopens on that worktree after a failed creation and can send again", async () => {
     const requestId = createPendingDraftWorktreeRequest()
-    const draft: NewSessionDraftState = { ...openDraft(9), directoryOverride: "/repo-root", pendingWorktreeRequestId: requestId }
+    const draft: NewSessionDraftState = { ...openDraft(9), directoryOverride: "/repo-root", pendingWorktreeRequestId: requestId,
+      worktreeStartDirectory: { worktreeRoot: "/repo-root", directory: "/repo-root/app" } }
     useSessionUIStore.setState({ newSessionDraft: draft, currentSessionId: null, currentSessionDirectory: null })
     const sending = send("hello", "normal", draft)
     sending.catch(() => undefined)
@@ -401,6 +576,7 @@ describe("the first message of a draft", () => {
 
     const reopened = useSessionUIStore.getState().newSessionDraft
     expect(reopened).toMatchObject({ open: true, draftId: 9, pendingWorktreeRequestId: null, directoryOverride: DIRECTORY })
+    expect(reopened.worktreeStartDirectory ?? null).toBeNull()
 
     creation = deferred<void>()
     const retry = send("hello", "normal", reopened)
@@ -446,14 +622,18 @@ describe("the first message of a draft", () => {
     try {
       const draft: NewSessionDraftState = { ...openDraft(41), selectedProjectId: "project", directoryOverride: worktree, targetFolderId: "plans" }
       useSessionUIStore.setState({ newSessionDraft: draft, currentSessionId: null, currentSessionDirectory: null })
-      const sending = send("hello", "normal", draft)
+      const sent: SentMessage[] = []
+      const sending = useSessionUIStore.getState().sendMessage("hello", "provider", "model", "build", undefined, undefined, undefined,
+        undefined, "normal", { userInitiated: true, draftSnapshot: draft, onSent: result => sent.push(result) })
       await flush()
+      expect(sent).toEqual([])
       creation.resolve()
       await sending
 
       const sessionId = createSessionCalls[0]?.id
       if (!sessionId) throw new Error("The draft did not become a session")
       expect(createSessionCalls).toEqual([{ id: sessionId, directory }])
+      expect(sent).toEqual([{ route: "prompt", sessionId, createdDirectory: directory }])
       expect(useSessionFoldersStore.getState().foldersMap[worktree]?.[0]?.sessionIds).toEqual([sessionId])
       expect(useSessionFoldersStore.getState().foldersMap[directory]).toBeUndefined()
       expect(childStores.getChild(directory)?.getState().message[sessionId]?.[0]).toMatchObject({
@@ -530,6 +710,61 @@ describe("the first message of a draft", () => {
     expect(state.pendingDraftSends.size).toBe(0)
     expect(messagesOf(sessionId)).toEqual([])
     expect(childStores.getChild(DIRECTORY)?.getState().session.map((session) => session.id)).toContain(sessionId)
+  })
+
+  for (const [index, change] of ["none", "new draft", "runtime round trip"].entries()) test(`first send during missing-folder recovery: ${change}`, async () => {
+    const project = { id: "project", path: DIRECTORY }
+    const previous = useProjectsStore.getState()
+    const config = useConfigStore.getState()
+    const originalRuntime = { apiBaseUrl: getRuntimeApiBaseUrl(), runtimeKey: getRuntimeKey() }
+    const first = { ...openDraft(119 + index), selectedProjectId: project.id, directoryOverride: "/repo/vanished" }
+    const ready = deferred<void>()
+    const answer = deferred<"missing">()
+    const availability = spyOn(opencodeClient, "getDirectoryAvailability").mockImplementation(async () => {
+      ready.resolve()
+      return answer.promise
+    })
+    const activated: Array<string | null | undefined> = []
+    const lastTarget = () => getDeferredSafeStorage().getItem("oc.chatInput.lastDraftTarget")
+    try {
+      useProjectsStore.setState({ projects: [project], activeProjectId: project.id })
+      useConfigStore.setState({ activateDirectory: async directory => { activated.push(directory) } })
+      useSessionUIStore.setState({ newSessionDraft: first, currentSessionId: null, currentSessionDirectory: null })
+      const pending = send("original", "normal", first)
+      pending.catch(() => undefined)
+      await ready.promise
+      if (change === "new draft") useSessionUIStore.getState().openNewSessionDraft({ directoryOverride: "/next", preserveDirectoryOverride: true })
+      if (change === "runtime round trip") {
+        switchRuntimeEndpoint({ apiBaseUrl: "", runtimeKey: "away" })
+        switchRuntimeEndpoint(originalRuntime)
+      }
+      const replacement = useSessionUIStore.getState().newSessionDraft
+      const persisted = lastTarget()
+      activated.length = 0
+      creation.resolve()
+      answer.resolve("missing")
+      if (change === "runtime round trip") {
+        await expect(pending).rejects.toBeInstanceOf(DraftSendError)
+        expect(createSessionCalls).toEqual([])
+        expect(sendCalls).toEqual([])
+        return
+      }
+      await pending
+      expect(createSessionCalls.map(call => call.directory)).toEqual([project.path])
+      expect(sendCalls.map(call => call.text)).toEqual(["original"])
+      if (change === "new draft") {
+        expect(useSessionUIStore.getState().newSessionDraft).toBe(replacement)
+        expect(lastTarget()).toBe(persisted)
+        expect(activated).not.toContain(project.path)
+      }
+    } finally {
+      answer.resolve("missing")
+      creation.resolve()
+      availability.mockRestore()
+      if (getRuntimeKey() !== originalRuntime.runtimeKey) switchRuntimeEndpoint(originalRuntime)
+      useProjectsStore.setState(previous, true)
+      useConfigStore.setState(config, true)
+    }
   })
 
   test("a draft opened meanwhile keeps the view when the first session gets created", async () => {

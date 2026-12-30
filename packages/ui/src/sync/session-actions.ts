@@ -9,6 +9,7 @@ import { dropSessionCaches } from "./session-cache"
 import { readForkMessages, updateSessionMetadataFromCurrent } from "./session-metadata-helpers"
 import { findLastCompletedTurnMessageId, forkAtTranscriptCut, readLastCompletedTurnCut, transcriptCutAfterMessage, transcriptCutForMessage } from "./transcript-cut"
 import { useSessionUIStore, type SendMessageOptions, type SentMessage } from "./session-ui-store"
+import type { DraftHandoff } from "./draft-creation"
 import { sessionReadDirectory } from "./session-read-directory"
 import { useSelectionStore } from "./selection-store"
 import {
@@ -832,7 +833,6 @@ async function resolveBlockingRequestTarget(
   return { record, directory: resolveSessionOwnedDirectory(record) ?? guessedDirectory }
 }
 
-
 export type SessionCreateSelection = { model?: ModelSelection; agent?: string }
 
 export async function createSession(
@@ -841,47 +841,47 @@ export async function createSession(
   metadata?: Metadata,
   selectionTransition?: "submitted-draft",
   selection?: SessionCreateSelection,
-  navigation: "open" | "preserve" = "open",
+  navigation: "open" | "preserve" | DraftHandoff = "open",
   id?: string,
-  expectedRuntimeKey?: string,
+  runtimeKey = getRuntimeKey(),
+  isCurrent?: () => boolean,
+  onDispatch?: () => void,
 ): Promise<Session | null> {
-  const runtimeKey = expectedRuntimeKey ?? getRuntimeKey()
+  const draft = navigation === "open" || navigation === "preserve" ? null : navigation
   const runtimeClient = opencodeClient.getSdkClient()
+  const canCreate = () => getRuntimeKey() === runtimeKey && opencodeClient.getSdkClient() === runtimeClient
+    && isCurrent?.() !== false && draft?.current() !== false
   try {
-    if (getRuntimeKey() !== runtimeKey || opencodeClient.getSdkClient() !== runtimeClient) return null
+    if (!canCreate()) return null
     const effectiveDirectory = directoryOverride ?? dir()
     const cleanupSession = await opencodeClient.captureSessionCleanup(effectiveDirectory, runtimeKey)
-    if (getRuntimeKey() !== runtimeKey || opencodeClient.getSdkClient() !== runtimeClient) return null
+    if (!canCreate()) return null
     const sessionMetadata = title ? withUserWorkTitle(metadata ?? {}, title) : metadata
-    const session = await opencodeClient.createSession(
-      { id, title, metadata: sessionMetadata, model: selection?.model, agent: selection?.agent },
-      effectiveDirectory,
-    )
-
-    if (getRuntimeKey() !== runtimeKey || opencodeClient.getSdkClient() !== runtimeClient) {
-      await cleanupSession(session.id)
+    const params = { id, title, metadata: sessionMetadata, model: selection?.model, agent: selection?.agent }
+    draft?.dispatch()
+    onDispatch?.()
+    const session = await opencodeClient.createSession(params, effectiveDirectory)
+    if (!canCreate()) {
+      if (navigation === "open") await cleanupSession(session.id)
       return null
     }
     const sessionDirectory = session.directory || effectiveDirectory || null
-    if (sessionDirectory) {
-      registerSessionDirectory(session.id, sessionDirectory)
-      _childStores?.ensureChild(sessionDirectory, { bootstrap: false })
-      insertLiveSession(session, sessionDirectory)
-      getImperativeSessionMessageLoader()?.initializeCreatedSession({ directory: sessionDirectory, sessionID: session.id })
-    }
+    if (sessionDirectory) initializeSessionTranscript(session.id, sessionDirectory, session)
+    if (navigation !== "open" && !canCreate()) return null
     if (navigation === "open") useSessionUIStore.getState().setCurrentSession(session.id, sessionDirectory, { transition: selectionTransition })
     useSessionUIStore.getState().markSessionAsOpenChamberCreated(session.id)
     useGlobalSessionsStore.getState().upsertSession(session)
-    return session
+    return !draft || await draft.select(session.id, sessionDirectory, canCreate) ? session : null
   } catch (error) {
     console.error("[session-actions] createSession failed", error)
     return null
   }
 }
 
-export function openPendingSessionTranscript(sessionId: string, directory: string): void {
+export function initializeSessionTranscript(sessionId: string, directory: string, created?: Session): void {
   registerSessionDirectory(sessionId, directory)
   _childStores?.ensureChild(directory, { bootstrap: false })
+  if (created) insertLiveSession(created, directory)
   getImperativeSessionMessageLoader()?.initializeCreatedSession({ directory, sessionID: sessionId })
 }
 
