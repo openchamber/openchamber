@@ -39,7 +39,6 @@
    * L2 section     → typography-settings-section-title (+ text-foreground)
    * L3 group       → typography-settings-group-title (+ text-foreground)
    * L4 field label → typography-settings-field-label (+ text-foreground)
-   * typography-settings-title remains as L2 alias for older call sites.
    */
   .typography-settings-page-title {
     font-size: var(--text-settings-page-title);
@@ -48,8 +47,7 @@
     letter-spacing: -0.01em;
   }
 
-  .typography-settings-section-title,
-  .typography-settings-title {
+  .typography-settings-section-title {
     font-size: var(--text-ui-header);
     font-weight: 600;
     line-height: 1.2;
@@ -71,18 +69,6 @@
     font-size: var(--text-meta);
     font-weight: var(--ui-regular-font-weight, 400);
     line-height: 1.5;
-  }
-
-  .typography-settings-link {
-    font-size: 0.8125rem; /* 13px */
-    font-weight: 500;
-    line-height: 1.2;
-    color: var(--primary-base);
-    transition: color var(--transition-fast, 150ms ease-in-out);
-  }
-
-  .typography-settings-link:hover {
-    text-decoration: underline;
   }
 
   .chat-column {
@@ -176,33 +162,11 @@
     font-weight: var(--h1-font-weight);
   }
 
-  .typography-h2 {
-    font-size: var(--text-markdown);
-    line-height: var(--h2-line-height);
-    letter-spacing: var(--h2-letter-spacing);
-    font-weight: var(--h2-font-weight);
-  }
-
   .typography-h3 {
     font-size: var(--text-markdown);
     line-height: var(--h3-line-height);
     letter-spacing: var(--h3-letter-spacing);
     font-weight: var(--h3-font-weight);
-  }
-
-  /* UI element typography - mapped to semantic variables */
-  .typography-ui-button {
-    font-size: var(--text-ui-label);
-    line-height: var(--ui-button-line-height);
-    letter-spacing: var(--ui-button-letter-spacing);
-    font-weight: var(--ui-button-font-weight);
-  }
-
-  .typography-ui-caption {
-    font-size: var(--text-micro);
-    line-height: var(--ui-caption-line-height);
-    letter-spacing: var(--ui-caption-letter-spacing);
-    font-weight: var(--ui-caption-font-weight);
   }
 
   /* Markdown typography - all use semantic markdown size */
@@ -211,34 +175,6 @@
     line-height: var(--markdown-body-line-height);
     letter-spacing: var(--markdown-body-letter-spacing);
     font-weight: var(--markdown-body-font-weight);
-  }
-
-  .typography-markdown-h1 {
-    font-size: var(--text-markdown);
-    line-height: var(--markdown-h1-line-height);
-    letter-spacing: var(--markdown-h1-letter-spacing);
-    font-weight: var(--markdown-h1-font-weight);
-  }
-
-  .typography-markdown-h2 {
-    font-size: var(--text-markdown);
-    line-height: var(--markdown-h2-line-height);
-    letter-spacing: var(--markdown-h2-letter-spacing);
-    font-weight: var(--markdown-h2-font-weight);
-  }
-
-  .typography-markdown-h3 {
-    font-size: var(--text-markdown);
-    line-height: var(--markdown-h3-line-height);
-    letter-spacing: var(--markdown-h3-letter-spacing);
-    font-weight: var(--markdown-h3-font-weight);
-  }
-
-  .typography-markdown-h4 {
-    font-size: var(--text-markdown);
-    line-height: var(--markdown-h4-line-height);
-    letter-spacing: var(--markdown-h4-letter-spacing);
-    font-weight: var(--markdown-h4-font-weight);
   }
 }
 
@@ -436,8 +372,7 @@
 [data-message-selecting] .message-content-text > :not([data-message-select-unit], [data-oc-island]),
 [data-message-selecting] .message-content-text > :where([data-oc-island]) > *,
 [data-message-selecting] [data-message-footer],
-[data-message-selecting] [data-turn-row]:not(:has([data-message-select-unit])),
-[data-message-selecting] .oc-recap-hint {
+[data-message-selecting] [data-turn-row]:not(:has([data-message-select-unit])) {
   opacity: 0.4;
   pointer-events: none;
 }

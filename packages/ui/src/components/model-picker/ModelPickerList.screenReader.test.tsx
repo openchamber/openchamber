@@ -113,7 +113,6 @@ const field = () => document.querySelector<HTMLInputElement>('input')!;
 const press = async (key: 'ArrowDown' | 'ArrowUp') => {
   await act(async () => {
     field().dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
-    await new Promise((resolve) => setTimeout(resolve, 50));
   });
 };
 
@@ -130,7 +129,7 @@ const rowName = (row: Element) => (row.getAttribute('aria-labelledby') ?? '')
   .filter(Boolean)
   .join(' ');
 
-const highlightedRow = () => document.querySelector('[role="option"].oc-selected');
+const highlightedRow = () => document.querySelector('[role="option"][data-highlighted]');
 
 test('the search field is a combobox that points at the highlighted row as arrows move', async () => {
   await renderPicker();

@@ -23,7 +23,7 @@ const isRecord = (value: unknown): value is Record<string, unknown> => {
 };
 
 const normalizePatchText = (patch: string): string => {
-    return patch.replace(/\r\n/g, '\n').replace(/\r/g, '\n').trim();
+    return patch.replace(/\r\n?/g, '\n').trimStart().replace(/\n+$/, '');
 };
 
 const normalizeBareUnifiedHeaderLines = (patch: string): string => {
@@ -256,6 +256,7 @@ export const extractFirstChangedLineFromDiff = (diffText: string): number | unde
 
     let currentNewLine: number | undefined;
     let firstHunkStart: number | undefined;
+    let firstRemoval: number | undefined;
     for (const { kind, line } of readDiffLines(diffText)) {
         const hunkMatch = line.match(/^@@\s+-\d+(?:,\d+)?\s+\+(\d+)(?:,\d+)?\s+@@/);
         if (hunkMatch) {
@@ -270,15 +271,15 @@ export const extractFirstChangedLineFromDiff = (diffText: string): number | unde
         if (currentNewLine === undefined) {
             continue;
         }
-        if (kind === 'added') {
-            return currentNewLine;
-        }
+        if (kind === 'file') firstRemoval = undefined;
+        if (kind === 'removed') firstRemoval ??= currentNewLine;
+        if (kind === 'added') return firstRemoval ?? currentNewLine;
         if (line.startsWith(' ')) {
             currentNewLine += 1;
         }
     }
 
-    return firstHunkStart;
+    return firstRemoval ?? firstHunkStart;
 };
 
 export const getFirstChangedLineFromMetadata = (

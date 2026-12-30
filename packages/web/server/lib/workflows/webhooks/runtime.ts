@@ -242,10 +242,7 @@ export const createWorkflowWebhooks = ({
   const pollOnce = async () => {
     const base = await relayBase();
     const hooks = await store.list();
-    if (!base || isBlocked() || hooks.length === 0) {
-      relayError = null;
-      return;
-    }
+    if (!base || isBlocked() || hooks.length === 0) return;
     const { hostEncPubJwk, hostEncPrivateKey } = await identity();
     const states = await Promise.all(hooks.map(async (hook) => ({ id: hook.id, accepting: await isAccepting(hook) })));
     let synced: Awaited<ReturnType<HookRelayClient['sync']>>;

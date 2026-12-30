@@ -1,6 +1,6 @@
 import React from 'react';
 import { toast } from 'sonner';
-import { Button } from '@/components/ui/button';
+import { Button, ButtonFeedback } from '@/components/ui/button';
 import { Icon } from '@/components/icon/Icon';
 import { useThemeSystem } from '@/contexts/useThemeSystem';
 import { useI18n } from '@/lib/i18n';
@@ -94,11 +94,14 @@ export function ThemeImportButton({ installer }: { installer: ThemePackageInstal
         size="sm"
         disabled={busy || customThemesLoading}
         onClick={() => setOpen(true)}
+        aria-busy={busy}
         aria-label={t(busy ? 'settings.themeImport.busy' : 'settings.themeImport.action')}
         className="w-7 px-0 @xl:w-auto @xl:px-2"
       >
-        <Icon name={busy ? 'loader' : 'search'} className={busy ? 'size-3.5 animate-spin' : 'size-3.5'} />
-        <span className="hidden @xl:inline">{t(busy ? 'settings.themeImport.busy' : 'settings.themeImport.action')}</span>
+        <ButtonFeedback state={busy ? 'pending' : null}>
+          <Icon name="search" className="size-3.5" />
+          <span className="hidden @xl:inline">{t('settings.themeImport.action')}</span>
+        </ButtonFeedback>
       </Button>
       <input ref={inputRef} type="file" accept=".json,.jsonc,.octheme" className="hidden" aria-label={t('settings.themeImport.chooseFile')} onChange={handleFile} />
       {open && <ThemeCatalogDialog pickFile={() => void pickFile()} fileBusy={busy} onClose={close} />}

@@ -104,8 +104,9 @@ constructor retains its existing `Object.assign` behavior.
   relay through the lead because the plain list hides owned sessions. The same module hands
   `report.send` to `session-report.js`: the `openchamber_report` tool of a
   session another agent runs. It checks the input (`state` with non-empty
-  `summary`; `waiting` needs `waitingFor` and whole `minutes`
-  from 1 to 1440; `needs-decision` needs `question`; text fields have no
+  `summary`; `waiting` needs `waitingFor`. Optional `waitingOn` names the
+  jobs to follow and optional whole `minutes` from 1 to 1440 appear only
+  on the board. `needs-decision` needs `question`; text fields have no
   character cap because models cannot count characters reliably and burn retries
   on a hard limit, while silent truncation risks dropping a question or result;
   brevity is guided in the tool description and the child note), answers a
@@ -116,7 +117,7 @@ constructor retains its existing `Object.assign` behavior.
   child's link and permissions, but reports to that child, not to its parent.
   An accepted report replaces `metadata.openchamber.report` on the calling
   session through the metadata store, keeping only the fields of the state
-  reported plus `episode` (the wait's first report time, first estimate and
+  reported plus `episode` (the wait's first report time, optional estimate and
   count, `../dispatch-results/`, *What a wait episode is*) and `afterIdleId`, the session's newest idle record at the call
   (`''` when it has none, since a `null` deletes a key in a metadata patch;
   absent when the records could not be read), which ties the report to the
@@ -127,7 +128,7 @@ constructor retains its existing `Object.assign` behavior.
   archives the user's sessions. Its description states what it can do and
   sets no workflow; when to clean up is the lead rules' call
   (`../session-lead/guidance.ts`). `lead.brief` and
-  `lead.digest`, `lead.decisions` and `lead.team` go to `../session-lead/` (`leadActions`).
+  `lead.digest`, `lead.decisions`, `lead.team` and `lead.board` go to `../session-lead/` (`leadActions`).
   The user reads `lead.overview` and `lead.readBrief`, requests `lead.refreshOverview` while viewing
   it and opts into independent review through `lead.strategy`.
 - `session-folders.ts` runs `folder.list`, `folder.create` and `folder.move`
@@ -316,7 +317,21 @@ constructor retains its existing `Object.assign` behavior.
   `openchamber:page-waiting` with the label as title, "Input needed"), while
   a page's answer route can never reach a secret's wait. The chat answers
   through `POST /api/openchamber/secret/answer` with the value or
-  `declined: true`. The route writes the value to
+  `declined: true`. An answer that carries a typed value (`value`, or
+  `values` with any entry, `carriesSecretValue`) is taken only from a window
+  that reaches OpenChamber over HTTPS, through the relay or on this computer
+  (`isSecureOrLocalConnection` in `../security/client-address.ts`, the rule
+  Settings' saved secrets use). Anywhere else it is a `403
+  insecure_connection`: nothing is written or handed to a command and the
+  call keeps waiting, so a window that may send the value can still answer
+  it. A decline, a run that only confirms saved secrets (`values: {}`) and a
+  forget answer carry no value and are taken on any connection. The answer
+  to a card of an isolated space is judged on the host, by the space
+  dispatcher, before it reaches the server inside, which sees only loopback
+  (`spaces/DOCUMENTATION.md`, *Route rules*).
+  `GET /api/openchamber/secret/connection` answers `{ canSendValues }` for the
+  asking window, so the card shows its note before anyone types. The route
+  writes the value to
   `<data-dir>/secrets/<random>` (file `0600` created with `wx`, directory
   `0700`) and only then settles the wait with the path; when the call
   stopped waiting meanwhile, the file is removed and the answer is a `404`.
@@ -349,8 +364,9 @@ constructor retains its existing `Object.assign` behavior.
   asked fields, each non-empty, plus the ones the user ticked to remember;
   the values pass the wait in memory, never through its data. The command
   runs once with `runCommand` from `../spaces/run-command.js`, without a
-  shell, in the session's directory, with the values added to the server's
-  environment, stdin closed, the process tree killed on Stop, a chat message
+  shell, in the session's directory. It removes the inherited UI password
+  and password file path before adding the approved values. It closes stdin
+  and kills the process tree on Stop, a chat message
   or `timeoutMs` (default 2 minutes, at most 10), on every platform that
   module supports, Windows included. stdout and stderr are kept in a 1 MB
   window, every value is replaced by `[secret:NAME]`, and the last 32,000
@@ -556,6 +572,16 @@ constructor retains its existing `Object.assign` behavior.
   `result-returns.ts` holds this registration. A later `session.send` from the
   parent without `returnResult` is only noted there, so the child's next answer
   still reaches the parent at once.
+- A lead calling `session.create` with `ownWork: true` supplies two nonempty
+  strings: `outcome` describes what must be true and why, and `authority`
+  names decisions the child can make. A missing field or a `prompt` alongside
+  them fails before routing or creating a worktree. The control service turns
+  the pair into the initial prompt before choosing a machine, so prompt
+  delivery and reporting follow the usual path. The child also keeps
+  `authority` in its instructions through compaction. Other callers can use
+  this pair or keep their existing `prompt`. Goal Mode is independent.
+  For squads, `handoff.ts` stores the requested outcome as `brief` because
+  retries and discovery reports use the stored `outcome` for the verdict.
 - `session.create` with `ownWork: true` makes a session that is part of the
   calling agent's own work (an operator's child), not one the user asked for.
   It needs a calling session (400 without one) and applies to create only.
@@ -565,7 +591,7 @@ constructor retains its existing `Object.assign` behavior.
   deliver a session's result to itself. A direct call without a calling
   session gets the plain refusal, because `returnResult` would fail there too.
   The session service creates it with `metadata.openchamber` `{ kind:
-  'operator-child', parentID: <caller> }`, session permission rules that
+  'operator-child', parentID: <caller>, authority? }`, session permission rules that
   deny the `question` and `openchamber_secret` tools (OpenCode drops a wholly
   denied tool from the model's list) and allow `openchamber_report`, which
   the managed config denies by default. Before any prompt, `create-session.ts`
@@ -878,10 +904,13 @@ constructor retains its existing `Object.assign` behavior.
   `by: 'user'` makes the carried title user-owned. Explicit creation titles and
   UI renames still record that marker; no metadata migration runs.
 - `wait.list`, `wait.start` and `wait.stop` are the agent's one way to wait,
-  only for the calling session: on the built-in timer and what an extension's
+  only for the calling session: on alarms, timers, scripts and what an extension's
   service follows (`../extension-waits/DOCUMENTATION.md`), and on a pull
   request (`../pr-watch/DOCUMENTATION.md`). `wait.start` takes `source`
-  (`timer`, `pr` or `<extension>/<wait>`) and `args`; `pr` reads `args.url`,
+  (`alarm`, `timer`, `script`, `pr` or `<extension>/<wait>`) and `args`.
+  `alarm` takes `{note,when}` with one condition or an array for the first
+  match. `waitId` replaces an existing wait only after the new one starts.
+  `pr` reads `args.url`,
   or `url` beside it, and is handed to `prWatch`, which keeps its own store.
   `wait.list` merges both stores, `pr` listed after the timer while `prWatch`
   offers it (never inside a space). A pull request's `waitId` is its address,

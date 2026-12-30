@@ -17,6 +17,12 @@ const HOURS_DEFAULT = 24;
 const HOURS_MAX = 7 * 24;
 const REASON_MAX = 500;
 
+const HELPER = `const call = async (action, parameters) => {
+  const r = JSON.parse(await tools.openchamber({ action, parameters }));
+  if (!r.ok) throw Error(r.error.message);
+  return r.data;
+};`;
+
 export const SCRIPT = {
   source: SCRIPT_SOURCE,
   extension: 'OpenChamber',
@@ -27,13 +33,19 @@ export const SCRIPT = {
     'Return a non-empty string, or { wake: "..." }, to wake this session with that text; return nothing, or { state }, to keep waiting.',
     'A run that throws ends the wait with its error, so catch the errors you expect. Tools whose permission asks the user cannot run in a script.',
     'Script waits cannot show chat cards. If openchamber_workflow is available, only workflow.status, workflow.result, workflow.list and workflow.check work here. For other workflow actions, render, secrets or image generation, return {wake: "reason"} and call the tool in chat.',
-    'Each run has 30 seconds and 32 KiB of output. A squad already reports questions, technical failures, silent workers and completion. Example for your own squad: wake when proof is done with work still queued. Replace SQUAD_ID and proof. Use only the requested condition.',
-    `const r = JSON.parse(await tools.openchamber({action:"squad.status",parameters:{squadId:"SQUAD_ID"}}));
-if (!r.ok) throw Error(r.error.message);
-const {tasks,done} = r.data;
-if (tasks.some(t => t.key === "proof" && t.state === "done") && tasks.some(t => t.state === "queued"))
-  return {wake:"Proof ready. Completed: " + done + ", previous check: " + (state?.done ?? "none")};
-return {state:{done}};`,
+    'Each run has 30 seconds and 32 KiB of output. Use alarm for child or task completion and watch.start mode quota for a usage window.',
+    'Every example begins with this helper:',
+    HELPER,
+    'A squad task is done and work still waits:',
+    `const { tasks, done } = await call("squad.status", { squadId: "SQUAD_ID" });
+if (tasks.some(t => t.key === "proof" && t.state === "done") && tasks.some(t => t.state === "queued")) return { wake: "Proof ready, " + done + " tasks done, work still queued" };`,
+    'More than 10 tasks wait, or the oldest waits over an hour:',
+    `const s = await call("squad.status", { squadId: "SQUAD_ID" });
+if (s.queued > 10 || s.now - (s.oldestQueuedAt ?? s.now) > 3600000) return { wake: s.queued + " tasks queued, " + s.claimable + " could start now" };`,
+    'A landing task shows no activity for 40 minutes:',
+    `const { tasks, now } = await call("squad.status", { squadId: "SQUAD_ID" });
+const t = tasks.find(t => t.key === "land");
+if (t?.state === "running" && now - (t.progressAt ?? t.claimedAt) > 2400000) return { wake: "Landing idle for 40 minutes: " + (t.progress?.summary ?? "no report") };`,
   ].join(' '),
   params: {
     code: { type: 'string', description: `The script, at most ${SCRIPT_CODE_MAX} characters`, required: true },

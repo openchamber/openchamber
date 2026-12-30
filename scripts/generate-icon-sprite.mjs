@@ -107,11 +107,6 @@ const customIconData = new Map([
     "panel-left",
     `<path fill="currentColor" fill-rule="evenodd" d="M5 3H19A3 3 0 0 1 22 6V19A3 3 0 0 1 19 22H5A3 3 0 0 1 2 19V6A3 3 0 0 1 5 3ZM5 5A1 1 0 0 0 4 6V19A1 1 0 0 0 5 20H19A1 1 0 0 0 20 19V6A1 1 0 0 0 19 5ZM7 5H9V20H7Z"/>`,
   ],
-  // Command Code — corner squares + center square (official logo geometry).
-  [
-    "command-code",
-    `<path fill="currentColor" d="M5.8 5.8h4.8v4.8h-4.8Z M13.4 5.8h4.8v4.8h-4.8Z M10.6 10.6h2.8v2.8h-2.8Z M5.8 13.4h4.8v4.8h-4.8Z M13.4 13.4h4.8v4.8h-4.8Z"/>`,
-  ],
   // Linear logo, adapted from the supplied 100x100 mark to the 24x24 sprite viewBox.
   [
     "linear",
@@ -220,14 +215,7 @@ function nameToRi(kebab) {
   // "arrow-down-sline" → RiArrowDownSline
   const parts = kebab.split("-")
   let result = "Ri"
-  for (let i = 0; i < parts.length; i++) {
-    const part = parts[i]
-    if (i > 0 && /^\d/.test(part)) {
-      result += part[0].toUpperCase() + part.slice(1)
-    } else {
-      result += part.charAt(0).toUpperCase() + part.slice(1)
-    }
-  }
+  for (const part of parts) result += part.charAt(0).toUpperCase() + part.slice(1)
   return result
 }
 

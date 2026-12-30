@@ -1,12 +1,19 @@
 import { cva } from 'class-variance-authority';
 
+import './control-states.css';
+
+const NEUTRAL_FOCUS = 'oc-control-focus outline-none';
+
 export const dropdownTriggerVariants = cva(
   [
-    'oc-surface-elevated oc-raised flex items-center justify-between gap-1.5 rounded-md bg-[var(--surface-background)] dark:bg-surface-elevated',
-    'aria-invalid:[--oc-raised-edge:var(--status-error)]',
-    'typography-ui-label whitespace-nowrap outline-none text-start',
-    'hover:[background-image:linear-gradient(var(--interactive-hover),var(--interactive-hover))] data-[popup-open]:[background-image:linear-gradient(var(--interactive-active),var(--interactive-active))]',
-    'focus-visible:outline-none',
+    'flex items-center justify-between gap-1.5 rounded-md border-0 text-foreground shadow-none',
+    'bg-[color-mix(in_srgb,var(--foreground)_6%,transparent)] dark:bg-[color-mix(in_srgb,var(--foreground)_7%,transparent)]',
+    'hover:bg-[color-mix(in_srgb,var(--foreground)_9%,transparent)] dark:hover:bg-[color-mix(in_srgb,var(--foreground)_10%,transparent)]',
+    'data-[popup-open]:bg-[color-mix(in_srgb,var(--foreground)_11%,transparent)] dark:data-[popup-open]:bg-[color-mix(in_srgb,var(--foreground)_12%,transparent)]',
+    'typography-ui-label whitespace-nowrap text-start transition-colors duration-150',
+    NEUTRAL_FOCUS,
+    'aria-invalid:outline-solid aria-invalid:outline-1 aria-invalid:-outline-offset-1 aria-invalid:outline-[var(--status-error)]',
+    'forced-colors:outline-solid forced-colors:outline-1 forced-colors:-outline-offset-1',
     'disabled:cursor-not-allowed disabled:opacity-50',
     "[&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='text-'])]:text-muted-foreground",
   ].join(' '),
@@ -24,4 +31,4 @@ export const dropdownTriggerVariants = cva(
   },
 );
 
-export const INLINE_DROPDOWN_TRIGGER_CLASS = 'inline-grid h-8 w-max max-w-full min-w-0 grid-flow-col auto-cols-max items-center rounded-md border-0 bg-transparent dark:bg-transparent shadow-none select-none transition-colors data-[popup-open]:bg-interactive-hover/50';
+export const INLINE_DROPDOWN_TRIGGER_CLASS = `inline-grid h-8 w-max max-w-full min-w-0 grid-flow-col auto-cols-max items-center rounded-md border-0 bg-transparent dark:bg-transparent shadow-none select-none [&_.text-muted-foreground]:transition-colors enabled:hover:[&_.text-muted-foreground]:text-foreground data-[popup-open]:[&_.text-muted-foreground]:text-foreground ${NEUTRAL_FOCUS}`;

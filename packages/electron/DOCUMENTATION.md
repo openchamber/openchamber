@@ -104,7 +104,11 @@ desktop with a flat tint and hide the defect.
 The preload observes card sizes, slot visibility and the end of opacity
 transitions. A detached center card can fade in without resizing. Never
 observe the whole workspace subtree: scrolling, streaming and terminal output
-do not change the backdrop. Compute gaps in native points and round opaque
+do not change the backdrop. Every dropped layout makes main blur the whole
+window and then rebuild the strips, so the preload drops one only when card
+bounds changed. A new root class (an open menu or dialog adds one), a new element
+around the cards and an observer's first report re-measure and send nothing
+while the bounds stay the same. Compute gaps in native points and round opaque
 bounds inward, leaving the top and bottom corner radii over live blur.
 
 #### Window lifecycle
@@ -140,7 +144,7 @@ bounds inward, leaving the top and bottom corner radii over live blur.
 - Only windows using the default runtime can inherit its credentials. A resolved null or empty client token means the window has no token, including when Mini Chat opens from it.
 - Empty startup headers remain unexposed until resolved: contextBridge globals are read-only and would otherwise block the real headers. Boot outcomes stay writable through the main-world initialization script so later host navigation can refresh them. Safe-start state is read synchronously before application scripts restore a crashing layout, and the splash never consumes it.
 - Persisted desktop identity deduplicates re-authentication on remote servers. Remote connections use the ordinary desktop client kind; only this machine's embedded server, including its own LAN interfaces on the listening port, receives desktop-local privileges. Display metadata never determines authorization.
-- One install holds one client token per server, shared by all its windows. When a window unlocks and stores the new token (`desktop_hosts_set` with `renewedClientTokenServer`, `client-token-sharing.mjs`), main sends it to the app's other windows (`openchamber:client-token-renewed`), and each adopts it only for the server it is on: a window can switch servers in the renderer without main knowing, and app windows can already read every saved token. Other hosts writes never share a token, because their list may hold a revoked one. Remote-served pages never receive it.
+- One install holds one client token per server, shared by all its windows. When a window unlocks and stores the new token (`desktop_hosts_set` with `renewedClientTokenServer` and `renewedClientToken`, `client-token-sharing.mjs`), main sends it to the app's other windows (`openchamber:client-token-renewed`) once for each saved machine that now holds it (`owner`), with that machine's own address. A window on a saved machine adopts only its own machine's token, any other window only when no other machine is saved at that address (`isShared`): two SSH machines can hold one local port in turn. A window can switch servers in the renderer without main knowing, and app windows can already read every saved token. Other hosts writes never share a token, because their list may hold a revoked one. Remote-served pages never receive it.
 - Host storage retains both direct and relay transports so renderer-selected direct addresses remain trusted. Relay public keys are checked at storage time; one-time pairing grants are never persisted. Relay-capable windows bootstrap local UI and let the renderer choose transport, because a failed direct leg does not make the relay unreachable. Every direct probe of a paired host, the one at startup included, passes the relay's `serverId`: the saved address may belong to another machine by now, so the token and headers go out only after `/health` confirms that identity.
 - Connect links require explicit consent before storing credentials or changing the destination of API traffic. Confirmed pairing and relay activation run in the main renderer, which owns the E2EE client. One-time secrets leave their queue only for that renderer and are never logged. Extension-install links likewise require confirmation and an HTTPS repository before fetching.
 - Opening a project in an editor over SSH takes the SSH instance from the host the calling window reports, and the SSH command from that instance's live tunnel, not the saved one, which takes effect only on the next connect. The request carries the runtime key the page read when the user clicked, only to confirm it: when the window has switched instance or the tunnel has reconnected since, checked again right before the launch, the request is refused instead of opening one instance's path on another. Like the local open commands it stays out of `COMMANDS_SAFE_FOR_REMOTE`, so only app pages reach it.
@@ -208,7 +212,9 @@ The early window reads it before choosing a material. Keep platform support
 separate from the preference so an opaque window can enable blur in place.
 After a successful write, every workspace changes material together. On
 macOS it also drops its old geometry, and while the preference is off,
-layout events cannot restart the backdrop.
+layout events cannot restart the backdrop. It also gets the opaque splash
+colour behind the page: on a clear background, tiles Chromium has not drawn yet
+show the desktop.
 The renderer uses the solid web theme, including any custom window tint.
 
 AppKit's sidebar material blurs what is behind a main window. The renderer lets it show only through the workspace tint. Both the early window and later windows use the same options. Linux's opt-in alpha channel is a separate feature that lets the theme control individual surfaces.

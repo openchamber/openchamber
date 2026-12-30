@@ -18,6 +18,7 @@ import {
   type ShareRecipient,
 } from '@/lib/share-pages/api';
 
+import { useCopyConfirmation } from '../useCopyConfirmation';
 import { OpenChamberBadge } from './accountBadges';
 import { ContactChoice } from './ContactChoice';
 import { formatMoment, formatTimeLeft, useMinuteClock } from './recipientTime';
@@ -159,7 +160,7 @@ export function RecipientRow({ sessionId, callId, recipient, documentReady, dism
           {account ? <OpenChamberBadge /> : null}
         </span>
         <span className="col-start-1 row-start-2 flex min-w-0 flex-1 items-center gap-1 text-muted-foreground" style={look.color ? { color: look.color } : undefined}>
-          {recipient.status === 'preparing' || busy ? <Spinner className="size-3 shrink-0" aria-hidden /> : look.icon ? <Icon name={look.icon} className="size-3.5 shrink-0" /> : null}
+          {recipient.status === 'preparing' ? <Spinner className="size-3.5" aria-hidden /> : look.icon ? <Icon name={look.icon} className="size-3.5 shrink-0" /> : null}
           <span className={viewer ? 'min-w-0' : 'min-w-0 truncate'}>
             {look.text}
             {timeLeft ? <span className="text-muted-foreground"> · {t('chat.sharePage.expires', { time: timeLeft })}</span> : null}
@@ -168,8 +169,8 @@ export function RecipientRow({ sessionId, callId, recipient, documentReady, dism
         {canResend || canCancel || canDismiss ? (
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <Button type="button" size="xs" variant="ghost" className="col-start-2 row-span-2 row-start-1 shrink-0 pointer-coarse:size-9" disabled={busy} aria-label={t('chat.sharePage.recipientActions', { label: recipient.label })}>
-                <Icon name="more" className="size-3.5" />
+              <Button type="button" size="xs" variant="ghost" className="col-start-2 row-span-2 row-start-1 shrink-0 pointer-coarse:size-9" disabled={busy} aria-busy={busy} aria-label={t('chat.sharePage.recipientActions', { label: recipient.label })}>
+                {busy ? <Spinner className="size-3.5" aria-hidden /> : <Icon name="more" className="size-3.5" />}
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end">
@@ -222,21 +223,18 @@ export function RecipientRow({ sessionId, callId, recipient, documentReady, dism
 
 function CopyButton({ icon, label, value }: { icon: IconName; label: string; value: string }) {
   const { t } = useI18n();
-  const [copied, setCopied] = React.useState(false);
-  React.useEffect(() => {
-    if (!copied) return;
-    const timer = window.setTimeout(() => setCopied(false), 1500);
-    return () => window.clearTimeout(timer);
-  }, [copied]);
+  const confirmation = useCopyConfirmation();
+  const copied = confirmation.copied === value;
   const copy = async () => {
     const result = await copyTextToClipboard(value);
-    if (result.ok) setCopied(true);
+    if (result.ok) confirmation.confirm(value);
     else toast.error(t('chat.sharePage.copyFailed'));
   };
   return (
     <Button type="button" size="sm" variant="outline" className="pointer-coarse:h-9" onClick={() => { void copy(); }}>
       <Icon name={copied ? 'check' : icon} className="size-3.5" />
       {label}
+      <span role="status" className="sr-only">{copied ? t('chat.messageBody.toast.copied') : null}</span>
     </Button>
   );
 }

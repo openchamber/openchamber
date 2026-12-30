@@ -34,13 +34,12 @@ export const usePendingKnowledgeDeletes = (): ReadonlySet<string> => (
   React.useSyncExternalStore(subscribe, () => snapshot, () => snapshot)
 );
 
-export const scheduleKnowledgeDelete = ({ key, message, undoLabel, run, onFailure, undoWindowMs = UNDO_WINDOW_MS }: {
+export const scheduleKnowledgeDelete = ({ key, message, undoLabel, run, onFailure }: {
   key: string;
   message: string;
   undoLabel: string;
   run: () => Promise<boolean>;
   onFailure: () => void;
-  undoWindowMs?: number;
 }): void => {
   if (pendingKeys.has(key)) return;
   pendingKeys.add(key);
@@ -57,10 +56,10 @@ export const scheduleKnowledgeDelete = ({ key, message, undoLabel, run, onFailur
       publish();
       if (!ok) onFailure();
     });
-  }, undoWindowMs);
+  }, UNDO_WINDOW_MS);
 
   toastId = toast.message(message, {
-    duration: undoWindowMs,
+    duration: UNDO_WINDOW_MS,
     action: {
       label: undoLabel,
       onClick: () => {

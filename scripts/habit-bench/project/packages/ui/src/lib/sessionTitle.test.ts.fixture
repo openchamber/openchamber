@@ -1,0 +1,9 @@
+import { expect, test } from 'bun:test';
+import { sessionTitle } from './sessionTitle';
+
+test('falls back when the session has no title', () => {
+  expect(sessionTitle({ id: '1', directory: '/repo' })).toBe('New session');
+});
+test('cuts a long title', () => {
+  expect(sessionTitle({ id: '1', directory: '/repo', title: 'a'.repeat(50) })).toBe(`${'a'.repeat(40)}…`);
+});

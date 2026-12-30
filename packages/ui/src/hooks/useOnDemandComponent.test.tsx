@@ -115,3 +115,65 @@ test('reports a failed load and tries again on the next open', () => withDom(asy
     console.error = originalConsoleError;
   }
 }));
+
+test('a preloaded view is in the first commit', () => withDom(async () => {
+  const { preloadableComponent } = await import('./useOnDemandComponent');
+  let imports = 0;
+  const View = preloadableComponent(async () => { imports += 1; return { Loaded }; }, (module) => module.Loaded);
+  View.preload();
+  await Promise.resolve();
+  await Promise.resolve();
+
+  const { createRoot } = await import('react-dom/client');
+  const { flushSync } = await import('react-dom');
+  const container = document.createElement('div');
+  const root = createRoot(container);
+  await act(async () => {
+    flushSync(() => root.render(<React.Suspense fallback={<i>waiting</i>}><View label="changes" /></React.Suspense>));
+    expect(container.innerHTML).toBe('<span data-loaded="true">changes</span>');
+  });
+  expect(imports).toBe(1);
+  await act(async () => root.unmount());
+}));
+
+test('a view that is still loading shows no fallback and appears once its module arrives', () => withDom(async () => {
+  const { preloadableComponent } = await import('./useOnDemandComponent');
+  let arrive = () => {};
+  const module = new Promise<{ Loaded: typeof Loaded }>((resolve) => { arrive = () => resolve({ Loaded }); });
+  const View = preloadableComponent(() => module, (loaded) => loaded.Loaded);
+  const { root, container } = await mount(<React.Suspense fallback={<i>waiting</i>}><View label="changes" /></React.Suspense>);
+  expect(container.innerHTML).toBe('');
+
+  await act(async () => { arrive(); await module; });
+  expect(container.textContent).toBe('changes');
+  await act(async () => root.unmount());
+}));
+
+test('a view whose preload failed loads on open, and a broken module reaches the error boundary', () => withDom(async () => {
+  const { preloadableComponent } = await import('./useOnDemandComponent');
+  let broken = true;
+  const View = preloadableComponent(async () => {
+    if (broken) throw new Error('module is broken');
+    return { Loaded };
+  }, (module) => module.Loaded);
+  class Boundary extends React.Component<React.PropsWithChildren, { message: string }> {
+    state = { message: '' };
+    static getDerivedStateFromError = (error: Error) => ({ message: error.message });
+    render() { return this.state.message || this.props.children; }
+  }
+  const originalConsoleError = console.error;
+  console.error = () => {};
+  try {
+    View.preload();
+    const failed = await mount(<Boundary><View label="changes" /></Boundary>);
+    expect(failed.container.textContent).toBe('module is broken');
+    await act(async () => failed.root.unmount());
+  } finally {
+    console.error = originalConsoleError;
+  }
+
+  broken = false;
+  const { root, container } = await mount(<Boundary><View label="changes" /></Boundary>);
+  expect(container.textContent).toBe('changes');
+  await act(async () => root.unmount());
+}));

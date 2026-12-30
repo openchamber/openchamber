@@ -11,7 +11,7 @@ import { LinkPanelContext } from '@/components/chat/markdown/markdownFileReferen
 import { dropFormDraft, formDraftScope, formSignatureOf, loadFormDraft, saveFormDraft, subscribeFormDraft } from '@/components/chat/formDrafts';
 import { isChatActionUnavailable, useChatActionUnavailable } from '@/components/connection/connectionRecovery';
 import { toast } from '@/components/ui';
-import { Button } from '@/components/ui/button';
+import { Button, ButtonFeedback } from '@/components/ui/button';
 import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
 import { resolveEffectiveDirectory } from '@/hooks/useEffectiveDirectory';
 import { useI18n } from '@/lib/i18n';
@@ -147,7 +147,9 @@ export const OverviewAnswer: React.FC<{
         {layout === 'mobile' ? <div>{questions}</div> : <ScrollableOverlay outerClassName="max-h-[50vh]" className="overscroll-contain" disableHorizontal>{questions}</ScrollableOverlay>}
       </LinkPanelContext.Provider>
       <div className="flex flex-wrap items-center gap-2">
-        <Button size="xs" disabled={!canSubmit} onClick={() => void submit()}>{t('chat.formCard.submit')}</Button>
+        <Button size="xs" disabled={!canSubmit} aria-busy={sending || undefined} onClick={() => void submit()}>
+          <ButtonFeedback state={sending ? 'pending' : null}>{t('chat.formCard.submit')}</ButtonFeedback>
+        </Button>
         {answered ? (
           <>
             <Button size="xs" variant="ghost" onClick={onClose}>{t('dialog.common.actions.close')}</Button>

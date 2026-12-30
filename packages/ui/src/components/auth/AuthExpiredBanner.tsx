@@ -20,11 +20,11 @@ export const AuthExpiredBanner: React.FC = () => {
     >
       <div
         role="alert"
-        className="oc-glass-popover oc-glass-floating pointer-events-auto flex items-center gap-3 rounded-lg px-3 py-2"
+        className="oc-glass-popover oc-glass-floating pointer-events-auto flex min-w-0 items-center gap-3 rounded-xl py-2 pe-2 ps-3"
       >
-        <Icon name="lock" className="size-4 flex-shrink-0" style={{ color: 'var(--status-error)' }} />
-        <span className="typography-ui-label text-foreground">{t('sessionAuth.expired.banner')}</span>
-        <Button size="xs" variant="outline" onClick={markReauthenticating} className="normal-case">
+        <Icon name="lock" className="size-4 shrink-0 text-[var(--status-error)]" />
+        <span className="min-w-0 typography-ui-label text-foreground">{t('sessionAuth.expired.banner')}</span>
+        <Button size="sm" variant="outline" onClick={markReauthenticating}>
           {t('sessionAuth.expired.loginAction')}
         </Button>
       </div>

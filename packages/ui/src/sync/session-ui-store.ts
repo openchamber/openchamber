@@ -52,8 +52,8 @@ import { resolveProjectForSessionDirectory } from "@/lib/projectResolution"
 import { resolveDraftProjectForDirectory, resolveLastUsedMachine } from "./draft-project"
 import { isCheckoutRoot } from "@/lib/worktrees/integrateCheckouts"
 import type { ReadOnlySessionAssociation } from "@/lib/worktrees/readOnlySessionAssociation"
-import { admitSession, confirmNestedSessionTrust, isMachineWorktreeOfProject, isSessionAdmitted, nestedLineageProject, resolveAdmittedSessionProject, resolveProjectRefForWorktreeDirectory, withAdmittedLineage } from "./session-admission"
-import { admitUnlistedSession } from "./unlisted-session"
+import { confirmNestedSessionTrust, isMachineWorktreeOfProject, isSessionAdmitted, nestedLineageProject, resolveAdmittedSessionProject, resolveProjectRefForWorktreeDirectory, withAdmittedLineage } from "./session-admission"
+import { openSessionOnceAdmitted } from "./session-opening"
 import { isSessionDirectoryAdmitted } from "./session-admission-rule"
 import { revertAndReportFiles } from "./revert-outcome"
 import {
@@ -115,6 +115,7 @@ import { useSessionWorktreeStore } from "./session-worktree-store"
 import { getAttachedSessionDirectory } from "./session-worktree-contract"
 import type { SetCurrentSessionOptions } from "./session-selection-options"
 import { captureRuntimeInstance, getRuntimeKey, isTransientRuntimeKey } from "@/lib/runtime-switch"
+import { endAppStart } from "./start-chat"
 import { clearLastActiveSession, persistLastActiveSession, readLastActiveSession } from "./last-session-cache"
 import { createSessionDraftId, useSessionDraftsStore } from "@/stores/useSessionDraftsStore"
 import { persistWorktreeTopology, readPersistedWorktreeTopology } from "./worktree-topology-cache"
@@ -349,7 +350,6 @@ export type SessionUIState = {
   clearError: () => void
   markSessionAsOpenChamberCreated: (sessionId: string) => void
   isOpenChamberCreatedSession: (sessionId: string) => boolean
-  initializeNewOpenChamberSession: (sessionId: string, agents: unknown[]) => void
   setWorktreeMetadata: (sessionId: string, metadata: WorktreeMetadata | null, cwd?: string) => void
   overrideNewSessionDraftTarget: (options: Record<string, unknown>) => void
   resolvePendingDraftWorktreeTarget: (requestId: string, directory: string | null, options?: Record<string, unknown>) => void
@@ -974,7 +974,6 @@ const saveDraftSessionSelection = (sessionId: string, selection: DraftSessionSel
     useSelectionStore.getState().saveAgentModelVariantForSession(sessionId, effectiveDraftAgent, selection.providerID, selection.modelID, variantOverride)
   }
 
-  useSessionUIStore.getState().initializeNewOpenChamberSession(sessionId, configState.agents ?? [])
   return effectiveDraftAgent
 }
 
@@ -1142,12 +1141,10 @@ export const useSessionUIStore = create<SessionUIState>()((set, get) => ({
       } else if (!directory || !isSessionAdmitted(directory)) {
         const isCurrentRuntime = captureRuntimeInstance()
         const stillSelected = () => navigationRevision === admissionNavigationRevision && isCurrentRuntime()
-        void (async () => {
-          const admitted = directory
-            ? await admitSession(id, directory, true, stillSelected)
-            : await admitUnlistedSession(id, { activeDirectory: get().currentSessionDirectory ?? opencodeClient.getDirectory() }, stillSelected)
-          if (admitted && stillSelected()) get().setCurrentSession(id, admitted, options)
-        })().catch((error) => console.warn('[session-admission] Could not open the session:', error))
+        openSessionOnceAdmitted({
+          sessionId: id, directory, activeDirectory: get().currentSessionDirectory ?? opencodeClient.getDirectory(), stillSelected,
+          select: (admitted) => get().setCurrentSession(id, admitted, options),
+        })
         return
       }
       directoryHint = directory
@@ -1318,11 +1315,10 @@ export const useSessionUIStore = create<SessionUIState>()((set, get) => ({
     }
   },
 
-
-
   openNewSessionDraft: (options) => {
-    if (!options?.automatic) admissionNavigationRevision += 1
     if (!options?.automatic) {
+      admissionNavigationRevision += 1
+      endAppStart()
       clearLastActiveSession(runtimeMemoryKey())
     }
     const projectsState = useProjectsStore.getState()
@@ -1618,10 +1614,6 @@ export const useSessionUIStore = create<SessionUIState>()((set, get) => ({
     }),
 
   isOpenChamberCreatedSession: (sessionId) => get().webUICreatedSessions.has(sessionId),
-
-  initializeNewOpenChamberSession: () => {
-    // Stub — was a no-op in old store
-  },
 
   setWorktreeMetadata: (sessionId, metadata, cwd) => {
     if (metadata) {

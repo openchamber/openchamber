@@ -990,6 +990,19 @@ echo 'ref: ${ref}' > '${elsewhereHead}'
   });
 });
 
+describe('rewriteExport: file addresses', () => {
+  it.each([
+    ['a space', 'file:///old/my%20file.txt', 'file:///new/my%20file.txt'],
+    ['# and ? in the name', 'file:///old/a%23b%3Fc.txt', 'file:///new/a%23b%3Fc.txt'],
+    ['a range after the path', 'file:///old/a.txt?start=3&end=9', 'file:///new/a.txt?start=3&end=9'],
+    ['a bare percent sign', 'file:///old/100%.txt', 'file:///new/100%.txt'],
+    ['a file elsewhere', 'file:///other/100%.txt', 'file:///other/100%.txt'],
+  ])('keeps %s', (_name, uri, expected) => {
+    const { messages } = rewriteExport({ info: { id: ID }, messages: [{ id: 'msg_a', text: uri }] }, [['/old', '/new']], 'ses_copy', {});
+    expect(messages[0].text).toBe(expected);
+  });
+});
+
 describe('rewriteExport: the waiting sign', () => {
   const sign = { forMessageID: 'msg_a1', at: 10, waits_reader: true };
   const movedSign = (time) => rewriteExport(

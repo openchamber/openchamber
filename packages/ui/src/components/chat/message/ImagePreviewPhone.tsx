@@ -58,7 +58,7 @@ type ImagePreviewProps = ToolPreviewLifecycle & {
     onOpenChange: (open: boolean) => void;
 };
 
-const BAR_HEIGHT = 56;
+const BAR_HEIGHT = 44;
 const CHECKER_SQUARE = 12;
 const PAGE_GAP = 24;
 const SR_ONLY = 'sr-only';
@@ -478,7 +478,7 @@ export const ImagePreviewPhone: React.FC<ImagePreviewProps> = ({ popup, editor, 
                                 title={t('chat.imageViewer.tooLarge')}
                                 actions={download ? (
                                     <Button type="button" variant="outline" size="sm" onClick={download}>
-                                        <Icon name="download" className="me-2 size-4" />
+                                        <Icon name="download" className="size-4" />
                                         {t('chat.image.download')}
                                     </Button>
                                 ) : undefined}
@@ -491,7 +491,7 @@ export const ImagePreviewPhone: React.FC<ImagePreviewProps> = ({ popup, editor, 
                                 title={t('common.image.loadFailed')}
                                 actions={(
                                     <Button type="button" variant="outline" size="sm" onClick={retry}>
-                                        <Icon name="refresh" className="me-2 size-4" />
+                                        <Icon name="refresh" className="size-4" />
                                         {t('common.image.retry')}
                                     </Button>
                                 )}
@@ -503,7 +503,7 @@ export const ImagePreviewPhone: React.FC<ImagePreviewProps> = ({ popup, editor, 
                         ref={headerRef}
                         data-image-title-row=""
                         inert={chromeHidden}
-                        className={cn('oc-window-top absolute inset-x-0 top-0 bg-background pt-[var(--oc-safe-area-top)]', chromeClass)}
+                        className={cn('oc-window-top absolute inset-x-0 top-0 bg-background pt-[var(--oc-mobile-header-top)]', chromeClass)}
                     >
                         <div className={MOBILE_HEADER_CLASS}>
                             <button type="button" className={MOBILE_HEADER_BUTTON_CLASS} aria-label={t('chat.toolOutputDialog.image.closeAria')} onClick={close}>

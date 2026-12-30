@@ -12,6 +12,7 @@ import { useUpdateStore } from '@/stores/useUpdateStore';
 import { updateProgressPercent } from '@/components/ui/updateProgress';
 import { useShallow } from 'zustand/react/shallow';
 import { Spinner } from '@/components/ui/spinner';
+import { StableLabel } from '@/components/ui/StableLabel';
 
 type Props = {
   onOpenSettings: () => void;
@@ -20,7 +21,7 @@ type Props = {
   showUpdateButton?: boolean;
 };
 
-const footerButtonClassName = 'inline-flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground hover:bg-interactive-hover/50 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring';
+const footerButtonClassName = 'inline-flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground hover:text-foreground oc-control-focus outline-none';
 
 function UpdateIndicator({ label, open }: { label: string; open: () => void }) {
   const { t } = useI18n();
@@ -38,6 +39,8 @@ function UpdateIndicator({ label, open }: { label: string; open: () => void }) {
   const failed = state.transfer?.status === 'failed' || state.error;
   const value = counting ? t('common.duration.secondsCompact', { seconds: Math.ceil(state.remaining / 1000) })
     : downloading && progress?.total ? `${updateProgressPercent(progress)}%` : null;
+  const widestValue = counting ? t('common.duration.secondsCompact', { seconds: 30 }) : '100%';
+  const tone = failed ? 'text-[var(--status-error)]' : state.ready && !waiting && !counting ? 'text-[var(--status-success)]' : 'text-[var(--status-info)]';
   const fraction = counting ? Math.min(1, Math.max(0, state.remaining / 30000)) : updateProgressPercent(progress) / 100;
   const hint = busy ? t('updateDialog.status.restarting') : counting ? t('updateDialog.restartIn', { time: value ?? '' })
     : waiting ? t('updateDialog.waiting') : downloading ? t('updateDialog.status.downloading')
@@ -46,14 +49,13 @@ function UpdateIndicator({ label, open }: { label: string; open: () => void }) {
     <Tooltip>
       <TooltipTrigger asChild>
         <button type="button" onClick={open} aria-label={`${hint}${downloading && value ? ` ${value}` : ''}`}
-          className={cn(footerButtonClassName, 'w-auto min-w-6 max-w-[55%] shrink-0 gap-1.5 px-1 typography-meta tabular-nums [&_svg]:shrink-0',
-            failed ? 'text-[var(--status-error)]' : state.ready && !waiting && !counting ? 'text-[var(--status-success)]' : 'text-[var(--status-info)]')}>
-          {busy || (downloading && !value) ? <Spinner className="size-4" /> : value ? <>
-            <svg className="size-4 -rotate-90" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+          className={cn(footerButtonClassName, 'w-auto min-w-6 max-w-[55%] shrink-0 gap-1.5 px-1 typography-meta tabular-nums [&_svg]:shrink-0')}>
+          {busy || (downloading && !value) ? <Spinner className={cn('size-4', tone)} /> : value ? <>
+            <svg className={cn('size-4 -rotate-90', tone)} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
               <circle cx="8" cy="8" r="6" opacity=".22" />
               <circle cx="8" cy="8" r="6" pathLength="1" strokeDasharray={`${fraction} 1`} />
-            </svg>{value}
-          </> : <Icon name={waiting ? 'time' : failed ? 'alert' : state.ready ? 'check' : 'download'} className="size-4" />}
+            </svg><StableLabel value={value} variants={[widestValue]} />
+          </> : <Icon name={waiting ? 'time' : failed ? 'alert' : state.ready ? 'check' : 'download'} className={cn('size-4', tone)} />}
           {!value && <span className="truncate">{hint}</span>}
         </button>
       </TooltipTrigger>
@@ -100,7 +102,7 @@ export function SidebarFooter({
       ) : null}
       {showUpdateButton && <UpdateIndicator label={updateLabel} open={onOpenUpdate} />}
       {showRuntimeButtons ? (
-        <DesktopInstanceMenu className="ms-auto inline-flex h-6 min-w-0 max-w-[12rem] items-center gap-1.5 rounded-md px-2 text-muted-foreground hover:bg-interactive-hover/50 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" />
+        <DesktopInstanceMenu className="ms-auto inline-flex h-6 min-w-0 max-w-[12rem] items-center gap-1.5 rounded-md px-2 text-muted-foreground hover:text-foreground oc-control-focus outline-none" />
       ) : null}
     </div>
   );

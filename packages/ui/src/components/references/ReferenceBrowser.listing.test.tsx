@@ -29,6 +29,8 @@ Object.assign(globalThis, {
   window: browser, document: browser.document, navigator: browser.navigator, localStorage: browser.localStorage,
   Element: browser.Element, HTMLElement: browser.HTMLElement, Node: browser.Node, Text: browser.Text,
   HTMLInputElement: browser.HTMLInputElement, SVGElement: browser.SVGElement,
+  HTMLImageElement: browser.HTMLImageElement, HTMLTextAreaElement: browser.HTMLTextAreaElement,
+  HTMLAnchorElement: browser.HTMLAnchorElement, sessionStorage: browser.sessionStorage,
   Event: browser.Event, CustomEvent: browser.CustomEvent, KeyboardEvent: browser.KeyboardEvent, MouseEvent: browser.MouseEvent,
   MutationObserver: browser.MutationObserver, ResizeObserver: browser.ResizeObserver,
   IntersectionObserver: VisibleSentinelObserver,
@@ -118,7 +120,7 @@ const flush = async () => {
 };
 
 /** `directory` keeps each test's lists apart: the list cache outlives a mount. */
-const show = async (directory: string, { isMobile = false }: { isMobile?: boolean } = {}): Promise<void> => {
+const show = async (directory: string, { isMobile = false, view }: { isMobile?: boolean; view?: React.ReactNode } = {}): Promise<void> => {
   const [{ useReferenceBrowser }, { ReferenceBrowserList, ReferenceBrowserSearch }, { I18nProvider }, { RuntimeAPIContext }, { createWebAPIs }, { useSourceControlProviderRegistry }, { githubLikeDescriptor }] = await Promise.all([
     import('./useReferenceBrowser'),
     import('./ReferenceBrowser'),
@@ -158,7 +160,7 @@ const show = async (directory: string, { isMobile = false }: { isMobile?: boolea
     root.render(
       <I18nProvider>
         <RuntimeAPIContext.Provider value={apis}>
-          <Harness />
+          {view ?? <Harness />}
         </RuntimeAPIContext.Provider>
       </I18nProvider>,
     );
@@ -224,6 +226,56 @@ describe('pages a label filter leaves empty', () => {
     // The end of the list never left view; nothing was scrolled or reopened.
     expect(reads.map((read) => read.page)).toEqual([1, 2, 3]);
     expect(listed()).toEqual(['#9 bug,docs']);
+  });
+});
+
+describe("the picker's search field", () => {
+  test('an Enter that accepts an IME candidate attaches nothing', async () => {
+    answer = () => ({ items: [issue(1, [])], hasMore: false });
+    const [{ ReferencePickerDialog }, { useUIStore }] = await Promise.all([
+      import('./ReferencePickerDialog'),
+      import('@/stores/useUIStore'),
+    ]);
+    const wasMobile = useUIStore.getState().isMobile;
+    useUIStore.setState({ isMobile: true });
+    try {
+      let confirmed = 0;
+      const openChanges: boolean[] = [];
+      await show('/work/composing', {
+        view: (
+          <ReferencePickerDialog
+            open
+            onOpenChange={(open) => { openChanges.push(open); }}
+            source="repository"
+            purpose="attach"
+            selection="single"
+            directory="/work/composing"
+            initialGitHubKind="issue"
+            onConfirm={async () => { confirmed += 1; return null; }}
+          />
+        ),
+      });
+      expect(document.querySelectorAll('[role="option"]')).toHaveLength(1);
+      const search = document.querySelector<HTMLInputElement>('[role="dialog"] input');
+      if (!search) throw new Error('Expected the search field');
+      const pressEnter = async (init: KeyboardEventInit = {}) => {
+        await act(async () => {
+          search.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true, ...init }));
+        });
+        await flush();
+      };
+
+      await pressEnter({ isComposing: true });
+      await pressEnter({ keyCode: 229 });
+      expect(confirmed).toBe(0);
+      expect(openChanges).toEqual([]);
+
+      await pressEnter();
+      expect(confirmed).toBe(1);
+      expect(openChanges).toEqual([false]);
+    } finally {
+      await act(async () => useUIStore.setState({ isMobile: wasMobile }));
+    }
   });
 });
 

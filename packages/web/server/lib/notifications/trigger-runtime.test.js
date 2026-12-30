@@ -52,6 +52,22 @@ const stepEnded = (sessionID, id) => ({
 const turnEnded = (sessionID) => ({ type: 'session.idle', properties: { sessionID } });
 
 describe('ready notification on v2 step events', () => {
+  it('links to the last published answer even when the lead finishes with a private step', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ data: [] })));
+    try {
+      const { runtime, emitDesktopNotification } = makeRuntime();
+      runtime.rememberPublication('ses_1', 'msg_published_1', 'First');
+      runtime.rememberPublication('ses_1', 'msg_published_2', 'Second');
+      await runtime.maybeSendPushForTrigger(stepEnded('ses_1', 'msg_private'));
+      expect(runtime.peekTurnReply('ses_1')).toBe('msg_published_2');
+      await runtime.maybeSendPushForTrigger(turnEnded('ses_1'));
+      expect(emitDesktopNotification.mock.calls[0][0].messageId).toBe('msg_published_2');
+      await runtime.maybeSendPushForTrigger(stepEnded('ses_1', 'msg_direct'));
+      expect(runtime.peekTurnReply('ses_1')).toBe('msg_direct');
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
   it('still shows the desktop banner in hidden-only mode when an unfocused active desktop silences phones', async () => {
     const { runtime, emitDesktopNotification, sendApnsToAllUiSessions } = makeRuntime({
       settings: { notificationMode: 'hidden-only', suppressMobilePushWhileDesktopActive: true },
@@ -1404,7 +1420,7 @@ describe('notifications for a chat of an isolated space', () => {
 
 describe('clearing a pushed notification once its cause is handled', () => {
   const makeClearRuntime = ({
-    desktopVisible = false,
+    desktopVisible = () => false,
     buildTemplateVariables = async () => ({ session_name: 'Login fix' }),
     openPushTagsStore = null,
     spaceFetchFor,
@@ -1427,7 +1443,7 @@ describe('clearing a pushed notification once its cause is handled', () => {
       sendApnsToAllUiSessions,
       clearApnsNotifications,
       openPushTagsStore,
-      isAnyInteractiveClientVisible: typeof desktopVisible === 'function' ? desktopVisible : () => desktopVisible,
+      isAnyInteractiveClientVisible: desktopVisible,
       getSpacesHost: spaceFetchFor ? () => ({
         openCodeFetchFor: spaceFetchFor,
         index: { claimedBy: spaceIdForSession ?? (() => null) },
@@ -1723,7 +1739,7 @@ describe('clearing a pushed notification once its cause is handled', () => {
       read: async () => saved,
       write: async (state) => { saved = state; },
     };
-    const { runtime, clearApnsNotifications } = makeClearRuntime({ openPushTagsStore, desktopVisible: true });
+    const { runtime, clearApnsNotifications } = makeClearRuntime({ openPushTagsStore, desktopVisible: () => true });
     vi.stubGlobal('fetch', vi.fn(() => record.promise));
     const viewing = runtime.clearSessionPushNotifications('ses_parent', { viewed: true });
     await vi.advanceTimersByTimeAsync(0);
@@ -1760,7 +1776,7 @@ describe('clearing a pushed notification once its cause is handled', () => {
   });
 
   it('sends no clearing push for a notification the phones never got, but still drops it in browsers', async () => {
-    const { runtime, sendPushToAllUiSessions, clearApnsNotifications } = makeClearRuntime({ desktopVisible: true });
+    const { runtime, sendPushToAllUiSessions, clearApnsNotifications } = makeClearRuntime({ desktopVisible: () => true });
     await readyFor(runtime, 'ses_1');
     await runtime.clearSessionPushNotifications('ses_1');
     expect(clearApnsNotifications).not.toHaveBeenCalled();

@@ -4,7 +4,8 @@ import { flushSync } from 'react-dom';
 import type { HighlightResult } from 'streamdown';
 import type { Theme } from '@/types/theme';
 import { prepareExportHighlight } from './streamdownCode';
-import { loadMermaidRenderers } from './mermaidRenderers';
+import { loadedMermaidRenderer, loadMermaidRenderer } from './mermaidRenderers';
+import { useUIStore } from '@/stores/useUIStore';
 import { I18nProvider } from '@/lib/i18n';
 import { normalizeMarkdownCopyContent } from './selectionMarkdown';
 import { markCopiedContent } from './copyMarker';
@@ -15,7 +16,6 @@ import type { GuestInlineWidgetRule } from '@/lib/guests/inline-widgets';
 
 export async function renderMarkdownForExport(text: string, options: { purpose: 'copy' | 'image'; syntaxStyle?: string | null; width?: number; theme?: Theme; prompt?: boolean; inlineWidgets?: readonly GuestInlineWidgetRule[] }): Promise<HTMLElement> {
   const { MarkdownContent } = await loadMarkdownRendererModule();
-  if (/mermaid/i.test(text)) await loadMermaidRenderers().catch(() => null);
   const blocks = options.purpose === 'image' && !options.prompt;
   if (blocks && needsProgramCheck(text)) await loadProgramCheck().catch(() => null);
   const contentText = blocks ? fenceUiBlocks(text) : text;
@@ -34,11 +34,22 @@ export async function renderMarkdownForExport(text: string, options: { purpose: 
     if (!texts) { texts = new Set(); sources.set(language, texts); }
     texts.add(source.replace(/\n$/, ''));
   };
+  let diagramsReady = false;
   const draw = (preparedHighlights?: ReadonlyMap<string, ReadonlyMap<string, HighlightResult>>) => flushSync(() => root.render(
-    <I18nProvider><MarkdownContent content={contentText} singleTilde={false} purpose={options.purpose} uiBlocks={uiBlocks} theme={options.theme} inlineWidgets={inlineWidgets} enableFileReferences={false} onExportCode={collect} preparedHighlights={preparedHighlights} /></I18nProvider>,
+    <I18nProvider><MarkdownContent key={String(diagramsReady)} content={contentText} singleTilde={false} purpose={options.purpose} uiBlocks={uiBlocks} theme={options.theme} inlineWidgets={inlineWidgets} enableFileReferences={false} onExportCode={collect} preparedHighlights={preparedHighlights} /></I18nProvider>,
   ));
   try {
     draw();
+    if (options.purpose === 'image' && /mermaid/i.test(text)) {
+      const mode = useUIStore.getState().mermaidRenderingMode;
+      const pending = Array.from(host.querySelectorAll<HTMLElement>('[data-oc-mermaid-source]'), el => el.dataset.ocMermaidSource ?? '')
+        .filter(source => source && !loadedMermaidRenderer(mode, source));
+      if (pending.length) {
+        await Promise.allSettled(pending.map(source => loadMermaidRenderer(mode, source)));
+        diagramsReady = true;
+        if (!sources.size) draw();
+      }
+    }
     if (options.purpose === 'image' && sources.size) {
       const prepared = new Map(await Promise.all([...sources].map(async ([language, texts]) => [language, new Map(await Promise.all([...texts].map(async (source) => [source, await prepareExportHighlight(source, language)] as const)))] as const)));
       draw(prepared);

@@ -51,11 +51,11 @@ if (!root) throw new Error('no root');
 
 type Disposable = { dispose: () => void };
 
-const column = (parent: Element, gap = '8px'): HTMLElement => {
+const column = (parent: Element): HTMLElement => {
   const box = document.createElement('div');
   box.style.display = 'flex';
   box.style.flexDirection = 'column';
-  box.style.gap = gap;
+  box.style.gap = '8px';
   parent.append(box);
   return box;
 };
@@ -102,6 +102,8 @@ host.onReady((ctx) => {
   let saving = false;
   let query = '';
   let reloadControl: ReturnType<typeof mountButton> | undefined;
+  let schemaSlot: HTMLElement | undefined;
+  let tabsControl: ReturnType<typeof mountTabs> | undefined;
   const search = mountSearchField(searchRoot, { value: '', placeholder: 'Filter keys in this object…', onChange: (value) => { query = value; search.update({ value }); paintBody(); } });
   const paintState = () => {
     state.update({ label: saving ? 'Saving…' : draft !== raw ? 'Unsaved changes' : fileExists ? 'Saved on this instance' : 'New file', tone: draft !== raw ? 'warning' : 'neutral' });
@@ -177,9 +179,17 @@ host.onReady((ctx) => {
     return current;
   };
 
+  const paintSchema = (): void => {
+    if (schemaSlot) schemaSlot.hidden = !(parsed !== null && isRecord(parsed) && typeof parsed.$schema === 'string');
+  };
+
   const paintHeader = (): void => {
-    clear(header, headerMounted);
-    headerMounted.push(mountTabs(header, {
+    if (headerMounted.length > 0) {
+      tabsControl?.update({ activeId: tab });
+      paintSchema();
+      return;
+    }
+    tabsControl = mountTabs(header, {
       items: [
         { id: 'explore', label: 'Explore' },
         { id: 'raw', label: 'Raw' },
@@ -190,10 +200,12 @@ host.onReady((ctx) => {
         tab = id === 'raw' ? 'raw' : id === 'review' ? 'review' : 'explore';
         paint();
       },
-    }));
-    if (parsed !== null && isRecord(parsed) && typeof parsed.$schema === 'string') {
-      headerMounted.push(mountBadge(header, { label: 'schema', tone: 'info' }));
-    }
+    });
+    headerMounted.push(tabsControl);
+    schemaSlot = element('span');
+    header.append(schemaSlot);
+    headerMounted.push(mountBadge(schemaSlot, { label: 'schema', tone: 'info' }));
+    paintSchema();
     reloadControl = mountButton(header, { label: 'Reload', variant: 'ghost', size: 'xs', disabled: saving || draft !== raw, onClick: () => void load() });
     headerMounted.push(reloadControl);
   };
@@ -289,7 +301,7 @@ host.onReady((ctx) => {
     const actions = row(body);
     const button = mountButton(actions, { label: 'Review changes', size: 'sm', disabled: saving, onClick: () => { tab = 'review'; paint(); } });
     mounted.push(button);
-    mounted.push(mountButton(actions, { label: 'Format JSON', variant: 'outline', disabled: saving, onClick: () => {
+    mounted.push(mountButton(actions, { label: 'Format JSON', variant: 'outline', size: 'sm', disabled: saving, onClick: () => {
       try { draft = JSON.stringify(JSON.parse(draft), null, 2) + '\n'; editor.update({ value: draft }); paintState(); }
       catch (error) { editor.update({ error: error instanceof Error ? error.message : String(error) }); }
     } }));

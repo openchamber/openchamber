@@ -81,7 +81,7 @@ export class ChatErrorBoundaryView extends React.Component<ChatErrorBoundaryView
 
               {this.state.error && (
                 <details className="text-xs font-mono bg-muted p-3 rounded">
-                  <DisclosureSummary className="hover:bg-interactive-hover/80">{this.props.texts.detailsSummary}</DisclosureSummary>
+                  <DisclosureSummary className="text-muted-foreground transition-colors hover:text-foreground focus-visible:text-foreground">{this.props.texts.detailsSummary}</DisclosureSummary>
                   <pre className="mt-2 max-h-48 overflow-auto">
                     {this.state.error.toString()}
                   </pre>

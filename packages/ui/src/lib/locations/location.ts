@@ -1,6 +1,4 @@
-import { getRegisteredRuntimeAPIs } from '@/contexts/runtimeAPIRegistry';
-import { spaceDirectoryHeaders, spaceIdOfDirectory, spaceRootDirectory } from '@/lib/spaces/space-route';
-import { isVSCodeBootstrapPresent } from '@/lib/vscodeBootstrap';
+import { isVSCodeRuntime, spaceDirectoryHeaders, spaceIdOfDirectory, spaceRootDirectory } from '@/lib/spaces/space-route';
 import { projectPathFromId } from '@/lib/projectId';
 
 export type WorkLocation =
@@ -39,6 +37,11 @@ export const nodeDirectoryKey = (nodeId: string, machinePath: string): string =>
 
 export const directoryKeyOn = (location: WorkLocation, machinePath: string): string =>
   location.kind === 'node' ? nodeDirectoryKey(location.nodeId, machinePath) : machinePath;
+
+export const pathOnUpstreamOf = (directory: string | null | undefined, path: string): string => {
+  const place = locationOf(directory);
+  return place.kind === 'node' && locationOf(path).kind === 'local' ? directoryKeyOn(place, path) : path;
+};
 
 export const machineProjectOf = (projectId: string, directory: string | null): { id: string; path: string } | null => {
   const path = projectPathFromId(projectId);
@@ -96,8 +99,6 @@ export const spaceIdOfLocation = (directory: string | null | undefined): string 
   const location = locationOf(directory);
   return location.kind === 'space' ? location.spaceId : null;
 };
-
-const isVSCodeRuntime = (): boolean => isVSCodeBootstrapPresent() || getRegisteredRuntimeAPIs()?.runtime?.isVSCode === true;
 
 export const remoteDirectoryHeaders = (directory: string | null | undefined): Record<string, string> | null => {
   const location = locationOf(directory);

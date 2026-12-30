@@ -261,6 +261,42 @@ describe('createParsedStatus', () => {
         expect(english(statusOf([tool('1', 'shell'), tool('2', 'read')]).status)).toBe('reading a file');
     });
 
+    test('prefers a running or pending tool over an unclosed trailing text or reasoning part', () => {
+        const trailingText: Part = {
+            id: 'msg_1:text:0',
+            sessionID: 'ses_1',
+            messageID: 'msg_1',
+            type: 'text',
+            text: 'Running the test suite in the background.',
+            time: { start: 1 },
+        };
+        const trailingReasoning: Part = {
+            id: 'msg_1:reasoning:0',
+            sessionID: 'ses_1',
+            messageID: 'msg_1',
+            type: 'reasoning',
+            text: 'Checking progress',
+            time: { start: 1 },
+        };
+
+        const withText = statusOf([tool('1', 'shell'), trailingText]);
+        expect(withText.activePartType).toBe('tool');
+        expect(english(withText.status)).toBe('running a command');
+        expect(withText.canBackground).toBe(true);
+
+        const withPending = statusOf([tool('1', 'edit', 'pending'), trailingText]);
+        expect(withPending.activePartType).toBe('editing');
+        expect(english(withPending.status)).toBe('editing a file');
+
+        const withReasoning = statusOf([tool('1', 'shell'), trailingReasoning]);
+        expect(withReasoning.activePartType).toBe('tool');
+        expect(english(withReasoning.status)).toBe('running a command');
+
+        const afterToolsFinish = statusOf([tool('1', 'shell', 'completed'), trailingText]);
+        expect(afterToolsFinish.activePartType).toBe('text');
+        expect(english(afterToolsFinish.status)).toBe('composing');
+    });
+
     describe('OpenChamber tools', () => {
         const call = (name: string, input: ToolInput, status: 'running' | 'pending' = 'running'): Part => ({
             id: '1',

@@ -14,6 +14,7 @@ import {
 } from '@/components/sections/shared/SettingsSection';
 import { checkIsGitRepository } from '@/lib/gitApi';
 import { saveWorktreeSetupWaitEnabled, updateProjectSetup, type ProjectRef, type ProjectSetup } from '@/lib/openchamberConfig';
+import { useLatestRef } from '@/hooks/useLatestRef';
 import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 import { ProjectScopeChip, ProjectSetupUnavailable } from './ProjectSettingsBits';
@@ -37,6 +38,7 @@ const CommandInput: React.FC<{
   onCommit: (text: string) => void;
 }> = ({ value, disabled, autoFocus, placeholder, ariaLabel, onCommit }) => {
   const [draft, setDraft] = React.useState(value);
+  const cancelledRef = React.useRef(false);
   React.useEffect(() => setDraft(value), [value]);
   return (
     <Input
@@ -47,12 +49,15 @@ const CommandInput: React.FC<{
       aria-label={ariaLabel}
       onChange={(event) => setDraft(event.target.value)}
       onBlur={() => {
-        if (draft.trim() !== value) onCommit(draft);
+        const cancelled = cancelledRef.current;
+        cancelledRef.current = false;
+        if (!cancelled && draft.trim() !== value) onCommit(draft);
       }}
       onKeyDown={(event) => {
         if (event.key === 'Enter') event.currentTarget.blur();
         if (event.key === 'Escape') {
           setDraft(value);
+          cancelledRef.current = true;
           event.currentTarget.blur();
         }
       }}
@@ -79,6 +84,7 @@ const SetupCommands: React.FC<{ projectRef: ProjectRef; setup: ProjectSetup; set
   const { write, reload } = setupState;
   const [adding, setAdding] = React.useState(false);
   const [wait, setWait] = React.useState(setup.setupWorktreeWait);
+  const savedWait = useLatestRef(setup.setupWorktreeWait);
   React.useEffect(() => setWait(setup.setupWorktreeWait), [setup.setupWorktreeWait]);
   const entries = listSetupCommands(setup, kind);
   const shareable = canWriteShared(setup);
@@ -112,7 +118,7 @@ const SetupCommands: React.FC<{ projectRef: ProjectRef; setup: ProjectSetup; set
                 )}
                 <DropdownMenu>
                   <DropdownMenuTrigger asChild>
-                    <Button type="button" variant="ghost" size="icon" className="h-7 w-7 shrink-0 text-muted-foreground" aria-label={t('settings.projects.worktrees.commandMenuAria')} disabled={!editable}>
+                    <Button type="button" variant="ghost" size="icon" className="size-7 shrink-0" aria-label={t('settings.projects.worktrees.commandMenuAria')} disabled={!editable}>
                       <Icon name="more" className="size-4" />
                     </Button>
                   </DropdownMenuTrigger>
@@ -147,7 +153,7 @@ const SetupCommands: React.FC<{ projectRef: ProjectRef; setup: ProjectSetup; set
           />
         </div>
       ) : (
-        <Button type="button" variant="ghost" size="xs" className="!font-normal" onClick={() => setAdding(true)}>
+        <Button type="button" variant="ghost" size="sm" onClick={() => setAdding(true)}>
           <Icon name="add" className="h-3.5 w-3.5" />
           {t('settings.openchamber.worktrees.setup.addCommand')}
         </Button>
@@ -168,7 +174,10 @@ const SetupCommands: React.FC<{ projectRef: ProjectRef; setup: ProjectSetup; set
             checked={wait}
             onChange={(next) => {
               setWait(next);
-              void saveWorktreeSetupWaitEnabled(projectRef, next).then(settle);
+              void saveWorktreeSetupWaitEnabled(projectRef, next).then((ok) => {
+                if (!ok) setWait(savedWait.current);
+                return settle(ok);
+              });
             }}
             label={t('settings.openchamber.worktrees.setup.waitForCommands')}
           />

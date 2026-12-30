@@ -154,7 +154,8 @@ sidebar's one repository-thread path (`getLinkedSidebarChanges`,
   unknown: "issue closed" when any was completed, "issue dropped" when every
   one was not planned or canceled), then Jev's current `suggestDoneAt`. A
   closed unmerged PR counts neither way. A failed last turn, a current
-  assist suggestion, or uncommitted files in the session's own worktree veto
+  assist reply that continues unfinished work (one that answers a question or an
+  offer does not count), or uncommitted files in the session's own worktree veto
   any of them; the row stays under In work and shows the veto. No Jev call is
   made for the page.
 - Stalled is in work, idle, not done, and untouched for 3 days

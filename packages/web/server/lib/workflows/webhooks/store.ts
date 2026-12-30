@@ -99,16 +99,13 @@ export const createWebhookStore = ({ fsPromises, path, dataDir, now = Date.now }
     hook.log = hook.log.slice(-MAX_LOG);
   };
 
-  const update = <T>(key: string, change: (hook: WebhookRecord | null) => { hook?: WebhookRecord | null; result: T }) => {
+  const update = <T>(key: string, change: (hook: WebhookRecord | null) => { hook?: WebhookRecord; result: T }) => {
     const write = writes.then(async () => {
       const hooks = await read();
       const { hook, result } = change(hooks.get(key) ?? null);
       if (hook === undefined) return result;
-      if (hook === null) hooks.delete(key);
-      else {
-        prune(hook);
-        hooks.set(key, hook);
-      }
+      prune(hook);
+      hooks.set(key, hook);
       await fsPromises.mkdir(dataDir, { recursive: true });
       const temporary = `${filePath}.${process.pid}.tmp`;
       await fsPromises.writeFile(temporary, JSON.stringify({ version: FILE_VERSION, hooks: [...hooks.values()] }), { encoding: 'utf8', mode: 0o600 });

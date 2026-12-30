@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import type { Session } from '@/lib/opencode/model';
 import { opencodeClient, type SessionPage } from '@/lib/opencode/client';
 import { useSpacesStore } from '@/lib/spaces/spaces-store';
+import { refreshAddedSessionDirectories } from './addedSessionDirectories';
 import { refreshGlobalSessionsWhenShown, useGlobalSessionsStore } from './useGlobalSessionsStore';
 
 const session = (id: string, updated = 1, archived?: number): Session => {
@@ -66,6 +67,26 @@ describe('global session head checks', () => {
       expect(reads).toEqual(['complete', 'head', 'complete', 'complete']);
     } finally {
       useGlobalSessionsStore.setState({ loadSessions: original.loadSessions, refreshSessionHead: original.refreshSessionHead });
+    }
+  });
+
+  test('folders that join the sidebar are read only when no complete load covers them', async () => {
+    const reads: string[][] = [];
+    const original = useGlobalSessionsStore.getState();
+    const machineFolder = '/nodes/123456abcdef/repo';
+    const none = { activeSessions: [], archivedSessions: [] };
+    useGlobalSessionsStore.setState({ refreshSessionsForDirectories: async (directories) => { reads.push([...directories]); return none; } });
+    try {
+      await refreshAddedSessionDirectories(['/repo/a']);
+      useGlobalSessionsStore.getState().applySnapshot([session('known')], []);
+      await refreshAddedSessionDirectories(['/repo/a', '/repo/b']);
+      // A machine's sessions can be missing from the hub's list.
+      await refreshAddedSessionDirectories(['/repo/a', machineFolder]);
+      useGlobalSessionsStore.setState({ status: 'error' });
+      await refreshAddedSessionDirectories(['/repo/a']);
+      expect(reads).toEqual([['/repo/a'], [machineFolder], ['/repo/a']]);
+    } finally {
+      useGlobalSessionsStore.setState({ refreshSessionsForDirectories: original.refreshSessionsForDirectories });
     }
   });
 

@@ -88,10 +88,6 @@ const toResolvedTheme = (raw: VSCodeTextMateTheme, id: string): ShikiThemeRegist
   );
 };
 
-const buildTextMateTheme = (theme: Theme): VSCodeTextMateTheme => {
-  return buildTextMateThemeFromAppTheme(theme);
-};
-
 export const getResolvedShikiTheme = (theme: Theme): ShikiThemeRegistrationResolvedLike => {
   const signature = getThemeContentSignature(theme);
   const cached = resolvedThemeCache.get(signature);
@@ -101,7 +97,7 @@ export const getResolvedShikiTheme = (theme: Theme): ShikiThemeRegistrationResol
     return cached;
   }
 
-  const raw = buildTextMateTheme(theme);
+  const raw = buildTextMateThemeFromAppTheme(theme);
   const resolved = toResolvedTheme(raw, getThemeRenderName(theme));
   resolvedThemeCache.set(signature, resolved);
   while (resolvedThemeCache.size > MAX_RESOLVED_THEME_CACHE_ENTRIES) {

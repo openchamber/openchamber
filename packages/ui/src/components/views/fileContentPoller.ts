@@ -19,7 +19,8 @@ export const createFileContentPoller = (options: FileContentPollerOptions) => {
         if (!active || options.isDirty() || loadedRevision !== options.getLoadedRevision()) return false;
         if (content === loadedContent) return true;
 
-        const confirmedContent = await options.readContent();
+        const onlyAppended = loadedContent !== '' && content.startsWith(loadedContent);
+        const confirmedContent = onlyAppended ? content : await options.readContent();
         if (!active || options.isDirty() || confirmedContent !== content || loadedRevision !== options.getLoadedRevision()) {
           return false;
         }

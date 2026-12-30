@@ -1,3 +1,4 @@
+import { isInsideOrSameDirectory } from '../git/repository-paths.js';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -73,11 +74,6 @@ interface Entry {
 }
 
 const repoNameOf = (identity: string) => (identity.split('/').filter(Boolean).pop() ?? 'project').replace(/[^\w.-]+/g, '-').replace(/^\.+/, '') || 'project';
-
-const isInside = (root: string, directory: string) => {
-  const relative = path.relative(root, directory);
-  return relative === '' || (!relative.startsWith('..') && !path.isAbsolute(relative));
-};
 
 export interface SatelliteDependencies {
   storeFile: string;
@@ -281,7 +277,7 @@ export function createSatellites({ storeFile, projectsRoot, knownProjects, regis
 
   const entryOf = async (directory: string) => {
     const resolved = path.resolve(directory);
-    const entry = [...entries.values()].find((candidate) => candidate.directory !== null && isInside(path.resolve(candidate.directory), resolved));
+    const entry = [...entries.values()].find((candidate) => candidate.directory !== null && isInsideOrSameDirectory(path.resolve(candidate.directory), resolved));
     if (!entry?.directory) return null;
     const top = await git.topLevel(resolved).catch(() => null);
     const real = (target: string) => fs.promises.realpath(target).catch(() => path.resolve(target));

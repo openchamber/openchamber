@@ -9,8 +9,9 @@ import { guardGuestPageLeave } from '@/lib/guests/page-dirty';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import { openSessionDraft } from './openSessionDraft';
 
-export function useSessionDraftRow(draft: SessionDraft, onNavigate: () => void) {
+export function useSessionDraftRow(listed: SessionDraft, onNavigate: () => void) {
   const { t } = useI18n();
+  const draft = useSessionDraftsStore((state) => state.drafts.find((entry) => entry.id === listed.id)) ?? listed;
   const isOpen = useSessionUIStore((state) => (
     !state.currentSessionId && state.newSessionDraft.open && state.newSessionDraft.workDraftId === draft.id
   ));

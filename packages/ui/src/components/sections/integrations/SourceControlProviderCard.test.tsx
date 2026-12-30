@@ -218,7 +218,7 @@ describe('SourceControlProviderCard', () => {
     // The directory store loads with Settings and may persist the home folder it
     // resolves; that write is not part of the card under test.
     settings: { load: unexpected, save: async (changes) => ({ ...changes }) },
-    get permissions() { return unexpected(); }, get notifications() { return unexpected(); },
+    get notifications() { return unexpected(); },
   };
 
   // The server's GitLab descriptor: every method, the glab CLI, a default instance.

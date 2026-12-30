@@ -1,12 +1,12 @@
 import React from 'react';
-import { Button } from '@/components/ui/button';
+import { Button, ButtonFeedback } from '@/components/ui/button';
 import {
   Dialog,
   DialogContent,
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import { Checkbox } from '@/components/ui/checkbox';
+import { CheckboxLabel } from '@/components/session/CheckboxLabel';
 import { Skeleton } from '@/components/ui/skeleton';
 import { useWaitingBlink } from '@/hooks/useDurationTicker';
 import { useDeviceInfo } from '@/lib/device';
@@ -221,31 +221,21 @@ export function TodoSendDialog(props: TodoSendDialogProps) {
 
         <div className={`flex items-center gap-3 ${showRunAsGoal ? 'justify-between' : 'justify-end'}`}>
           {showRunAsGoal ? (
-            <div className="flex min-w-0 items-center gap-2">
-              <Checkbox
-                checked={execution.runAsGoal === true}
-                onChange={(runAsGoal: boolean) => setExecution((prev) => ({ ...prev, runAsGoal }))}
-                disabled={submitting}
-                ariaLabel={t('sessions.scheduledTasks.editor.goal.aria')}
-              />
-              <button
-                type="button"
-                className="truncate typography-ui-label text-muted-foreground transition-colors hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50"
-                disabled={submitting}
-                onClick={() => setExecution((prev) => ({ ...prev, runAsGoal: prev.runAsGoal !== true }))}
-              >
-                {t('sessions.scheduledTasks.editor.goal.label')}
-              </button>
-            </div>
+            <CheckboxLabel
+              checked={execution.runAsGoal === true}
+              onChange={(runAsGoal) => setExecution((prev) => ({ ...prev, runAsGoal }))}
+              disabled={submitting}
+              ariaLabel={t('sessions.scheduledTasks.editor.goal.aria')}
+            >
+              {t('sessions.scheduledTasks.editor.goal.label')}
+            </CheckboxLabel>
           ) : null}
           <div className="flex items-center justify-end gap-2">
           <Button variant="ghost" size="sm" onClick={() => onOpenChange(false)} disabled={submitting}>
             {t('rightSidebar.contextNotesTodo.sendDialog.actions.cancel')}
           </Button>
-          <Button size="sm" onClick={handleSubmit} disabled={!canConfirm || submitting}>
-            {submitting
-              ? t('rightSidebar.contextNotesTodo.sendDialog.actions.sending')
-              : t('rightSidebar.contextNotesTodo.sendDialog.actions.send')}
+          <Button size="sm" onClick={handleSubmit} disabled={!canConfirm || submitting} aria-busy={submitting}>
+            <ButtonFeedback state={submitting ? 'pending' : null}>{t('rightSidebar.contextNotesTodo.sendDialog.actions.send')}</ButtonFeedback>
           </Button>
           </div>
         </div>

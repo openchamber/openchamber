@@ -317,6 +317,18 @@ test('a new task whose project another window removes stays on that project and 
   expect(saveDisabled()).toBe(true);
 });
 
+test('a project picked on the page stays selected when another project is renamed', async () => {
+  projects.useProjectsStore.setState({ activeProjectId: 'alpha' });
+  await mount(<tasksView.ScheduledTasksView layout="page" onLeave={() => undefined} />);
+  await press(byText('button', 'beta'));
+  expect(byText('button[aria-current="true"]', 'beta')).toBeDefined();
+  await act(async () => projects.useProjectsStore.setState((state) => ({
+    projects: state.projects.map((project) => (project.id === 'alpha' ? { ...project, label: 'Renamed' } : project)),
+  })));
+  expect(byText('button', 'Renamed')).toBeDefined();
+  expect(byText('button[aria-current="true"]', 'beta')).toBeDefined();
+});
+
 test('a new task whose only project another window removes can still move to Chats', async () => {
   projects.useProjectsStore.setState({ projects: [{ id: 'beta', path: BETA }] });
   answers.set(BETA, BETA_DEFAULTS);
@@ -330,6 +342,30 @@ test('a new task whose only project another window removes can still move to Cha
   await press(editorProject ?? undefined);
   await press(byText('[role="option"]', 'Chats'));
   expect(document.body.textContent).not.toContain('This project was removed');
+});
+
+test('a relative time carries a rounded-up remainder into the larger unit', async () => {
+  const minute = 60_000;
+  const nextIn = (id: string, delay: number): ScheduledTask => ({
+    ...task({ useDefaults: true }), id, name: id, state: { createdAt: 1, updatedAt: 1, nextRunAt: Date.now() + delay },
+  });
+  offline.mockImplementation(async (input) => {
+    const url = input instanceof Request ? input.url : String(input);
+    if (!url.endsWith('/scheduled-tasks')) return new Response(null, { status: 503 });
+    return Response.json({ tasks: [
+      nextIn('minutes', 60 * minute - 10_000),
+      nextIn('hours', 120 * minute - 10_000),
+      nextIn('days', 48 * 60 * minute - 15 * minute),
+    ] });
+  });
+  await mount(<tasksView.ScheduledTasksView layout="page" onLeave={() => undefined} />);
+  await act(async () => { await new Promise((done) => setImmediate(done)); });
+  const text = document.body.textContent ?? '';
+  expect(text).toContain('in 1h');
+  expect(text).toContain('in 2h');
+  expect(text).toContain('in 2d');
+  expect(text).not.toContain('60m');
+  expect(text).not.toContain('24h');
 });
 
 const fails = () => Promise.reject(new Error('offline'));

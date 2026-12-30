@@ -1,5 +1,7 @@
 import { z } from 'zod';
 
+export const BUN_OUTDATED = 'bun_outdated';
+
 export class NodeError extends Error {
   readonly code: string;
   readonly details: Record<string, string | number | null>;

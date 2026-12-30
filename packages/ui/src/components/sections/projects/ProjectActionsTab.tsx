@@ -83,7 +83,7 @@ const ActionsGrid: React.FC<{ setup: ProjectSetup; setupState: ProjectSetupState
               <button
                 type="button"
                 onClick={() => setEditing({ target: { action: entry.action, source: entry.source }, entry })}
-                className="flex min-w-0 flex-1 items-center gap-3 py-2 ps-3 text-start focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--interactive-focus-ring)]"
+                className="flex min-w-0 flex-1 items-center gap-3 py-2 ps-3 text-start oc-control-focus outline-none"
               >
                 <Icon name={projectActionIconName(entry.action.icon)} className={cn('size-4 shrink-0 text-muted-foreground', entry.hidden && 'opacity-60')} />
                 <span className={cn('min-w-0 flex-1', entry.hidden && 'opacity-60')}>
@@ -100,7 +100,7 @@ const ActionsGrid: React.FC<{ setup: ProjectSetup; setupState: ProjectSetupState
               </button>
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
-                  <Button type="button" variant="ghost" size="icon" className="h-7 w-7 shrink-0 text-muted-foreground" aria-label={t('settings.projects.actions.menuAria')}>
+                  <Button type="button" variant="ghost" size="icon" className="size-7 shrink-0" aria-label={t('settings.projects.actions.menuAria')}>
                     <Icon name="more" className="size-4" />
                   </Button>
                 </DropdownMenuTrigger>
@@ -129,7 +129,7 @@ const ActionsGrid: React.FC<{ setup: ProjectSetup; setupState: ProjectSetupState
           <button
             type="button"
             onClick={() => setEditing({ target: { action: null, source: 'personal' }, entry: null })}
-            className="flex w-full items-center gap-3 py-2.5 ps-3 text-start typography-ui-label text-muted-foreground transition-colors hover:bg-[var(--interactive-hover)] hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--interactive-focus-ring)]"
+            className="flex w-full items-center gap-3 py-2.5 ps-3 text-start typography-ui-label text-muted-foreground transition-colors hover:bg-[var(--interactive-hover)] hover:text-foreground oc-control-focus outline-none"
           >
             <Icon name="add" className="size-4 shrink-0" />
             {t('settings.projects.actions.new')}

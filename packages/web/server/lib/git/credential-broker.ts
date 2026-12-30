@@ -21,8 +21,6 @@ interface BrokerOptions {
   capacity?: number;
   ttlMs?: number;
   now?: () => number;
-  randomBytes?: typeof crypto.randomBytes;
-  helperPath?: string;
   createServer?: typeof http.createServer;
 }
 
@@ -64,8 +62,6 @@ export function createGitCredentialBroker({
   capacity = DEFAULT_CAPACITY,
   ttlMs = DEFAULT_TTL_MS,
   now = Date.now,
-  randomBytes = crypto.randomBytes,
-  helperPath = HELPER_PATH,
   createServer = http.createServer,
 }: BrokerOptions = {}) {
   if (!Number.isInteger(capacity) || capacity < 1 || !Number.isInteger(ttlMs) || ttlMs < 1) {
@@ -165,7 +161,7 @@ export function createGitCredentialBroker({
       cleanup();
       if (operationOwners.has(operationId)) throw new Error('Git operation already owns a credential');
       if (leases.size >= capacity) throw new Error('Git credential broker capacity exceeded');
-      const nonce = randomBytes(32).toString('base64url');
+      const nonce = crypto.randomBytes(32).toString('base64url');
       if (!nonce || leases.has(nonce)) throw new Error('Failed to allocate Git credential');
       const expiresAt = now() + ttlMs;
       leases.set(nonce, {
@@ -180,7 +176,7 @@ export function createGitCredentialBroker({
         used: false,
       });
       operationOwners.set(operationId, nonce);
-      const helperCommand = `!${helperShellCommand(path.resolve(helperPath), [brokerUrl])}`;
+      const helperCommand = `!${helperShellCommand(path.resolve(HELPER_PATH), [brokerUrl])}`;
       return Object.freeze({
         env: Object.freeze({ [GIT_CREDENTIAL_NONCE_ENV]: nonce }),
         gitConfigArgs: Object.freeze([

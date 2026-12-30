@@ -207,7 +207,7 @@ export const openSseProxy = async ({
         throw error;
       }
 
-      if (!signal.aborted && reconnectAttempts < MAX_RECONNECTS) {
+      if (reconnectAttempts < MAX_RECONNECTS) {
         reconnectAttempts++;
         const delay = BASE_RECONNECT_DELAY * Math.pow(2, reconnectAttempts - 1);
 

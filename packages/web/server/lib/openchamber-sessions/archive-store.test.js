@@ -92,4 +92,17 @@ describe('createArchiveStore', () => {
     await expect(store.forget(['ses_1'])).resolves.toEqual({ failedIds: ['ses_1'] });
     await expect(store.entry('ses_1')).resolves.toBe(7);
   });
+
+  it('reports every session as not forgotten while the file cannot be read, and forgets on retry', async () => {
+    const dataDir = makeDataDir();
+    writeFile(dataDir, { ses_1: 7, ses_2: 7 });
+    vi.spyOn(fs.promises, 'readFile').mockRejectedValueOnce(Object.assign(new Error('denied'), { code: 'EACCES' }));
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const store = createArchiveStore({ dataDir });
+
+    await expect(store.forget(['ses_1', 'ses_9'])).resolves.toEqual({ failedIds: ['ses_1', 'ses_9'] });
+    expect(JSON.parse(readFile(dataDir))).toEqual({ ses_1: 7, ses_2: 7 });
+    await expect(store.forget(['ses_1', 'ses_9'])).resolves.toEqual({ failedIds: [] });
+    expect(JSON.parse(readFile(dataDir))).toEqual({ ses_2: 7 });
+  });
 });

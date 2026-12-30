@@ -587,7 +587,7 @@ const tabs = mountTabs(root, {
 
 | Function                          | Use for                    | Main props                                                                                                  |
 | --------------------------------- | -------------------------- | ----------------------------------------------------------------------------------------------------------- |
-| `mountButton(root, props)`        | Button                     | `label`, `onClick`, `variant?` (`default` / `secondary` / `outline` / `ghost` / `destructive`), `size?` (`default` / `sm` / `xs`), `disabled?`, `loading?` |
+| `mountButton(root, props)`        | Button                     | `label`, `onClick`, `variant?` (`default` / `secondary` / `outline` / `ghost` / `destructive` / `destructive-confirm`), `size?` (`default` / `sm` / `xs`), `disabled?`, `loading?`, `success?` |
 | `mountTextField(root, props)`     | Input or textarea          | `value`, `onChange`, `label?`, `placeholder?`, `password?`, `multiline?`, `rows?`, `disabled?`, `error?`, `helper?`, `mono?` |
 | `mountSearchField(root, props)`   | Search box                 | `value`, `onChange`, `placeholder?`, `label?`, `autofocus?`                                                  |
 | `mountSelect(root, props)`        | Dropdown                   | `value`, `options: { id, label, hint? }[]`, `onChange`, `label?`, `placeholder?`, `searchable?`, `searchPlaceholder?`, `disabled?` |
@@ -603,6 +603,16 @@ const tabs = mountTabs(root, {
 | `mountMenu(root, props)`          | Action dropdown            | `label`, `items: ({ id, label, destructive?, disabled? } \| { separator: true })[]`, `onSelect`, `variant?`, `size?` |
 | `mountText(root, props)`          | Provider text              | `text`, `onOpenUrl?`                                                                                         |
 
+
+`default` is a solid button for the page's one main action; use `outline`, `secondary` or `ghost` for the rest. `destructive` is red text for an action that opens a confirmation, and `destructive-confirm` is the solid red button that finishes it.
+
+`success` is the outcome in words, such as `'Copied'`. The button shows a check mark in place of its label, screen readers hear the text, and the button keeps its size. Clear it when the confirmation has been seen:
+
+```ts
+await host.writeClipboard(text);
+copy.update({ success: 'Copied' });
+setTimeout(() => copy.update({ success: null }), 1500);
+```
 
 ### 2.3 Helpers
 

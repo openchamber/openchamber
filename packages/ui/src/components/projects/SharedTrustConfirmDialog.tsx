@@ -14,7 +14,6 @@ import {
   getSharedTrustConfirmationSnapshot,
   settleSharedTrustConfirmation,
   subscribeSharedTrustConfirmation,
-  type SharedTrustChoice,
 } from '@/lib/sharedTrustConfirmation';
 
 /**
@@ -33,16 +32,12 @@ export const SharedTrustConfirmDialog = () => {
     getSharedTrustConfirmationSnapshot,
   );
 
-  const settle = React.useCallback((choice: SharedTrustChoice) => {
-    settleSharedTrustConfirmation(choice);
-  }, []);
-
   return (
     <Dialog
       open={Boolean(request)}
       onOpenChange={(open: boolean) => {
         if (!open) {
-          settle(request?.dismissChoice ?? 'skip');
+          settleSharedTrustConfirmation(request?.dismissChoice ?? 'skip');
         }
       }}
     >
@@ -92,10 +87,10 @@ export const SharedTrustConfirmDialog = () => {
           ) : null}
         </div>
         <DialogFooter>
-          <Button variant="ghost" autoFocus onClick={() => settle('skip')}>
+          <Button variant="ghost" autoFocus onClick={() => settleSharedTrustConfirmation('skip')}>
             {t('projects.sharedTrust.skip')}
           </Button>
-          <Button variant="default" onClick={() => settle('trust')}>
+          <Button variant="default" onClick={() => settleSharedTrustConfirmation('trust')}>
             {t('projects.sharedTrust.trust')}
           </Button>
         </DialogFooter>

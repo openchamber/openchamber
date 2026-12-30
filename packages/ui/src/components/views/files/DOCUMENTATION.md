@@ -447,7 +447,8 @@ in the header, and the overlay covers them like any modal, as the Settings
 window does; the exit button stays reachable and the controls work again once
 the overlay closes. It carries the
 header's `header-safe-area` class too, so on an iPad its buttons sit below the
-status bar as the header's do. The dialog portals out of the mobile shell, so
+status bar as the header's do. In the mobile app it ends where the shell's top bar
+ends, at any text size. The dialog portals out of the mobile shell, so
 it carries `oc-side-safe-area` itself: the background stays full bleed and the
 bar and arrows keep clear of a side cutout. Its `DialogContent` is `fullWindow`,
 so in an installed app window 768 px wide or narrower it still fills the window
@@ -540,7 +541,9 @@ expires, a very large file over a slow link, is the case this leaves open.
 A PDF opens in a frame, and the runtime's own viewer draws it, with its zoom,
 search and print. The Android WebView and Android Chrome have no viewer and
 painted an empty frame (#5823). They report `navigator.pdfViewerEnabled ===
-false`, so there, and only there, `PdfArtifact` draws the pages with pdf.js:
+false`. WebKit on iPhone and iPad reports a viewer, but a PDF in a frame shows
+its first page and does not scroll to the next (#8833), so the flag cannot be
+trusted there. In both cases, and only there, `PdfArtifact` draws the pages with pdf.js:
 pages at the pane width and the device pixel ratio, scrolled down, each page
 painted while it is within a screen of view and cleared once it leaves, so a
 long document holds a few canvases. pdf.js everywhere would have replaced
@@ -676,6 +679,9 @@ edit. A sheet's first row stays on top of a sort when it is all text. Column
 widths and Markdown table widths live in `lib/columnWidthMemory.ts`, per browser
 profile: a sheet is named by its file and sheet, a Markdown table by its file and
 headings, so adding a table above it keeps the widths.
+
+The active cell marks keyboard focus. Before a cell is chosen the grid draws its
+own outline above the sticky header, which would otherwise cover it.
 
 An empty last column takes what is left of a wide pane. Without it the browser
 stretches every column past its width, and a drag starts from a width the column
@@ -974,7 +980,7 @@ on open. Results are never written over from a failed calculation.
 ### Why these renderers
 
 Sending the file to Office Online or Google's viewer would take its contents to
-a third party, which `enterprise-boundary` rules out. `@docmentis/udoc-viewer`
+a third party, which [enterprise policy](../../../../../../.agents/skills/security-boundaries/references/enterprise.md) rules out. `@docmentis/udoc-viewer`
 draws closest to the original, but its WASM engine is proprietary and needs
 online authorization. SheetJS on npm is stuck on an old release with known
 vulnerabilities, and the workbook reader already existed for chat attachments.

@@ -16,12 +16,7 @@ export const raceWithTimeout = async (
   timeoutMs,
   { onTimeout, setTimeoutFn = setTimeout, clearTimeoutFn = clearTimeout } = {},
 ) => {
-  if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) {
-    onTimeout?.();
-    return undefined;
-  }
   let timer = null;
-  let timedOut = false;
   const guarded = Promise.resolve(promise);
   guarded.catch(() => {});
   try {
@@ -30,7 +25,6 @@ export const raceWithTimeout = async (
       new Promise((resolve) => {
         timer = setTimeoutFn(() => {
           timer = null;
-          timedOut = true;
           onTimeout?.();
           resolve(undefined);
         }, timeoutMs);
@@ -38,7 +32,7 @@ export const raceWithTimeout = async (
       }),
     ]);
   } finally {
-    if (timer !== null && !timedOut) clearTimeoutFn(timer);
+    if (timer !== null) clearTimeoutFn(timer);
   }
 };
 
@@ -209,7 +203,7 @@ export const createQuitLifecycle = ({
     scheduleDeadline(quit, quit.deadlineAt);
 
     let prepareError = null;
-    const preparePromise = Promise.resolve().then(() => prepareForQuit()).then(
+    void Promise.resolve().then(() => prepareForQuit()).then(
       () => {
         quit.release();
       },
@@ -218,7 +212,6 @@ export const createQuitLifecycle = ({
         quit.release();
       },
     );
-    preparePromise.catch(() => {});
 
     try {
       await waitGate;
@@ -233,11 +226,6 @@ export const createQuitLifecycle = ({
         });
       }
     } finally {
-      if (quit.timer !== null) {
-        clearTimeoutFn(quit.timer);
-        quit.timer = null;
-      }
-      quit.settled = true;
       const shuttingDownNow = quit.osShuttingDown || Boolean(systemShutdown?.isActive?.());
       const shouldInstall = quit.updateToInstall && quit.updateToInstall === state.pendingUpdate && !shuttingDownNow;
       const shouldRelaunch = quit.relaunch && !shuttingDownNow;

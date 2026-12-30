@@ -88,7 +88,7 @@ export const ActiveEditorFileSuggestion = memo(() => {
                 type="button"
                 aria-label={t('chat.fileAttachment.activeEditor.pinSelection')}
                 onClick={() => { void handlePinSelection(); }}
-                className="flex items-center justify-center h-5 w-5 flex-shrink-0 hover:bg-[var(--interactive-hover)] rounded-full transition-colors cursor-pointer"
+                className="flex items-center justify-center h-5 w-5 flex-shrink-0 rounded-full transition-colors hover:text-foreground cursor-pointer"
               >
                 <Icon name="pushpin-2" className="h-4 w-4" />
               </button>
@@ -110,7 +110,7 @@ export const ActiveEditorFileSuggestion = memo(() => {
                 type="button"
                 aria-label={t('chat.fileAttachment.activeEditor.addFile', { name: displayName })}
                 onClick={handleAddFile}
-                className="flex items-center justify-center h-5 w-5 flex-shrink-0 hover:bg-[var(--interactive-hover)] rounded-full transition-colors cursor-pointer"
+                className="flex items-center justify-center h-5 w-5 flex-shrink-0 rounded-full transition-colors hover:text-foreground cursor-pointer"
               >
                 <Icon name="add" className="h-4 w-4" />
               </button>
@@ -203,7 +203,7 @@ export const MessageFilesDisplay = memo(({ files, onShowPopup, compact = false, 
   if (fileItems.length === 0) return null;
 
   if (compact) {
-    const tileClass = 'relative flex-none snap-start h-16 rounded-lg overflow-hidden focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-1 focus-visible:ring-ring';
+    const tileClass = 'relative flex-none snap-start h-16 rounded-lg overflow-hidden';
     const tiles = fileItems.map((file, index) => {
       const fileName = attachmentTileName(file) || 'File';
       const openTarget = resolveOpenTarget(file);

@@ -43,6 +43,7 @@ const directoryFieldSchema = z.object({ directory: z.string() }).passthrough();
 const machineStatusSchema = z.object({ serverId: z.string().min(1), capabilities: z.array(z.string()) });
 
 interface MachineWorkContext {
+  bindWake?: ((item: string) => void) | undefined;
   contextSessionId: string | null;
   contextDirectory: string | null;
 }
@@ -56,6 +57,7 @@ interface MachineWorkDependencies {
   delegation: Delegation;
   delegations: Delegations;
   holderOf: (sessionId: string) => string | null | Promise<string | null>;
+  isHubSession: (sessionId: string) => Promise<boolean>;
   autoSources: Omit<AutoSources, 'nodes' | 'liveOf'>;
   reserveLocalSlot: () => Promise<SlotReservation>;
   localName: () => string;
@@ -94,7 +96,7 @@ const sanitizedCapabilities = (reported: readonly string[] | undefined) => {
 const missingSession = (error: MachineCallError) => error.statusCode === 404 && error.code === 'session_not_found';
 
 export function createMachineWork(dependencies: MachineWorkDependencies) {
-  const { host, delegation, delegations, holderOf } = dependencies;
+  const { host, delegation, delegations, holderOf, isHubSession } = dependencies;
 
   const refuseWhenBlocked = () => {
     if (host.isBlocked()) throw new OpenChamberControlError(dependencies.blockedMessage, 403, { code: 'enterprise_mode' });
@@ -144,7 +146,7 @@ export function createMachineWork(dependencies: MachineWorkDependencies) {
     if (input.folder !== undefined) throw new OpenChamberControlError('Sidebar folders are kept on this computer; create a session on another machine without folder', 400);
     if (input.wait === true) throw new OpenChamberControlError('wait is not available for a session on another machine', 400);
     const owned = input.ownWork === true;
-    return delegation.start({ node, chosenBy, parentSessionId: context.contextSessionId, input, contextDirectory: context.contextDirectory, owned, requireSlot })
+    return delegation.start({ node, chosenBy, parentSessionId: context.contextSessionId, input, contextDirectory: context.contextDirectory, owned, requireSlot, bindWake: context.bindWake })
       .then((answer) => {
         dependencies.reread(node.id);
         return answer;
@@ -233,12 +235,18 @@ export function createMachineWork(dependencies: MachineWorkDependencies) {
     const closed = action === 'session.send' && !owned ? ownedBy(delegations.findClosed(nodeId, sessionId), context) : null;
     const child = owned ?? closed;
     if (input.returnResult === true && !child) throw new OpenChamberControlError(`${sessionId} runs on another machine and was not created by you with ownWork, so its answer cannot come back here`, 400);
-    const forwarded = withoutFields(input, ['returnResult', 'ownWork', 'target', 'directory', 'projectId']);
+    const forwarded = withoutFields(input, ['returnResult', 'ownWork', 'target', 'directory', 'projectId', 'teamRules']);
     const startDelivery = input.returnResult === true && child?.returnResult === false;
     if (input.returnResult === false) forwarded.returnResult = false;
-    if (input.returnResult === true && child) forwarded.remoteOwner = { sessionId: child.parentSessionId };
-    else if (action === 'session.send' && child && child.returnResult !== false) forwarded.remoteOwner = { sessionId: child.parentSessionId, returnResult: false };
+    if (action === 'session.send' && child && (input.returnResult === true || child.returnResult !== false || input.teamRules !== undefined)) {
+      forwarded.remoteOwner = {
+        sessionId: child.parentSessionId, teamRules: input.teamRules,
+        returnResult: input.returnResult === true ? undefined : false,
+        rulesOnly: child.returnResult === false && input.returnResult !== true ? true : undefined,
+      };
+    }
     try {
+      if (action === 'session.send') context.bindWake?.(`${nodeId}:${sessionId}`);
       const answer = asKeyed(nodeId, await delegation.control(nodeId, action, forwarded, action === 'session.status' ? STATUS_TIMEOUT_MS : undefined));
       if (action === 'session.status') {
         const { session: _, ...status } = answer;
@@ -344,6 +352,11 @@ export function createMachineWork(dependencies: MachineWorkDependencies) {
     return asKeyed(node.id, answer);
   };
 
+  const recordedNodeOf = async (sessionId: string) => {
+    const nodeId = delegations.nodeOf(sessionId);
+    return nodeId && !await isHubSession(sessionId) ? nodeId : null;
+  };
+
   const route = async <Answer,>(action: string, input: ControlInput, context: MachineWorkContext, here: Here<Answer>): Promise<Answer | MachineAnswer> => {
     try {
       if (input.target != null && !TARGETED_ACTIONS.has(action)) throw new OpenChamberControlError(`${action} does not take target`, 400);
@@ -352,7 +365,7 @@ export function createMachineWork(dependencies: MachineWorkDependencies) {
       if (action === 'models.search') return await modelsSearch(input, here);
       if (TARGETED_AGENT_ACTIONS.has(action)) return await targeted(action, input, context, here);
       const sessionId = textOf(input.sessionId) ?? '';
-      const nodeId = BY_ID_ACTIONS.has(action) && sessionId ? await holderOf(sessionId) ?? delegations.nodeOf(sessionId) : null;
+      const nodeId = BY_ID_ACTIONS.has(action) && sessionId ? await holderOf(sessionId) ?? await recordedNodeOf(sessionId) : null;
       if (nodeId) {
         refuseWhenBlocked();
         const node = await delegation.resolveNodeForAgents(nodeId);

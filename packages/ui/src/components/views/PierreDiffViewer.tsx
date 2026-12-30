@@ -18,6 +18,7 @@ import { getDefaultTheme } from '@/lib/theme/themes';
 
 import { useDeviceInfo } from '@/lib/device';
 import { useI18n } from '@/lib/i18n';
+import { Icon } from '@/components/icon/Icon';
 import { cn } from '@/lib/utils';
 import { hideWhitespaceChanges } from '@/lib/diff/hideWhitespaceChanges';
 import { DiffStickyScrollbar } from './DiffStickyScrollbar';
@@ -88,6 +89,7 @@ const PierreDiffViewerBody: React.FC<
   fileName,
   commentLabel,
   commentOrigin,
+  keptComment,
   renderSideBySide,
   wrapLines,
   layout = 'fill',
@@ -139,6 +141,7 @@ const PierreDiffViewerBody: React.FC<
     startEdit,
     deleteDraft,
     fileDrafts,
+    unfinishedLine,
     review,
     reviewUnavailable,
     reviewItems,
@@ -162,6 +165,7 @@ const PierreDiffViewerBody: React.FC<
     commentLabel,
     language,
     commentOrigin,
+    keptComment,
     enableComments,
     isMobile,
     diffInstanceRef,
@@ -221,7 +225,7 @@ const PierreDiffViewerBody: React.FC<
 
   React.useImperativeHandle(handleRef, () => ({ scrollToLine, setFindHighlights }), [scrollToLine, setFindHighlights]);
   const expandOnDemand = Boolean(onExpandContextRequest) && fileDiff?.isPartial === true;
-  const expandLoading = expandOnDemand && (contextLoading || incomingFileDiff !== fileDiff);
+  const expandLoading = expandOnDemand && (contextLoading || (pendingContextExpansion !== null && incomingFileDiff !== fileDiff));
 
   const lightResolvedTheme = useMemo(() => getResolvedShikiTheme(lightTheme), [lightTheme]);
   const darkResolvedTheme = useMemo(() => getResolvedShikiTheme(darkTheme), [darkTheme]);
@@ -332,6 +336,10 @@ const PierreDiffViewerBody: React.FC<
     expandLoading,
     onExpandContextRequest,
     pendingContextExpansion,
+    unfinishedLine,
+    unfinishedSide: selection?.side ?? 'additions',
+    original,
+    modified,
   });
 
   if (typeof window === 'undefined') {
@@ -386,7 +394,7 @@ const PierreDiffViewerBody: React.FC<
           </ScrollableOverlay>
           {commentOverlays}
           {reviewUnavailable ? (
-            <p className="px-3 py-1.5 typography-meta text-[var(--status-warning)]">{t('review.threadsUnavailable')}</p>
+            <p className="flex items-start gap-1.5 px-3 py-1.5 typography-meta text-foreground"><Icon name="alert" className="mt-0.5 size-3.5 shrink-0 text-[var(--status-warning)]" /><span className="min-w-0">{t('review.threadsUnavailable')}</span></p>
           ) : null}
           {hunkActionPortals}
         </div>
@@ -401,7 +409,7 @@ const PierreDiffViewerBody: React.FC<
     </div>
     <DiffStickyScrollbar containerRef={diffContainerRef} />
     {reviewUnavailable ? (
-      <p className="px-3 py-1.5 typography-meta text-[var(--status-warning)]">{t('review.threadsUnavailable')}</p>
+      <p className="flex items-start gap-1.5 px-3 py-1.5 typography-meta text-foreground"><Icon name="alert" className="mt-0.5 size-3.5 shrink-0 text-[var(--status-warning)]" /><span className="min-w-0">{t('review.threadsUnavailable')}</span></p>
     ) : null}
     {commentOverlays}
     {hunkActionPortals}

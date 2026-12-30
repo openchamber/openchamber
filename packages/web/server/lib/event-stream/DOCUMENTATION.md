@@ -109,9 +109,29 @@ The hub commits pending text when it stops, so it reaches the retained replay su
 
 Verified against a live server by dropping the socket every 150ms to 3s during a stream and resuming from the cursor: the reconstructed text matched byte for byte with no duplicate ids. Server-side hub subscribers receive merged events as well. None of them reads individual deltas.
 
-The directory WS bridge and the SSE proxy (`/api/global/event`, used by Capacitor) still forward unmerged events.
+The directory WS bridge and the SSE proxy (`/api/event`) forward unmerged events, except for a client that asks for held deltas.
+
+## Held deltas
+
+A relayed client asks for this with `deltas=visible` on the event socket or the header `x-openchamber-deltas: visible` on `/api/event`; without it nothing changes. The chat draws a streamed answer block by block (`commitStreamedText` in `packages/ui/src/components/chat/lib/streamTextCommit.ts`), so most text fragments change nothing on screen when they arrive, yet each one is a message through the relay. `delta-visibility.ts` follows the same block rules and names each delta `now`, `held` or `reasoning`; `delta-hold.ts` keeps `held` ones and sends them merged with the first event that is not held, or after one second.
+
+- A delta that lets the chat show more is never held. `delta-visibility.test.js` checks this against the UI's own function on random documents, so a changed reveal rule fails there. It may send early, never late.
+- A tool call's input is held after its file name, the only part of it on screen, has gone out.
+- Reasoning flows as before, because an open reasoning trace shows partial text. A client that shows none says so with `reasoning=held` and changes it on the open socket with `{"type":"reasoning","live":true|false}`; the UI does this while an expanded trace streams (`readLiveReasoning` in `packages/ui/src/lib/relay/held-deltas.ts`).
+- A part whose start the server did not see is never held.
+- Merging uses the delta coalescer, so every other event is a barrier and a merged event carries its last fragment's id. A held fragment is behind the client's cursor and comes with the replay after a drop.
+- With `lines=1` a socket gets everything the server sends in one turn of the event loop as one message, one JSON frame per line (`line-socket.ts`; JSON text holds no raw newline). Several running sessions flush together, so without this each would cost its own message. The tunnel cannot do it: it reads the loopback socket one message at a time.
+- On SSE every block that is not a streamed delta passes byte for byte.
 
 ## Decisions
+
+### Why only sockets that cross a network are deflated
+
+Events repeat the same keys and ids, so `permessage-deflate` cuts them to a fraction, at the cost of a zlib context per client and some CPU per frame. A browser or desktop window on the same machine gains nothing from that, so its upgrade gets the plain server. The upgrade counts as the same machine when the peer is loopback, no proxy forwarded it and it names a loopback host (`isSameMachineRequest`). A reverse proxy or tunnel on this machine therefore gets compression, and the relay host, which deflates the stream itself, does not.
+
+### Why heartbeats tick on wall-clock multiples
+
+The event socket and the control stream each beat on their own. Through the relay both are billed messages. Ticking on multiples of the interval makes them due in the same moment, whenever each stream was opened, and the tunnel sends them as one.
 
 ### Why one heartbeat frame and not a raw ping beside it
 

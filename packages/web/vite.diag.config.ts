@@ -1,6 +1,6 @@
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { mergeConfig, type Plugin } from 'vite';
+import { defineConfig, mergeConfig, type Plugin } from 'vite';
 import base from './vite.config';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -21,11 +21,11 @@ const zustandStoreProbe = (): Plugin => ({
   },
 });
 
-export default mergeConfig(base, {
+export default defineConfig((env) => mergeConfig(base(env), {
   plugins: [zustandStoreProbe()],
   build: {
     outDir: path.resolve(__dirname, '../../tmp/web-dist-diag'),
     minify: false,
     sourcemap: true,
   },
-});
+}));

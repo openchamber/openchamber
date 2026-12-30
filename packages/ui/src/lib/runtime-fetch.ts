@@ -1,5 +1,7 @@
 import { recordRuntimeRequestDirectory } from './directoryRequests';
+import { askForHeldDeltas } from './relay/held-deltas';
 import { getActiveRelayTunnel } from './relay/runtime-tunnel';
+import type { RelayTunnelClient } from './relay/tunnel-client';
 import { TUNNEL_PARSE_BASE } from './relay/tunnel-payloads';
 import { buildRuntimeAuthHeaders, getRuntimeExtraHeadersSync, isRuntimeRelayPending } from './runtime-auth';
 import { observeRuntimeAuthResponse } from './runtime-auth-expiry';
@@ -9,6 +11,7 @@ import { isVSCodeBootstrapPresent } from './vscodeBootstrap';
 import { remoteDirectoryHeaders } from './locations/location';
 
 export interface RuntimeFetchOptions extends RequestInit {
+  unanswered?: boolean;
   query?: RuntimeUrlQuery;
   directory?: string | null;
   isCurrentVisit?: () => boolean;
@@ -240,8 +243,6 @@ export const isLatin1Safe = (value: string): boolean => {
   return true;
 };
 
-const shouldEncodeHeaderValue = (_key: string, value: string): boolean => !isLatin1Safe(value);
-
 export const sanitizeHeadersForBrowser = (init?: HeadersInit): [string, string][] | undefined => {
   if (!init) return undefined;
   const sourceEntries: [string, string][] = init instanceof Headers
@@ -254,7 +255,7 @@ export const sanitizeHeadersForBrowser = (init?: HeadersInit): [string, string][
   let dirty = false;
   let encodedDirectoryHint = false;
   for (const [key, value] of sourceEntries) {
-    if (shouldEncodeHeaderValue(key, value)) {
+    if (!isLatin1Safe(value)) {
       entries.push([key, encodeURIComponent(value)]);
       dirty = true;
       if (key.toLowerCase() === 'x-opencode-directory') encodedDirectoryHint = true;
@@ -305,11 +306,10 @@ const extractRelayPath = (input: string | URL | Request, query?: RuntimeUrlQuery
 const tryRelayFetch = async (
   input: string | URL | Request,
   requestInit: RequestInit,
-  query?: RuntimeUrlQuery,
 ): Promise<Response | null> => {
   const relay = getActiveRelayTunnel();
   if (!relay) return null;
-  const path = extractRelayPath(input, query);
+  const path = extractRelayPath(input);
   if (path === null) return null;
   const inputHeaders = input instanceof Request ? input.headers : undefined;
   const headers = await mergeHeaders(inputHeaders, requestInit.headers, true);
@@ -332,6 +332,18 @@ const resolveRuntimeFetchInput = (input: string | URL | Request, query?: Runtime
   return target === input.url ? input : new Request(target, input);
 };
 
+export const fetchThroughTunnel = (
+  tunnel: Pick<RelayTunnelClient, 'fetch'>,
+  path: string,
+  { directory, ...init }: Pick<RuntimeFetchOptions, 'method' | 'headers' | 'body' | 'signal' | 'directory'>,
+  token: string | undefined,
+): Promise<Response> => {
+  const requestInit = withRemoteDirectory(path, init, directory);
+  const headers = new Headers(sanitizeHeadersForBrowser(requestInit.headers) ?? requestInit.headers);
+  if (token) headers.set('Authorization', `Bearer ${token}`);
+  return tunnel.fetch(path, { ...requestInit, headers });
+};
+
 const COALESCE_READ_PATH = /\/api\/(config|path|app\/agents|agent|project|command)(\b|\/|\?|$)/;
 const READ_COALESCE = new Map<string, Promise<Response>>();
 
@@ -352,9 +364,8 @@ export const setRuntimeRequestObserver = (observer: RuntimeRequestObserver | nul
   runtimeRequestObserver = observer;
 };
 
-export const runtimeFetch = async (rawInput: string | URL | Request, init: RuntimeFetchOptions = {}): Promise<Response> => {
-  const { query, directory, isCurrentVisit, ...ownInit } = init;
-  const input = rawInput;
+export const runtimeFetch = async (input: string | URL | Request, init: RuntimeFetchOptions = {}): Promise<Response> => {
+  const { query, directory, isCurrentVisit, unanswered, ...ownInit } = init;
   const requestInit = withRemoteDirectory(input, ownInit, directory);
 
   const relay = getActiveRelayTunnel();
@@ -368,6 +379,11 @@ export const runtimeFetch = async (rawInput: string | URL | Request, init: Runti
   if (relay && relayPath !== null) {
     const inputHeaders = input instanceof Request ? input.headers : undefined;
     const headers = await mergeHeaders(inputHeaders, requestInit.headers, true);
+    askForHeldDeltas(relayPath, headers);
+    if (unanswered && relay.notify) {
+      await relay.notify(relayPath, { ...requestInit, headers });
+      return Response.json({ ok: true });
+    }
     doFetch = input instanceof Request
       ? () => relay.fetch(input, { ...requestInit, headers })
       : () => relay.fetch(relayPath, { ...requestInit, headers });
@@ -411,7 +427,7 @@ export const runtimeFetch = async (rawInput: string | URL | Request, init: Runti
   if (isCurrentVisit) {
     if (!isCurrentVisit()) throw new DOMException('The server changed before the request was sent.', 'AbortError');
     if (relay !== getActiveRelayTunnel() || resolver !== getRuntimeUrlResolver()) {
-      return runtimeFetch(rawInput, init);
+      return runtimeFetch(input, init);
     }
   }
 

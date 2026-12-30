@@ -14,6 +14,7 @@ import {
 import type { WorkerPoolManager } from '@pierre/diffs/worker';
 import { makeContentCacheKey } from './contentCacheKey';
 import { preserveScrollPosition, waitForDiffReady } from './diffDom';
+import { KeptFileDiff } from './KeptFileDiff';
 import { isSameSelection } from './diffSelection';
 import {
   acquireSharedVirtualizer,
@@ -189,7 +190,7 @@ export const useDiffInstance = ({
       : false;
     if (!instance) {
       instance = sharedVirtualizer
-        ? new VirtualizedFileDiff<DiffAnnotation>(
+        ? new KeptFileDiff<DiffAnnotation>(
             options,
             sharedVirtualizer.virtualizer,
             diffVirtualMetrics(diffLineHeight),

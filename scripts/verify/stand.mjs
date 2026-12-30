@@ -1,6 +1,6 @@
 import { execFileSync, spawn } from "node:child_process"
 import { copyFileSync, createWriteStream, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs"
-import { tmpdir } from "node:os"
+import { availableParallelism, tmpdir } from "node:os"
 import { basename, dirname, join, resolve } from "node:path"
 import process from "node:process"
 import { isDeepStrictEqual } from "node:util"
@@ -16,7 +16,7 @@ import { bundledOpenCodeServerEnv, devOpenCodeEnv } from "../lib/bundled-opencod
 import { prioritizeWindowsProcess } from "./windows-priority.mjs"
 import { guardEnv, guardedCommand, openCodeArmed } from "./guard.mjs"
 import { fetchRipgrep, installRipgrep } from "./ripgrep.mjs"
-import { createStandProcesses, reapStaleStands } from "./processes.mjs"
+import { createStandProcesses, reapStaleStands, settledWithin } from "./processes.mjs"
 import { serviceLaunch, usesServerService } from "./service-stand.mjs"
 
 export const DEFAULT_MODEL = "perf/stream-20000cps"
@@ -174,7 +174,7 @@ export const deleteSavedDrafts = async (apiUrl) => {
   }
 }
 
-export const resetWorktrees = ({ root, project, initialCommit, initialBranch = "main", initialGitConfig }) => {
+export const resetWorktrees = ({ root, project, initialCommit, initialGitConfig }) => {
   const linked = standWorktrees({ root, project })
   if (initialGitConfig !== undefined) writeFileSync(join(project, ".git/config"), initialGitConfig)
   for (const directory of linked) gitIn(project, ["worktree", "remove", "--force", "--force", directory])
@@ -184,10 +184,10 @@ export const resetWorktrees = ({ root, project, initialCommit, initialBranch = "
   gitIn(project, ["reset", "-q", "--hard", baseline])
   gitIn(project, ["clean", "-ffdqx", "-e", `/${OPENCODE_FOLDER}`])
   emptyOpenCodeFolder(project)
-  gitIn(project, ["checkout", "-q", "-B", initialBranch, baseline])
-  // Every branch other than the initial one was made by a scenario. Keeping
+  gitIn(project, ["checkout", "-q", "-B", "main", baseline])
+  // Every other branch was made by a scenario. Keeping
   // it changes the next worktree's branch name even after its folder is gone.
-  const branches = gitIn(project, ["for-each-ref", "--format=%(refname:short)", "refs/heads/"]).trim().split(/\r?\n/).filter((branch) => branch && branch !== initialBranch)
+  const branches = gitIn(project, ["for-each-ref", "--format=%(refname:short)", "refs/heads/"]).trim().split(/\r?\n/).filter((branch) => branch && branch !== "main")
   for (const branch of branches) gitIn(project, ["branch", "-D", branch])
   gitIn(project, ["stash", "clear"])
 }
@@ -232,7 +232,6 @@ const writeSettings = (dataDir, home, project) => {
     lastDirectory: project,
     defaultModel: DEFAULT_MODEL,
   }, null, 2))
-  return id
 }
 
 // The user's profile (Settings > Chat and the like) lives in `preferences.json`,
@@ -353,10 +352,7 @@ const opencodeConfig = (fixturePort, deadPort) => {
 }
 
 export const closeStandLog = async (log, pipes) => {
-  await Promise.race([
-    Promise.allSettled(pipes.map((stream) => finished(stream))),
-    wait(1000),
-  ])
+  await settledWithin(Promise.allSettled(pipes.map((stream) => finished(stream))), 1000)
   for (const stream of pipes) {
     stream.unpipe(log)
     stream.destroy()
@@ -364,12 +360,14 @@ export const closeStandLog = async (log, pipes) => {
   await finished(log.end())
 }
 
+const OPENCODE_FAILED = "Failed to start OpenCode:"
+
 const waitUntil = async (check, timeoutMs, what, child, logFile) => {
   const deadline = Date.now() + timeoutMs
   while (Date.now() < deadline) {
     if (child && (child.exitCode !== null || child.targetExitCode !== undefined)) throw new Error(`A stand process exited (${child.targetExitCode ?? child.exitCode}) before ${what}; see ${logFile}`)
     if (await check()) return
-    await wait(500)
+    await wait(50)
   }
   throw new Error(`Timed out after ${timeoutMs / 1000}s waiting for ${what}; see ${logFile}`)
 }
@@ -419,26 +417,27 @@ export const startStand = async ({ log, logsDir, onStop, vitePlugin, snapshot })
   const restored = snapshot?.restore(dirs.home)
   await installRipgrep({ toolsDir: TOOLS_DIR, cacheDir: join(root, "cache") })
   writeProject(dirs.project)
-  const projectId = writeSettings(dirs.data, dirs.home, dirs.project)
+  writeSettings(dirs.data, dirs.home, dirs.project)
 
-  const [fixturePort, deadPort, apiPort] = [await reservePort(), await reservePort(), await reservePort()]
+  const [fixturePort, deadPort, apiPort, preferredPort] = [await reservePort(), await reservePort(), await reservePort(), await reservePort()]
   const apiUrl = `http://localhost:${apiPort}`
   const serverLog = join(dirs.logs, "dev.log")
   const info = {
-    ...dirs, projectId, apiUrl, apiPort, fixturePort, deadPort, serverLog,
+    ...dirs, apiUrl, apiPort, fixturePort, deadPort, serverLog,
     guardLog: join(dirs.logs, "guard.log"),
     initialCommit: gitIn(dirs.project, ["rev-parse", "HEAD"]).trim(),
-    initialBranch: "main",
     initialGitConfig: readFileSync(join(dirs.project, ".git/config"), "utf8"),
   }
   await abortIfStopped()
-  fixture = await startFixture({ port: fixturePort, logFile: join(dirs.logs, "fixture.log"), verifyControl: true, onSpawn: (child) => processes.track(child, { label: "fixture" }) })
-  await abortIfStopped()
+  // The fixture, the server and Vite need nothing from each other to start, so they start together.
+  const fixtureStarting = startFixture({ port: fixturePort, logFile: join(dirs.logs, "fixture.log"), verifyControl: true, onSpawn: (child) => processes.track(child) }).then((started) => { fixture = started })
+  // A failed launch below stops the fixture mid-start; its error must not end the process before the cleanup does.
+  fixtureStarting.catch(() => undefined)
   logStream = createWriteStream(serverLog)
   const bun = resolveBunExecutable()
   const launch = (args, cwd, extraEnv, executable = bun) => {
     const guarded = guardedCommand(executable, args)
-    const child = processes.launch(guarded.executable, guarded.args, { cwd, env: { ...standEnv(info), ...extraEnv }, label: args.includes("server/index.js") || args.includes("dev:server") || args.some((arg) => arg.endsWith("service.mjs")) ? "API" : "Vite" })
+    const child = processes.launch(guarded.executable, guarded.args, { cwd, env: { ...standEnv(info), ...extraEnv } })
     child.stdout.pipe(logStream, { end: false })
     child.stderr.pipe(logStream, { end: false })
     return child
@@ -467,21 +466,31 @@ export const startStand = async ({ log, logsDir, onStop, vitePlugin, snapshot })
   {
     if (api.pid) prioritizeWindowsProcess(api.pid)
     log(`stand at ${root}: api ${apiPort}, fixture ${fixturePort}`)
-    await waitUntil(() => portAnswers(`${apiUrl}/health`), 180_000, "the API", api, serverLog)
-    await waitUntil(() => assertIsolated(apiUrl), 120_000, "the session list", api, serverLog)
-    await waitUntilGuarded(launchedAt)
-    await abortIfStopped()
-    const preferredPort = await reservePort()
-    await abortIfStopped()
+    const apiStarting = (async () => {
+      await waitUntil(() => portAnswers(`${apiUrl}/health`), 180_000, "the API", api, serverLog)
+      await waitUntil(() => {
+        const failures = readFileSync(serverLog, "utf8").split("\n").filter((line) => line.startsWith(OPENCODE_FAILED))
+        // The server tries again by itself; the same end twice is not a slow machine.
+        if (failures.length > 1) throw new Error(`${failures.at(-1)}; see ${serverLog}`)
+        return assertIsolated(apiUrl)
+      }, 120_000, "the session list", api, serverLog)
+      await waitUntilGuarded(launchedAt)
+      await waitUntil(modelsListed, 120_000, "OpenCode to list the fixture models", api, serverLog)
+    })()
+    apiStarting.catch(() => undefined)
     const uiReady = join(root, "vite-port")
     const viteEnv = {
       OPENCHAMBER_PORT: String(apiPort),
       OPENCHAMBER_DISABLE_PWA_DEV: "1",
-      OPENCHAMBER_VITE_CACHE_DIR: join(root, "vite-cache"),
+      // Under node_modules, so the plugins skip the bundled dependencies as they do in `bun run dev`.
+      OPENCHAMBER_VITE_CACHE_DIR: join(root, "vite-cache/node_modules/.vite"),
     }
     const viteArgs = [join(REPO_ROOT, "scripts/verify/vite-stand.mjs"), String(preferredPort), uiReady]
     if (vitePlugin) viteArgs.push(vitePlugin)
-    if (process.platform === "darwin" && snapshot) {
+    if (process.platform !== "darwin") {
+      // They start with the first module the snapshot lacks, so a full one costs nothing.
+      viteEnv.OPENCHAMBER_BABEL_WORKERS = String(Math.max(1, Math.min(4, Math.floor(availableParallelism() / 2))))
+    } else if (snapshot) {
       const cold = restored?.copied === 0
       viteArgs.unshift("--heap-growing-percent=20", ...(cold ? ["--max-semi-space-size=12", "--v8-pool-size=2"] : ["--max-semi-space-size=4"]))
       if (cold) viteEnv.OPENCHAMBER_VERIFY_COLD_BABEL = "1"
@@ -490,14 +499,14 @@ export const startStand = async ({ log, logsDir, onStop, vitePlugin, snapshot })
     }
     ui = launch(viteArgs, webRoot, viteEnv, process.execPath)
     if (ui.pid) prioritizeWindowsProcess(ui.pid)
-    await waitUntil(() => existsSync(uiReady), 120_000, "Vite to bind its UI port", ui, serverLog)
+    await Promise.all([fixtureStarting, apiStarting, waitUntil(() => existsSync(uiReady), 120_000, "Vite to bind its UI port", ui, serverLog)])
+    await abortIfStopped()
     const uiPort = Number(readFileSync(uiReady, "utf8"))
     if (!Number.isInteger(uiPort) || uiPort < 1 || uiPort > 65535) throw new Error("Vite reported an invalid UI port")
     const uiUrl = `http://localhost:${uiPort}`
     Object.assign(info, { uiPort, uiUrl })
     log(`stand UI at ${uiUrl} (Vite preferred ${preferredPort})`)
     await waitUntil(() => portAnswers(`${uiUrl}/`), 120_000, "the UI", ui, serverLog)
-    await waitUntil(modelsListed, 120_000, "OpenCode to list the fixture models", api, serverLog)
     // A scenario can change a setting the server keeps (Don't ask again on a
     // move); the reset puts this copy back so the next one starts the same.
     mkdirSync(join(root, SETTINGS_BASELINE), { recursive: true })
@@ -526,7 +535,7 @@ export const startStand = async ({ log, logsDir, onStop, vitePlugin, snapshot })
     if (apiDown) await startApi()
     return attached.reset()
   }
-  return { ...attached, restored, reset, stop, stopApi, startApi, trackProcess: (child, profile) => processes.track(child, { label: "Chrome", group: false, profile }) }
+  return { ...attached, restored, reset, stopApi, startApi, trackProcess: (child, profile) => processes.track(child, { group: false, profile }) }
   } catch (error) {
     await stop()
     throw error
@@ -589,5 +598,5 @@ const attachStand = (info) => {
     return { failure }
   }
   const outsideControl = async () => { throw new Error("server.stop and server.start need a stand this run started; they do not work with --attach") }
-  return { ...info, cli, cliInBackground, reset, describe: () => info, stop: async () => undefined, stopApi: outsideControl, startApi: outsideControl }
+  return { ...info, cli, cliInBackground, reset, describe: () => info, stopApi: outsideControl, startApi: outsideControl }
 }

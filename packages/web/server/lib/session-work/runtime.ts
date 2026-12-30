@@ -1,11 +1,11 @@
 import fs from 'fs';
-import os from 'os';
 import path from 'path';
 import { OpenCode } from '@opencode/client';
 import type { JsonValue } from '../event-stream/contracts.js';
 import { z } from 'zod';
 import { readMergedSettingsSync } from '../settings/settings-files.js';
 import { loadAssistContext, newestContentId } from '../session-assist/context.js';
+import { publishedAnswer, replyTurn } from '../session-lead/reply-turn.js';
 import { markdownToPlainText } from '../notifications/plainText.js';
 import { turnsToHistory, excerptHead, excerptHeadTail } from '../routing/history.js';
 import { buildTurnEndRequest, decideAssist, decideReviewReady, decideWaitingOnYou, decideWrapUp } from './questions.js';
@@ -21,6 +21,7 @@ import type { AssistTargets } from '../session-assist/contracts.js';
 import type { createGlobalMessageStreamHub } from '../event-stream/global-hub.js';
 import type { Work, WorkMetadataPatch } from './state.js';
 import type { SessionMetadata } from '../openchamber-sessions/session-metadata-store.js';
+import { openChamberDataDir } from '../shared/data-dir.js';
 
 type Client = ReturnType<typeof OpenCode.make>;
 type Session = Awaited<ReturnType<Client['session']['get']>> & { directory?: string };
@@ -96,12 +97,7 @@ const isSessionNotFound = (error: unknown): error is { _tag: 'SessionNotFoundErr
   error != null && (typeof error === 'object' || typeof error === 'function')
   && '_tag' in error && error._tag === 'SessionNotFoundError';
 
-const OPENCHAMBER_SETTINGS_FILE = path.join(
-  process.env.OPENCHAMBER_DATA_DIR
-    ? path.resolve(process.env.OPENCHAMBER_DATA_DIR)
-    : path.join(os.homedir(), '.config', 'openchamber'),
-  'settings.json',
-);
+const OPENCHAMBER_SETTINGS_FILE = path.join(openChamberDataDir(), 'settings.json');
 
 const readSessionWorkSettings = () => {
   const settings = readMergedSettingsSync({ fs, path, settingsFilePath: OPENCHAMBER_SETTINGS_FILE });
@@ -324,6 +320,10 @@ export function createSessionWorkRuntime({
   };
 
   const replyIsNewest = async (sessionId: string, directory: string, replyId: string) => {
+    if (replyId.includes('_published_')) {
+      const turn = await replyTurn(openCodeClient(directory), sessionId, replyId, AbortSignal.timeout(READ_TIMEOUT_MS));
+      return turn?.outcome === 'succeeded';
+    }
     const page = await openCodeClient(directory).message.list(
       { sessionID: sessionId, limit: SIGN_PAGE_SIZE, order: 'desc' },
       { signal: AbortSignal.timeout(READ_TIMEOUT_MS) },
@@ -489,9 +489,12 @@ export function createSessionWorkRuntime({
       const forWork = canBeInWork(session);
       if (!forWork && !notifications?.workDone && !notifications?.waitingOnYou) return null;
       const work = forWork && settings.enabled && settings.doneHint ? readWork(await readMetadata(sessionId, directory)) : null;
-      const context = await loadAssistContext({ readPage: readPages(client, sessionId, signal), signal });
-      if (!context) return null;
-      const turn = context.turns.at(-1);
+      const published = notificationReplyId?.includes('_published_') ? publishedAnswer(session.metadata, notificationReplyId) : undefined;
+      const current = published && await replyTurn(client, sessionId, published.id, signal);
+      if (published && current?.outcome !== 'succeeded') return null;
+      const context = published ? null : await loadAssistContext({ readPage: readPages(client, sessionId, signal), signal });
+      const turn = published ? { assistant: published, user: { text: '', created: current?.created }, changedFiles: null } : context?.turns.at(-1);
+      if (!turn) return null;
       if (notificationReplyId && turn.assistant.id !== notificationReplyId) return null;
       const changedFiles = turn.changedFiles ? turn.changedFiles.size > 0 : null;
       const hintWrapUp = settings.enabled && settings.doneHint && work?.state === 'open';
@@ -508,7 +511,7 @@ export function createSessionWorkRuntime({
       const answer = forAssist ? turn.assistant.text : markdownToPlainText(turn.assistant.text, { fences: 'drop' });
       if (!answer) return null;
       const request = buildTurnEndRequest({
-        history: forAssist ? turnsToHistory(context.turns.slice(0, -1)) : [],
+        history: forAssist && context ? turnsToHistory(context.turns.slice(0, -1)) : [],
         request: forAssist ? excerptHead(turn.user.text, REQUEST_CHARS) : '',
         answer: excerptHeadTail(answer, ANSWER_EDGE_CHARS, ANSWER_EDGE_CHARS),
         ask,

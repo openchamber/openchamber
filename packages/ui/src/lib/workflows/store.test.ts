@@ -127,6 +127,93 @@ describe('workflow runs store', () => {
     expect(store.getState().bySession.ses_parent?.runs.map((entry) => entry.state)).toEqual(['completed']);
   });
 
+  test('shows the first answer while a reload is still on its way, then takes the reload', async () => {
+    const first = deferred<WorkflowRun[]>();
+    const second = deferred<WorkflowRun[]>();
+    const replies = [first, second];
+    useUIStore.setState({ agentWorkflowFeatureAvailable: true, agentWorkflowToolEnabled: true });
+    const store = createWorkflowRunsStore(() => replies.shift()!.promise);
+    const older = store.getState().load('ses_parent');
+    store.getState().reloadLoaded();
+    expect(replies).toHaveLength(0);
+    first.resolve([run({ state: 'awaiting-approval' })]);
+    await older;
+    const shown = store.getState().bySession.ses_parent;
+    expect([shown?.status, shown?.runs.map((entry) => entry.state)]).toEqual(['ready', ['awaiting-approval']]);
+
+    const reloaded = new Promise<void>((resolve) => store.subscribe(() => resolve()));
+    second.resolve([run({ state: 'completed' })]);
+    await reloaded;
+    expect(store.getState().bySession.ses_parent?.runs.map((entry) => entry.state)).toEqual(['completed']);
+  });
+
+  test('a failed first read leaves the answer to the reload that is on its way', async () => {
+    const first = deferred<WorkflowRun[]>();
+    const second = deferred<WorkflowRun[]>();
+    const replies = [first, second];
+    const store = createWorkflowRunsStore(() => replies.shift()!.promise);
+    const older = store.getState().load('ses_parent');
+    const newer = store.getState().load('ses_parent');
+    first.reject(new Error('offline'));
+    await older;
+    expect(store.getState().bySession.ses_parent?.status).toBe('loading');
+    second.reject(new Error('offline'));
+    await newer;
+    expect(store.getState().bySession.ses_parent?.status).toBe('error');
+  });
+
+  test('shows a good answer that comes after the reload has failed', async () => {
+    const first = deferred<WorkflowRun[]>();
+    const second = deferred<WorkflowRun[]>();
+    const replies = [first, second];
+    const store = createWorkflowRunsStore(() => replies.shift()!.promise);
+    const older = store.getState().load('ses_parent');
+    const newer = store.getState().load('ses_parent');
+    second.reject(new Error('offline'));
+    await newer;
+    first.resolve([run({ state: 'awaiting-approval' })]);
+    await older;
+    const shown = store.getState().bySession.ses_parent;
+    expect([shown?.status, shown?.runs.map((entry) => entry.state)]).toEqual(['ready', ['awaiting-approval']]);
+  });
+
+  test('a project list takes only its newest answer, so a run deleted meanwhile stays away', async () => {
+    const replies = [deferred<WorkflowRun[]>(), deferred<WorkflowRun[]>()];
+    const [first, second] = replies;
+    const store = createWorkflowRunsStore(async () => [], () => replies.shift()!.promise);
+    const reads = [1, 2].map(() => store.getState().loadDirectory(['/repo']));
+    first.resolve([run({ parentSessionId: null })]);
+    await reads[0];
+    second.resolve([]);
+    await reads[1];
+    expect([store.getState().byDirectory['/repo'], store.getState().bySession['']?.runs ?? []]).toEqual(['ready', []]);
+  });
+
+  test('an older project answer never replaces what a session has read since', async () => {
+    const replies = [deferred<WorkflowRun[]>(), deferred<WorkflowRun[]>()];
+    const [first, second] = replies;
+    const store = createWorkflowRunsStore(async () => [run({ state: 'completed' })], () => replies.shift()!.promise);
+    const reads = [1, 2].map(() => store.getState().loadDirectory(['/repo']));
+    await store.getState().load('ses_parent');
+    first.resolve([run({ state: 'awaiting-approval' })]);
+    await reads[0];
+    second.reject(new Error('offline'));
+    await reads[1];
+    expect(store.getState().bySession.ses_parent?.runs.map((entry) => entry.state)).toEqual(['completed']);
+  });
+
+  test('a failed older project read leaves the list to the newer one', async () => {
+    const replies = [deferred<WorkflowRun[]>(), deferred<WorkflowRun[]>()];
+    const [first, second] = replies;
+    const store = createWorkflowRunsStore(async () => [], () => replies.shift()!.promise);
+    const reads = [1, 2].map(() => store.getState().loadDirectory(['/repo']));
+    second.resolve([]);
+    await reads[1];
+    first.reject(new Error('offline'));
+    await reads[0];
+    expect(store.getState().byDirectory['/repo']).toBe('ready');
+  });
+
   test('a read that was on its way when the runtime changed never lands', async () => {
     const stale = deferred<WorkflowRun[]>();
     const replies = [stale.promise, Promise.resolve([run({ id: 'wf_new' })])];

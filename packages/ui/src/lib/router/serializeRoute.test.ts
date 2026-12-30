@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { afterEach, describe, expect, test } from 'bun:test';
 import { updateBrowserURL } from './serializeRoute';
 import type { AppRouteState } from './serializeRoute';
 
@@ -8,7 +8,6 @@ type HistoryStub = {
   state: unknown;
   lastURL: string | null;
   replaceState(state: unknown, _title: string, url?: string): void;
-  pushState(state: unknown, _title: string, url?: string): void;
 };
 
 const installWindow = (href: string): HistoryStub => {
@@ -17,10 +16,6 @@ const installWindow = (href: string): HistoryStub => {
     state: null,
     lastURL: null,
     replaceState(state, _title, url) {
-      this.state = state;
-      this.lastURL = url ?? null;
-    },
-    pushState(state, _title, url) {
       this.state = state;
       this.lastURL = url ?? null;
     },
@@ -40,21 +35,7 @@ const installWindow = (href: string): HistoryStub => {
   return history;
 };
 
-const historyOf = (): HistoryStub =>
-  (globalThis.window as unknown as { history: HistoryStub }).history;
-
-beforeEach(() => {
-  installWindow('http://127.0.0.1:5173/app');
-});
-
 afterEach(() => {
-  Object.defineProperty(globalThis, 'window', {
-    configurable: true,
-    value: originalWindow,
-  });
-});
-
-afterAll(() => {
   Object.defineProperty(globalThis, 'window', {
     configurable: true,
     value: originalWindow,
@@ -69,11 +50,11 @@ const sessionState = (sessionId: string): AppRouteState => ({
 
 describe('updateBrowserURL', () => {
   test('rewrites the URL with the selected session', () => {
-    installWindow('http://127.0.0.1:5173/app');
+    const history = installWindow('http://127.0.0.1:5173/app');
 
     updateBrowserURL(sessionState('ses_main'), { replace: true, force: true });
 
-    const writtenURL = historyOf().lastURL ?? '';
+    const writtenURL = history.lastURL ?? '';
     expect(writtenURL).toContain('session=ses_main');
   });
 });

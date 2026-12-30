@@ -12,6 +12,8 @@ Object.assign(globalThis, {
   ResizeObserver: dom.ResizeObserver,
   Node: dom.Node,
   HTMLElement: dom.HTMLElement,
+  customElements: dom.customElements,
+  CSSStyleSheet: dom.CSSStyleSheet,
   getComputedStyle: dom.getComputedStyle.bind(dom),
   requestAnimationFrame: (callback: FrameRequestCallback) => setTimeout(() => callback(0), 0),
   cancelAnimationFrame: (id: number) => clearTimeout(id),
@@ -111,5 +113,29 @@ describe('CodeMirrorEditor reconfiguration', () => {
     await render({ readOnly: false });
     expect(view!.state.readOnly).toBe(false);
     expect(undo(view!)).toBe(false);
+  });
+});
+
+describe('CodeMirrorEditor text changed outside', () => {
+  const widgets = [{ id: 'comment', afterLine: 3, content: <textarea defaultValue="unfinished" /> }];
+  const shownAfter = () => {
+    const widget = view!.contentDOM.querySelector('[data-widget-id="comment"]');
+    return widget?.previousElementSibling?.textContent ?? null;
+  };
+
+  test('an open comment stays below its line while other lines and then its own line change', async () => {
+    await render({ blockWidgets: [...widgets] });
+    await render({ blockWidgets: widgets });
+    const field = view!.contentDOM.querySelector('textarea');
+    expect(field).not.toBeNull();
+    expect(shownAfter()).toBe('three');
+
+    await render({ blockWidgets: widgets, value: 'zero\none\ntwo!\nthree\nfour' });
+    expect(view!.state.doc.toString()).toBe('zero\none\ntwo!\nthree\nfour');
+    expect(shownAfter()).toBe('three');
+
+    await render({ blockWidgets: widgets, value: 'zero\none\ntwo!\nTHREE\nfour' });
+    expect(shownAfter()).toBe('THREE');
+    expect(view!.contentDOM.querySelector('textarea')).toBe(field);
   });
 });

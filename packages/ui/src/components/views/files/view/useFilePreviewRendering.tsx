@@ -26,7 +26,7 @@ import { type useFileThemes } from './useFileThemes';
 export function useFilePreviewRendering({ draft, editor, fileComments, fileDocument, fileEditorExtensions, fileKinds, filePreviewModes, markdownPreview, scope, tabs, themes, viewModes }: {
   draft: Pick<ReturnType<typeof useFileDraft>, 'draftContent'>;
   editor: Pick<ReturnType<typeof useFileEditor>, 'wrapLines'>;
-  fileComments: Pick<ReturnType<typeof useFileComments>, 'cancel' | 'commentImages' | 'commentText' | 'deleteDraft' | 'editingDraftId' | 'filesLineDrafts' | 'handleSaveComment' | 'isDragging' | 'lineSelection' | 'markdownPreviewRef' | 'setCommentText' | 'startEdit'>;
+  fileComments: Pick<ReturnType<typeof useFileComments>, 'anchoredSource' | 'cancel' | 'commentImages' | 'commentText' | 'deleteDraft' | 'editingDraftId' | 'filesLineDrafts' | 'handleSaveComment' | 'isDragging' | 'lineSelection' | 'markdownPreviewRef' | 'setCommentText' | 'startEdit'>;
   fileDocument: Pick<ReturnType<typeof useFileDocument>, 'fileError' | 'fileLoading' | 'filePositionKey' | 'loadedFilePath'>;
   fileEditorExtensions: Pick<ReturnType<typeof useFileEditorExtensions>, 'editorCode' | 'pierreTheme'>;
   fileKinds: Pick<ReturnType<typeof useFileKinds>, 'canMountCanvas' | 'canUseShikiFileView' | 'hasCanvas' | 'isJson' | 'isMarkdown'>;
@@ -39,7 +39,7 @@ export function useFilePreviewRendering({ draft, editor, fileComments, fileDocum
 }) {
   const { draftContent } = draft;
   const { wrapLines } = editor;
-  const { cancel, commentImages, commentText, deleteDraft, editingDraftId, filesLineDrafts, handleSaveComment, isDragging, lineSelection, markdownPreviewRef, setCommentText, startEdit } = fileComments;
+  const { anchoredSource, cancel, commentImages, commentText, deleteDraft, editingDraftId, filesLineDrafts, handleSaveComment, isDragging, lineSelection, markdownPreviewRef, setCommentText, startEdit } = fileComments;
   const { fileError, fileLoading, filePositionKey, loadedFilePath } = fileDocument;
   const { editorCode, pierreTheme } = fileEditorExtensions;
   const { canMountCanvas, canUseShikiFileView, hasCanvas, isJson, isMarkdown } = fileKinds;
@@ -67,7 +67,7 @@ export function useFilePreviewRendering({ draft, editor, fileComments, fileDocum
       onEdit: startEdit,
       onDelete: deleteDraft,
     });
-  }, [cancel, commentImages, commentText, deleteDraft, editingDraftId, filesLineDrafts, handleSaveComment, isDragging, lineSelection, selectedFile?.path, setCommentText, startEdit]);
+  }, [anchoredSource, cancel, commentImages, commentText, deleteDraft, editingDraftId, filesLineDrafts, handleSaveComment, isDragging, lineSelection, selectedFile?.path, setCommentText, startEdit]);
 
   const mainViewVirtualizer = useFileViewVirtualizer();
   const previewReady = !fileLoading && !fileError && loadedFilePath === selectedFilePath;

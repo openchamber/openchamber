@@ -1,13 +1,13 @@
 import React from 'react';
-import { Button } from '@/components/ui/button';
+import { Button, ButtonFeedback } from '@/components/ui/button';
 import {
   Dialog,
   DialogContent,
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import { Textarea } from '@/components/ui/textarea';
-import { Checkbox } from '@/components/ui/checkbox';
+import { ProseTextarea } from '@/components/ui/prose-field';
+import { CheckboxLabel } from '@/components/session/CheckboxLabel';
 import { ModelSelector } from '@/components/sections/agents/ModelSelector';
 import { AgentSelector } from '@/components/sections/commands/AgentSelector';
 import { ThinkingPill } from '@/components/session/ThinkingPill';
@@ -36,7 +36,6 @@ export type ForkSessionExecution = {
 };
 
 type ForkSessionDialogProps = {
-  open: boolean;
   onOpenChange: (open: boolean) => void;
   projectDirectory: string | null;
   sourceSessionId: string | null;
@@ -47,7 +46,7 @@ type ForkSessionDialogProps = {
 
 export function ForkSessionDialog(props: ForkSessionDialogProps) {
   const { t } = useI18n();
-  const { open, onOpenChange, projectDirectory, sourceSessionId, worktreeProjectDirectory, submitting = false, onConfirm } = props;
+  const { onOpenChange, projectDirectory, sourceSessionId, worktreeProjectDirectory, submitting = false, onConfirm } = props;
   const metadataProjectDirectory = useSessionUIStore((state) => (
     sourceSessionId ? state.worktreeMetadata.get(sourceSessionId)?.projectDirectory ?? null : null
   ));
@@ -89,31 +88,18 @@ export function ForkSessionDialog(props: ForkSessionDialogProps) {
   const offer = useSpaceModelOffer(spaceTarget);
 
   React.useEffect(() => {
-    if (!open) return;
     void loadProviders({ directory: projectDirectory, source: 'forkSessionDialog' });
     void loadConfigAgents({ directory: projectDirectory });
     void loadAgentsStoreAgents();
-  }, [open, loadProviders, loadConfigAgents, loadAgentsStoreAgents, projectDirectory]);
+  }, [loadProviders, loadConfigAgents, loadAgentsStoreAgents, projectDirectory]);
 
   React.useEffect(() => {
-    if (!open || !resolvedWorktreeProjectDirectory || !git) return;
+    if (!resolvedWorktreeProjectDirectory || !git) return;
     void ensureGitStatus(resolvedWorktreeProjectDirectory, git);
-  }, [ensureGitStatus, git, open, resolvedWorktreeProjectDirectory]);
+  }, [ensureGitStatus, git, resolvedWorktreeProjectDirectory]);
 
   React.useEffect(() => {
-    if (!open) return;
-    const config = useConfigStore.getState();
-    setProviderID(config.currentProviderId);
-    setModelID(config.currentModelId);
-    setVariant(config.currentVariant || '');
-    setAgent(config.currentAgentName || '');
-    setInstructions(EXECUTION_FORK_DEFAULT_INSTRUCTIONS);
-    setCreateWorktree(false);
-    setRunAsGoal(false);
-  }, [open]);
-
-  React.useEffect(() => {
-    if (!open || providers.length === 0) return;
+    if (providers.length === 0) return;
     if (offer?.held && !spaceOfferAllows(offer, providerID)) {
       const usable = modelForSpaceOffer(offer, providers);
       setProviderID(usable?.providerId ?? '');
@@ -128,12 +114,10 @@ export function ForkSessionDialog(props: ForkSessionDialogProps) {
     const hasModel = models.some((item) => item.id === modelID);
     const fallbackModelID = models[0]?.id ?? '';
 
-    if (provider?.id === providerID && hasModel) return;
-
     setProviderID(provider?.id ?? '');
     setModelID(hasModel ? modelID : fallbackModelID);
     setVariant('');
-  }, [offer, open, providers, providerID, modelID]);
+  }, [offer, providers, providerID, modelID]);
 
   const agentFilter = React.useCallback((candidate: { mode?: string }) => isPrimaryMode(candidate.mode), []);
 
@@ -167,7 +151,6 @@ export function ForkSessionDialog(props: ForkSessionDialogProps) {
   }, [canConfirm, submitting, onConfirm, providerID, modelID, variant, agent, instructions, showCreateWorktree, createWorktree, showRunAsGoal, runAsGoal]);
 
   React.useEffect(() => {
-    if (!open) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
         event.preventDefault();
@@ -176,10 +159,10 @@ export function ForkSessionDialog(props: ForkSessionDialogProps) {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [open, handleSubmit]);
+  }, [handleSubmit]);
 
   return (
-    <Dialog open={open} onOpenChange={(nextOpen) => { if (!submitting) onOpenChange(nextOpen); }}>
+    <Dialog open onOpenChange={(nextOpen) => { if (!submitting) onOpenChange(nextOpen); }}>
       <DialogContent className="max-w-md overflow-visible">
         <DialogHeader>
           <DialogTitle>{t('chat.messageBody.actions.startNewSession')}</DialogTitle>
@@ -221,7 +204,7 @@ export function ForkSessionDialog(props: ForkSessionDialogProps) {
           </div>
           <div className="flex flex-col gap-1.5">
             <span className="typography-meta font-medium text-muted-foreground">{t('chat.messageBody.forkDialog.instructions.label')}</span>
-            <Textarea
+            <ProseTextarea
               value={instructions}
               onChange={(event) => setInstructions(event.target.value)}
               placeholder={t('chat.messageBody.forkDialog.instructions.placeholder')}
@@ -234,50 +217,22 @@ export function ForkSessionDialog(props: ForkSessionDialogProps) {
         <div className={`flex items-center gap-3 ${showCreateWorktree || showRunAsGoal ? 'justify-between' : 'justify-end'}`}>
           <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1">
             {showCreateWorktree ? (
-              <div className="flex min-w-0 items-center gap-2">
-                <Checkbox
-                  checked={createWorktree}
-                  onChange={setCreateWorktree}
-                  disabled={submitting}
-                  ariaLabel={t('chat.messageBody.forkDialog.createWorktree')}
-                />
-                <button
-                  type="button"
-                  className="truncate typography-ui-label text-muted-foreground transition-colors hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50"
-                  disabled={submitting}
-                  onClick={() => setCreateWorktree((value) => !value)}
-                >
-                  {t('chat.messageBody.forkDialog.createWorktree')}
-                </button>
-              </div>
+              <CheckboxLabel checked={createWorktree} onChange={setCreateWorktree} disabled={submitting}>
+                {t('chat.messageBody.forkDialog.createWorktree')}
+              </CheckboxLabel>
             ) : null}
             {showRunAsGoal ? (
-              <div className="flex min-w-0 items-center gap-2">
-                <Checkbox
-                  checked={runAsGoal}
-                  onChange={handleToggleRunAsGoal}
-                  disabled={submitting}
-                  ariaLabel={t('sessions.scheduledTasks.editor.goal.aria')}
-                />
-                <button
-                  type="button"
-                  className="truncate typography-ui-label text-muted-foreground transition-colors hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50"
-                  disabled={submitting}
-                  onClick={() => handleToggleRunAsGoal(!runAsGoal)}
-                >
-                  {t('sessions.scheduledTasks.editor.goal.label')}
-                </button>
-              </div>
+              <CheckboxLabel checked={runAsGoal} onChange={handleToggleRunAsGoal} disabled={submitting} ariaLabel={t('sessions.scheduledTasks.editor.goal.aria')}>
+                {t('sessions.scheduledTasks.editor.goal.label')}
+              </CheckboxLabel>
             ) : null}
           </div>
           <div className="flex items-center justify-end gap-2">
             <Button variant="ghost" size="sm" onClick={() => onOpenChange(false)} disabled={submitting}>
               {t('rightSidebar.contextNotesTodo.sendDialog.actions.cancel')}
             </Button>
-            <Button size="sm" onClick={handleSubmit} disabled={!canConfirm || submitting}>
-              {submitting
-                ? t('rightSidebar.contextNotesTodo.sendDialog.actions.sending')
-                : t('rightSidebar.contextNotesTodo.sendDialog.actions.send')}
+            <Button size="sm" onClick={handleSubmit} disabled={!canConfirm || submitting} aria-busy={submitting}>
+              <ButtonFeedback state={submitting ? 'pending' : null}>{t('rightSidebar.contextNotesTodo.sendDialog.actions.send')}</ButtonFeedback>
             </Button>
           </div>
         </div>

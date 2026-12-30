@@ -43,7 +43,7 @@ export const AnsweredQuestionCard: React.FC<{
             type="button"
             variant="ghost"
             size="xs"
-            className="shrink-0 text-muted-foreground hover:bg-transparent hover:text-foreground"
+            className="shrink-0"
             disabled={disabled}
             onClick={onChange}
           >
@@ -159,7 +159,7 @@ export const LeadQuestionCard: React.FC<{
             type="button"
             variant="ghost"
             size="icon"
-            className="size-7 text-muted-foreground hover:bg-transparent hover:text-foreground"
+            className="size-7"
             aria-label={t('chat.uiBlock.note.addTo', { question: item.title })}
             title={t('chat.uiBlock.note.add')}
             disabled={disabled}

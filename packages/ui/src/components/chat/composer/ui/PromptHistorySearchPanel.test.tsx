@@ -209,8 +209,21 @@ describe('PromptHistorySearchPanel', () => {
         expect(selected).toHaveLength(1);
         expect(selected[0]?.textContent).toContain('middle prompt');
         for (const row of rows) {
-            expect(row.className).toContain('aria-selected:bg-interactive-selection');
+            expect(row.className).toContain('aria-selected:bg-interactive-hover');
         }
+    });
+
+    test('the pointer moves the one highlight, and the keyboard continues from it', async () => {
+        await render();
+        const rows = Array.from(host.querySelectorAll<HTMLElement>('[role="option"]'));
+        await act(async () => rows[0].dispatchEvent(new MouseEvent('mousemove', { bubbles: true })));
+        expect(host.querySelectorAll('[role="option"][aria-selected="true"]')).toHaveLength(1);
+        expect(selectedText()).toContain('oldest prompt');
+        await press('ArrowDown');
+        expect(host.querySelectorAll('[role="option"][aria-selected="true"]')).toHaveLength(1);
+        expect(selectedText()).toContain('middle prompt');
+        await press('Enter');
+        expect(picked).toEqual(['middle prompt']);
     });
 
     test('pointer presses inside the panel keep input focus, while buttons keep native focus', async () => {

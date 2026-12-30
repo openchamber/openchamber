@@ -18,9 +18,8 @@ agent and model by events after `session.created`; the list record carries
 both, so such a child shows at once with its model
 (`useSessionsWithListedChildren`; the parent's cost rollup reads the same
 membership through `readSessionCostTree`, so the rows and the total add up). It takes them from the store's child index
-(`structure.activeChildrenByParentId`), never by scanning the list: the store
-calls `set` on every streamed step of any session (`noteDeferredSessionUpdate`),
-and every subscriber's selector runs each time. Its permission and question state comes
+(`structure.activeChildrenByParentId`), never by scanning the list: every
+subscriber's selector runs each time any session's record changes. Its permission and question state comes
 from the cross-folder request index as well, and opening it gives the chat
 tab the child's own folder.
 
@@ -51,9 +50,10 @@ tab the child's own folder.
   `ContextPanel`). A closed zone keeps drawing its last tab under `inert`,
   which for this surface would keep every row's store selectors running for
   nothing on screen.
-- On web and desktop a lead shares this context surface between Overview and
-  Subagents. On mobile and VS Code the lead's Overview dialog hosts the same
-  two tabs. Ordinary sessions keep the work-status rows.
+- For a lead the Subagents surface opens Overview, which includes direct
+  agents. The mobile workspace uses its drawer; compact chat and VS Code
+  use a dialog. VS Code has no squad board. Ordinary sessions keep this
+  Subagents panel and its expandable reports.
 
 ## Decisions
 

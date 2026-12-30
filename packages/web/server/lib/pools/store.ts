@@ -2,7 +2,7 @@ import { hasOrchestrator, openOrchestrator } from '../orchestrator/database.js';
 import { z } from 'zod';
 import type { SqliteConnection } from '../message-search/sqlite.js';
 import { intervalSchema, itemSchema, outcome, poolMessages, poolSchema, poolState, type Item, type Pool, type Report } from './contracts.js';
-import { dependenciesFor, dependencyMet, eligibleTasks, projection, resourcesFor } from './queue.js';
+import { dependenciesFor, dependencyMet, eligibleTasks, projection, resourcesFor, taskTotals } from './queue.js';
 import { hasMessages, publicMessage } from './messaging.js';
 import { readArtifact, saveArtifacts } from './artifacts.js';
 import { latest, page, publish } from './knowledge.js';
@@ -16,10 +16,13 @@ const summary = z.object({
   title: z.string().optional(), summary: z.string().optional(), outcome: outcome.optional(), accepted: z.number().optional(),
   followUps: z.array(itemSchema.pick({ key: true, title: true, followUp: true }).required({ followUp: true })).optional(),
   total: z.number(), done: z.number(), running: z.number(), blocked: z.number(),
+  issues: z.number().optional(), updatedAt: z.number().optional(),
+  startedAt: z.number().optional(), tokens: z.number().optional(),
   questions: z.array(z.object({ key: z.string(), question: z.string() })),
 });
-function decode(body: string) {
-  const pool = poolSchema.parse(JSON.parse(body));
+const parseBody = (body: string): Pool => poolSchema.parse(JSON.parse(body));
+const isLive = (pool: Pool) => pool.outbox.length > 0 || pool.state !== 'done' && pool.state !== 'stopped';
+function withLegacyVerify(pool: Pool) {
   if (!pool.explicitVerification) {
     for (const task of pool.tasks) if (task.role === 'verify') task.legacyVerify = true;
   }
@@ -100,7 +103,7 @@ function taskDetails(task: Item) {
   const report = task.attempt ? task.attempt.report : task;
   return {
     ...taskFields(task),
-    key: task.key, brief: task.brief, acceptance: task.acceptance, resources: task.resources, phases: task.phases,
+    key: task.key, brief: task.brief, authority: task.authority, acceptance: task.acceptance, resources: task.resources, phases: task.phases,
     question: task.question, answer: task.answer, decisions: task.decisions,
     evidence: report?.evidence, findings: report?.findings, artifacts: report?.artifacts,
     updates: task.attempt?.updates?.map(publicReport),
@@ -114,13 +117,36 @@ function taskDetails(task: Item) {
 export function createPoolStore(dataDir: string) {
   let connection: SqliteConnection | undefined;
   const open = () => connection ??= openOrchestrator(dataDir);
+  const checkedBodies = new Map<string, { body: string; checked: string }>();
+  const decode = (body: string, id?: string) => {
+    const known = id === undefined ? undefined : checkedBodies.get(id);
+    if (known?.body === body) {
+      const pool: Pool = JSON.parse(known.checked);
+      return withLegacyVerify(pool);
+    }
+    const pool = parseBody(body);
+    if (id !== undefined && isLive(pool)) checkedBodies.set(id, { body, checked: JSON.stringify(pool) });
+    return withLegacyVerify(pool);
+  };
   const exists = () => Boolean(connection) || hasOrchestrator(dataDir, 'pools');
   const active = () => !exists() ? [] : open().all('SELECT body FROM pools WHERE active=1 ORDER BY rowid').map(value => decode(row.parse(value).body));
-  const owned = (owner: string) => !exists() ? [] : open().all('SELECT summary AS body FROM pools WHERE owner=? ORDER BY rowid DESC', [owner])
-    .map(value => summary.parse(JSON.parse(row.parse(value).body)));
+  const legacyTotals = new Map<string, ReturnType<typeof taskTotals> & { revision: number }>();
+  const owned = (owner: string, overview = false) => !exists() ? [] : open().all('SELECT summary AS body FROM pools WHERE owner=? ORDER BY rowid DESC', [owner])
+    .map(value => {
+      const saved = summary.parse(JSON.parse(row.parse(value).body));
+      if (!overview || saved.tokens !== undefined) return saved;
+      let totals = legacyTotals.get(saved.poolId);
+      if (totals?.revision !== saved.revision) {
+        const pool = get(saved.poolId);
+        if (!pool || pool.owner !== owner || pool.revision !== saved.revision) return saved;
+        totals = { ...taskTotals(pool), revision: saved.revision };
+        legacyTotals.set(saved.poolId, totals);
+      }
+      return { ...saved, ...totals };
+    });
   const get = (id: string) => {
     const value = open().all('SELECT body FROM pools WHERE id=?', [id])[0];
-    return value ? decode(row.parse(value).body) : null;
+    return value ? decode(row.parse(value).body, id) : null;
   };
   function plans(poolId?: string) {
     if (!exists()) return [];
@@ -175,7 +201,9 @@ export function createPoolStore(dataDir: string) {
       const validated = poolSchema.parse(pool);
       const body = JSON.stringify(validated);
       indexPool(db, validated);
-      const live = pool.outbox.length > 0 || pool.state !== 'done' && pool.state !== 'stopped';
+      const live = isLive(pool);
+      if (live) checkedBodies.set(pool.poolId, { body, checked: body });
+      else checkedBodies.delete(pool.poolId);
       db.run('INSERT INTO pools VALUES(?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET active=excluded.active,body=excluded.body,summary=excluded.summary',
         [pool.poolId, pool.owner, Number(live), body, JSON.stringify(projection(pool))]);
     }));
@@ -185,5 +213,5 @@ export function createPoolStore(dataDir: string) {
       saveArtifacts(open(), poolId, key, inputs, captured),
     latest: (id: string) => latest(open(), id),
     page: (id: string, input: Parameters<typeof page>[2]) => page(open(), id, input),
-    exists, close() { connection?.close(); connection = undefined; } };
+    exists, close() { connection?.close(); connection = undefined; checkedBodies.clear(); legacyTotals.clear(); } };
 }

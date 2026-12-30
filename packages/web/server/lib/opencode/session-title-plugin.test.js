@@ -126,6 +126,8 @@ describe('session title plugin', () => {
     };
     await hooks.get('context')(draft);
     expect(Object.keys(draft.tools)).toEqual(['review_read', 'review_submit']);
+    expect(draft.system[0].text).toContain('whether the cost of checking fits the cost of a mistake');
+    expect(draft.system[0].text).toContain('one snapshot does not show a trend');
     expect(draft.messages).toHaveLength(1);
     expect(JSON.stringify(draft)).not.toMatch(/foreign|project notes/);
     const ordinary = { agent: 'build', tools };

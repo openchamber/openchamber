@@ -5,8 +5,11 @@ import type { useIntersectionRows } from '@/hooks/useIntersectionRows';
 import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 import { MultiFileDiffEntry } from '../diffView/MultiFileDiffEntry';
+import { STAGED_SCOPE, WORKING_SCOPE } from '../diffView/keptDiffs';
 import type { DiffData, FileEntry } from '../diffView/types';
+import { useWindowedRow } from '../diffView/useWindowedRow';
 import type { HunkDiffAction } from './HunkActions';
+import { ROW_ACTION_CLASS } from './rowAction';
 import type { WorkingEntryFindProps } from './useWorkingDiffNavigation';
 import { STAGED_ORIGIN, WORKING_ORIGIN } from './workingCommentOrigins';
 
@@ -24,7 +27,7 @@ export const StageActionButton: React.FC<{
     }}
     aria-label={label}
     data-row-tooltip={tooltip}
-    className="flex size-6 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-interactive-hover hover:text-foreground"
+    className={cn(ROW_ACTION_CLASS, 'size-6')}
   >
     <Icon name={symbol === '+' ? 'add' : 'subtract'} className="size-3.5" />
   </button>
@@ -40,6 +43,7 @@ export type WorkingRowActions = {
 };
 
 type WorkingChangeRowProps = {
+  rowKey: string;
   groupId: string;
   staged: boolean;
   file: FileEntry;
@@ -68,7 +72,7 @@ const noopSelect = () => {};
 const noopRegisterSection = () => {};
 
 export const WorkingChangeRow = React.memo<WorkingChangeRowProps>(({
-  groupId, staged, file, directory, commentLabel, visible, layout, wrapLines, hideWhitespace, isExpanded, awaitsLineCounts, isOpeningInEditor,
+  rowKey, groupId, staged, file, directory, commentLabel, visible, layout, wrapLines, hideWhitespace, isExpanded, awaitsLineCounts, isOpeningInEditor,
   contentRevision, isReviewed, actionSymbol, actionLabel, showRevert, isReverting, registerSectionRef,
   observeRow, initiallyNear, actions, registerViewerRef, onFindWordRequest, onFullContextChange, findReveal,
 }) => {
@@ -89,15 +93,16 @@ export const WorkingChangeRow = React.memo<WorkingChangeRowProps>(({
     focusHeaderOnMount.current = false;
     node.focus({ preventScroll: true });
   }, []);
+  const observe = useWindowedRow(rowKey, everExpanded || focused || pressed || keepEntry, observeRow);
   const setRow = React.useCallback((node: HTMLDivElement | null) => {
     if (!node) return;
     registerSectionRef(path, node);
-    const unobserve = observeRow(node, setNear);
+    const unobserve = observe(node, setNear);
     return () => {
       registerSectionRef(path, null);
       unobserve();
     };
-  }, [observeRow, path, registerSectionRef]);
+  }, [observe, path, registerSectionRef]);
   const onExpandedChange = React.useCallback((_path: string, expanded: boolean) => actions.setExpanded(groupId, path, expanded), [actions, groupId, path]);
   const onOpenInEditor = React.useCallback((filePath: string, data: DiffData | null) => actions.openInEditor(groupId, filePath, data), [actions, groupId]);
   const onHunkAction = React.useCallback((_path: string, action: HunkDiffAction) => actions.hunkAction(groupId, action), [actions, groupId]);
@@ -111,6 +116,7 @@ export const WorkingChangeRow = React.memo<WorkingChangeRowProps>(({
   return (
     <div
       ref={setRow}
+      data-row-key={rowKey}
       className="scroll-mt-9"
       onFocusCapture={() => setFocused(true)}
       onBlurCapture={(event) => {
@@ -139,6 +145,7 @@ export const WorkingChangeRow = React.memo<WorkingChangeRowProps>(({
           staged={staged}
           commentOrigin={staged ? STAGED_ORIGIN : WORKING_ORIGIN}
           commentLabel={commentLabel}
+          commentScope={staged ? STAGED_SCOPE : WORKING_SCOPE}
           hunkActionsEnabled
           onHunkAction={onHunkAction}
           contentRevision={contentRevision}
@@ -168,7 +175,8 @@ export const WorkingChangeRow = React.memo<WorkingChangeRowProps>(({
                       actions.revertFile(groupId, path);
                     }}
                     aria-label={t('gitView.changes.revertFileAria', { path })}
-                    className="flex size-6 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-interactive-hover hover:text-[var(--status-error)]"
+                    aria-busy={isReverting}
+                    className={cn(ROW_ACTION_CLASS, 'size-6 hover:text-[var(--error-text)]')}
                   >
                     <Icon name={isReverting ? 'loader-4' : 'arrow-go-back'} className={cn('size-3.5', isReverting && 'animate-spin')} />
                   </button>
@@ -183,7 +191,7 @@ export const WorkingChangeRow = React.memo<WorkingChangeRowProps>(({
           role="button"
           tabIndex={0}
           aria-expanded={false}
-          onFocus={() => { focusHeaderOnMount.current = true; }}
+          onFocusCapture={() => { focusHeaderOnMount.current = true; }}
           onPointerDown={(event) => {
             if (event.button !== 0 || !event.isPrimary) return;
             event.currentTarget.setPointerCapture(event.pointerId);
@@ -207,7 +215,7 @@ export const WorkingChangeRow = React.memo<WorkingChangeRowProps>(({
             event.preventDefault();
             expandFromPlaceholder();
           }}
-          className="flex min-h-8 w-full min-w-0 items-center gap-2 px-3 py-1.5 text-muted-foreground"
+          className="oc-control-focus flex min-h-8 w-full min-w-0 items-center gap-2 px-3 py-1.5 text-muted-foreground outline-none"
         >
           <span aria-hidden className="size-5 shrink-0" />
           <span dir="auto" className="min-w-0 flex-1 truncate typography-ui-label">{path}</span>

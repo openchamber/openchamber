@@ -110,6 +110,22 @@ export const contextWindowMessageSchema = z.discriminatedUnion('kind', [
     options: z.object({ shared: z.boolean().optional(), saveOnSend: z.enum(['reference', 'copy']).optional() }).optional(),
   }),
   z.object({ kind: z.literal('attached'), ownerId: z.string(), requestId: z.string(), files: z.array(attachedFileSchema).nullable().catch(null) }),
+  z.object({
+    kind: z.literal('save-comment-edits'),
+    ownerId: z.string(),
+    requestId: z.string(),
+    expiresAt: z.number(),
+    target: inlineTargetSchema,
+    attachments: attachmentTargetSchema.nullable(),
+  }),
+  z.object({ kind: z.literal('comment-edits-saving'), ownerId: z.string(), requestId: z.string() }),
+  z.object({
+    kind: z.literal('comment-edits-saved'),
+    ownerId: z.string(),
+    requestId: z.string(),
+    saved: z.array(z.object({ draftId: z.string(), text: z.string() })),
+    refused: z.object({ reason: z.enum(['empty', 'no-room', 'image', 'reported']), file: z.string() }).nullable(),
+  }),
   z.object({ kind: z.literal('open-session'), ownerId: z.string(), requestId: z.string(), sessionId: z.string(), messageId: z.string().optional() }),
   z.object({
     kind: z.literal('session-opened'),

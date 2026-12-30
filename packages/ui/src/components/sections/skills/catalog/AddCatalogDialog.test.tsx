@@ -178,6 +178,15 @@ describe('AddCatalogDialog Git identity', () => {
     expect(requests.find((request) => request.path === '/api/config/skills/scan')?.body).toEqual({ source: 'owner/public' });
   });
 
+  test('scans an unnamed SSH source that has no colon', async () => {
+    await render();
+    await enter(input('owner/repo or git@github.com:owner/repo.git'), 'git@github.com/owner/repo');
+    await act(async () => { button('Scan').click(); });
+
+    expect(requests.find((request) => request.path === '/api/config/skills/scan')?.body).toEqual({ source: 'git@github.com/owner/repo' });
+    expect(input('e.g. Team Skills').value).toBe('git@github.com/owner/repo');
+  });
+
   test('loads a custom catalog for editing without changing its identity', async () => {
     catalogs = [{ id: 'custom:team', label: 'Team skills', source: 'owner/team', subpath: 'skills' }];
     await render('custom:team');
@@ -240,7 +249,7 @@ describe('AddCatalogDialog Git identity', () => {
     });
     const store = useSkillsCatalogStore.getState();
     useSkillsCatalogStore.setState({
-      sources: [{ id: sourceId, label: 'Team', source: 'owner/team' }],
+      sources: [{ id: sourceId, label: 'Team', source: 'owner/team', repoUpdatedAt: new Date(Date.now() - 364 * 86_400_000).toISOString() }],
       selectedSourceId: sourceId,
       itemsBySource: { [sourceId]: [item('installed-one', true), item('installed-two', true), item('new-skill', false)] },
       loadedSourceIds: { [sourceId]: true },
@@ -256,10 +265,11 @@ describe('AddCatalogDialog Git identity', () => {
       root = createRoot(container);
       await act(async () => {
         root?.render(<ThemeSystemProvider><I18nProvider><TooltipProvider>
-          <SkillsCatalogPage mode="external" onModeChange={() => {}} showModeTabs={false} />
+          <SkillsCatalogPage />
         </TooltipProvider></I18nProvider></ThemeSystemProvider>);
       });
       const boxes = [...document.querySelectorAll('[role="checkbox"]')];
+      expect(document.body.textContent).toContain('Updated 52w ago');
       expect(boxes.length).toBe(4);
       expect(boxes[1].hasAttribute('disabled')).toBe(false);
       await act(async () => {

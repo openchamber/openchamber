@@ -1,7 +1,8 @@
 import React from 'react';
 import { Icon } from '@/components/icon/Icon';
+import { ActivityItem } from './composer/ui/SessionActivity';
 import { toast } from '@/components/ui';
-import { Button } from '@/components/ui/button';
+import { Button, ButtonFeedback } from '@/components/ui/button';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useI18n } from '@/lib/i18n';
 import { leaveFinishedSessions } from '@/lib/sessionTabs';
@@ -41,10 +42,7 @@ export const SessionDoneHintRow: React.FC<SessionDoneHintRowProps> = React.memo(
     }
   };
 
-  return (
-    <div className="flex oc-composer-row items-center gap-2 border-b border-edge ps-3 pe-1.5">
-      <Icon name="check" className="size-3.5 shrink-0 text-muted-foreground" />
-      <span className="min-w-0 flex-1 truncate typography-meta text-muted-foreground">{t('chat.work.doneHint.text')}</span>
+  const action = (
       <Tooltip>
         <TooltipTrigger asChild>
           <span className="inline-flex shrink-0">
@@ -53,17 +51,26 @@ export const SessionDoneHintRow: React.FC<SessionDoneHintRowProps> = React.memo(
               variant="ghost"
               size="sm"
               disabled={pending}
+              aria-busy={pending}
               onClick={() => { void handleMarkDone(); }}
               onMouseDown={(event) => event.preventDefault()}
-              className="typography-meta shrink-0 text-status-success/80 hover:bg-transparent hover:text-status-success"
+              className="typography-meta shrink-0 text-status-success hover:text-status-success"
             >
-              {t('chat.work.doneHint.action')}
+              <ButtonFeedback state={pending ? 'pending' : null}>{t('chat.work.doneHint.action')}</ButtonFeedback>
             </Button>
           </span>
         </TooltipTrigger>
         <TooltipContent side="top" sideOffset={6}>{t('contextTooltips.chat.markDone')}</TooltipContent>
       </Tooltip>
-    </div>
+  );
+  return (
+    <ActivityItem kind="done" icon="check" label={t('chat.activity.done')} title={t('chat.work.doneHint.text')} color="var(--status-success)" quick={action}>
+      <div className="flex oc-composer-row items-center gap-2 border-b border-edge ps-3 pe-1.5">
+        <Icon name="check" className="size-3.5 shrink-0 text-muted-foreground" />
+        <span className="min-w-0 flex-1 truncate typography-meta text-muted-foreground">{t('chat.work.doneHint.text')}</span>
+        {action}
+      </div>
+    </ActivityItem>
   );
 });
 

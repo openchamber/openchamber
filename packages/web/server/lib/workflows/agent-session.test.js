@@ -564,6 +564,29 @@ describe('a pool worker turn that ends while its background command runs', () =>
   const minutes = (count) => vi.advanceTimersByTimeAsync(count * 60_000);
   const poll = () => vi.advanceTimersByTimeAsync(5_000);
 
+  it.each([['another port', 5123], ['the same port with a new password', 4096]])('takes the turn from an OpenCode that came back on %s', async (_name, port) => {
+    const opencode = createFakeOpenCode();
+    opencode.state.jobs = [];
+    opencode.state.active = true;
+    const place = { port: 4096, secret: 'old' };
+    const { fetchImpl } = opencode.options;
+    Object.assign(opencode.options, {
+      buildOpenCodeUrl: (route) => `http://localhost:${place.port}${route}`,
+      getOpenCodeAuthHeaders: () => ({ Authorization: place.secret }),
+      fetchImpl: async (url, init) => {
+        if (new URL(String(url)).port !== String(place.port)) throw new TypeError('fetch failed');
+        if (new Headers(init?.headers).get('Authorization') !== place.secret) return new Response('{}', { status: 401 });
+        return fetchImpl(url, init);
+      },
+    });
+    const { seen } = follow(opencode);
+    await poll();
+    Object.assign(place, { port, secret: 'new' });
+    opencode.reportTurn(POOL_REPORT);
+    await minutes(1);
+    expect(seen.outcome).toMatchObject({ state: 'completed', text: POOL_REPORT });
+  });
+
   it('waits for the turn its command wakes, across the gap before that turn starts', async () => {
     const opencode = createFakeOpenCode();
     opencode.state.jobs = [opencode.job()];
@@ -580,6 +603,67 @@ describe('a pool worker turn that ends while its background command runs', () =>
     opencode.endTurn(POOL_REPORT);
     await poll();
     expect(seen.outcome).toMatchObject({ state: 'completed', text: POOL_REPORT });
+  });
+
+  it.each([true, false])('reminds the idle worker once even with another job running (explicit binding: %s)', async explicit => {
+    const opencode = createFakeOpenCode();
+    opencode.state.jobs = [opencode.job(), { ...opencode.job(), id: 'job_2' }];
+    opencode.reportTurn('Tests running', 'waiting');
+    Object.assign(opencode.state.records[1].content[1].state.input.parameters, { minutes: 1, waitingOn: explicit ? ['job_1'] : undefined });
+    const { seen } = follow(opencode);
+    await minutes(5);
+    expect(opencode.state.notes).toEqual([]);
+    opencode.state.jobs.shift();
+    await minutes(2);
+    expect(opencode.state.notes).toMatchObject([{ resume: true, text: expect.stringContaining('job_1') }]);
+    expect(seen.outcome).toBeNull();
+    opencode.state.jobs = [];
+    await poll();
+    expect(opencode.state.notes).toHaveLength(1);
+    opencode.reportTurn();
+    await poll();
+    expect(seen.outcome).toMatchObject({ state: 'completed', text: 'Tests passed.' });
+  });
+
+  it('recognizes the original reminder after reconnect and a rejected report, but checks a new wait', async () => {
+    const opencode = createFakeOpenCode();
+    opencode.reportTurn('Building', 'waiting');
+    const first = follow(opencode);
+    await vi.advanceTimersByTimeAsync(40_000);
+    expect(opencode.state.notes).toHaveLength(1);
+    first.controller.abort();
+    first.sessions.stop();
+    const [note] = opencode.state.notes;
+    opencode.state.records.unshift({ type: 'synthetic', id: note.id, metadata: note.metadata });
+    opencode.reportTurn('Rejected report', 'waiting');
+    opencode.state.records[1].content[1].state.metadata.openchamber.ok = false;
+    const next = follow(opencode);
+    await minutes(2);
+    expect(opencode.state.notes).toHaveLength(1);
+    expect(next.seen.outcome).toMatchObject({ text: 'Rejected report' });
+    opencode.reportTurn('Checking a different job', 'waiting');
+    opencode.state.records[1].content[1].state.input.parameters.waitingOn = ['job_2'];
+    follow(opencode);
+    await minutes(2);
+    expect(opencode.state.notes).toHaveLength(2);
+    expect(opencode.state.notes[1].text).toContain('job_2');
+  });
+
+  it('gives a worker with no identifiable wake one check-in, and none after an ordinary wake', async () => {
+    const opencode = createFakeOpenCode();
+    opencode.reportTurn('Tests running', 'waiting');
+    const { seen } = follow(opencode);
+    await minutes(2);
+    expect(opencode.state.notes).toMatchObject([{ resume: true, description: 'Status check' }]);
+    expect(seen.outcome).toMatchObject({ state: 'completed' });
+    const live = createFakeOpenCode();
+    live.reportTurn('Tests running', 'waiting');
+    const next = follow(live);
+    await poll();
+    live.reportTurn();
+    await minutes(1);
+    expect(next.seen.outcome).toMatchObject({ state: 'completed' });
+    expect(live.state.notes).toEqual([]);
   });
 
   it('gives the turn back when no wake follows the end of the command', async () => {

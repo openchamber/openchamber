@@ -40,7 +40,7 @@ const FULLSCREEN_SCOPE = '[data-image-fullscreen]';
 
 const ARROW_KEY_SCOPE = `[data-context-panel], ${FULLSCREEN_SCOPE}`;
 
-const NEIGHBOR_BUTTON_CLASS = 'absolute top-1/2 -translate-y-1/2 z-10 h-10 w-10 flex items-center justify-center rounded-full bg-surface-elevated/90 text-surface-elevated-foreground hover:bg-surface-elevated focus:outline-none focus:ring-2 focus:ring-ring';
+const NEIGHBOR_BUTTON_CLASS = 'absolute top-1/2 -translate-y-1/2 z-10 h-10 w-10 flex items-center justify-center rounded-full bg-surface-elevated/90 text-surface-elevated-foreground hover:bg-surface-elevated oc-control-focus outline-none';
 
 export type ImageFullscreenToggle = { active: boolean; toggle: () => void };
 
@@ -356,7 +356,7 @@ const ImageArtifactView: React.FC<ImageArtifactProps> = ({ src, name, sizeBytes,
                 <Tooltip>
                   <TooltipTrigger asChild>
                     <Button type="button" variant="outline" size="sm" onClick={retry}>
-                      <Icon name="refresh" className="me-2 size-4" />
+                      <Icon name="refresh" className="size-4" />
                       {t('filesView.artifact.state.retry')}
                     </Button>
                   </TooltipTrigger>
@@ -406,7 +406,7 @@ const ImageArtifactView: React.FC<ImageArtifactProps> = ({ src, name, sizeBytes,
                   ? { width: natural.width * scale, height: natural.height * scale }
                   : undefined}
                 className={cn(
-                  'select-none rounded-md border border-edge-muted bg-primary/10',
+                  'select-none rounded-md border border-edge-muted bg-[color-mix(in_srgb,var(--foreground)_6%,transparent)]',
                   scale === null ? 'max-h-full max-w-full object-contain' : 'max-w-none shrink-0',
                   !natural && 'invisible',
                 )}

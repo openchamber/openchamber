@@ -280,15 +280,7 @@ const cacheFor = (persistPath: string) => {
   return byGuest;
 };
 
-export const clearGuestUpdateCache = (persistPath?: string, guestId?: string) => {
-  if (!persistPath) {
-    updateCache.clear();
-    return;
-  }
-  if (guestId === undefined) {
-    updateCache.delete(persistPath);
-    return;
-  }
+export const clearGuestUpdateCache = (persistPath: string, guestId: string) => {
   updateCache.get(persistPath)?.delete(guestId);
 };
 

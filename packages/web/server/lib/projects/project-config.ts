@@ -89,10 +89,6 @@ const hasObjectErrorFields = (value: unknown): value is { code?: unknown } => Bo
 const hasReadableErrorFields = (value: unknown): value is { code?: unknown; message?: unknown } => value !== null && value !== undefined;
 const isJsonArray = (value: JsonValue | undefined): value is JsonValue[] => Array.isArray(value);
 const isJsonObject = (value: JsonValue | undefined): value is JsonObject => isRecord(value);
-const isTaskFactory = (value: ProjectConfigDependencies['createTaskID']): value is () => string => typeof value === 'function';
-const isTaskPredicate = (value: ((task: ScheduledTask) => boolean) | undefined): value is (task: ScheduledTask) => boolean => typeof value === 'function';
-const hasRandomUUID = (value: Crypto | undefined): value is Crypto =>
-  typeof value !== 'undefined' && typeof value.randomUUID === 'function';
 const hasLoopDefinition = (loop: DiscoveredLoop): loop is ResolvedLoop =>
   Boolean(loop.definition) && typeof loop.definition === 'object';
 const cleanupSessionIDOf = (value: JsonValue) => isJsonObject(value) ? value.sessionID : undefined;
@@ -202,14 +198,7 @@ export const createProjectConfigRuntime = (deps: ProjectConfigDependencies) => {
 
   const { withFileWriteLock } = createProjectFileLocks({ fsPromises, path });
 
-  const taskIDFactory = isTaskFactory(createTaskID)
-    ? createTaskID
-    : (() => {
-      if (hasRandomUUID(globalThis.crypto)) {
-        return crypto.randomUUID();
-      }
-      return `task_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
-    });
+  const taskIDFactory = createTaskID ?? (() => crypto.randomUUID());
 
 
   const sanitizeProjectID = (projectID: string | undefined) => {
@@ -436,9 +425,6 @@ export const createProjectConfigRuntime = (deps: ProjectConfigDependencies) => {
       const normalizedTaskID = asNonEmptyString(taskID);
       if (!normalizedTaskID) {
         throw new Error('taskId is required');
-      }
-      if (!isTaskPredicate(predicate)) {
-        throw new Error('predicate is required');
       }
 
       const current = await readProjectConfigFromDisk(projectID);

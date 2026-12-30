@@ -13,7 +13,7 @@ import { Icon } from "@/components/icon/Icon";
 import { GlassRedrawGuard } from "./glass-redraw-guard"
 import { PopupOverlayScrollbar } from "./AttachedOverlayScrollbar";
 import { usePopupScrollerRef } from "./popup-scroller-ref";
-import { handleDropdownNavigationKey } from "./dropdown-navigation";
+import { redispatchDropdownNavigationKey } from "./dropdown-navigation";
 import { useMenuWindowDismiss } from "./menu-window-dismiss";
 import { MenuPositioner } from "./menu-positioner";
 import { openContextMenuFromKeyboard } from "./contextMenuKeyboard";
@@ -87,11 +87,10 @@ function ContextMenuTrigger({ onKeyDown, ...props }: React.ComponentProps<typeof
 
 type ContentProps = {
   className?: string;
-  positionerClassName?: string;
   children?: React.ReactNode;
 } & Omit<React.ComponentProps<typeof BaseContextMenu.Popup>, "ref">;
 
-function ContextMenuContent({ className, positionerClassName, children, style, onKeyDown, ...props }: ContentProps) {
+function ContextMenuContent({ className, children, style, onKeyDown, ...props }: ContentProps) {
   const { replaced, release } = React.useContext(ContextMenuPopupContext);
   const [popup, setPopup] = React.useState<HTMLDivElement | null>(null);
   const popupRef = React.useRef<HTMLDivElement | null>(null);
@@ -109,20 +108,14 @@ function ContextMenuContent({ className, positionerClassName, children, style, o
   }, [release]);
   const handleKeyDown: NonNullable<React.ComponentProps<typeof BaseContextMenu.Popup>["onKeyDown"]> = (event) => {
     onKeyDown?.(event);
-    handleDropdownNavigationKey(event, (navigationKey) => {
-      event.currentTarget.dispatchEvent(new KeyboardEvent("keydown", {
-        key: navigationKey,
-        bubbles: true,
-        cancelable: true,
-      }));
-    });
+    redispatchDropdownNavigationKey(event);
   };
 
   if (replaced) return null;
 
   return (
     <BaseContextMenu.Portal>
-      <MenuPositioner className={cn("app-region-no-drag z-50", positionerClassName)}>
+      <MenuPositioner className="app-region-no-drag z-50">
         <BaseContextMenu.Popup
           ref={setPopupRef}
           data-slot="dropdown-menu-content"

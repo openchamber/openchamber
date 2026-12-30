@@ -77,18 +77,6 @@ export function createBindingStore({ filePath, fsImpl = fs, lockWaitMs = 2_000 }
   const read = (repositoryId: string) => enqueueWrite(async () => (
     (await readState()).repositories[repositoryId] ?? { revision: 0, binding: null }
   ));
-  const listRemoteGrants = () => enqueueWrite(async () => {
-    const grants = [];
-    for (const record of Object.values((await readState()).repositories)) {
-      for (const remote of record.binding?.remotes ?? []) {
-        grants.push(Object.freeze({ mode: remote.mode, displayUrl: remote.fetch.displayUrl }));
-        if (remote.push.displayUrl !== remote.fetch.displayUrl) {
-          grants.push(Object.freeze({ mode: remote.mode, displayUrl: remote.push.displayUrl }));
-        }
-      }
-    }
-    return Object.freeze(grants);
-  });
   function compareAndSwap(repositoryId: string, expectedRevision: number, binding: BindingDraft): Promise<{ revision: number; binding: StoredBinding }>;
   function compareAndSwap(repositoryId: string, expectedRevision: number, binding: null): Promise<{ revision: number; binding: null }>;
   function compareAndSwap(repositoryId: string, expectedRevision: number, binding: BindingDraft | null): Promise<BindingRecord>;
@@ -200,5 +188,5 @@ export function createBindingStore({ filePath, fsImpl = fs, lockWaitMs = 2_000 }
     return changed;
   });
 
-  return { read, listRemoteGrants, compareAndSwap, reconcileAccount, adoptAccount };
+  return { read, compareAndSwap, reconcileAccount, adoptAccount };
 }

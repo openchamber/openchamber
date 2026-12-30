@@ -1,6 +1,7 @@
 import React, { memo } from 'react';
 
 import { Icon } from '@/components/icon/Icon';
+import { ActivityItem } from './composer/ui/SessionActivity';
 import type { IconName } from '@/components/icon/icons';
 import { toast } from '@/components/ui';
 import { Button } from '@/components/ui/button';
@@ -65,7 +66,7 @@ export const AutoReviewStrip = memo(() => {
           size="sm"
           onClick={handleOpenReviewSession}
           onMouseDown={(event) => event.preventDefault()}
-          className="typography-meta shrink-0 text-muted-foreground hover:bg-transparent hover:text-foreground"
+          className="typography-meta shrink-0"
         >
           {t('chat.autoReview.actions.open')}
         </Button>
@@ -79,6 +80,7 @@ export const AutoReviewStrip = memo(() => {
       ? t('chat.autoReview.status.waitingForReviewer')
       : t('chat.autoReview.status.waitingForImplementer');
     return (
+      <ActivityItem kind="review" icon="loader-4" label={statusLabel} title={t('chat.autoReview.title')} color="var(--status-info)" quick={openButton}>
       <div role="status" className="flex oc-composer-row min-w-0 items-center gap-2 border-b border-edge ps-3 pe-1.5">
         <Spinner className="size-3.5 text-muted-foreground" aria-hidden="true" />
         <span className="min-w-0 flex-1 truncate typography-meta text-foreground">
@@ -90,11 +92,11 @@ export const AutoReviewStrip = memo(() => {
           <TooltipTrigger asChild>
             <Button
               type="button"
-              variant="ghost"
+              variant="destructive"
               size="sm"
               onClick={handleRemove}
               onMouseDown={(event) => event.preventDefault()}
-              className="typography-meta shrink-0 text-status-error/80 hover:bg-transparent hover:text-status-error"
+              className="typography-meta shrink-0"
             >
               {t('chat.autoReview.actions.stop')}
             </Button>
@@ -102,6 +104,7 @@ export const AutoReviewStrip = memo(() => {
           <TooltipContent side="top" sideOffset={6}>{t('contextTooltips.chat.reviewStop')}</TooltipContent>
         </Tooltip>
       </div>
+      </ActivityItem>
     );
   }
 
@@ -114,7 +117,11 @@ export const AutoReviewStrip = memo(() => {
   );
   const runId = `${run.originalSessionID}:${run.startedAt}`;
   const unfolded = Boolean(run.dispute) && unfoldedRun === runId;
+  const attention = run.status === 'disputed' || run.status === 'limit' || run.status === 'failed';
   return (
+    <ActivityItem kind="review" icon={result.icon} label={t(result.labelKey)} title={t('chat.autoReview.reviewSessionLabel')}
+      attention={attention ? runId : undefined} quick={openButton}
+      color={run.status === 'failed' ? 'var(--status-error)' : attention ? 'var(--status-warning)' : run.status === 'clean' ? 'var(--status-success)' : undefined}>
     <div role="status" className="border-b border-edge">
       <div className="flex oc-composer-row min-w-0 items-center gap-2 ps-3 pe-1.5">
         <Icon name={result.icon} className={`size-3.5 flex-shrink-0 ${result.className}`} aria-hidden="true" />
@@ -129,10 +136,10 @@ export const AutoReviewStrip = memo(() => {
                 onMouseDown={(event) => event.preventDefault()}
                 aria-expanded={unfolded}
                 aria-controls={unfolded ? disputeId : undefined}
-                className="typography-meta min-w-0 flex-1 shrink justify-start gap-2 px-0 font-normal normal-case hover:!bg-transparent has-[>svg]:px-0"
+                className="typography-meta min-w-0 flex-1 shrink justify-start gap-2 px-0 font-normal normal-case has-[>svg]:px-0"
               >
                 {label}
-                <Icon name={unfolded ? 'arrow-up-s' : 'arrow-down-s'} className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+                <Icon name={unfolded ? 'arrow-up-s' : 'arrow-down-s'} className="size-4 shrink-0" aria-hidden="true" />
               </Button>
             </TooltipTrigger>
             <TooltipContent side="top" sideOffset={6}>{t(unfolded ? 'contextTooltips.chat.disputeHide' : 'contextTooltips.chat.disputeShow')}</TooltipContent>
@@ -147,7 +154,7 @@ export const AutoReviewStrip = memo(() => {
               size="sm"
               onClick={handleRemove}
               onMouseDown={(event) => event.preventDefault()}
-              className="typography-meta shrink-0 text-muted-foreground hover:bg-transparent hover:text-foreground"
+              className="typography-meta shrink-0"
             >
               {t('chat.autoReview.actions.dismiss')}
             </Button>
@@ -161,6 +168,7 @@ export const AutoReviewStrip = memo(() => {
         </ScrollableOverlay>
       ) : null}
     </div>
+    </ActivityItem>
   );
 });
 

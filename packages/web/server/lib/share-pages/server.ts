@@ -22,6 +22,7 @@ import {
 } from './relay-client.js';
 import { createSharePagesRuntime, type SharePagesOptions } from './runtime.js';
 import { createSharePageStore } from './store.js';
+import { createWalkthroughPublications } from './walkthroughs.js';
 
 export const startSharePages = ({ crypto, fsPromises, path, dataDir, relayKeyStore, readSettings, postSynthetic, onAnswerDelivered, broadcast }: {
   crypto: typeof import('node:crypto');
@@ -49,10 +50,12 @@ export const startSharePages = ({ crypto, fsPromises, path, dataDir, relayKeySto
     const account = status?.available ? status.accounts.find((entry) => entry.id === accountId) : undefined;
     return account ? [account.firstName, account.lastName].filter(Boolean).join(' ') || account.email : null;
   };
+  const relay = createShareRelayClient({ getSigner: createRelayShareSigner({ crypto, relayKeyStore }) });
+  const publications = createWalkthroughPublications({ fsPromises, path, dataDir, relay, resolveRelayBase });
   const sharePages = createSharePagesRuntime({
     crypto,
     store,
-    relay: createShareRelayClient({ getSigner: createRelayShareSigner({ crypto, relayKeyStore }) }),
+    relay,
     accounts: !accountsEnabled() ? null : createAccountSender({ keys: () => keys, client, contacts, sealed: store, ownName, isEnterpriseMode: () => isEnterpriseMode(), now: Date.now, logger: console }),
     postSynthetic,
     onAnswerDelivered,
@@ -90,5 +93,5 @@ export const startSharePages = ({ crypto, fsPromises, path, dataDir, relayKeySto
     });
     inbox.attach(source);
   };
-  return { sharePages, receivedPages, attachAccounts };
+  return { sharePages: { ...sharePages, publications }, receivedPages, attachAccounts };
 };

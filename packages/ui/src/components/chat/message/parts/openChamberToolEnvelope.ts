@@ -342,7 +342,7 @@ export const workflowResultSchema = z.union([
 export const workflowStoppedSchema = z.object({ runId: z.string(), state: z.string(), reused: z.number().optional().catch(undefined) });
 export const workflowSavedSchema = z.object({ name: z.string(), path: z.string() });
 
-export const leadBriefReadSchema = z.object({ brief: z.string(), strands: z.array(z.object({ id: z.string(), text: z.string() })).catch([]), length: z.number().optional().catch(undefined), limit: z.number(), empty: z.boolean().catch(false), file: text });
+export const leadBriefReadSchema = z.object({ brief: z.string().default(''), strands: z.array(z.object({ id: z.string(), text: z.string() })).catch([]), length: z.number().optional().catch(undefined), limit: z.number(), empty: z.boolean().catch(false), file: text });
 export const leadBriefSavedSchema = z.object({ saved: z.literal(true), length: z.number(), limit: z.number(), file: text });
 
 const digestOptionSchema = z.union([z.string().transform((label) => ({ label, effect: undefined })), z.object({ label: z.string(), effect: text })]);
@@ -370,8 +370,7 @@ const leadDigestSavedBeforeCardsSchema = z.object({
 const leadDigestWrittenSchema = z.object({
   saved: z.literal(true),
   questions: z.array(z.string()),
-  tracks: z.array(z.string()),
-  news: z.number(),
+  news: z.number().optional(),
   answeredRemoved: z.array(z.string()).catch([]),
   droppedFromSuggestions: z.array(z.string()).catch([]),
 });
@@ -443,7 +442,7 @@ export const readLeadDigestView = (answer: z.infer<typeof leadDigestSchema>, inp
   return {
     questions: (nested?.questions ?? call.questions ?? []).map(digestQuestionView),
     tracks: (nested?.tracks ?? call.tracks ?? []).map(digestTrackView),
-    news: nested?.news ?? call.news ?? [],
+    news: answer.news === undefined ? [] : nested?.news ?? call.news ?? [],
     suggestions: nested?.suggestions ?? call.suggestions ?? [],
     answeredRemoved: answer.answeredRemoved,
     dropped: answer.droppedFromSuggestions,
@@ -632,6 +631,7 @@ export const OPENCHAMBER_ACTION_VERB_KEYS = {
   'image.generate': 'chat.toolPart.openchamber.action.imageGenerate',
   'render.page': 'chat.toolPart.openchamber.action.renderPage',
   'secret.request': 'chat.toolPart.openchamber.action.secretRequest',
+  'secret.run': 'chat.toolPart.openchamber.action.secretCommand',
   'secret.forget': 'chat.toolPart.openchamber.action.secretForget',
   'secret.list': 'chat.toolPart.openchamber.action.secretList',
   'workflow.check': 'chat.toolPart.openchamber.action.workflowCheck',
@@ -642,6 +642,52 @@ export const OPENCHAMBER_ACTION_VERB_KEYS = {
   'workflow.resume': 'chat.toolPart.openchamber.action.workflowResume',
   'workflow.save': 'chat.toolPart.openchamber.action.workflowSave',
   'workflow.list': 'chat.toolPart.openchamber.action.workflowList',
+  'squad.create': 'chat.toolPart.openchamber.action.squadCreate',
+  'squad.list': 'chat.toolPart.openchamber.action.squadList',
+  'squad.status': 'chat.toolPart.openchamber.action.squadStatus',
+  'squad.configure': 'chat.toolPart.openchamber.action.squadConfigure',
+  'squad.enqueue': 'chat.toolPart.openchamber.action.squadEnqueue',
+  'squad.resolve': 'chat.toolPart.openchamber.action.squadResolve',
+  'squad.close': 'chat.toolPart.openchamber.action.squadClose',
+  'squad.accept': 'chat.toolPart.openchamber.action.squadAccept',
+  'squad.rework': 'chat.toolPart.openchamber.action.squadRework',
+  'squad.knowledge': 'chat.toolPart.openchamber.action.squadKnowledge',
+  'squad.message': 'chat.toolPart.openchamber.action.squadMessage',
+  'squad.messages': 'chat.toolPart.openchamber.action.squadMessages',
+  'squad.answer': 'chat.toolPart.openchamber.action.squadAnswer',
+  'squad.pause': 'chat.toolPart.openchamber.action.squadPause',
+  'squad.resume': 'chat.toolPart.openchamber.action.squadResume',
+  'squad.stop': 'chat.toolPart.openchamber.action.squadStop',
+  'squad.result': 'chat.toolPart.openchamber.action.squadResult',
+  'machines.list': 'chat.toolPart.openchamber.action.machinesList',
+  'session.archive': 'chat.toolPart.openchamber.action.sessionArchive',
+  'watch.start': 'chat.toolPart.openchamber.action.watchStart',
+  'watch.list': 'chat.toolPart.openchamber.action.watchList',
+  'watch.read': 'chat.toolPart.openchamber.action.watchRead',
+  'watch.stop': 'chat.toolPart.openchamber.action.watchStop',
+  'workflow.advance': 'chat.toolPart.openchamber.action.workflowAdvance',
+  'workflow.answer': 'chat.toolPart.openchamber.action.workflowAnswer',
+  'lead.publish': 'chat.toolPart.openchamber.action.leadPublish',
+  'lead.board': 'chat.toolPart.openchamber.action.leadBoard',
+  'lead.team': 'chat.toolPart.openchamber.action.leadTeam',
+  'lead.decisions': 'chat.toolPart.openchamber.action.leadDecisions',
+  'browser.hover': 'chat.toolPart.openchamber.action.browserHover',
+  'browser.press': 'chat.toolPart.openchamber.action.browserPress',
+  'browser.drag': 'chat.toolPart.openchamber.action.browserDrag',
+  'browser.upload': 'chat.toolPart.openchamber.action.browserUpload',
+  'browser.dialog': 'chat.toolPart.openchamber.action.browserDialog',
+  'browser.wait': 'chat.toolPart.openchamber.action.browserWait',
+  'actions.list': 'chat.toolPart.openchamber.action.actionsList',
+  'actions.logs': 'chat.toolPart.openchamber.action.actionsLogs',
+  'actions.run': 'chat.toolPart.openchamber.action.actionsRun',
+  'actions.stop': 'chat.toolPart.openchamber.action.actionsStop',
+  'folder.create': 'chat.toolPart.openchamber.action.folderCreate',
+  'folder.list': 'chat.toolPart.openchamber.action.folderList',
+  'folder.move': 'chat.toolPart.openchamber.action.folderMove',
+  'report.send': 'chat.toolPart.openchamber.action.reportSend',
+  'schedule.status': 'chat.toolPart.openchamber.action.scheduleStatus',
+  'terminal.list': 'chat.toolPart.openchamber.action.terminalList',
+  'terminal.read': 'chat.toolPart.openchamber.action.terminalRead',
   'lead.digest': 'chat.toolPart.openchamber.action.leadDigest',
 } as const;
 

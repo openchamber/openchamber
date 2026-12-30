@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { confirmCodePaths, resolveMarkdownFile } from './markdownFileReferences';
+import { classifyMarkdownHref } from './markdownLinkActions';
 
 const probes = (values: string[]) => values.filter((value) => resolveMarkdownFile(value, '/repo') !== null);
 
@@ -123,5 +124,39 @@ describe('resolveMarkdownFile', () => {
     expect(resolveMarkdownFile('C:/repo/a%20%20b.md:12', 'C:/repo', 'click', 'href')).toEqual({
       path: 'C:/repo/a  b.md', resolvedPath: 'C:/repo/a  b.md', line: 12, column: undefined,
     });
+  });
+
+  test('a text opens a file on a network server only when the project is on that server', () => {
+    const links = [
+      'file:////evil.example/share/a.txt', 'file://///evil.example/share/a.txt', 'file:///%2Fevil.example/share/a.txt', 'file:///%5Cevil.example/share/a.txt',
+      'file:////%3F/UNC/evil.example/share/a.txt', '%2F%2Fevil.example/share/a.txt',
+    ];
+    for (const directory of ['C:/repo', '/repo', '//nas/work/repo']) {
+      for (const purpose of ['probe', 'click'] as const) {
+        expect(links.filter((link) => resolveMarkdownFile(link, directory, purpose, 'href'))).toEqual([]);
+        expect(['//evil.example/share/a.txt', '\\\\evil.example\\share\\a.txt'].filter((path) => resolveMarkdownFile(path, directory, purpose))).toEqual([]);
+      }
+    }
+    expect(resolveMarkdownFile('../../../evil.example/share/a.txt', '//nas/work/repo', 'click')).toBeNull();
+    expect(resolveMarkdownFile('src/a.txt', '//nas/work/repo', 'click')?.resolvedPath).toBe('//nas/work/repo/src/a.txt');
+    expect(resolveMarkdownFile('file:////NAS/work/other/a.txt', '//nas/work/repo', 'click', 'href')?.resolvedPath).toBe('//NAS/work/other/a.txt');
+    for (const path of ['//wsl$/Ubuntu/home/me/a.txt', '//wsl.localhost/Ubuntu/home/me/a.txt']) {
+      for (const directory of ['C:/repo', '//wsl$/Ubuntu/home/me']) expect(resolveMarkdownFile(path, directory, 'click')?.resolvedPath).toBe(path);
+    }
+    expect(resolveMarkdownFile('//wsl$.evil.example/share/a.txt', 'C:/repo', 'click')).toBeNull();
+  });
+
+  test('a folder on a foreign network server is not revealed', () => {
+    const previous = Object.getOwnPropertyDescriptor(globalThis, 'window');
+    Object.defineProperty(globalThis, 'window', { configurable: true, value: { location: { origin: 'http://localhost', href: 'http://localhost/' } } });
+    try {
+      const folder = (href: string, directory: string) => classifyMarkdownHref(href, { directory, fileNavigation: true }, () => undefined).folder;
+      expect(folder('file:////evil.example/share/folder', '/repo')).toBeNull();
+      expect(folder('file:///repo/folder', '/repo')).toBe('/repo/folder');
+      expect(folder('file:////nas/work/folder', '//nas/work/repo')).toBe('//nas/work/folder');
+    } finally {
+      if (previous) Object.defineProperty(globalThis, 'window', previous);
+      else Reflect.deleteProperty(globalThis, 'window');
+    }
   });
 });

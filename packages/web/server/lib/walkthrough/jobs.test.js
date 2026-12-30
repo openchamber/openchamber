@@ -386,6 +386,16 @@ describe('generation jobs', () => {
     );
     expect(generateSmallModelText).toHaveBeenCalledTimes(1);
   });
+
+  it('reads a linked pull request as linked and keeps the flag out of its answer', async () => {
+    const getPullRequestDiff = vi.fn(async () => ({ patch: PATCH }));
+    const answer = await getWalkthrough(
+      { directory: '/repo', source: { ...PR_SOURCE, linked: true }, readContext: { ...PR_CONTEXT, linked: true } },
+      { getPullRequestDiff },
+    );
+    expect(getPullRequestDiff).toHaveBeenCalledWith('/repo', 22, { ...PR_CONTEXT, linked: true }, expect.anything());
+    expect(answer.readContext).toEqual(PR_CONTEXT);
+  });
 });
 
 // A fixed deadline made a three-hunk edit and a 500-hunk pull request wait the
@@ -396,12 +406,12 @@ describe('generation timeout', () => {
 
   it('gives a small diff a floor rather than a proportional sliver', () => {
     expect(generationTimeoutMs(0)).toBe(120_000);
-    expect(generationTimeoutMs(3)).toBe(123_000);
+    expect(generationTimeoutMs(3)).toBe(135_000);
   });
 
   it('grows with the work', () => {
     expect(generationTimeoutMs(515)).toBeGreaterThan(generationTimeoutMs(138));
-    expect(generationTimeoutMs(515)).toBe(635_000);
+    expect(generationTimeoutMs(28)).toBe(260_000);
   });
 
   it('stays bounded so a hung connection cannot hold a job forever', () => {

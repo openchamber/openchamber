@@ -13,15 +13,6 @@ export function useProjectWorktrees(
   const [isLoadingWorktrees, setIsLoadingWorktrees] = React.useState(false);
   const storeWorktrees = useSessionUIStore((state) => state.availableWorktrees);
 
-  const refreshWorktrees = React.useCallback(async () => {
-    if (!projectRef || isGitRepo === false) return;
-    try {
-      setAvailableWorktrees(await listWorktrees(projectRef));
-    } catch {
-      // Keep the last known list on failure.
-    }
-  }, [projectRef, isGitRepo, listWorktrees]);
-
   React.useEffect(() => {
     if (!projectRef || isGitRepo === false) {
       setAvailableWorktrees([]);
@@ -47,8 +38,18 @@ export function useProjectWorktrees(
 
   React.useEffect(() => {
     if (!isGitRepo || !projectRef) return;
-    void refreshWorktrees();
-  }, [sessionsKey, storeWorktrees, isGitRepo, projectRef, refreshWorktrees]);
+
+    let cancelled = false;
+    void (async () => {
+      try {
+        const worktrees = await listWorktrees(projectRef);
+        if (!cancelled) setAvailableWorktrees(worktrees);
+      } catch {
+        // Keep the last known list on failure.
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [sessionsKey, storeWorktrees, isGitRepo, projectRef, listWorktrees]);
 
   return { availableWorktrees, isLoadingWorktrees };
 }

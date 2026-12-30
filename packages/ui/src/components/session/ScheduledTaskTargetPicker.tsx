@@ -4,7 +4,7 @@ import { Icon } from '@/components/icon/Icon';
 import { Command, CommandEmpty, CommandInput, CommandItem, CommandList } from '@/components/ui/command';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { dropdownTriggerVariants } from '@/components/ui/dropdown-trigger';
-import { handleDropdownNavigationKey, shouldDismissDropdown } from '@/components/ui/dropdown-navigation';
+import { redispatchDropdownNavigationKey, shouldDismissDropdown } from '@/components/ui/dropdown-navigation';
 import { MobileOverlayPanel } from '@/components/ui/MobileOverlayPanel';
 import { MobileSheetRow, MobileSheetSearch } from '@/components/ui/MobileSheetList';
 import type { Session } from '@/lib/opencode/model';
@@ -84,11 +84,7 @@ export function ScheduledTaskTargetPicker({ value, eligible, known, load, isMobi
       event.stopPropagation();
       return;
     }
-    const target = event.currentTarget;
-    const navigated = handleDropdownNavigationKey(event, (key) => {
-      target.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
-    });
-    if (!navigated) event.stopPropagation();
+    if (!redispatchDropdownNavigationKey(event)) event.stopPropagation();
   };
 
   if (isMobile) {
@@ -126,7 +122,7 @@ export function ScheduledTaskTargetPicker({ value, eligible, known, load, isMobi
       >
         <Command shouldFilter={false} onKeyDown={handleListKeyDown}>
           <CommandInput autoFocus placeholder={searchPlaceholder} value={query} onValueChange={setQuery} />
-          <CommandList disableHorizontal>
+          <CommandList>
             {status ? <CommandEmpty>{status}</CommandEmpty> : rows.map((row) => (
               <CommandItem key={row.id} value={row.id} onSelect={() => choose(row.id)} aria-current={row.id === value ? true : undefined}>
                 <span className="flex min-w-0 flex-col">

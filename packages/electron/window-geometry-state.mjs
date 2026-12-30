@@ -36,7 +36,6 @@ export const createWindowGeometryState = ({
 
     const run = async (expectedTimer) => {
       if (revisions.get(key) !== revision || browserWindow.isDestroyed()) return;
-      if (expectedTimer !== undefined && timers.get(key) !== expectedTimer) return;
       if (expectedTimer !== undefined) timers.delete(key);
       try {
         await persist(browserWindow);

@@ -177,7 +177,9 @@ workflow in `../session-knowledge/runtime.js` (`WORKFLOW_GUIDANCE`).
    `{ source: 'openchamber-workflow', runId, name, state }`, goes into the
    proposing session. A completed or failed run wakes it (`resume: true`); a
    declined or stopped one does not, because the user is the one who acted,
-   and neither does a triggered run (*Triggers*).
+   and neither does a triggered run (*Triggers*). For a lead, run results
+   stay on the board. A run ending checks the same one-time last-stop alarm
+   as a child finishing. A round that needs a decision still asks directly.
 
 `workflow.status` and `workflow.result` read a run's progress and any agent's
 full answer by key or session id; the agent can only reach runs its own
@@ -738,6 +740,13 @@ delivery-id header of a `generic` sender.
   event is missed, such as across a reconnect of the event hub. An unknown
   status is never taken as the turn being over. Every squad worker waits for
   running background jobs (`../pools/DOCUMENTATION.md`), even after reporting.
+  The worker's own machine follows `waitingOn` or the jobs seen at idle.
+  If a job ends without a new turn, it gives the worker one check-in after
+  30 seconds. The job snapshot and message ID use the idle record of the
+  turn that submitted `waiting`. A reconnect retries the same check-in.
+  A later turn without a report cannot renew it. Once the jobs end, that
+  turn goes to the squad as a missing result. A failed job read leaves
+  the wait undecided.
   A wait without a run id reads `poolId` from the
   session's metadata.
 - An agent whose parent session cannot be read does not start, so it never runs
@@ -1280,3 +1289,11 @@ Webhooks live in the server: the desktop app's background server keeps
 collecting the mailbox and starting runs after its window closes, and no
 client needs to be connected. VS Code has no OpenChamber server, so no
 webhook. On a phone the drawer's Workflows tab shows the same webhook row.
+
+### Why an agent wait follows OpenCode to its new address
+
+OpenCode comes back from a restart on another port. A wait keeps one client for
+the whole turn, and it swallows failed reads because OpenCode may be busy. With
+the old address every read failed, so squad workers that had already reported
+stayed held until OpenChamber itself restarted, some for a day. Requests of
+these clients go to the current address with the current credentials.

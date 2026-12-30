@@ -5,7 +5,6 @@ import { shownRowsOf } from '@/lib/measure-shown-row';
 import {
   parseJsonToTree,
   flattenTree,
-  getAllExpandableIds,
   getExpandableIdsAboveDepth,
   type JsonTreeNode,
   type FlatJsonNode,
@@ -18,10 +17,8 @@ import { cn } from '@/lib/utils';
 
 interface JsonTreeViewerProps {
   data: unknown;
-  className?: string;
   maxHeight?: string;
   initiallyExpandedDepth?: number;
-  onCopyPath?: (path: string) => void;
 }
 
 const RAINBOW_COLORS = [
@@ -113,11 +110,9 @@ const JsonRow = React.memo(
   ({
     flatNode,
     onToggle,
-    onCopyPath,
   }: {
     flatNode: FlatJsonNode;
     onToggle: (id: string) => void;
-    onCopyPath?: (path: string) => void;
   }) => {
     const { node } = flatNode;
     const isExpanded = flatNode.kind === 'node' && flatNode.isExpanded;
@@ -125,16 +120,6 @@ const JsonRow = React.memo(
     const handleToggle = React.useCallback(() => {
       onToggle(node.id);
     }, [onToggle, node.id]);
-
-    const handleContextMenu = React.useCallback(
-      (e: React.MouseEvent) => {
-        if (onCopyPath) {
-          e.preventDefault();
-          onCopyPath(node.id);
-        }
-      },
-      [onCopyPath, node.id],
-    );
 
     const rowStyle = { paddingInlineStart: fileTreeRowPaddingLeft(node.depth) };
     const closeBracket = node.type === 'object' ? '}' : ']';
@@ -157,7 +142,6 @@ const JsonRow = React.memo(
       <div
         className={ROW_CLASS_NAME}
         style={rowStyle}
-        onContextMenu={handleContextMenu}
       >
         <FileTreeIndentGuides depth={node.depth} />
         {isCollapsible ? (
@@ -165,12 +149,12 @@ const JsonRow = React.memo(
             type="button"
             onClick={handleToggle}
             aria-expanded={isExpanded}
-            className="relative me-1 flex w-3.5 shrink-0 items-center justify-center self-stretch rounded-sm hover:bg-interactive-hover before:absolute before:-inset-y-0.5 before:-inset-s-2 before:-inset-e-1 before:content-['']"
+            className="relative me-1 flex w-3.5 shrink-0 items-center justify-center self-stretch rounded-sm text-muted-foreground transition-colors before:absolute before:-inset-y-0.5 before:-inset-s-2 before:-inset-e-1 before:content-[''] hover:text-foreground"
             style={{ minHeight: 0, minWidth: 0 }}
           >
             <Icon
               name="arrow-right-s"
-              className={cn('size-3.5 text-muted-foreground transition-transform', isExpanded && 'rotate-90')}
+              className={cn('size-3.5 transition-transform', isExpanded && 'rotate-90')}
             />
           </button>
         ) : spacer}
@@ -200,7 +184,7 @@ const ROW_HEIGHT = 24;
 
 const JsonTreeViewer = React.forwardRef<{ expandAll: () => void; collapseAll: () => void }, JsonTreeViewerProps>(
   function JsonTreeViewer(
-    { data, className, maxHeight, initiallyExpandedDepth = 2, onCopyPath },
+    { data, maxHeight, initiallyExpandedDepth = 2 },
     ref,
   ) {
     const jsonString = React.useMemo(() => {
@@ -255,7 +239,7 @@ const JsonTreeViewer = React.forwardRef<{ expandAll: () => void; collapseAll: ()
 
     const collapseAll = React.useCallback(() => {
       if (!treeRoot) return;
-      setCollapsedPaths(new Set(getAllExpandableIds(treeRoot)));
+      setCollapsedPaths(new Set(getExpandableIdsAboveDepth(treeRoot, 0)));
     }, [treeRoot]);
 
     React.useImperativeHandle(ref, () => ({ expandAll, collapseAll }), [expandAll, collapseAll]);
@@ -270,7 +254,6 @@ const JsonTreeViewer = React.forwardRef<{ expandAll: () => void; collapseAll: ()
         <ScrollableOverlay
           ref={parentRef}
           dir="ltr"
-          outerClassName={className}
           outerStyle={{ maxHeight }}
         >
           <div style={{ height: virtualizer.getTotalSize(), position: 'relative' }}>
@@ -287,7 +270,6 @@ const JsonTreeViewer = React.forwardRef<{ expandAll: () => void; collapseAll: ()
                   <JsonRow
                     flatNode={flatNode}
                     onToggle={handleToggle}
-                    onCopyPath={onCopyPath}
                   />
                 </div>
               );
@@ -301,7 +283,6 @@ const JsonTreeViewer = React.forwardRef<{ expandAll: () => void; collapseAll: ()
       <ScrollableOverlay
         ref={parentRef}
         dir="ltr"
-        outerClassName={className}
         outerStyle={{ maxHeight }}
       >
         {flatNodes.map((flatNode) => (
@@ -309,7 +290,6 @@ const JsonTreeViewer = React.forwardRef<{ expandAll: () => void; collapseAll: ()
             key={flatNode.key}
             flatNode={flatNode}
             onToggle={handleToggle}
-            onCopyPath={onCopyPath}
           />
         ))}
       </ScrollableOverlay>

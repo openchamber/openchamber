@@ -380,7 +380,7 @@ final class PictureSaveChannel implements WebViewCompat.WebMessageListener {
                     output.write(save.bytes);
                     output.getFD().sync();
                 }
-                String name = PictureBytes.uniqueName(save.base, save.format.extension, candidate -> new File(folder, candidate).exists());
+                String name = PictureBytes.uniqueName(PictureBytes.fitFileName(save.base, save.format.extension), save.format.extension, candidate -> new File(folder, candidate).exists());
                 File target = name == null ? null : new File(folder, name);
                 if (target == null || !temporary.renameTo(target)) {
                     throw new IOException("Not renamed");

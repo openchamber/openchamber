@@ -5,7 +5,6 @@ import { createRoot, type Root } from 'react-dom/client';
 
 import { ThemeSystemProvider } from '@/contexts/ThemeSystemContext';
 import { I18nProvider } from '@/lib/i18n';
-import { getDefaultTheme } from '@/lib/theme/themes';
 import { useUIStore } from '@/stores/useUIStore';
 import { MobileCommentComposer, type MobileCommentComposerHandlers } from '../MobileCommentComposer';
 import type { MobileCommentDraft } from '../mobileCommentDraft';
@@ -86,7 +85,6 @@ describe('mobile comment composer return key', () => {
                 <ThemeSystemProvider>
                     <MobileCommentComposer
                         draft={draft}
-                        theme={getDefaultTheme(true)}
                         handlers={handlers()}
                     />
                 </ThemeSystemProvider>

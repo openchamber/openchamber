@@ -141,7 +141,7 @@ describe('captureSelectionMarkdownForChat', () => {
     codeMirrorView = {
       state: {
         selection: { main: { from: 4, to: 11 } },
-        sliceDoc: (from: number, to: number) => 'const x'.slice(0, to - from),
+        sliceDoc: () => 'const x',
       },
       dispatch: (transaction) => {
         codeMirrorDispatches.push(transaction);
@@ -151,9 +151,6 @@ describe('captureSelectionMarkdownForChat', () => {
         };
       },
     };
-
-    // sliceDoc should return the selected slice; use explicit text instead of slice math.
-    codeMirrorView.state.sliceDoc = () => 'const x';
 
     installSelectionEnvironment({ focusedCodeMirror: focusedEditor });
     expect(captureSelectionMarkdownForChat()).toBe('```\nconst x\n```');

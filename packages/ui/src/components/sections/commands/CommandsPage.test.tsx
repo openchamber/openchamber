@@ -55,6 +55,7 @@ plugin({
 });
 const { CommandsPage } = await import('./CommandsPage');
 const { useCommandsStore } = await import('@/stores/useCommandsStore');
+const { useUIStore } = await import('@/stores/useUIStore');
 const initialStore = useCommandsStore.getState();
 const container = document.createElement('div');
 document.body.appendChild(container);
@@ -192,4 +193,22 @@ test('an edit right after Create saves to the created command, also when the com
   expect(description()?.value).toBe('Review staged changes');
   await act(async () => { description()?.dispatchEvent(new FocusEvent('focusout', { bubbles: true })); });
   expect(writes).toEqual([{ name: 'net-helper', description: 'Review staged changes' }]);
+});
+
+test('on a phone the keyboard corrects the description but not the template, whose !`cmd` parts run in a shell', async () => {
+  const command = { name: 'check', description: 'Check types', template: 'Fix these errors: !`npm run tsc`' };
+  const wasMobile = useUIStore.getState().isMobile;
+  const keyboard = (rows: number) => ['autocorrect', 'autocapitalize']
+    .map((name) => container.querySelector(`textarea[rows="${rows}"]`)?.getAttribute(name));
+  try {
+    await act(async () => {
+      useUIStore.setState({ isMobile: true });
+      useCommandsStore.setState({ selectedCommandName: command.name, commands: [command], commandsByDirectory: { __default__: [command] } });
+      root.render(<ThemeSystemProvider><I18nProvider><CommandsPage /></I18nProvider></ThemeSystemProvider>);
+    });
+    expect(keyboard(2)).toEqual(['on', 'sentences']);
+    expect(keyboard(12)).toEqual(['off', 'off']);
+  } finally {
+    await act(async () => useUIStore.setState({ isMobile: wasMobile }));
+  }
 });

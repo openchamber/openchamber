@@ -7,7 +7,7 @@ description: Use when changing Electron main/preload code, desktop IPC, native w
 
 ## Required Context
 
-Trace the affected part of main, preload, renderer or server. `packages/electron/README.md` covers packaging and IPC. For renderer capabilities, runtime URLs, auth or bridges see `ui-api-decoupling`. For platform differences see [Name The Surfaces Before Editing](../ui-api-decoupling/SKILL.md#name-the-surfaces-before-editing). A shutdown sequence can run everywhere with one platform-specific guard.
+Trace the affected part of main, preload, renderer or server. `packages/electron/README.md` covers packaging and IPC. For renderer capabilities, runtime URLs, auth or bridges see [runtime APIs](../openchamber-change-discipline/references/ui-api-decoupling.md). For platform differences see [Name The Surfaces Before Editing](../openchamber-change-discipline/references/ui-api-decoupling.md#name-the-surfaces-before-editing). A shutdown sequence can run everywhere with one platform-specific guard.
 
 ## Runtime Boundary
 

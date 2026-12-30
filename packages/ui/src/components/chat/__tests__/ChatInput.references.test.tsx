@@ -1,3 +1,4 @@
+import { nextPaint } from '@/lib/timing/nextPaint';
 import { afterAll, expect, mock, spyOn, test } from 'bun:test';
 import { plugin } from 'bun';
 import { readFileSync, readdirSync } from 'node:fs';
@@ -224,8 +225,7 @@ test('picker confirmation keeps its source draft when context resolves after A t
     await act(async () => selectSession('session-a'));
     await act(async () => { await new Promise((resolve) => requestAnimationFrame(resolve)); });
     const view = composerView(container);
-    // A reopened draft comes back selected; End puts the caret after its text.
-    await act(async () => view.dispatch({ selection: { anchor: view.state.doc.length } }));
+    // A reopened draft comes back with the caret after its text, so typing goes on from there.
     await act(async () => view.dispatch(view.state.replaceSelection('please review')));
     expect(view.state.doc.toString()).toBe(`${issue.url} please review`);
   });
@@ -434,7 +434,7 @@ test('a failed first send retries with its references and chips attached during 
     const form = container.querySelector('form');
     if (!view || !form) throw new Error('Missing composer');
     await act(async () => view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: 'Fix this issue' }, userEvent: 'input.type' }));
-    await act(async () => { form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); });
+    await act(async () => { form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); await nextPaint(); });
     expect(attempts).toHaveLength(1);
     await act(async () => {
       useLinkedReferenceDrafts.getState().set([reference, { ...reference, number: 8, url: 'https://github.com/acme/app/issues/8', contextText: 'Draft addition' }], draftIdentity);
@@ -447,7 +447,7 @@ test('a failed first send retries with its references and chips attached during 
     await act(async () => rejectSend(new DraftSendError('created-session', DIRECTORY, true, new Error('Failed to send message'))));
     expect(readLinkedReferences(draftIdentity)).toEqual([]);
     expect(readLinkedReferences(identity('created-session'))).toHaveLength(3);
-    await act(async () => { form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); });
+    await act(async () => { form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); await nextPaint(); });
     expect(attempts).toHaveLength(2);
     expect(attempts[1].join('\n')).toContain('Original issue context');
     expect(attempts[1].join('\n')).toContain('Draft addition');
@@ -506,7 +506,7 @@ test('only a paste converts a portal link, only to a change request, and a send 
       await act(async () => {
         view.dispatch({ changes: { from: view.state.doc.length, insert: ` ${portal(9)}` }, userEvent: 'input.type' });
       });
-      await act(async () => { form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); });
+      await act(async () => { form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); await nextPaint(); });
       expect(converted).toEqual([7, 8]);
       expect(attempts).toHaveLength(1);
       const sent = attempts[0].join('\n');
@@ -568,7 +568,7 @@ for (const answer of ['remap', 'none'] as const) {
         await act(async () => {
           content.dispatchEvent(new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true }));
         });
-        await act(async () => { form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); });
+        await act(async () => { form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); await nextPaint(); });
         expect(attempts).toHaveLength(1);
         const sent = attempts[0].join('\n');
         expect(sent).not.toContain('restored context 42');
@@ -621,7 +621,7 @@ test('a repository link keeps its read context when pasting it again fails', asy
       readIssue = async () => { failedReads += 1; throw new Error('offline'); };
       await paste();
       expect(failedReads).toBeGreaterThan(0);
-      await act(async () => { form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); });
+      await act(async () => { form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); await nextPaint(); });
       expect(attempts).toHaveLength(1);
       expect(attempts[0]).toContain('Context 7');
     });

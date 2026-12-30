@@ -302,7 +302,7 @@ exec git "$@"
 const pushLargeVersion = async (work, id, version) => {
   await fs.mkdir(path.join(work, 'assets'), { recursive: true });
   await Promise.all(Array.from({ length: 150 }, (_, index) => fs.writeFile(path.join(work, 'assets', `${index}.txt`), `${version} ${index}`)));
-  await fs.writeFile(path.join(work, 'large.bin'), crypto.randomBytes(30 * 1024 * 1024));
+  await fs.writeFile(path.join(work, 'large.bin'), crypto.randomBytes(8 * 1024 * 1024));
   await pushVersion(work, id, version);
 };
 
@@ -364,7 +364,7 @@ describe.skipIf(process.platform === 'win32')('checkGuestUpdate disk use', () =>
     await withTmpdir(dir, async (tmp) => {
       for (const version of ['1.1.0', '1.2.0', '1.3.0']) {
         await pushLargeVersion(work, 'upd-partial', version);
-        // 30 MB at this rate takes over a minute: only a check that skips it answers in time.
+        // 8 MB at this rate takes 25 seconds: only a check that skips it answers in time.
         expect(await checkGuestUpdate({ guest, origin: guest.gitOrigin, gitBinary, timeoutMs: 10_000 })).toEqual({ available: true, version, requested: [] });
       }
       expect(await fs.readdir(tmp)).toEqual([]);
@@ -456,7 +456,7 @@ describe.skipIf(process.platform === 'win32')('checkGuestUpdate disk use', () =>
     const userKeep = path.join(packDir, 'pack-0000000000000000000000000000000000000000.keep');
     await fs.writeFile(userKeep, 'mine');
     await fs.utimes(userKeep, longAgo, longAgo);
-    expect(packKib(guest)).toBeGreaterThan(kibBefore + 20 * 1024);
+    expect(packKib(guest)).toBeGreaterThan(kibBefore + 7 * 1024);
 
     expect(await checkGuestUpdate({ guest, origin: guest.gitOrigin })).toEqual({ available: true, version: '1.1.0', requested: [] });
 

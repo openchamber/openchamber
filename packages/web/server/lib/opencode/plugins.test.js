@@ -70,6 +70,17 @@ describe('opencode plugins data layer', () => {
     expect(() => plugins.parsePluginRaw(123)).toThrow('Plugin spec');
   });
 
+  test('edits and deletes an entry listed after a malformed one, and keeps that one', () => {
+    const file = path.join(projectDir, 'opencode.json');
+    writeJson(file, { plugins: [123, 'fixture-plugin', 'other-plugin'] });
+    const idOf = (name) => plugins.listPluginEntries(projectDir).find((entry) => entry.spec === name).id;
+
+    plugins.updatePluginEntry(idOf('fixture-plugin'), { spec: 'fixture-plugin@1.0.0' }, projectDir);
+    plugins.deletePluginEntry(idOf('other-plugin'), projectDir);
+
+    expect(readJson(file).plugins).toEqual([123, 'fixture-plugin@1.0.0']);
+  });
+
   test('paired rename checks options on the entry actually being written', () => {
     const file = path.join(projectDir, 'opencode.json');
     const config = { plugins: [{ package: 'fixture-plugin', options: { key: 'fixture-only' } }, 'fixture-plugin'] };

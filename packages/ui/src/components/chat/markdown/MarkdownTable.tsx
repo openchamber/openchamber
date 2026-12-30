@@ -280,7 +280,7 @@ export function MarkdownTable({ node, className, children, ...props }: React.Com
     }
     setMeasurement(rememberMeasurement({ node, natural, available, font, wrap, dir: props.dir, surface, typography, chat }, remeasure.drawn));
   }, [node, measured, chatTableExpansion, inMainChat, props.dir, wrap, surface, remeasure]);
-  useMarkdownTableMeasurement(ref, wrapper, settled, chatTableExpansion && inMainChat, measure);
+  useMarkdownTableMeasurement(ref, wrapper, settled, chatTableExpansion && inMainChat, measured !== null, measure);
   const tableId = tableWidthScope && !purpose ? `${tableWidthScope}#${tableHeadings(node)}` : null;
   const [userWidths, setUserWidths] = React.useState<ColumnWidths>(() => (tableId ? loadColumnWidths(tableId) : {}));
   const [dragged, setDragged] = React.useState<{ column: number; width: number } | null>(null);

@@ -99,13 +99,14 @@ afterEach(async () => {
 });
 
 const CardActions = ({ variant, request = permission }: { variant: 'inline' | 'dock'; request?: PermissionRequest }) => {
-  const { isResponding, hasResponded, respond, denyReason, setDenyReason, actionsRef } = usePermissionResponse(request);
+  const { isResponding, responding, hasResponded, respond, denyReason, setDenyReason, actionsRef } = usePermissionResponse(request);
   if (hasResponded) return null;
   return (
     <PermissionActions
       actionsRef={actionsRef}
       permission={request}
       isResponding={isResponding}
+      responding={responding}
       denyReason={denyReason}
       onDenyReasonChange={setDenyReason}
       onRespond={respond}
@@ -298,4 +299,17 @@ test('the inline card without the note props shows no note field', async () => {
   await mount(<PermissionActions permission={permission} isResponding={false} onRespond={() => undefined} variant="inline" />);
   expect(input()).toBeNull();
   expect(noteButton()).toBeNull();
+});
+
+test('only the button that gave the answer shows the wait, and every label stays in place', async () => {
+  let finish = () => {};
+  spyOn(opencodeClient, 'replyToPermission').mockImplementationOnce(() => new Promise<boolean>((resolve) => { finish = () => resolve(true); }));
+  await mount(<CardActions variant="dock" />);
+  const answers = () => [...host.querySelectorAll<HTMLButtonElement>('button')].filter((button) => button.textContent !== 'Send');
+  const labels = answers().map((button) => button.textContent);
+  await act(async () => denyButton().click());
+  expect(answers().filter((button) => button.getAttribute('aria-busy') === 'true')).toEqual([denyButton()]);
+  expect(answers().map((button) => button.textContent)).toEqual(labels);
+  expect(answers().every((button) => button.disabled)).toBe(true);
+  await act(async () => finish());
 });

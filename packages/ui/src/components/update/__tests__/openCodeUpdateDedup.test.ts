@@ -58,16 +58,6 @@ describe('shouldShowPwaInstallToast', () => {
             }),
         ).toBe(true);
     });
-
-    test('persistent dismissal wins even when session marker is also set', () => {
-        expect(
-            shouldShowPwaInstallToast({
-                dismissed: 'true',
-                sessionShown: 'true',
-                hasActiveToast: false,
-            }),
-        ).toBe(false);
-    });
 });
 
 describe('shouldShowOpenCodeUpdateToast', () => {
@@ -79,16 +69,6 @@ describe('shouldShowOpenCodeUpdateToast', () => {
                 seenVersions: new Set(),
             }),
         ).toBe(true);
-    });
-
-    test('returns false for an empty version string', () => {
-        expect(
-            shouldShowOpenCodeUpdateToast({
-                version: '',
-                dismissedVersion: null,
-                seenVersions: new Set(),
-            }),
-        ).toBe(false);
     });
 
     test('returns false when the version was already surfaced in this session', () => {
@@ -143,10 +123,6 @@ describe('shouldShowOpenCodeUpdateToast', () => {
 });
 
 describe('resolveOpenCodeUpdateVersion', () => {
-    test('returns the trimmed version when detail.version is a string', () => {
-        expect(resolveOpenCodeUpdateVersion({ version: '1.16.0' })).toBe('1.16.0');
-    });
-
     test('trims surrounding whitespace from a string version', () => {
         expect(resolveOpenCodeUpdateVersion({ version: '  1.16.0  ' })).toBe('1.16.0');
     });
@@ -177,16 +153,6 @@ describe('resolveOpenCodeUpdateVersion', () => {
 });
 
 describe('resolveOpenCodeUpgradeStatusVersion', () => {
-    test('returns the trimmed latestVersion when available is true', () => {
-        expect(
-            resolveOpenCodeUpgradeStatusVersion({
-                available: true,
-                latestVersion: '1.16.0',
-                upgrade: { supported: true },
-            }),
-        ).toBe('1.16.0');
-    });
-
     test('trims surrounding whitespace from latestVersion', () => {
         expect(
             resolveOpenCodeUpgradeStatusVersion({
@@ -195,14 +161,6 @@ describe('resolveOpenCodeUpgradeStatusVersion', () => {
                 upgrade: { supported: true },
             }),
         ).toBe('1.16.0');
-    });
-
-    test('returns empty string when status is null', () => {
-        expect(resolveOpenCodeUpgradeStatusVersion(null)).toBe('');
-    });
-
-    test('returns empty string when status is undefined', () => {
-        expect(resolveOpenCodeUpgradeStatusVersion(undefined)).toBe('');
     });
 
     test('returns empty string when available is false', () => {

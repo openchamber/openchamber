@@ -1,4 +1,4 @@
-import { isSkillTool } from '@/lib/opencode/tools';
+import { isSkillTool, normalizeToolName } from '@/lib/opencode/tools';
 import React from 'react';
 import { ChatExternalLink } from './ChatExternalLink';
 import { useMobileAppActions } from '@/apps/mobileAppContext';
@@ -8,7 +8,7 @@ import { MinDurationShineText } from './MinDurationShineText';
 import { FileTypeIcon } from '@/components/icons/FileTypeIcon';
 import { Text } from '@/components/ui/text';
 import { getToolIcon } from './toolPresentation';
-import { getToolMetadata, isImageFile } from '@/lib/toolHelpers';
+import { isImageFile } from '@/lib/toolHelpers';
 import { Icon } from '@/components/icon/Icon';
 import { HoverTooltip } from '@/components/ui/row-tooltip';
 import { useI18n } from '@/lib/i18n';
@@ -19,20 +19,16 @@ import { useChatTranscriptDirectory } from '@/components/chat/chatColumnSession'
 import { RuntimeAPIContext } from '@/contexts/runtimeAPIContext';
 import { useEffectiveDirectory } from '@/hooks/useEffectiveDirectory';
 import { useUIStore } from '@/stores/useUIStore';
-import { useSkillsStore } from '@/stores/useSkillsStore';
-import { isSkillFilePath } from '../../work-status/loadedSkills';
+import { selectSkillsForDirectory, useSkillsStore } from '@/stores/useSkillsStore';
 import { openSkillSettings } from '@/components/sections/skills/openSkillSettings';
 import { areRenderRelevantPartsEqual } from '../renderCompare';
 import { LinkFavicon } from '../../markdown/LinkFavicon';
 import { getRelativeFilePath } from '@/lib/path-utils';
 import {
-    getToolFilePath, getToolReadOffset, getToolShortDescription, getToolSkillMetadata,
-    isActivityRunning, openStaticToolFile, openStaticToolImage, resolveSkillFilePath,
+    getStaticToolTitle, getToolFilePath, getToolReadOffset, getToolShortDescription, getToolSkillEntries,
+    isActivityRunning, openStaticToolFile, openStaticToolImage,
 } from './staticToolDetails';
-
-const TOOL_ROW_TEXT_CLASS = '!text-[length:var(--text-meta)] !leading-5 sm:!leading-6 tracking-normal';
-const TOOL_ROW_TITLE_CLASS = cn('typography-meta font-normal', TOOL_ROW_TEXT_CLASS);
-const TOOL_ROW_DESCRIPTION_CLASS = cn('typography-meta', TOOL_ROW_TEXT_CLASS);
+import { TOOL_ICON_ACTION_CLASS, TOOL_LINK_CLASS, TOOL_ROW_DESCRIPTION_CLASS, TOOL_ROW_TITLE_CLASS } from './toolRow/toolRowStyles';
 
 const renderReadFilePath = (displayPath: string, animate = true) => {
     const lastSlash = displayPath.lastIndexOf('/');
@@ -119,17 +115,20 @@ const StaticToolRowInner: React.FC<{
     const { isMobile } = useDeviceInfo();
     const firstPart = activities[0]?.part;
     const presentation = useGuestToolPresentation(firstPart?.type === 'tool' ? firstPart.tool : null);
-    const resolveAccent = useGuestToolAccents(useChatTranscriptDirectory() ?? undefined);
+    const transcriptDirectory = useChatTranscriptDirectory();
+    const resolveAccent = useGuestToolAccents(transcriptDirectory ?? undefined);
     const accent = activities.length === 1 && firstPart?.type === 'tool' ? resolveAccent?.(firstPart) : undefined;
-    const displayName = presentation?.name ?? getToolMetadata(toolName).displayName;
-    const icon = getToolIcon(toolName, presentation);
-    const isReadGroup = toolName.toLowerCase() === 'read';
+    const normalizedToolName = normalizeToolName(toolName);
     const runtime = React.useContext(RuntimeAPIContext);
     const mobileActions = useMobileAppActions();
     const currentDirectory = useEffectiveDirectory() ?? '';
-    const skills = useSkillsStore((state) => state.skills);
+    const skills = useSkillsStore((state) => selectSkillsForDirectory(state, transcriptDirectory ?? currentDirectory));
     const hasRunningActivity = React.useMemo(() => activities.some((activity) => isActivityRunning(activity)), [activities]);
-    const skillByName = React.useMemo(() => new Map(skills.map((skill) => [skill.name, skill])), [skills]);
+    const skillEntries = React.useMemo(() => getToolSkillEntries(toolName, activities, skills), [activities, skills, toolName]);
+    const displayName = presentation?.name ?? getStaticToolTitle(toolName, skillEntries, t);
+    const isSkillGroup = skillEntries.length > 0 || isSkillTool(toolName);
+    const isReadGroup = normalizedToolName === 'read' && !isSkillGroup;
+    const icon = getToolIcon(isSkillGroup ? 'skill' : toolName, presentation);
 
     const descriptions = React.useMemo(() => {
         const descs: string[] = [];
@@ -141,24 +140,6 @@ const StaticToolRowInner: React.FC<{
         }
         return descs;
     }, [activities]);
-
-    const skillEntries = React.useMemo(() => {
-        const entries: Array<{ name: string; path: string }> = [];
-        if (!isSkillTool(toolName)) return entries;
-        for (const activity of activities) {
-            const metadata = getToolSkillMetadata(activity);
-            const name = metadata.name ?? getToolShortDescription(activity);
-            if (!name) continue;
-
-            const skill = skillByName.get(name);
-            const rawPath = skill?.path || metadata.directory;
-            const path = !rawPath ? '' : isSkillFilePath(rawPath) ? resolveSkillFilePath(rawPath) : '';
-            if ((!path && !skill) || entries.some((entry) => entry.name === name && entry.path === path)) continue;
-            entries.push({ name, path });
-        }
-
-        return entries;
-    }, [activities, skillByName, toolName]);
 
     const readFileEntries = React.useMemo(() => {
         const entries: Array<{ path: string; displayPath: string; offset?: number }> = [];
@@ -184,14 +165,12 @@ const StaticToolRowInner: React.FC<{
         openStaticToolImage(currentDirectory, filePath);
     }, [currentDirectory]);
 
-    const normalizedToolName = toolName.toLowerCase();
     const isSearchGroup = normalizedToolName === 'grep'
         || normalizedToolName === 'search'
         || normalizedToolName === 'find'
         || normalizedToolName === 'ripgrep'
         || normalizedToolName === 'glob';
     const isFetchGroup = normalizedToolName === 'webfetch' || normalizedToolName === 'fetch' || normalizedToolName === 'curl' || normalizedToolName === 'wget';
-    const isSkillGroup = isSkillTool(normalizedToolName);
 
     return (
         <div
@@ -223,11 +202,7 @@ const StaticToolRowInner: React.FC<{
                                         event.stopPropagation();
                                         handleOpenImageExpanded(entry.path);
                                     }}
-                                    className={cn(
-                                        'oc-row-icon-button flex-shrink-0 inline-flex h-4 w-4 items-center justify-center rounded transition-opacity',
-                                        'opacity-60 hover:opacity-100 focus-visible:opacity-100',
-                                    )}
-                                    style={{ color: 'var(--tools-icon)' }}
+                                    className={TOOL_ICON_ACTION_CLASS}
                                     aria-label={t('chat.toolPart.openImageExpanded')}
                                 >
                                     <Icon name="fullscreen" className="h-3 w-3" />
@@ -241,7 +216,7 @@ const StaticToolRowInner: React.FC<{
                                 event.stopPropagation();
                                 handleFileClick(entry.path, entry.offset);
                             }}
-                            className={cn('inline-flex !min-h-0 items-center justify-start gap-1 min-w-0 flex-1 text-start hover:opacity-90', TOOL_ROW_DESCRIPTION_CLASS)}
+                            className={cn('inline-flex !min-h-0 items-center justify-start gap-1 min-w-0 flex-1 text-start', TOOL_LINK_CLASS, TOOL_ROW_DESCRIPTION_CLASS)}
                             style={{ color: 'var(--tools-description)' }}
                             title={entry.offset ? `${entry.displayPath}:${entry.offset}` : entry.displayPath}
                         >
@@ -271,7 +246,7 @@ const StaticToolRowInner: React.FC<{
                         key={`${url}-${index}`}
                         href={url}
                         className={cn(
-                            'min-w-0 flex-1 inline-flex items-center gap-1.5 underline decoration-[color:var(--tools-description)] underline-offset-2 hover:opacity-90',
+                            'min-w-0 flex-1 inline-flex items-center gap-1.5 underline decoration-[color:var(--tools-description)] underline-offset-2 hover:decoration-[color:var(--tools-title)]',
                             'truncate whitespace-nowrap', TOOL_ROW_DESCRIPTION_CLASS
                         )}
                         style={{ color: 'var(--tools-title)' }}
@@ -283,19 +258,23 @@ const StaticToolRowInner: React.FC<{
                 ))
                 : null}
             {isSkillGroup && skillEntries.length > 0
-                ? skillEntries.map((entry, index) => (
+                ? skillEntries.map((entry, index) => !entry.path && !entry.settings ? (
+                    <span key={entry.name} className={cn('min-w-0 flex-1 truncate', TOOL_ROW_DESCRIPTION_CLASS)} style={{ color: 'var(--tools-title)' }}>
+                        {entry.name}
+                    </span>
+                ) : (
                     <button
                         key={`${entry.name}-${entry.path}-${index}`}
                         type="button"
                         onClick={(event) => {
                             event.preventDefault();
                             event.stopPropagation();
-                            if (entry.path) handleFileClick(entry.path);
-                            else openSkillSettings(entry.name, currentDirectory);
+                            if (entry.path) handleFileClick(entry.path, entry.offset);
+                            else if (entry.settings) openSkillSettings(entry.settings, currentDirectory);
                         }}
-                        className={cn('!min-h-0 min-w-0 flex-1 truncate whitespace-nowrap text-start hover:opacity-90', TOOL_ROW_DESCRIPTION_CLASS)}
+                        className={cn('!min-h-0 min-w-0 flex-1 truncate whitespace-nowrap text-start', TOOL_LINK_CLASS, TOOL_ROW_DESCRIPTION_CLASS)}
                         style={{ color: 'var(--tools-title)' }}
-                        title={entry.path}
+                        title={entry.path ?? entry.settings}
                     >
                         {entry.name}
                     </button>

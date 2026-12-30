@@ -14,6 +14,12 @@ export type SelectedLineRange = {
 
 export interface FilesViewProps {
   visible?: boolean;
+  /** The folder this view belongs to. Without it the view follows the chat on screen. */
+  place?: { panelDirectory: string; contentDirectory: string };
+  /** The view waits hidden for its chat to come back: it takes no keys and writes nothing by itself. */
+  parked?: boolean;
+  slotId?: number;
+  onLiveEditorChange?: (slotId: number, live: boolean) => void;
   onCloseFile?: (path: string) => void;
   onFileDeleted?: () => void;
 }

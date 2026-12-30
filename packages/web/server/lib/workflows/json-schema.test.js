@@ -26,6 +26,7 @@ describe('validateJsonSchema', () => {
     [{}, 'files is required'],
     [{ files: [1] }, 'files.0 must be string'],
     [{ files: [], extra: 1 }, 'extra is not allowed'],
+    [{ files: [], '': 1 }, ' is not allowed'],
     [{ files: [], verdict: 'maybe' }, 'verdict must be one of "ok", "bad"'],
   ])('names the first mismatch of %j', (value, message) => {
     expect(validateJsonSchema(schema, value)).toBe(message);

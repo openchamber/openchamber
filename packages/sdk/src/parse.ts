@@ -875,8 +875,6 @@ const failureFromIssue = (issue: ManifestIssue): ParseManifestFailure => {
       return fail('invalid-panel', `panel.size is a whole number of CSS pixels from ${GUEST_SURFACE_DOCK_SIZE_MIN} to ${GUEST_SURFACE_DOCK_SIZE_MAX}.`);
     case 'contributes.panel.mobile':
       return fail('invalid-panel', 'panel.mobile is true or left out.');
-    case 'contributes.capabilities':
-      return fail('invalid-capabilities', DECLARED_CAPABILITIES_MESSAGE);
     default:
       break;
   }

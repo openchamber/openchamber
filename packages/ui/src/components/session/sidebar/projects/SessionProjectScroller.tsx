@@ -498,7 +498,7 @@ function SessionProjectScrollerComponent({ model, view, actions }: SessionProjec
               setFolderDeleteConfirm({ scopeKey: row.scopeKey, folderId: row.folder.id, folderName: row.folder.name, subFolderCount: row.subFolderCount, sessionCount: row.memberCount });
             }
           }}
-          renderBody={false} groupDirectory={row.scopeDirectory ?? row.group.directory} projectId={row.projectId}
+          renderBody={false}
           mobileVariant={view.mobileVariant} alwaysShowActions={view.alwaysShowActions}
           isRenaming={renaming} renameDraft={renaming ? model.groupProps.folderRename?.draft : undefined}
           onRenameDraftChange={model.groupProps.setFolderRenameDraft}
@@ -582,7 +582,7 @@ function SessionProjectScrollerComponent({ model, view, actions }: SessionProjec
         : sessionTreeTextInset(row.kind === 'show-control' || row.kind === 'empty' ? row.depth ?? 0 : 0);
     if (row.kind === 'show-control') {
       const control = (kind: 'more' | 'fewer') => (
-        <button type="button" className="inline-flex items-center gap-1.5 rounded-md py-0.5 typography-micro text-muted-foreground leading-tight hover:text-foreground hover:underline" onClick={() => applyShowControl(row, kind, { model, actions })}>
+        <button type="button" className="inline-flex items-center gap-1.5 rounded-md py-0.5 typography-micro text-muted-foreground leading-tight oc-control-focus outline-none hover:text-foreground" onClick={() => applyShowControl(row, kind, { model, actions })}>
           {t(kind === 'more' ? 'sessions.sidebar.group.showMore' : 'sessions.sidebar.group.showFewer')}
           {kind === 'more' ? <CollapsedSessionActivityIndicator nodes={row.hiddenNodes} /> : null}
         </button>

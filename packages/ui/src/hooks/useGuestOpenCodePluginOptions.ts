@@ -22,7 +22,6 @@ type GuestOpenCodePluginOptionsState = {
   unreadableSecrets: string[];
   secretStorage: PluginSecretStorage | undefined;
   delivery: OpenCodePluginDeliveryState | null;
-  saving: boolean;
   saveUpdate: (update: GuestOpenCodePluginOptionsUpdate) => Promise<boolean>;
 };
 
@@ -37,7 +36,6 @@ export const useGuestOpenCodePluginOptions = (
   const [unreadableSecrets, setUnreadableSecrets] = React.useState<string[]>([]);
   const [secretStorage, setSecretStorage] = React.useState<PluginSecretStorage>();
   const [delivery, setDelivery] = React.useState<OpenCodePluginDeliveryState | null>(null);
-  const [pendingSaves, setPendingSaves] = React.useState(0);
 
   const versionRef = React.useRef(0);
   const mountedRef = React.useRef(true);
@@ -92,40 +90,33 @@ export const useGuestOpenCodePluginOptions = (
   const saveUpdate = React.useCallback((update: GuestOpenCodePluginOptionsUpdate): Promise<boolean> => {
     if (!enabled) return Promise.resolve(false);
     const run = async (): Promise<boolean> => {
-      setPendingSaves((count) => count + 1);
       reportSettingsSaveState('saving');
       const ticket = (versionRef.current += 1);
-      try {
-        const result = await updateGuestOpenCodePluginOptions(guestId, update);
-        if (!result.ok) {
-          reportSettingsSaveState('error');
-          if (result.storageFailed) {
-            toast.error(translateRef.current('settings.extensions.opencodePlugin.options.storageFailed'));
-            if (mountedRef.current) void refresh();
-            return false;
-          }
-          toast.error(
-            result.message
-              ? translateRef.current('settings.extensions.opencodePlugin.options.saveFailedReason', { reason: result.message })
-              : translateRef.current('settings.extensions.opencodePlugin.options.saveFailed'),
-          );
+      const result = await updateGuestOpenCodePluginOptions(guestId, update);
+      if (!result.ok) {
+        reportSettingsSaveState('error');
+        if (result.storageFailed) {
+          toast.error(translateRef.current('settings.extensions.opencodePlugin.options.storageFailed'));
+          if (mountedRef.current) void refresh();
           return false;
         }
-        if (mountedRef.current && versionRef.current === ticket) {
-          setOptions(result.data.options);
-          setSecretsSet(result.data.secretsSet);
-          setUnreadableSecrets(result.data.unreadableSecrets ?? []);
-          setSecretStorage(result.data.secretStorage);
-          setDelivery(result.data.delivery);
-          setStatus('ready');
-        }
-        reportSettingsSaveState('saved');
-        return true;
-      } finally {
-        if (mountedRef.current) {
-          setPendingSaves((count) => Math.max(0, count - 1));
-        }
+        toast.error(
+          result.message
+            ? translateRef.current('settings.extensions.opencodePlugin.options.saveFailedReason', { reason: result.message })
+            : translateRef.current('settings.extensions.opencodePlugin.options.saveFailed'),
+        );
+        return false;
       }
+      if (mountedRef.current && versionRef.current === ticket) {
+        setOptions(result.data.options);
+        setSecretsSet(result.data.secretsSet);
+        setUnreadableSecrets(result.data.unreadableSecrets ?? []);
+        setSecretStorage(result.data.secretStorage);
+        setDelivery(result.data.delivery);
+        setStatus('ready');
+      }
+      reportSettingsSaveState('saved');
+      return true;
     };
     const next = saveChainRef.current.catch(() => undefined).then(run);
     saveChainRef.current = next;
@@ -139,7 +130,6 @@ export const useGuestOpenCodePluginOptions = (
     unreadableSecrets,
     secretStorage,
     delivery,
-    saving: pendingSaves > 0,
     saveUpdate,
   };
 };
