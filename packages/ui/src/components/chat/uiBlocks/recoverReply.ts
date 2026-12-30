@@ -1,17 +1,16 @@
 type Signature = (component: string) => readonly string[] | undefined;
 const charts = new Set(['LineChart', 'BarChart', 'Heatmap', 'Waterfall', 'Gantt']);
 const identifier = /^[a-z_]\w*$/;
+const unterminatedTitleKey = '"title';
 
 function tokensOf(source: string): string[] | null {
   const token = /\s+|#[^\n]*|\/\/[^\n]*|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[A-Za-z_]\w*|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?|[()[\]{},:=]/y;
   const tokens: string[] = [];
   while (token.lastIndex < source.length) {
-    // In {"title:"text"} the quote after the colon opens the value.
-    // Keep the broken key distinct until the object reader confirms its position.
     if (source.startsWith('"title:', token.lastIndex) && ['{', ','].includes(tokens.at(-1) ?? '')
       && /^"title:\s*"(?:\\.|[^"\\])*"\s*[,}]/.test(source.slice(token.lastIndex))) {
-      tokens.push('"title');
-      token.lastIndex += '"title'.length;
+      tokens.push(unterminatedTitleKey);
+      token.lastIndex += unterminatedTitleKey.length;
       continue;
     }
     const text = token.exec(source)?.[0];
@@ -54,7 +53,7 @@ export function recoverReply(source: string, signature: Signature): string | nul
   function value(depth: number, stepItems = false): string | null {
     if (depth > 64) return null;
     const first = tokens[at++];
-    if (!first || first === '"title') return null;
+    if (!first || first === unterminatedTitleKey) return null;
     const object = first === '{';
     const array = first === '[';
     const call = !array && !object && take('(');
@@ -72,7 +71,7 @@ export function recoverReply(source: string, signature: Signature): string | nul
       let prefix = '';
       if (object || (keys && tokens[at + 1] === ':')) {
         let key = tokens[at++];
-        if (object && stepItems && key === '"title') {
+        if (object && stepItems && key === unterminatedTitleKey) {
           key = 'title';
           changed = true;
         } else if (object && /^"[a-z_]\w*"$/.test(key)) {
