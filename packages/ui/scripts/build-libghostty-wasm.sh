@@ -22,6 +22,7 @@ CACHE_DIR="${OPENCHAMBER_GHOSTTY_CACHE:-${HOME}/.cache/openchamber-ghostty}"
 GHOSTTY_SOURCE_DIR="${GHOSTTY_SOURCE_DIR:-${CACHE_DIR}/ghostty-${GHOSTTY_REVISION:0:8}}"
 GHOSTTY_ZIG_VERSION="${GHOSTTY_ZIG_VERSION:-0.15.2}"
 GHOSTTY_ZIG="${GHOSTTY_ZIG:-}"
+GHOSTTY_ZIG_SHA256="${GHOSTTY_ZIG_SHA256:-}"
 
 log() {
   printf '[libghostty-vt-wasm] %s\n' "$*"
@@ -34,6 +35,31 @@ die() {
 
 require_cmd() {
   command -v "$1" >/dev/null 2>&1 || die "missing required command: $1"
+}
+
+pinned_zig_sha256() {
+  local target="$1"
+  case "${GHOSTTY_ZIG_VERSION}:${target}" in
+    0.15.2:x86_64-linux) printf '%s' '02aa270f183da276e5b5920b1dac44a63f1a49e55050ebde3aecc9eb82f93239' ;;
+    0.15.2:aarch64-linux) printf '%s' '958ed7d1e00d0ea76590d27666efbf7a932281b3d7ba0c6b01b0ff26498f667f' ;;
+    0.15.2:x86_64-macos) printf '%s' '375b6909fc1495d16fc2c7db9538f707456bfc3373b14ee83fdd3e22b3d43f7f' ;;
+    0.15.2:aarch64-macos) printf '%s' '3cc2bab367e185cdfb27501c4b30b1b0653c28d9f73df8dc91488e66ece5fa6b' ;;
+    *) return 1 ;;
+  esac
+}
+
+verify_sha256() {
+  local file="$1"
+  local expected="$2"
+  local actual=""
+  if command -v sha256sum >/dev/null 2>&1; then
+    actual="$(sha256sum "${file}" | awk '{print $1}')"
+  elif command -v shasum >/dev/null 2>&1; then
+    actual="$(shasum -a 256 "${file}" | awk '{print $1}')"
+  else
+    die "missing required command: sha256sum or shasum"
+  fi
+  [[ "${actual}" == "${expected}" ]] || die "Zig archive checksum mismatch (expected ${expected}, got ${actual})"
 }
 
 ensure_zig() {
@@ -66,13 +92,31 @@ ensure_zig() {
     return
   fi
 
+  local target="${host_arch}-${host_os}"
+  local expected_sha256="${GHOSTTY_ZIG_SHA256}"
+  if [[ -z "${expected_sha256}" ]]; then
+    expected_sha256="$(pinned_zig_sha256 "${target}")" || die "no pinned SHA-256 for Zig ${GHOSTTY_ZIG_VERSION} on ${target}; set GHOSTTY_ZIG_SHA256"
+  fi
+  [[ "${expected_sha256}" =~ ^[0-9a-f]{64}$ ]] || die "GHOSTTY_ZIG_SHA256 must be a 64-character lowercase hex digest"
+
+  local archive_path="${CACHE_DIR}/zig-${GHOSTTY_ZIG_VERSION}-${target}.tar.xz"
   require_cmd curl
   require_cmd tar
+  mkdir -p "${CACHE_DIR}"
+  if [[ ! -f "${archive_path}" ]]; then
+    log "downloading Zig ${GHOSTTY_ZIG_VERSION}"
+    if ! curl -fsSL -o "${archive_path}.tmp" \
+      "https://ziglang.org/download/${GHOSTTY_ZIG_VERSION}/zig-${target}-${GHOSTTY_ZIG_VERSION}.tar.xz"; then
+      rm -f "${archive_path}.tmp"
+      die "failed to download Zig ${GHOSTTY_ZIG_VERSION}"
+    fi
+    mv "${archive_path}.tmp" "${archive_path}"
+  fi
+  verify_sha256 "${archive_path}" "${expected_sha256}"
+  rm -rf "${zig_dir}"
   mkdir -p "${zig_dir}"
-  log "downloading Zig ${GHOSTTY_ZIG_VERSION}"
-  curl -fsSL \
-    "https://ziglang.org/download/${GHOSTTY_ZIG_VERSION}/zig-${host_arch}-${host_os}-${GHOSTTY_ZIG_VERSION}.tar.xz" \
-    | tar -xJ --strip-components=1 -C "${zig_dir}"
+  tar -xJf "${archive_path}" --strip-components=1 -C "${zig_dir}"
+  rm -f "${archive_path}"
 }
 
 # Zig 0.15.2 links its build runner against the macOS SDK's libSystem stub.
