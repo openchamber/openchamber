@@ -20,6 +20,7 @@ type Entry = {
     color?: string;
     count?: number;
     grouped?: boolean;
+    groupAction?: React.ReactNode;
     attention?: string;
     requestKeys?: string[];
     quick?: React.ReactNode;
@@ -175,13 +176,16 @@ function ActivityPanel({ items, segments, early }: { items: Entry[]; segments: E
                                         {item.children}
                                     </ActivityDisclosure.Provider>
                                 ) : <>
-                                    {grouped && <button type="button" className="oc-activity-heading oc-control-focus" aria-expanded={active}
-                                        aria-controls={`${name}-body`} onClick={() => toggle(item.kind)}>
-                                        <Mark item={item} />
-                                        <span dir="auto" className="min-w-0 flex-1 truncate oc-ui-start-align">{item.title ?? item.label}</span>
-                                        {item.count !== undefined && <span className="typography-micro tabular-nums text-muted-foreground">{item.count}</span>}
-                                        <Icon name="arrow-right-s" className="size-3.5 rtl:rotate-180" />
-                                    </button>}
+                                    {grouped && <div className="oc-activity-header">
+                                        <button type="button" className="oc-activity-heading oc-control-focus" aria-expanded={active}
+                                            aria-controls={`${name}-body`} onClick={() => toggle(item.kind)}>
+                                            <Mark item={item} />
+                                            <span dir="auto" className="min-w-0 truncate oc-ui-start-align" title={item.title ?? item.label}>{item.title ?? item.label}</span>
+                                            {item.count !== undefined && <span className="col-start-4 typography-micro tabular-nums text-muted-foreground">{item.count}</span>}
+                                            <Icon name="arrow-right-s" className="col-start-5 size-3.5 rtl:rotate-180" />
+                                        </button>
+                                        {active && item.groupAction && <div className="oc-activity-group-action">{item.groupAction}</div>}
+                                    </div>}
                                     <div id={`${name}-body`} className="oc-activity-fold" data-open={!grouped || active} inert={(grouped && !active) || (early && ['queue', 'offer'].includes(item.kind))}>
                                         <div className="overflow-hidden min-h-0">{item.children}</div>
                                     </div>

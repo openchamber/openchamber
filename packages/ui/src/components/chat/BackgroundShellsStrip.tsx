@@ -310,9 +310,22 @@ export const BackgroundShellsStrip: React.FC<BackgroundShellsStripProps> = React
     ...images.map((job) => <MediaRow key={job.id} job={job} directory={directory} fromSubagent={job.sessionID !== sessionId} />),
   ];
 
+  const stopAll = shells.length > 0 && count > 1 ? (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <span className="inline-flex shrink-0">
+          <Button type="button" variant="destructive" size="sm" disabled={stoppingAll} aria-busy={stoppingAll}
+            onClick={() => stop(shells)} onMouseDown={(event) => event.preventDefault()} className={STOP_BUTTON_CLASS}>
+            <ButtonFeedback state={stoppingAll ? 'pending' : null}>{t('chat.backgroundShells.stopAll')}</ButtonFeedback>
+          </Button>
+        </span>
+      </TooltipTrigger>
+      <TooltipContent side="top" sideOffset={6}>{t('contextTooltips.chat.shellStopAll')}</TooltipContent>
+    </Tooltip>
+  ) : null;
   const wrap = (children: React.ReactNode) => (
     <ActivityItem kind="jobs" icon={shells.length ? 'terminal-box' : images.some(job => job.kind === 'video') ? 'file-video' : 'image'}
-      count={count} title={ariaLabel} label={t('chat.activity.jobs', { count })}>{children}</ActivityItem>
+      groupAction={stopAll} count={count} title={ariaLabel} label={t('chat.activity.jobs', { count })}>{children}</ActivityItem>
   );
   if (count === 1) {
     return wrap(
@@ -326,8 +339,8 @@ export const BackgroundShellsStrip: React.FC<BackgroundShellsStripProps> = React
 
   return wrap(
     <div role="group" className="@container/jobs border-b border-edge" aria-label={ariaLabel}>
-      <div className="flex oc-composer-row items-center gap-2 ps-3 pe-1.5">
-        {!activity && <Tooltip>
+      {!activity && <div className="flex oc-composer-row items-center gap-2 ps-3 pe-1.5">
+        <Tooltip>
           <TooltipTrigger asChild>
             <Button
               type="button"
@@ -349,29 +362,9 @@ export const BackgroundShellsStrip: React.FC<BackgroundShellsStripProps> = React
             </Button>
           </TooltipTrigger>
           <TooltipContent side="top" sideOffset={6}>{t(expanded ? 'contextTooltips.chat.shellsHide' : 'contextTooltips.chat.shellsShow')}</TooltipContent>
-        </Tooltip>}
-        {shells.length > 0 ? (
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <span className="inline-flex shrink-0">
-                <Button
-                  type="button"
-                  variant="destructive"
-                  size="sm"
-                  disabled={stoppingAll}
-                  aria-busy={stoppingAll}
-                  onClick={() => stop(shells)}
-                  onMouseDown={(event) => event.preventDefault()}
-                  className={STOP_BUTTON_CLASS}
-                >
-                  <ButtonFeedback state={stoppingAll ? 'pending' : null}>{t('chat.backgroundShells.stopAll')}</ButtonFeedback>
-                </Button>
-              </span>
-            </TooltipTrigger>
-            <TooltipContent side="top" sideOffset={6}>{t('contextTooltips.chat.shellStopAll')}</TooltipContent>
-          </Tooltip>
-        ) : null}
-      </div>
+        </Tooltip>
+        {stopAll}
+      </div>}
       {expanded || activity ? (
         <ScrollableOverlay id={listId} outerClassName={listHeight} disableHorizontal preventOverscroll>
           {rows}

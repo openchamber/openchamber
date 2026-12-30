@@ -111,10 +111,9 @@ export const RevertedMessagesStrip: React.FC<RevertedMessagesStripProps> = React
 
     if (activity && items.length > 1) return (
         <ActivityItem kind="reverted" icon="arrow-go-back" label={t('chat.revertPopover.staged', { count: items.length })}
-            count={items.length} title={t('chat.revertPopover.title')} quick={restoreButton}>
+            count={items.length} title={t('chat.revertPopover.title')} quick={restoreButton} groupAction={restoreButton}>
             <div className="px-3 pb-1 typography-meta">
                 {items.map(item => <div key={item.id} dir="auto" className="truncate py-1">{item.text}</div>)}
-                <div className="flex justify-end">{restoreButton}</div>
             </div>
         </ActivityItem>
     );

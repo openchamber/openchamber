@@ -45,7 +45,9 @@ without a panel around them they draw inline.
 closes the card on Escape or an outside click.
 
 Single entries show their own row without a duplicate heading. Lists with
-multiple entries and requests keep collapsible sections. When Looks done
+multiple entries and requests keep collapsible sections. Expanded lists
+put group actions such as Stop all beside the heading, outside the toggle
+button. Collapsing a list also hides its group action. When Looks done
 is the only entry and Mark done fits, the pill has no disclosure. Narrow
 columns can still reach Mark done in the card.
 Each segment reveals its row or section and scrolls it into view without

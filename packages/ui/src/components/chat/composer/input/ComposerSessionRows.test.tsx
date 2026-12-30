@@ -158,7 +158,10 @@ test('a wait needs a collapsible heading only while it has neighbours of the sam
   expect(host.querySelector('[data-section=queue] .oc-activity-heading')).toBeNull();
   await act(async () => useExtensionWaitsStore.setState({ bySession: new Map([['a', [...waits, { ...waits[0], waitId: 'second' }]]]) }));
   expect(heading()?.textContent).toContain('2');
+  expect(section().querySelector('.oc-activity-header .oc-activity-group-action')?.textContent).toBe('Stop all');
+  expect(section().querySelector('.oc-activity-fold')?.textContent).not.toContain('Stop all');
   await act(async () => heading()!.click());
+  expect(section().querySelector('.oc-activity-group-action')).toBeNull();
   expect(heading()?.getAttribute('aria-expanded')).toBe('false');
   await act(async () => useExtensionWaitsStore.setState({ bySession: new Map([['a', [...waits]]]) }));
   expect(heading()).toBeNull();
@@ -174,6 +177,10 @@ test('desktop activity opens the chosen section without folding its neighbours o
   expect(arrow().getAttribute('aria-expanded')).toBe('false');
   await act(async () => part('jobs').click());
   expect(host.querySelector('[data-section=jobs]')?.textContent).toContain('run a1');
+  const jobs = host.querySelector('[data-section=jobs]')!;
+  expect(jobs.querySelector('.oc-activity-header .oc-activity-group-action button')?.textContent).toContain('Stop all');
+  expect(jobs.querySelector('.oc-activity-heading button')).toBeNull();
+  expect(jobs.querySelector('.oc-activity-fold')?.textContent).not.toContain('Stop all');
   await act(async () => part('queue').click());
   expect(part('jobs').getAttribute('aria-expanded')).toBe('true');
   expect(part('queue').getAttribute('aria-expanded')).toBe('true');
