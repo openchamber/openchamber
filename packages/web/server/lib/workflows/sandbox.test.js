@@ -1,3 +1,4 @@
+import v8 from 'node:v8';
 import { describe, expect, it } from 'vitest';
 
 import { runWorkflowSandbox } from './sandbox.js';
@@ -68,6 +69,20 @@ describe('runWorkflowSandbox', () => {
     expect(phases).toEqual(['Find', 'Audit']);
     expect(calls.map(({ prompt, phase }) => [prompt, phase])).toEqual([['list', 'Find'], ['audit a', 'Audit'], ['audit b', 'Audit']]);
     expect(calls[0].options).toEqual({ label: 'Lister' });
+  });
+
+  // Node 22 has Float16Array only behind a V8 flag. Turning the flag off puts a
+  // newer Node in the same state.
+  it('runs a script on a Node that has Float16Array only behind its flag', async () => {
+    const own = Object.getOwnPropertyDescriptor(globalThis, 'Float16Array');
+    delete globalThis.Float16Array;
+    v8.setFlagsFromString('--no-js-float16array');
+    try {
+      await expect(run("return agent('list')").value()).resolves.toBe('answer to list');
+    } finally {
+      v8.setFlagsFromString('--js-float16array');
+      if (own) Object.defineProperty(globalThis, 'Float16Array', own);
+    }
   });
 
   it('counts identical calls, so each gets its own key in program order', async () => {
