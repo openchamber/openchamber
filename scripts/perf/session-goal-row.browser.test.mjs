@@ -119,6 +119,7 @@ async function createGoalRowFixture() {
         const actions = [...row.querySelectorAll('button')];
         return {
           section: row.closest('[data-section]').dataset.section,
+          minHeight: getComputedStyle(row).minHeight,
           lines: Math.round((lines.bottom - lines.top) / parseFloat(getComputedStyle(text).lineHeight)),
           textWhole: text.scrollWidth <= text.clientWidth && text.scrollHeight <= text.clientHeight && inside(lines, box),
           rowWhole: inside(box, row.closest('.oc-activity-fold').getBoundingClientRect()),
@@ -259,6 +260,17 @@ async function assertHintFits(client, url) {
         }
       }
     }
+  }
+  for (const [screen, width, pointer] of [['a touch screen wider than 1024px', 1180, 'mobile-pointer'], ['a narrow split with a mouse', 420, '']]) {
+    await client.send('Emulation.setDeviceMetricsOverride', { width, height: 844, deviceScaleFactor: 1, mobile: false });
+    await client.send('Page.navigate', { url });
+    await until('typeof window.renderGoalRow === "function"');
+    await evaluate(`document.documentElement.className = ${JSON.stringify(pointer)}; document.getElementById('root').style.width = '420px'`);
+    await evaluate(`window.renderLongRows('en', ${JSON.stringify(TEST_FONTS[0].family)})`);
+    const [, row] = await evaluate('window.measureLongRows()');
+    const where = `on ${screen}: ${JSON.stringify(row)}`;
+    assert.ok(row.lines >= 2 && row.textWhole && row.rowWhole, `the wait takes several lines and is not cut, ${where}`);
+    assert.deepEqual([row.actionsBelow, row.minHeight], [false, '32px'], `the action stays beside the text and the row keeps its height, ${where}`);
   }
 }
 

@@ -87,7 +87,7 @@ export const AutoReviewStrip = memo(() => {
           {t('chat.autoReview.title')}
           <span className="text-muted-foreground"> · {statusLabel}</span>
         </span>
-        <div className="flex shrink-0 items-center gap-2">
+        <div className="oc-row-actions contents">
           {openButton}
           <Tooltip>
             <TooltipTrigger asChild>
@@ -147,7 +147,7 @@ export const AutoReviewStrip = memo(() => {
             <TooltipContent side="top" sideOffset={6}>{t(unfolded ? 'contextTooltips.chat.disputeHide' : 'contextTooltips.chat.disputeShow')}</TooltipContent>
           </Tooltip>
         ) : label}
-        <div className="flex shrink-0 items-center gap-2">
+        <div className="oc-row-actions contents">
           {openButton}
           <Tooltip>
             <TooltipTrigger asChild>
