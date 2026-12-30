@@ -1,11 +1,15 @@
+import { spawn } from 'node:child_process';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 
 import { z } from 'zod';
 
+import { directoryReachability } from '../directory-reachability/index.js';
 import { areRemoteMachineFilesBlocked, REMOTE_MACHINE_FILES_BLOCKED_ERROR } from '../enterprise-mode.js';
+import { spawnGit, type GitProcess, type StartGit } from '../git-process/index.js';
+import { GIT_LAUNCH_DIRECTORY, gitArgsIn } from '../git/git-launch.js';
 import { isGitIgnored } from '../git/ignored-paths.js';
-import { getRemotes, runGitCommand } from '../git/service.js';
+import { buildGitEnv, getGitBinary, getRemotes, runGitCommand } from '../git/service.js';
 import { machineFilesNeedUpdate, type PrepareMachineFileSeal } from '../nodes/file-sealing.js';
 import { nodeKeyOf } from '../nodes/paths.js';
 import { PROJECT_FILES_SEAL_PURPOSE, SEALED_PROJECT_FILES_ROUTE } from '../node-self/file-seal.js';
@@ -17,6 +21,22 @@ import type { JsonValue } from '../shared/json-values.js';
 import { answerCode, answerError, callNodeJson, type RequestNode } from './node-call.js';
 
 const MAX_CANDIDATES = 400;
+const MAX_COLLECTED_SUGGESTED = 1_000;
+const MAX_COLLECTED_OTHER = 10_000;
+const MAX_COLLAPSED_DIRS = 1_000;
+const MAX_ENTRIES_PER_ROOT = 1_000;
+const MAX_TOTAL_WALK_ENTRIES = 10_000;
+const MAX_RECORD_BYTES = 1024 * 1024;
+const MAX_STDERR_BYTES = 4_096;
+const GIT_LISTING_STALL_TIMEOUT_MS = 60_000;
+const EXCLUDED_DIRECTORY_NAMES = new Set(['node_modules', '.venv', 'target']);
+const IGNORED_LIST_ARGS = [
+  'ls-files', '--others', '--ignored', '--exclude-standard', '--directory', '-z',
+  '--', '.',
+  ':(exclude,glob)**/node_modules/**',
+  ':(exclude,glob)**/.venv/**',
+  ':(exclude,glob)**/target/**',
+];
 const SUGGESTED = /^(?:\.env(?:\..+)?|\.envrc|\.dev\.vars|\.npmrc|\.secrets?(?:\..+)?)$/i;
 const NOT_SUGGESTED = /\.(?:example|sample|template|dist)$/i;
 const CLONE_TIMEOUT_MS = 15 * 60_000;
@@ -27,35 +47,280 @@ export interface CarryCandidate {
   suggested: boolean;
 }
 
-const gitText = async (directory: string, args: string[]) => {
-  const result = await runGitCommand(directory, args);
-  if (!result.success) throw new IntakeError('git_failed', result.stderr.trim() || `git ${args[0]} failed`, 500);
-  return result.stdout;
+export interface ListCarryCandidatesOptions {
+  signal?: AbortSignal;
+  startGit?: StartGit;
+}
+
+interface CandidateBuckets {
+  suggested: Set<string>;
+  other: Set<string>;
+  truncated: boolean;
+}
+
+interface OpenDirectoryEntry {
+  prefix: string;
+  dir: string;
+  hasChild: boolean;
+  eligible: boolean;
+}
+
+const createAbortError = () => new DOMException('Aborted', 'AbortError');
+
+const isSuggestedFile = (relative: string) => {
+  const base = path.posix.basename(relative);
+  return SUGGESTED.test(base) && !NOT_SUGGESTED.test(base);
 };
 
-const isWorkTree = async (directory: string) => {
-  const inside = await runGitCommand(directory, ['rev-parse', '--is-inside-work-tree']);
+const hasExcludedDirectory = (relative: string) => (
+  relative.split('/').some((segment) => EXCLUDED_DIRECTORY_NAMES.has(segment))
+);
+
+const hasExcludedParentDirectory = (relative: string) => (
+  relative.split('/').slice(0, -1).some((segment) => EXCLUDED_DIRECTORY_NAMES.has(segment))
+);
+
+const stopGitProcess = (child: GitProcess) => {
+  if (process.platform === 'win32' && child.pid) {
+    try {
+      spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' }).on('error', () => {});
+    } catch {
+      child.kill('SIGKILL');
+    }
+    return;
+  }
+  child.kill('SIGKILL');
+};
+
+const recordCandidatePath = (relative: string, buckets: CandidateBuckets) => {
+  const suggested = isSuggestedFile(relative);
+  const target = suggested ? buckets.suggested : buckets.other;
+  const limit = suggested ? MAX_COLLECTED_SUGGESTED : MAX_COLLECTED_OTHER;
+  if (target.has(relative)) return;
+  if (target.size < limit) target.add(relative);
+  else buckets.truncated = true;
+};
+
+const streamIgnoredEntries = async (directory: string, buckets: CandidateBuckets, options: ListCarryCandidatesOptions): Promise<string[]> => {
+  if (options.signal?.aborted) throw createAbortError();
+  await directoryReachability.assertReachable(directory);
+  const env = await buildGitEnv(directory, false);
+  if (options.signal?.aborted) throw createAbortError();
+  const startGit = options.startGit ?? spawnGit;
+
+  return new Promise<string[]>((resolve, reject) => {
+    let child: GitProcess;
+    try {
+      child = startGit(getGitBinary(), gitArgsIn(directory, IGNORED_LIST_ARGS), {
+        cwd: GIT_LAUNCH_DIRECTORY,
+        env,
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
+    } catch (error) {
+      reject(new IntakeError('git_failed', error instanceof Error ? error.message : String(error), 500));
+      return;
+    }
+
+    const openDirs: OpenDirectoryEntry[] = [];
+    const collapsedDirs: string[] = [];
+    const stderr = Buffer.alloc(MAX_STDERR_BYTES);
+    const decoder = new TextDecoder('utf-8', { fatal: false, ignoreBOM: true });
+    let stderrLength = 0;
+    let remainder: Buffer = Buffer.alloc(0);
+    let settled = false;
+    let stallTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const cleanup = () => {
+      if (stallTimer) {
+        clearTimeout(stallTimer);
+        stallTimer = null;
+      }
+      options.signal?.removeEventListener('abort', onAbort);
+    };
+
+    const finish = (error?: Error) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      if (error) reject(error);
+      else resolve(collapsedDirs);
+    };
+
+    const failAndStop = (error: Error) => {
+      if (settled) return;
+      stopGitProcess(child);
+      finish(error);
+    };
+
+    const onAbort = () => failAndStop(createAbortError());
+
+    const armStallTimer = () => {
+      if (stallTimer) clearTimeout(stallTimer);
+      stallTimer = setTimeout(() => {
+        failAndStop(new IntakeError('git_failed', `git ls-files produced no output for ${GIT_LISTING_STALL_TIMEOUT_MS}ms`, 500));
+      }, GIT_LISTING_STALL_TIMEOUT_MS);
+    };
+
+    const flushClosedDirs = (nextEntry: string | null) => {
+      for (let last = openDirs.at(-1); last && (nextEntry === null || !nextEntry.startsWith(last.prefix)); last = openDirs.at(-1)) {
+        openDirs.pop();
+        if (last.hasChild || !last.eligible) continue;
+        if (collapsedDirs.length < MAX_COLLAPSED_DIRS) collapsedDirs.push(last.dir);
+        else buckets.truncated = true;
+      }
+      const parent = openDirs.at(-1);
+      if (nextEntry !== null && parent) parent.hasChild = true;
+    };
+
+    if (!child.stdout) {
+      failAndStop(new IntakeError('git_failed', 'git ls-files stdout is unavailable', 500));
+      return;
+    }
+
+    options.signal?.addEventListener('abort', onAbort, { once: true });
+    armStallTimer();
+
+    child.on('error', (error) => {
+      failAndStop(new IntakeError('git_failed', error.message || 'git ls-files failed', 500));
+    });
+    child.stdout.on('error', (error) => {
+      failAndStop(new IntakeError('git_failed', error.message || 'git ls-files failed', 500));
+    });
+    child.stderr?.on('error', (error) => {
+      failAndStop(new IntakeError('git_failed', error.message || 'git ls-files failed', 500));
+    });
+    child.stderr?.on('data', (chunk: Buffer) => {
+      if (stderrLength < stderr.length) stderrLength += chunk.copy(stderr, stderrLength);
+    });
+    child.stdout.on('data', (chunk: Buffer) => {
+      if (settled) return;
+      armStallTimer();
+      const input = remainder.length ? Buffer.concat([remainder, chunk]) : chunk;
+      let start = 0;
+      for (let end; (end = input.indexOf(0, start)) !== -1; start = end + 1) {
+        if (end - start > MAX_RECORD_BYTES) {
+          failAndStop(new IntakeError('git_failed', 'git ls-files produced an oversized record', 500));
+          return;
+        }
+        const entry = decoder.decode(input.subarray(start, end));
+        if (!entry) continue;
+        flushClosedDirs(entry);
+        if (entry.endsWith('/')) {
+          const dir = entry.slice(0, -1);
+          const eligible = relativeProjectPath(dir) === dir && !hasExcludedDirectory(dir);
+          openDirs.push({ prefix: entry, dir, hasChild: false, eligible });
+        } else if (relativeProjectPath(entry) === entry && !hasExcludedParentDirectory(entry)) {
+          recordCandidatePath(entry, buckets);
+        }
+      }
+      remainder = input.subarray(start);
+      if (remainder.length > MAX_RECORD_BYTES) {
+        failAndStop(new IntakeError('git_failed', 'git ls-files produced an oversized record', 500));
+      }
+    });
+    child.once('close', (code: number | null, signalName: string | null) => {
+      if (settled) return;
+      flushClosedDirs(null);
+      if (code !== 0 || signalName) {
+        const diagnostic = stderr.toString('utf8', 0, stderrLength).trim();
+        finish(new IntakeError('git_failed', diagnostic || 'git ls-files failed', 500));
+        return;
+      }
+      if (remainder.length > 0) {
+        finish(new IntakeError('git_failed', 'git ls-files produced an incomplete listing', 500));
+        return;
+      }
+      finish();
+    });
+  });
+};
+
+const expandCollapsedDirectories = async (directory: string, collapsedDirs: readonly string[], buckets: CandidateBuckets, signal?: AbortSignal) => {
+  const queue = collapsedDirs.map((relative) => ({ relative, root: relative }));
+  const scannedByRoot = new Map<string, number>();
+  let totalScanned = 0;
+
+  for (let index = 0; index < queue.length; index += 1) {
+    if (signal?.aborted) throw createAbortError();
+    if (totalScanned >= MAX_TOTAL_WALK_ENTRIES) {
+      buckets.truncated = true;
+      break;
+    }
+    const current = queue[index];
+    if (!current) break;
+    const { relative, root } = current;
+    if ((scannedByRoot.get(root) ?? 0) >= MAX_ENTRIES_PER_ROOT) {
+      buckets.truncated = true;
+      continue;
+    }
+    const fullDir = path.join(directory, relative);
+    if (relative === root) {
+      const stats = await fs.lstat(fullDir).catch(() => null);
+      if (!stats?.isDirectory()) continue;
+    }
+    const isNestedRepo = await fs.lstat(path.join(fullDir, '.git')).then(() => true, () => false);
+    if (isNestedRepo) continue;
+
+    const entries = await fs.readdir(fullDir, { withFileTypes: true }).catch(() => null);
+    if (!entries) continue;
+    for (const entry of entries) {
+      if (signal?.aborted) throw createAbortError();
+      const rootScanned = scannedByRoot.get(root) ?? 0;
+      if (rootScanned >= MAX_ENTRIES_PER_ROOT || totalScanned >= MAX_TOTAL_WALK_ENTRIES) {
+        buckets.truncated = true;
+        break;
+      }
+      scannedByRoot.set(root, rootScanned + 1);
+      totalScanned += 1;
+
+      const childRelative = `${relative}/${entry.name}`;
+      if (relativeProjectPath(childRelative) !== childRelative || entry.isSymbolicLink()) continue;
+      let isDirectory = entry.isDirectory();
+      let isFile = entry.isFile();
+      if (!isDirectory && !isFile) {
+        const stats = await fs.lstat(path.join(fullDir, entry.name)).catch(() => null);
+        if (!stats || stats.isSymbolicLink()) continue;
+        isDirectory = stats.isDirectory();
+        isFile = stats.isFile();
+      }
+      if (isDirectory) {
+        if (!EXCLUDED_DIRECTORY_NAMES.has(entry.name)) queue.push({ relative: childRelative, root });
+      } else if (isFile) {
+        recordCandidatePath(childRelative, buckets);
+      }
+    }
+  }
+};
+
+const isWorkTree = async (directory: string, signal?: AbortSignal) => {
+  if (signal?.aborted) throw createAbortError();
+  const inside = await runGitCommand(directory, ['rev-parse', '--is-inside-work-tree'], signal ? { local: true, signal } : { local: true });
+  if (signal?.aborted) throw createAbortError();
   return inside.success && inside.stdout.trim() === 'true';
 };
 
 const NOT_GIT = 'This project is not a git repository; a project needs a git remote to be sent to another machine';
 
-export const listCarryCandidates = async (directory: string): Promise<{ files: CarryCandidate[]; truncated: boolean }> => {
-  if (!await isWorkTree(directory)) return { files: [], truncated: false };
-  const listed = (await gitText(directory, ['ls-files', '--others', '--ignored', '--exclude-standard', '-z', '--', '.', ':(exclude,glob)**/node_modules/**', ':(exclude,glob)**/.venv/**', ':(exclude,glob)**/target/**']))
-    .split('\0').filter((relative) => relativeProjectPath(relative) === relative).map((relative) => {
-      const base = path.posix.basename(relative);
-      return { relative, suggested: SUGGESTED.test(base) && !NOT_SUGGESTED.test(base) };
-    })
-    .sort((left, right) => Number(right.suggested) - Number(left.suggested) || left.relative.localeCompare(right.relative));
+export const listCarryCandidates = async (directory: string, options: ListCarryCandidatesOptions = {}): Promise<{ files: CarryCandidate[]; truncated: boolean }> => {
+  if (!await isWorkTree(directory, options.signal)) return { files: [], truncated: false };
+  const buckets: CandidateBuckets = { suggested: new Set(), other: new Set(), truncated: false };
+  const collapsedDirs = await streamIgnoredEntries(directory, buckets, options);
+  await expandCollapsedDirectories(directory, collapsedDirs, buckets, options.signal);
+
+  const comparePaths = new Intl.Collator().compare;
+  const ordered = [
+    ...[...buckets.suggested].sort(comparePaths).map((relative) => ({ relative, suggested: true })),
+    ...[...buckets.other].sort(comparePaths).map((relative) => ({ relative, suggested: false })),
+  ];
   const files: CarryCandidate[] = [];
-  for (const { relative, suggested } of listed) {
+  for (const { relative, suggested } of ordered) {
+    if (options.signal?.aborted) throw createAbortError();
     const stats = await fs.lstat(path.join(directory, relative)).catch(() => null);
     if (!stats?.isFile() || stats.size > MAX_CARRIED_FILE_BYTES) continue;
     if (files.length >= MAX_CANDIDATES) return { files, truncated: true };
     files.push({ path: relative, size: stats.size, suggested });
   }
-  return { files, truncated: false };
+  return { files, truncated: buckets.truncated };
 };
 
 export const readCarriedFiles = async (directory: string, picked: readonly string[]) => {

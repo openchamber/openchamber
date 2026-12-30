@@ -210,9 +210,17 @@ export function createMachineWork({ requestNode, prepareMachineFileSeal, isKnown
     app.get(`${NODES_ROUTE}/carry-candidates`, async (req, res) => {
       res.setHeader('Cache-Control', 'no-store');
       if (areRemoteMachinesBlocked()) return res.status(403).json({ error: REMOTE_MACHINES_BLOCKED_ERROR, code: 'enterprise_mode' });
+      const controller = new AbortController();
+      res.on('close', () => { if (!res.writableEnded) controller.abort(); });
       try {
-        return res.json(await listCarryCandidates(await localDirectory(queryTextSchema.parse(req.query.directory))));
+        const result = await listCarryCandidates(
+          await localDirectory(queryTextSchema.parse(req.query.directory)),
+          { signal: controller.signal },
+        );
+        if (res.writableEnded || controller.signal.aborted) return;
+        return res.json(result);
       } catch (error) {
+        if (res.writableEnded || controller.signal.aborted) return;
         if (error instanceof IntakeError) return res.status(error.status).json({ error: error.message, code: error.code });
         return res.status(500).json({ error: error instanceof Error ? error.message : String(error), code: 'machine_work_failed' });
       }

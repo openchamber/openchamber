@@ -129,3 +129,7 @@ A machine gets a project by cloning its remote, plus the ignored files the perso
 
 The **Use on a machine…** dialog reviews the same ignored files whether the machine gets a one-time copy or keeps the project ready. When a person starts from a session menu or a draft on a machine that lacks the project, the dialog prepares the checkout before the session move review or draft continues. Settings shows kept projects and stops keeping them; setup stays with the project.
 
+### Why carry candidate listing streams `--directory` and bounds folder walks
+
+A repository with a large ignored data or cache folder outside `node_modules`, `.venv`, and `target` can produce far more than 20 MiB of paths from a recursive `git ls-files`, failing the dialog before the 400-file cap runs. `listCarryCandidates` streams `git ls-files --others --ignored --exclude-standard --directory -z` through `spawnGit` and expands collapsed ignored folders with a bounded breadth-first walk. Nested Git repositories (`.git`), symbolic links, and `node_modules`, `.venv`, and `target` directories are skipped during expansion, and `truncated` is set to `true` whenever a stream or folder-walk cap is reached. The route aborts the listing and walk when the client disconnects before the response ends. The listing applies a 60 s stall timeout (matching untracked directory listing in `../git/service.ts`) and reads collapsed folders with `fs.readdir` to avoid `opendir`, which crashes Electron on Windows.
+
