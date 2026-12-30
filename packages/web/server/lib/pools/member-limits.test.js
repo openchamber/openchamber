@@ -61,3 +61,10 @@ it('refills a vacancy and starts an implicit accepted dependency without a coord
   expect(prompts[4].text).toContain('Task four');
   expect(saved().tasks[0].attempts).toBe(1);
 }, 2, true));
+
+it('reads a squad stored before the empty-pass count, with its old total of passes', () => {
+  const pool = create('owner', '/project', { goal: 'Ship it', authority: 'Decide the method', approvedModels: ['fixture/approved'] });
+  const stored = JSON.parse(JSON.stringify(pool));
+  stored.requests[0].passes = 7;
+  expect(poolSchema.parse(stored).requests[0].outcome).toBe('Ship it');
+});
