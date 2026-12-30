@@ -71,7 +71,7 @@ export const SessionReviewHintRow: React.FC<SessionReviewHintRowProps> = React.m
       <div className="flex oc-composer-row items-center gap-2 border-b border-edge ps-3 pe-1.5">
         <Icon name="file-edit" className="size-3.5 shrink-0 text-muted-foreground" />
         <span className="min-w-0 flex-1 truncate typography-meta text-muted-foreground">{t('chat.work.reviewHint.text')}</span>
-        <div className="flex shrink-0 items-center gap-2">{actions}</div>
+        <div className="oc-row-actions contents">{actions}</div>
       </div>
     </ActivityItem>
   );

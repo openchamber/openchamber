@@ -54,10 +54,11 @@ group action. When Looks done
 is the only entry and Mark done fits, the pill has no disclosure. Narrow
 columns can still reach Mark done in the card.
 Rows in the card grow with their text and show it whole; only queued
-messages and commands stay on one line. An action stays beside a text that
-fits on one line with it, otherwise it goes below, at the end. There a wait
-hides "Waiting on" from view and keeps it for screen readers. The same rows
-outside the card keep one fixed height.
+messages and commands stay on one line. On touch screens up to 1024px wide,
+where `mobile.css` gives the rows outside the card one fixed height, an action
+stays beside a text that fits on one line with it, otherwise it goes below, at
+the end. Elsewhere actions stay beside the text while it keeps 8rem. In the
+card a wait hides "Waiting on" from view and keeps it for screen readers.
 Each segment reveals its row or section and scrolls it into view without
 closing the others. Clicking the current segment again, clicking outside, pressing
 Escape or using the arrow closes the card. The open sections and draft
