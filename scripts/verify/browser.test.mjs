@@ -19,6 +19,17 @@ const sharedBrowser = async (t) => {
 after(async () => (await shared)?.stop())
 
 describe("pages of one browser", { concurrency: true }, () => {
+  test("verification pages prefer en-US", async (t) => {
+    const browser = await sharedBrowser(t)
+    if (!browser) return
+    const page = await browser.newPage()
+    try {
+      assert.deepEqual(await page.evaluate("navigator.languages"), ["en-US"])
+    } finally {
+      await page.dispose()
+    }
+  })
+
   test("editor caret assertions distinguish the focused cursor from matching text", async (t) => {
     const browser = await sharedBrowser(t)
     if (!browser) return
