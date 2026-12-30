@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { OpenChamberControlError } from '../openchamber-control/error.js';
+import type { Request } from '../shared/http-contracts.js';
 import type { ShareStoreOptions } from './contracts.js';
 import { deriveShareKeys, DOCUMENT_AAD, fromBase64Url, generateLinkKey, generatePin, sealJson, toBase64Url } from './crypto.js';
 import { createJsonFile } from './json-file.js';
@@ -20,6 +21,7 @@ const request = z.discriminatedUnion('action', [
   z.object({ action: z.literal('revoke'), id }),
 ]);
 const scope = z.object({ scope: z.string().min(1).max(16384) });
+type PublicationRequest = { scope: string; input: z.infer<typeof request> };
 type Publication = z.infer<typeof publication>;
 const view = ({ id, title, access, expiresAt, url, key, pin }: Publication, locked = false) =>
   ({ id, title, access, expiresAt, url: `${url}#${key}`, pin, locked });
@@ -29,6 +31,13 @@ const checkBase = (base: string) => {
     throw new OpenChamberControlError('Sharing unavailable', 403, { code: 'enterprise_mode' });
   }
 };
+
+export function parsePublicationRequest(body: Request['body']): PublicationRequest {
+  const target = scope.safeParse(body);
+  const parsed = request.safeParse(body);
+  if (!target.success || !parsed.success) throw new OpenChamberControlError('Invalid publication request', 400);
+  return { scope: target.data.scope, input: parsed.data };
+}
 
 type Options = ShareStoreOptions & {
   relay: Pick<ReturnType<typeof createShareRelayClient>, 'publish' | 'update' | 'close' | 'states'>;
@@ -40,12 +49,8 @@ export function createWalkthroughPublications(options: Options) {
   const store = createJsonFile(options, 'walkthroughs.json', z.record(z.string(), publication), () => ({}));
   const busy = new Set<string>();
   const conflict = () => new OpenChamberControlError('Publication changed', 409);
-  return async (body: unknown) => {
-    const target = scope.safeParse(body);
-    const parsed = request.safeParse(body);
-    if (!target.success || !parsed.success) throw new OpenChamberControlError('Invalid publication request', 400);
-    const input = parsed.data;
-    const key = createHash('sha256').update(target.data.scope).digest('hex');
+  return async ({ scope: target, input }: PublicationRequest) => {
+    const key = createHash('sha256').update(target).digest('hex');
     if (busy.has(key)) throw conflict();
     busy.add(key);
     try {

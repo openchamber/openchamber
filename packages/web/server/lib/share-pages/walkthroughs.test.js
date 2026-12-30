@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
 import { deriveShareKeys, DOCUMENT_AAD, fromBase64Url, openJson } from './crypto.js';
-import { createWalkthroughPublications } from './walkthroughs.js';
+import { createWalkthroughPublications, parsePublicationRequest } from './walkthroughs.js';
 
 const folders = [];
 afterEach(async () => {
@@ -25,7 +25,10 @@ const setup = async () => {
     update: vi.fn(async () => ({ id })),
     close: vi.fn(async () => ({ id, closed: true })),
   };
-  const start = () => createWalkthroughPublications({ fsPromises: fs, path, dataDir, relay, resolveRelayBase: async () => base, now: () => time });
+  const start = () => {
+    const publications = createWalkthroughPublications({ fsPromises: fs, path, dataDir, relay, resolveRelayBase: async () => base, now: () => time });
+    return async body => publications(parsePublicationRequest(body));
+  };
   return { start, relay, run: start(), advance: ms => { time += ms; } };
 };
 
@@ -73,4 +76,8 @@ it('checks policy again for an existing publication before sending any data', as
   await expect(run({ ...create, scope: 'new' })).rejects.toMatchObject({ statusCode: 403 });
   expect(relay.publish).toHaveBeenCalledTimes(1);
   expect(relay.update).not.toHaveBeenCalled();
+});
+
+it.each([undefined, null, { action: 'read' }, { ...create, hours: 5 }, { ...create, html: '' }, { action: 'revoke', scope, id: 'short' }])('rejects a malformed request %#', body => {
+  expect(() => parsePublicationRequest(body)).toThrow(expect.objectContaining({ statusCode: 400 }));
 });
