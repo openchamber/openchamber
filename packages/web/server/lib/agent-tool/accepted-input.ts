@@ -11,10 +11,10 @@ export interface AcceptedInput {
 }
 
 const PAGE_MAX = 50;
-const SQUAD_ROUTING = ['action', 'squadId', 'squad', 'directory', 'projectId', 'sessionId'];
+const SQUAD_ROUTING = ['action', 'squadId', 'squad', 'directory', 'projectId', 'sessionId', 'wakeOnDone'];
 const SQUAD_ACTIONS_WITHOUT_INPUT = ['squad.list', 'squad.status', 'squad.pause', 'squad.resume', 'squad.stop', 'squad.close'];
 const ADDRESSES = ['task', 'tasks', 'agent', 'role', 'group'];
-const TASK_FIELDS = ['key', 'brief', 'outcome', 'authority', 'wakeOnDone', 'title', 'role', 'worker', 'dependsOn', 'dependencyConditions', 'resources', 'phases', 'acceptance', 'requireAcceptance', 'verifies', 'maxRework', 'followUp'];
+const TASK_FIELDS = ['key', 'brief', 'outcome', 'authority', 'title', 'role', 'worker', 'dependsOn', 'dependencyConditions', 'resources', 'phases', 'acceptance', 'requireAcceptance', 'verifies', 'maxRework', 'followUp'];
 const WAIT_ARGS = ['minutes', 'hours', 'code', 'note', 'url'];
 const USAGE_PROVIDERS = new Map(Object.entries({ 'claude-agent': 'claude', anthropic: 'claude', openai: 'codex' }));
 

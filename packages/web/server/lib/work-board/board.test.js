@@ -10,6 +10,7 @@ import { createAlarmCheck, prepareAlarm } from '../extension-waits/alarm.js';
 import { nodeKeyOf } from '../nodes/paths.js';
 import { observedTeam } from './observe.js';
 import { createWorkBoard } from './board.js';
+import { BOARD_LIMIT } from './render.js';
 import { followUpsOf } from './squad-items.js';
 
 const owner = 'ses_owner';
@@ -55,6 +56,18 @@ const board = ({ pools = [], runs = [], ...extra } = {}) => createWorkBoard({
   readRuns: async () => runs, ...extra,
 });
 const sections = (text) => Object.fromEntries(text.split('\n\n').map((part) => [part.split(/[:(,]/)[0].trim(), part]));
+
+it('keeps a working session visible alongside sixty active squad batches', async () => {
+  const pool = squad(Array.from({ length: 60 }, (_, i) => ({ key: `job${i}` })));
+  pool.title = 'Long title '.repeat(7);
+  pool.tasks.forEach((task, i) => { task.batch = i + 1; });
+  const member = { sessionId: 'ses_work', state: 'working', stateSince: NOW, subtree: {}, assignments: 1 };
+  const work = board({ pools: [pool], readTeam: async () => ({ complete: true, members: [member], totals: { lead: {} } }) });
+  const { board: text } = await work.execute(owner, {}, { read: () => ({ requests: [] }) });
+  expect(text.length).toBeLessThanOrEqual(BOARD_LIMIT);
+  expect(text).toContain('ses_work');
+  expect(text).toMatch(/and \d+ more squad batches/);
+});
 
 it('sorts squad tasks and runs by what the owner has to do with them', async () => {
   const pool = squad([

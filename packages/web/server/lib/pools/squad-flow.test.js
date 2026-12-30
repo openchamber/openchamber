@@ -11,6 +11,8 @@ import { createWorkflowAgentSessions } from '../workflows/agent-session.js';
 import { createFakeOpenCode } from '../workflows/agent-session.test-support.js';
 import { createPoolServer } from './server.js';
 import { createWatchRuntime } from '../watch/runtime.js';
+import { createWorkBoard } from '../work-board/board.js';
+import { openOrchestrator } from '../orchestrator/database.js';
 import { createSessionKnowledgeRuntime } from '../session-knowledge/runtime.js';
 
 // Each session has its own transcript. A follow-up keeps the original idle records.
@@ -41,7 +43,7 @@ function workers() {
   return { local, prompts, sessions, notes: owner.state.notes };
 }
 
-async function runSquad(tasks, scenario, limit = 2, lead = false) {
+async function runSquad(tasks, scenario, limit = 2, lead = false, wakeOnDone) {
   const dataDir = mkdtempSync(join(tmpdir(), 'squad-flow-'));
   const { local, prompts, notes, sessions } = workers();
   const owner = 'ses_owner';
@@ -57,11 +59,12 @@ async function runSquad(tasks, scenario, limit = 2, lead = false) {
       remove: async (id, _, key) => instructions.delete(`${id}:${key}`),
     },
   });
-  const watchRuntime = lead ? createWatchRuntime({
+  const openWatch = () => lead ? createWatchRuntime({
     dataDir, archiveState: async () => 'active', readUsage: async () => null, recordReport: () => {},
     lead: { known: id => id === owner, check: async id => id === owner },
     send: async message => notes.push(message), readWork: async (id, requested) => runtime.work(id, requested),
   }) : undefined;
+  let watchRuntime = openWatch();
   const open = () => createPoolServer(dataDir, local, { shutdown() {} }, client, async () => ({}), (id, pool) => {
     if (pool.running) watchRuntime?.started(id);
     watchRuntime?.reports.check(id);
@@ -70,18 +73,33 @@ async function runSquad(tasks, scenario, limit = 2, lead = false) {
   let runtime = open();
   const poolRuntime = { executeAction: (...args) => runtime.executeAction(...args), readCaller: (id) => runtime.readCaller(id),
     details: (...args) => runtime.details(...args) };
-  const control = createOpenChamberControlService({ poolRuntime, watchRuntime });
-  const tools = createAgentToolRuntime({ crypto, fsPromises, path, instanceDir: dataDir, executeAction: control.execute });
+  const db = openOrchestrator(dataDir);
+  const leadActions = createLeadActions({
+    getSession: async id => ({ id, metadata: { openchamber: { lead: { at: 1 } } } }),
+    createError: message => new Error(message),
+    board: createWorkBoard({
+      database: () => db, createError: message => new Error(message),
+      readTeam: async () => ({ complete: true, members: [], totals: { lead: {} } }),
+      readRuns: async () => [], readSquads: (id, pool) => runtime.squads(id, pool),
+    }),
+  });
+  const connect = () => createOpenChamberControlService({ poolRuntime, watchRuntime, leadActions });
+  let control = connect();
+  const tools = createAgentToolRuntime({ crypto, fsPromises, path, instanceDir: dataDir, executeAction: (...args) => control.execute(...args) });
   vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
   const tick = () => vi.advanceTimersByTimeAsync(5000);
   const restart = async () => {
     runtime.shutdown();
+    watchRuntime?.stop();
+    watchRuntime = openWatch();
+    control = connect();
     runtime = open();
+    await watchRuntime?.reconcile();
     runtime.wake();
     await tick();
   };
   try {
-    const { squadId } = await control.execute('squad.create', { squad: {
+    const { squadId } = await control.execute('squad.create', { wakeOnDone, squad: {
       goal: 'Prepare release', approvedModels: ['fixture/approved'], tasks, limit,
     } }, dataDir, { contextSessionId: owner });
     const act = async (action, squad, worker) => {
@@ -102,8 +120,14 @@ async function runSquad(tasks, scenario, limit = 2, lead = false) {
       await tick();
     };
     await tick();
-    await scenario({ runtime: poolRuntime, restart, owner, prompts, notes, tick, act, report, idle, instructions, squads: () => runtime.squads(owner) });
+    const call = async (action, input = {}) => {
+      const result = await tools.execute({ tool: 'openchamber', sessionID: owner, input: { action, ...input } });
+      if (!result.ok) throw new Error(result.error.message);
+      return result.data;
+    };
+    await scenario({ runtime: poolRuntime, restart, owner, prompts, notes, tick, act, report, idle, instructions, squads: () => runtime.squads(owner), call, squadId });
   } finally {
+    db.close();
     watchRuntime?.stop();
     runtime.shutdown();
     local.stop();
@@ -136,27 +160,94 @@ it.each([true, false])('tells the lead when a worker gives no report after its o
   expect(squads().squads[0].pool.tasks[0].history.at(-1)).toMatchObject({ lastReply: 'I checked the output.' });
 }, 2, true));
 
-it('a lead hears the task it chose, a blocking question and the final stop, without a squad completion message', () => runSquad([
+it.each([['fail', 'failed'], ['partial', 'partial'], ['blocked', 'blocked']])('preserves a closed verdict of %s in the wake', (outcome, verdict) => runSquad([
+  { key: 'build', outcome: 'Fix the build', authority: 'Choose tools' },
+], async ({ prompts, notes, act, idle, tick }) => {
+  await act('report.send', { state: 'needs-decision', outcome, summary: 'Compiler unavailable', question: 'Stop here?' }, prompts[0]);
+  await idle(prompts[0]);
+  await tick();
+  expect(notes[0].text).toContain('Stop here?');
+  await act('squad.resolve', { key: 'build', decision: 'close', reason: 'Take this as final' });
+  await tick();
+  expect(notes.at(-1).text).toContain(`build: ${verdict}: Compiler unavailable`);
+  expect(notes.at(-1).text).not.toContain('All succeeded');
+  expect(notes).toHaveLength(2);
+}, 1, true));
+
+it('identifies each enqueue by its own tasks and verdicts with a bounded preview', () => runSquad([
+  { key: 'hold', outcome: 'Prepare artifacts', authority: 'Choose tools' },
+], async ({ act, tick, prompts, report, idle, notes }) => {
+  const task = (key, outcome, title) => ({ key, outcome, ...(title && { title }), authority: 'Choose tools' });
+  await act('squad.enqueue', { tasks: [task('build', 'Fix the build')] });
+  await tick();
+  await report(prompts[1], 'Long report');
+  await idle(prompts[1]);
+  await act('squad.enqueue', { tasks: Array.from({ length: 6 }, (_, i) => task(`docs${i}`, 'Read the files', `Check docs ${i}`)) });
+  await tick();
+  for (let i = 2; i < 8; i++) {
+    await report(prompts[i], 'Long report');
+    await idle(prompts[i]);
+  }
+  expect(notes).toHaveLength(2);
+  expect(notes[0].text).toContain('Fix the build: pass');
+  expect(notes[1].text).toMatch(/Check docs 0: pass[\s\S]*Check docs 2: pass[\s\S]*3 more/);
+  expect(notes[1].text).not.toMatch(/Fix the build|Check docs 5|Long report|Read the files/);
+}, 2, true));
+
+it.each(['default', 'tasks', 'call'])('wakes once for five tasks (%s), including failure', mode => runSquad(
+  Array.from({ length: 5 }, (_, i) => ({ key: `build${i}`, outcome: 'Build', authority: 'Choose tools', ...(mode === 'tasks' && { wakeOnDone: true }) })),
+  async ({ prompts, notes, act, report, idle, tick, restart }) => {
+    for (const [i, worker] of prompts.entries()) {
+      expect(notes).toHaveLength(0);
+      if (i === (mode === 'call' ? 4 : 1)) await act('report.send', { state: 'failed', summary: 'Lost the compiler' }, worker);
+      else await report(worker, `Built package ${i}`);
+      await idle(worker);
+      if (i === 2 && mode === 'default') await restart();
+    }
+    await tick();
+    expect(notes).toHaveLength(1);
+    expect(notes[0].text).toMatch(/Prepare release[\s\S]*5 of 5 finished[\s\S]*build[14]: failed: Lost the compiler[\s\S]*squad.result/);
+    expect(notes[0].text).not.toMatch(/Built package|last work/);
+  }, 5, true, mode === 'call' ? true : undefined,
+));
+
+it('ignores old task wakes, preserves a blocking question and wakes once after the answer', () => runSquad([
   { key: 'build', outcome: 'Build', authority: 'Choose tools', wakeOnDone: { note: 'Check package' } },
-  { key: 'review', outcome: 'Review', authority: 'Choose tests' },
+  { key: 'review', outcome: 'Review', authority: 'Choose tests', wakeOnDone: false },
 ], async ({ prompts, notes, act, report, idle, tick }) => {
   await report(prompts[0], 'Built 5 packages');
   await idle(prompts[0]);
-  expect(notes.map(n => n.text)).toEqual([expect.stringContaining('Check package')]);
-  expect(notes[0].text).toContain('Built 5 packages');
+  expect(notes).toHaveLength(0);
   await act('report.send', { state: 'needs-decision', summary: 'Need a target', question: 'Which target?' }, prompts[1]);
   await idle(prompts[1]);
   await tick();
-  expect(notes).toHaveLength(2);
-  expect(notes[1].text).toContain('Which target?');
+  expect(notes).toHaveLength(1);
+  expect(notes[0].text).toContain('Which target?');
   await act('squad.answer', { key: 'review', answer: 'Linux' });
   await tick();
   await report(prompts[2], 'Reviewed Linux');
   await idle(prompts[2]);
   await tick();
-  expect(notes).toHaveLength(3);
-  expect(notes[2].text).toContain('last work');
+  expect(notes).toHaveLength(2);
+  expect(notes[1].text).toContain('2 of 2 finished');
 }, 2, true));
+
+it.each([true, false])('changes a running batch from %s without losing its results', initial => runSquad([
+  { key: 'build', outcome: 'Build', authority: 'Choose tools' },
+], async ({ call, squadId, prompts, notes, report, idle, tick }) => {
+  const item = `${squadId}#1`;
+  const board = async () => (await call('lead.board')).board;
+  expect(await board()).toContain(`${item} "Prepare release" finish wake: ${initial ? 'on' : 'off'}`);
+  await expect(call('lead.wake', { item: `${squadId}/build`, wakeOnDone: true })).rejects.toThrow(/batch/);
+  await call('lead.wake', { item, wakeOnDone: !initial });
+  expect(await board()).toContain(`${item} "Prepare release" finish wake: ${initial ? 'off' : 'on'}`);
+  await call('squad.enqueue', { squadId, wakeOnDone: false, squad: { tasks: [{ key: 'other', outcome: 'Review', authority: 'Choose tests' }] } });
+  await tick();
+  await report(prompts[0], 'Built 5 packages');
+  await idle(prompts[0]);
+  expect(notes).toHaveLength(initial ? 0 : 1);
+  expect((await call('lead.board', { item: `${squadId}/build` })).item).toContain('Built 5 packages');
+}, 2, true, initial));
 
 it('keeps the lead’s delegation across restart and replaces authority when a named worker takes another task', () => runSquad([
   { key: 'audit', outcome: 'Identify broken imports before release', authority: 'Choose the audit method', worker: 'author' },

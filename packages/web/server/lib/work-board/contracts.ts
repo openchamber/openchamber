@@ -27,6 +27,8 @@ interface Told {
 }
 
 export interface BoardItem extends Told {
+  wake?: string;
+  machineId?: string | undefined;
   id: string;
   kind: 'task' | 'session' | 'run';
   title: string;
@@ -64,6 +66,7 @@ export interface Spend {
 }
 
 export interface Board {
+  squadWakes?: string[];
   at: number;
   complete: boolean;
   items: BoardItem[];

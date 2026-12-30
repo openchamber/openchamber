@@ -69,7 +69,7 @@ export const openWatchStore = (directory: string, now: () => number) => {
     if (db.get('SELECT 1 FROM watch_events WHERE owner=? AND id=?', [owner, id])) return true;
     insert(owner, { id, at: now(), source: 'squad', watchId: LEAD_WATCH, title: squad, state: kind, text }, true, false);
     if (kind !== 'stall' && kind !== 'result') attention.reported(owner, {
-      item: `${squad}/${key}`, text, question: kind === 'question', missing: kind === 'missing',
+      item: `${squad}/${key}`, text: kind === 'failed' ? `failed: ${text}` : text, question: kind === 'question', missing: kind === 'missing',
       urgent: kind === 'question' ? 'Squad needs a decision.' : kind === 'missing' ? `Worker ${NO_RESULT}.` : undefined,
     });
     return true;
@@ -212,6 +212,18 @@ export const openWatchStore = (directory: string, now: () => number) => {
     db.run('DELETE FROM watch_deliveries WHERE owner=?', [owner]);
     db.run('UPDATE watch_events SET pending=0 WHERE owner=? AND pending=1', [owner]);
   });
+  const seal = (batches: Batch[]) => db.transaction(() => {
+    const [first, ...rest] = batches.filter(b => db.get('SELECT 1 FROM watch_deliveries WHERE id=?', [b.id]));
+    if (!first) return;
+    first.sealed = true;
+    for (const batch of rest) {
+      first.text += `\n\n${batch.text}`;
+      first.metadata.count += batch.metadata.count;
+      db.run('DELETE FROM watch_deliveries WHERE id=?', [batch.id]);
+    }
+    db.run('UPDATE watch_deliveries SET payload=? WHERE id=?', [JSON.stringify(first), first.id]);
+    return first;
+  });
   const rotateDeliveryId = (previousId: string, nextId: string) => db.transaction(() => {
     const row = db.get('SELECT owner,payload FROM watch_deliveries WHERE id=?', [previousId]);
     if (!row) return null;
@@ -222,7 +234,7 @@ export const openWatchStore = (directory: string, now: () => number) => {
     return next;
   });
   return {
-    subscriptions, read, readQuota, replace, advance, accept, acceptNote, attention, retireBatches, due, forget, archive, rotateDeliveryId,
+    subscriptions, read, readQuota, replace, advance, accept, acceptNote, attention, retireBatches, due, forget, archive, rotateDeliveryId, seal,
     completed: (owner: string, child: string, machine?: string) => db.get(`SELECT json_extract(payload,'$.state') AS state
       FROM watch_events WHERE owner=? AND child=? AND json_extract(payload,'$.machineId') IS ? ORDER BY seq DESC LIMIT 1`,
     [owner, child, machine ?? null])?.state === 'done',

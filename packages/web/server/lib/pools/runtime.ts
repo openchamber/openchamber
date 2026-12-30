@@ -7,9 +7,10 @@ import type { JsonValue } from '../shared/json-values.js';
 import { WORKFLOW_PARKED } from '../workflows/agent-session.js';
 import type { DeliveredTurn, SyntheticMessage, WorkflowAgentSessions, WorkflowTurnOutcome } from '../workflows/contracts.js';
 import { agentTurnKey, createWorkflowAgentRouter, type MachineAgentPort } from '../workflows/machine-agents.js';
-import { createInput, readWorkerReport, type Attempt, type Item, type Pool, type Report, type Usage } from './contracts.js';
+import { createInput, enqueueInput, readWorkerReport, type Attempt, type Item, type Pool, type Report, type Usage } from './contracts.js';
 import { claim, create, eligibleTasks, enqueue, heldResources, mutate, projection, resourcesFor, settle, validateReport } from './queue.js';
 import { parseSquadInput } from './input.js';
+import { batchId, batchResult, rememberEndings, taskEnding } from './task-ending.js';
 import { createWorkerAccess } from './worker-access.js';
 import { captureArtifacts, capturedArtifacts, discardStagedArtifacts } from './artifacts.js';
 import type { SquadNote } from '../watch/contracts.js';
@@ -72,6 +73,7 @@ export function createPoolRuntime(options: Options) {
       const pool = store.get(id);
       if (!pool || !change(pool)) return;
       supervision.checkpoint(pool);
+      rememberEndings(pool);
       save(pool);
       return { id: pool.owner, summary: projection(pool) };
     });
@@ -412,13 +414,19 @@ export function createPoolRuntime(options: Options) {
       return pool;
     };
     const created = action === 'squad.create' ? create(owner, directory, parseSquadInput(action, createInput, input.squad)) : undefined;
-    bindWake?.(shownId(created?.poolId ?? id()));
+    const existing = !created && action === 'squad.enqueue' ? owned().tasks.map(task => task.key) : [];
+    const added = created?.tasks.map(task => task.key) ?? (action === 'squad.enqueue'
+      ? parseSquadInput(action, enqueueInput, input.squad).tasks.map(task => task.key).filter(key => !existing.includes(key)) : []);
+    const batch = existing.length + 1;
+    if (added.length) bindWake?.(batchId(created?.poolId ?? id(), batch));
     const result = store.transaction(save => {
       const pool = created ?? owned();
       if (!created) {
         if (elsewhere(pool)) throw new Error('Another running server owns this squad');
         mutate(pool, action, z.json().optional().parse(input.squad));
       }
+      for (const task of pool.tasks) if (added.includes(task.key)) task.batch = batch;
+      rememberEndings(pool);
       checkLinks(pool);
       save(pool);
       return projection(pool);
@@ -463,17 +471,23 @@ export function createPoolRuntime(options: Options) {
     const result: WorkSnapshot = { busy: false, completed: [] };
     for (const { poolId, state } of list(owner)) {
       const squad = shownId(poolId);
-      const wanted = requested.filter(item => item.startsWith(`${squad}/`));
+      const wanted = requested.filter(item => item.startsWith(`${squad}/`) || item.startsWith(`${squad}#`));
       if (!wanted.length && (state === 'done' || state === 'stopped')) continue;
       const pool = store.get(poolId);
       if (!pool) throw new Error('Squad state unavailable');
       if (pool.tasks.some(t => t.attempt) || !eligibleTasks(pool, new Map()).next().done) result.independentWork = true;
       if (result.independentWork || pool.outbox.some(n => n.kind === 'question')) result.busy = true;
       for (const item of wanted) {
-        const task = pool.tasks.find(t => item === `${squad}/${t.key}`);
-        if (task && (task.state === 'done' || task.state === 'cancelled') && !pool.outbox.some(n => n.kind === 'question' && n.key === task.key)) {
-          result.completed.push({ item, text: task.summary ?? task.reason ?? task.state });
+        if (item.startsWith(`${squad}#`)) {
+          if (pool.outbox.some(n => n.kind === 'question' && pool.tasks.some(t => t.key === n.key && t.batch && batchId(poolId, t.batch) === item))) continue;
+          const text = batchResult(pool, item);
+          if (text) result.completed.push({ item, text });
+          continue;
         }
+        const task = pool.tasks.find(t => item === `${squad}/${t.key}`);
+        if (!task || pool.outbox.some(n => n.kind === 'question' && n.key === task.key)) continue;
+        const text = taskEnding(task);
+        if (text) result.completed.push({ item, text });
       }
     }
     return result;

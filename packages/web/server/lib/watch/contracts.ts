@@ -10,9 +10,12 @@ const note = z.string().trim().min(1).max(500).optional();
 export const wakeChoice = z.union([
   z.literal(true).transform(() => ({})),
   z.strictObject({ note }),
-  z.strictObject({ note, group: z.string().trim().min(1).max(100), total: z.number().int().min(2).max(200) }),
+]).pipe(z.object({ note }));
+export const storedChoice = z.union([
+  wakeChoice,
+  z.strictObject({ note, group: z.string().trim().min(1).max(100), total: z.number().int().min(1).max(200) }),
 ]).pipe(z.object({ note, group: z.string().optional(), total: z.number().optional() }));
-export type WakeChoice = z.output<typeof wakeChoice>;
+export type WakeChoice = z.output<typeof storedChoice>;
 const RETIRED_MINUTES = 20;
 
 const watchId = z.string().trim().min(1).max(100);
@@ -67,6 +70,7 @@ export const eventSchema = z.object({
 });
 export type WatchEvent = z.infer<typeof eventSchema>;
 export const batchSchema = z.object({
+  sealed: z.boolean().optional(),
   stoppedAt: z.number().optional(),
   sessionID: z.string(), id: z.string(), text: z.string(), description: z.string(), early: z.literal(true).optional(),
   metadata: z.object({

@@ -41,6 +41,7 @@ const spent = ({ tokens, cost }: Pick<BoardItem, 'tokens' | 'cost'>) => [
 ];
 
 const facts = (item: BoardItem, now: number) => [
+  ...(item.wake ? [item.wake] : []),
   ...(item.since === null ? [] : [age(item.since, now)]),
   ...(item.worker || item.machine ? [[item.worker, item.machine && `on ${item.machine}`].filter(Boolean).join(' ')] : []),
   ...(item.attempts > 1 ? [`attempt ${item.attempts}`] : []),
@@ -74,6 +75,15 @@ const gaps = ({ complete, unread }: Board) => [
   ...unread.map((what) => `Could not read ${what}. They are missing here, not finished.`),
 ];
 
+const wakeLines = (lines: string[] = []) => {
+  let room = SECTION_ROOM * 2 - MORE_ROOM;
+  for (const [index, line] of lines.entries()) {
+    room -= line.length + 1;
+    if (room < 0) return [...lines.slice(0, index), `and ${lines.length - index} more squad batches`];
+  }
+  return lines;
+};
+
 const closing = (board: Board) => {
   const { tokens, cost, missing, own } = board.spend;
   const count = (state: ItemState) => inState(board, state).length;
@@ -81,6 +91,7 @@ const closing = (board: Board) => {
   const waiting = oldestFirst(inState(board, 'ready'));
   const first = waiting[0];
   return [
+    ...wakeLines(board.squadWakes),
     `Counts: ${count('planned')} planned, ${count('ready')} ready, ${count('landed') + board.closedTasks} landed, ${count('dropped')} dropped.`,
     ...(first?.since ? [`Ready the longest: ${first.id}, ${age(first.since, board.at)}: ${oneLine(first.why ?? '', 160)}.`] : []),
     `Spent: ${total.length ? total.join(', ') : 'unknown'}${missing ? ` (${missing} sessions report no usage)` : ''}${own === null ? '' : `, and ${number(own)} tokens by you`}.`,
@@ -131,6 +142,7 @@ const quote = (text: string) => JSON.stringify(lastReplyExcerpt(text)).replace(/
 
 export const itemText = (item: BoardItem, { attempts, reports, next, lastReply }: ItemDetails, now: number) => [
   `${item.id} "${item.title}"`,
+  ...(item.wake ? [item.wake] : []),
   `State: ${item.state}${item.stuck ? ', stuck' : ''}${item.since === null ? '' : ` for ${age(item.since, now)}`}${item.why ? `. ${item.why}` : ''}`,
   `Outcome: ${item.outcome}`,
   `Worker: ${[item.worker ?? 'none yet', item.machine && `on ${item.machine}`].filter(Boolean).join(' ')}. Attempts: ${item.attempts}. Spent: ${spent(item).join(', ') || 'unknown'}.`,

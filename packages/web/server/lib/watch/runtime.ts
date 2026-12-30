@@ -42,7 +42,7 @@ export const createWatchRuntime = ({ dataDir, now = Date.now, archiveState, send
   const existing = () => store ?? (hasOrchestrator(dataDir, 'watch') ? open() : undefined);
   let sessionsBusy: ((owner: string) => Promise<boolean | null>) | undefined;
   const cursor = (owner: string) => open().attention.cursor(owner);
-  const started = (owner: string, assignments?: { item: string; choice: WakeChoice }[], after?: number) => {
+  const started = (owner: string, assignments?: { item: string; choice: WakeChoice | false }[], after?: number) => {
     if (stopped) return;
     const cancel = open().attention.started(owner, assignments, after);
     if (after !== undefined) void reconcile(owner);
@@ -50,11 +50,15 @@ export const createWatchRuntime = ({ dataDir, now = Date.now, archiveState, send
   };
   const validateGroup = (owner: string, choices: WakeChoice[]) => {
     const groups = new Map<string, { total: number; count: number }>();
-    for (const { group, total } of [...(existing()?.attention.read(owner).requests ?? []).map(r => r.choice), ...choices]) {
+    const saved = existing()?.attention.read(owner).requests ?? [];
+    if (choices.some(c => c.group && !saved.some(r => r.choice.group === c.group))) {
+      throw new OpenChamberControlError('Use true, false or {note} for wakeOnDone.', 400);
+    }
+    for (const { group, total } of [...saved.map(r => r.choice), ...choices]) {
       if (!group || !total) continue;
       const members = groups.get(group) ?? { total, count: 0 };
       if (members.total !== total || ++members.count > total) {
-        throw new OpenChamberControlError(`Group ${JSON.stringify(group)} expects ${members.total} assignments. Use a consistent total and a new name for another group.`, 400);
+        throw new OpenChamberControlError(`The pending wake expects ${members.total} assignments.`, 400);
       }
       groups.set(group, members);
     }
@@ -183,6 +187,28 @@ export const createWatchRuntime = ({ dataDir, now = Date.now, archiveState, send
     if (!work || busy == null) throw new Error('Team activity unknown');
     open().attention.settle(owner, current.revision, { ...work, busy }, checkedAt);
   };
+  const held = new Set<string>();
+  const deliverAlarms = async (owner: string, alarms: Batch[]) => {
+    const ready = alarms.filter(b => b.stoppedAt === undefined);
+    const [first] = alarms;
+    if (!ready.length) return first && deliver(first);
+    if (asleep) {
+      held.add(owner);
+      if (!await asleep(owner, Infinity)) return;
+      held.delete(owner);
+    }
+    if (stopped) return;
+    const db = open();
+    db.attention.discardStop(owner);
+    const retry = ready.find(b => b.sealed);
+    if (retry) {
+      await deliver(retry);
+      if (ready.length > 1) again = true;
+      return;
+    }
+    const batch = db.seal(ready);
+    if (batch) await deliver(batch);
+  };
   const drain = async () => {
     const db = existing();
     if (!db) return;
@@ -194,14 +220,21 @@ export const createWatchRuntime = ({ dataDir, now = Date.now, archiveState, send
     const owners = allOwners ? db.attention.owners() : [...changed];
     changed.clear();
     allOwners = false;
-    const deliveries = db.deliveries();
+    const deliveries = db.deliveries().filter(b => b.metadata.kind !== 'alarm');
     const [sent, checked] = await Promise.all([
       Promise.allSettled(deliveries.map(deliver)),
       Promise.allSettled(owners.map(checkWork)),
     ]);
     if (stopped) return;
-    const retry = new Set(deliveries.filter((_, index) => sent[index]?.status === 'rejected').map(d => d.sessionID));
-    const alarms = await Promise.allSettled(db.deliveries().filter(b => b.metadata.kind === 'alarm' && !retry.has(b.sessionID)).map(deliver));
+    const pending = new Map<string, Batch[]>();
+    for (const b of db.deliveries()) {
+      if (b.metadata.kind !== 'alarm') continue;
+      const entries = pending.get(b.sessionID) ?? [];
+      entries.push(b);
+      pending.set(b.sessionID, entries);
+    }
+    for (const owner of held) if (!pending.has(owner)) held.delete(owner);
+    const alarms = await Promise.allSettled([...pending].map(([owner, entries]) => deliverAlarms(owner, entries)));
     if (stopped) return;
     const failed = [...results, ...sent, ...checked, ...alarms].find((r) => r.status === 'rejected');
     if (failed) {
@@ -209,7 +242,7 @@ export const createWatchRuntime = ({ dataDir, now = Date.now, archiveState, send
       throw failed.reason;
     }
     const due = db.next();
-    if (due !== null) arm(due - now());
+    if (held.size || due !== null) arm(Math.min(held.size ? RETRY : Infinity, due === null ? Infinity : due - now()));
   };
   const reconcile = (owner?: string): Promise<void> => {
     if (stopped) return Promise.resolve();
@@ -247,7 +280,7 @@ export const createWatchRuntime = ({ dataDir, now = Date.now, archiveState, send
     const { watchId } = parseInput(selector.safeParse(input));
     const { action: _action, watchId: _id, ...parameters } = input;
     const config = action === 'watch.start' ? parseInput(configSchema.safeParse(parameters)) : undefined;
-    if (isLead && config && config.mode !== 'quota') throw new OpenChamberControlError('Leads read reports on lead.board. Use wakeOnDone when assigning work or set an alarm with wait.start.', 400);
+    if (isLead && config && config.mode !== 'quota') throw new OpenChamberControlError('Leads wake once per assignment. Use lead.wake to change it or wait.start for an alarm.', 400);
     const initial = config?.mode === 'quota' ? await sample(config) : null;
     if (config && await archiveState(owner) !== 'active') throw new OpenChamberControlError('Watch needs an active session', 409);
     const result = open().replace(owner, watchId, config, initial);
@@ -275,6 +308,7 @@ export const createWatchRuntime = ({ dataDir, now = Date.now, archiveState, send
   };
   const remove = (owner: string, deleted: boolean) => {
     if (stopped) return;
+    held.delete(owner);
     try {
       const db = existing();
       if (deleted) db?.forget(owner);
@@ -292,5 +326,13 @@ export const createWatchRuntime = ({ dataDir, now = Date.now, archiveState, send
     if (ownResult) existing()?.attention.ownResult(owner);
     reports.check(owner);
   };
-  return { subscriptions, reports, started, workChanged, cursor, validateGroup, execute, registerRoutes, read, readQuota, reconcile, stop, remove };
+  const wakes = {
+    read: (owner: string) => existing()?.attention.read(owner) ?? { requests: [], revision: '' },
+    change: (owner: string, item: string, choice: WakeChoice | false, revision: string) => {
+      if (!open().attention.change(owner, item, choice, revision)) throw new OpenChamberControlError('Work changed. Read lead.board and retry.', 409);
+      void reconcile(owner);
+    },
+  };
+  const idle = (owner: string) => { if (held.has(owner)) void reconcile(owner); };
+  return { subscriptions, reports, started, workChanged, cursor, validateGroup, execute, registerRoutes, read, readQuota, reconcile, stop, remove, wakes, idle };
 };

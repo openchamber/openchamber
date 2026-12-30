@@ -521,7 +521,7 @@ describe('managed agent tool runtime', () => {
     expect(tool.openchamber.input.properties.action.enum).not.toContain('schedule.status');
     expect(tool.openchamber.description).toContain('A dispatch returns at once');
     expect(tool.openchamber.description).toContain('On send or fork, returnResult registers its answer');
-    expect(tool.openchamber.description).toContain('Leads read routine reports on lead.board and choose wakeOnDone');
+    expect(tool.openchamber.description).toContain('wake once per assignment unless wakeOnDone:false');
     expect(tool.openchamber.description).toContain('A session you start to get work done and collect its answer takes ownWork');
     expect(tool.openchamber.description).toContain('go to the subagent tool');
     expect(tool.openchamber.input.properties.parameters.properties.ownWork).toMatchObject({ type: 'boolean' });
@@ -560,7 +560,8 @@ describe('managed agent tool runtime', () => {
     const waitDescription = tool.openchamber.input.properties.action.description.split('; ').find((entry) => entry.startsWith('wait.start:'));
     expect(waitDescription).toContain('Start another wait only for something still pending that will not wake you itself.');
     expect(waitDescription).toContain('source:"alarm"');
-    expect(waitDescription).toContain('whichever comes first');
+    expect(waitDescription).toContain('first match');
+    expect(waitDescription).toContain('endedBelow');
     expect(waitDescription).not.toContain('call wait.start again to keep waiting');
     expect(Object.keys(tool.openchamber.input.properties.parameters.properties)).toContain('sessionId');
     expect(Object.keys(tool.openchamber.input.properties.parameters.properties)).toContain('path');

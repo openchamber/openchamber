@@ -840,15 +840,21 @@ legacy publication. A question mark in an unpublished reply was left out as a gu
 The server does not publish the reply itself, because the lead wrote it for
 Activity and it may hold what the user should not have to read.
 
-### Why the lead is woken by exception and looks at its own cadence
+### When a lead returns to its work
 
 Every report used to start a lead turn, so the lead's attention followed its
 agents' turn ends. Blocking questions and missing results reach the lead
 between turns. The last work stopping wakes an idle lead only when nothing
 else wakes it (`../watch/`). OpenCode already wakes the lead for its own
-background commands. A lead can ask to wake
-on completion in the assignment itself, or set an alarm for later. It reads
-`lead.board` when it needs the other results, waiting times and spend.
+background commands. By default, one delegated prompt or one squad call
+brings the lead back once. A squad reports its goal, counts, problems and
+hand-off together. `wakeOnDone:false` skips the completion wake. On
+`lead.board` a running session or squad batch shows its finish wake.
+`lead.wake {item:"squad_…#1",wakeOnDone:false}` clears it; `true` sets it.
+The result stays on the board. For separate calls, `wait.start` with
+`source:"alarm"` and `when:{all:["ses_…","squad_…/key"]}` waits for all
+listed work. `{squad:"squad_…",afterMinutes:60,endedBelow:10}` checks the
+whole squad once and wakes the lead only if it is behind.
 A script wait remains for a condition only
 the lead can name. For a duty with no end the rules name a scheduled task with a check
 command (`../scheduled-tasks/`): it costs no model call while the check

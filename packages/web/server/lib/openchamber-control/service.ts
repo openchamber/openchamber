@@ -112,7 +112,7 @@ export interface ControlDependencies {
   readPendingRequests?: () => { [sessionID: string]: PendingRequests };
   showPlan?: KnowledgeDependencies['showPlan'];
   dispatchResults?: ReturnType<typeof createDispatchResultsRuntime> | null;
-  watchRuntime?: Pick<ReturnType<typeof createWatchRuntime>, 'execute' | 'started' | 'validateGroup' | 'reports' | 'cursor'>;
+  watchRuntime?: Pick<ReturnType<typeof createWatchRuntime>, 'execute' | 'started' | 'validateGroup' | 'reports' | 'cursor' | 'wakes'>;
   prWatch?: WaitActionRequest['prWatch'];
   extensionWaits?: WaitActionRequest['extensionWaits'] | null;
   laterPages?: ReturnType<typeof createLaterPages> | null;
@@ -1108,7 +1108,7 @@ export const createOpenChamberControlService = (dependencies: ControlDependencie
       if (action === 'session.list' || action === 'session.archive' || action === 'report.send') return ownSessions.execute(action, input, contextDirectory, options.contextSessionId);
       if (action.startsWith('lead.')) {
         if (!leadActions) throw new OpenChamberControlError('Leads are not available on this server', 503);
-        return leadActions.execute(action, input, asNonEmptyString(options.contextSessionId), options.contextMessageId);
+        return leadActions.execute(action, input, asNonEmptyString(options.contextSessionId), options.contextMessageId, watchRuntime?.wakes);
       }
       if (action.startsWith('session.')) {
         const sessionID = asNonEmptyString(input.sessionId);

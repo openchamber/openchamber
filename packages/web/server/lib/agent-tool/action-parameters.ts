@@ -25,7 +25,9 @@ const browser = ['tabId', 'dialog'];
 export const SECRET_RUN_FIELDS = ['program', 'args', 'reason', 'inputs', 'timeoutMs'];
 
 export const ACTION_PARAMETER_NAMES = new Map(Object.entries({
-  ...Object.fromEntries(squadActions.map(({ action }) => [action, action === 'squad.list' ? [] : action === 'squad.create' ? ['squad'] : ['squadId', 'squad']])),
+  ...Object.fromEntries(squadActions.map(({ action }) => [action, action === 'squad.list' ? [] : ['squadId', 'squad']])),
+  'squad.create': ['squad', 'wakeOnDone'],
+  'squad.enqueue': ['squadId', 'squad', 'wakeOnDone'],
   'projects.list': ['target'],
   'models.list': ['target'],
   'models.search': ['directory', 'query', 'provider', 'all', 'limit', 'offset', 'target'],
@@ -53,6 +55,7 @@ export const ACTION_PARAMETER_NAMES = new Map(Object.entries({
   'lead.brief': [],
   'lead.publish': ['text'],
   'lead.board': ['item', 'judged'],
+  'lead.wake': ['item', 'wakeOnDone'],
   'lead.team': [],
   'lead.decisions': [...session, 'topic', 'decision', 'reason', 'supersedes', 'before'],
   'lead.digest': [...session, 'questions', 'suggestions'],

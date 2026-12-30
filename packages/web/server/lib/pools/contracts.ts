@@ -135,6 +135,8 @@ const attempt = z.object({
   resolution: savedResolution.optional(),
 });
 export const itemSchema = task.strip().extend({
+  batch: z.number().int().positive().optional(),
+  firstEnding: z.object({ state: z.enum(['finished', 'failed', 'stopped', 'silent', 'partial', 'blocked']), reason: z.string().optional() }).optional(),
   messageDepth: z.number().int().positive().optional(),
   replyTo: key.optional(), replyAttempt: z.number().int().positive().optional(),
   state: z.enum(['queued', 'running', 'blocked', 'done', 'cancelled']),

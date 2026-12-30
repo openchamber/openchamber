@@ -18,6 +18,7 @@ import type { createStrategy } from './strategy.js';
 import type { createTeamStatus } from './team-status.js';
 import type { UserBoard } from '../work-board/user-board.js';
 import type { WorkBoard } from '../work-board/board.js';
+import { changeWake, type Wakes } from '../work-board/wakes.js';
 import type { createPoolStore } from '../pools/store.js';
 
 type Projection = ReturnType<ReturnType<typeof createLeadOverview>['overview']> & {
@@ -257,7 +258,12 @@ export const createLeadActions = ({ publish, board, userBoard, getSession, updat
   };
 
   const inCallOrder = createKeyedSerializer();
-  const execute = async (action: string, input: LeadActionInput, contextSessionId: string | null, anchor?: string) => {
+  const execute = async (action: string, input: LeadActionInput & Pick<ControlInput, 'wakeOnDone'>, contextSessionId: string | null, anchor?: string, wakes?: Wakes) => {
+    if (action === 'lead.wake') {
+      const session = await requireLead(contextSessionId);
+      if (!wakes) throw createError('Team alarms are unavailable.', 503);
+      return changeWake(session.id, input, board, wakes);
+    }
     if (action === 'lead.publish') {
       if (!anchor || !contextSessionId || input.sessionId !== undefined) throw createError('Call lead.publish without a target from the lead itself', 403);
       return inCallOrder(contextSessionId, async () => {
@@ -271,7 +277,7 @@ export const createLeadActions = ({ publish, board, userBoard, getSession, updat
     }
     if (action === 'lead.board') {
       if (!contextSessionId) throw createError('lead.board shows the work of the session that calls it, so it needs a calling session', 400);
-      return board.execute(contextSessionId, input);
+      return board.execute(contextSessionId, input, wakes);
     }
     if (action === 'lead.boardView') {
       if (contextSessionId) throw createError('Only the user reads this board', 403);

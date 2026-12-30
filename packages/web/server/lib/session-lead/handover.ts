@@ -25,7 +25,7 @@ interface LeadHandoverOptions {
 
 export const handoverText = ({ title, sessionId, running }: { title: string; sessionId: string; running: boolean }) => [
   `The user handed you the session "${title}" (${sessionId}). It is one of your sessions now, as if you had created it with ownWork: it nests under you, the user no longer talks to it, and it cannot ask questions with tools.`,
-  'Read it with session.messages, work out the result it was going for and see it through. Continue it with session.send, adding wakeOnDone:true when its finish should bring you back, or hand the rest to a new child.'
+  'Read it with session.messages, work out the result it was going for and see it through. Continue it with session.send or hand the rest to a new child. Use wakeOnDone:false if the result can wait.'
     + ' Ask the user only what its conversation leaves open by your usual rule.',
   running
     ? 'It is running right now. What it finishes goes to lead.board like the rest of your team\'s work; a question from it, or its stopping without a result, reaches you at once.'

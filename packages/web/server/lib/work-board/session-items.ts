@@ -54,6 +54,7 @@ export const sessionItems = (team: Team): BoardItem[] => team.members.map((membe
   const sum = (own: number | null, below: number | null) => (own === null && below === null ? null : (own ?? 0) + (below ?? 0));
   return {
     id: member.sessionId, kind: 'session', title, outcome: title, ...placed, stuck,
+    machineId: member.machineId,
     worker: member.model, model: member.model, machine: member.machine, attempts: member.assignments,
     tokens: sum(member.tokens, subtree.tokens), cost: sum(member.cost, subtree.cost),
     resultAt: Math.max(lastReport?.at ?? 0, member.assignedAt ?? 0) || null, sessionId: member.sessionId,

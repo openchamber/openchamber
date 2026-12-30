@@ -14,22 +14,26 @@ turns ended without action. Waiting accounted for 78.6% of child messages.
   cancelled. An interruption or error without a final report, or a missing
   status after one reminder, is a stop without a result.
   All `waiting` notes stay on the board, including old escalation notices.
-- `session.create`, `session.send` and `session.fork` accept `wakeOnDone:true`
-  or `wakeOnDone:{note}`. Use the same field inside each task of `squad.create`
-  or `squad.enqueue`. For a group use `{group,total,note?}` on each member.
-  The total keeps a fast first member from completing the group while the
-  lead still assigns the others. A group can include both tasks and sessions.
+- A lead's background assignment wakes it once per prompt or per
+  `squad.create` or `squad.enqueue` call. `wakeOnDone:true` is the default,
+  `{note}` adds a reminder and `false` leaves the result on the board.
+  Older task fields are ignored. Running sessions and squad batches show
+  their setting on `lead.board`. `lead.wake` takes that item id and
+  `wakeOnDone`. It changes only the caller's running work.
   `answerNow:true` on send accepts older callers. Questions leave the
-  completion request open. A wake includes the note, up to 4,000 characters
-  of the triggering report and a pointer to the full result.
+  completion request open. After the last worker asks a question, Watch
+  still checks the pending squad batch when the lead closes the result.
+  A session wake includes up to 4,000 characters
+  and a pointer to the full report. A squad wake summarizes the unit.
   The server saves the choice before submitting a local prompt or squad
   change. A remote send binds the machine and session before the call.
   For a new remote session the hub binds them before admitting its delegation,
   the first point at which it can accept a result. The receipt never recreates
   a consumed request. If the receipt is the first source of the session ID,
   Watch matches the earliest final report for that session and machine after
-  the event cursor captured before dispatch. A refused launch releases its
-  group slot for a retry.
+  the event cursor captured before dispatch. A refused launch rolls back
+  its subscription. Legacy subscriptions drain after restart. Only an
+  already open legacy subscription can accept a remaining session.
   The request token prevents a late failure from undoing a newer assignment.
   Watch and squads write through separate connections to the same SQLite
   file, so the Watch write must precede the squad write transaction.
@@ -50,10 +54,10 @@ turns ended without action. Waiting accounted for 78.6% of child messages.
   (`resume: false`) or an unknown synthetic source leaves the wake intact.
   A discarded stop aborts delivery. Only a successful send is acknowledged.
   Reading the board or finishing a lead turn cannot rearm it.
-- Team alerts and lead quota notices use `delivery: "queue"` with `resume: true`. A question,
-  missing result or requested answer still reaches a busy lead after its
-  current turn. This also protects older leads that still ask to publish
-  their next final answer with a no-argument `lead.publish`.
+- Team alerts accumulate in SQLite while a lead is active or has a turn
+  queued. On idle, Watch combines pending alerts for that owner and freezes
+  the text and message id before sending. A retry preserves that payload.
+  Team alerts and lead quota notices use `delivery: "queue"` with `resume: true`.
 - A lead can still set a quota watch and use `wait.start` for named alarms.
   Legacy batch schedules and frozen batch deliveries retire on the lead's
   machine. Their complete events remain readable with `watch.read`.

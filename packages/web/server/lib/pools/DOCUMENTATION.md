@@ -326,11 +326,23 @@ closes. Ordinary questions keep `{key,answer}`.
 
 ### When a lead hears from a squad
 
-The control service takes `wakeOnDone` from each task on create or enqueue
-before handing it to the queue. Only the lead chooses a wake. The choice
-survives restart in Watch beside any sessions in the same group. A worker
-asking for a decision or stopping without a report wakes the lead immediately.
-Reported failures and silence stay on the board. Watch checks running and
+Each create or enqueue call gets one batch for the tasks it adds. An
+idempotent repeat adds nothing. A create with no tasks starts discovery.
+The first ending of each task is saved with the squad. A report, failure,
+cancellation or a remote machine going silent counts. Silence leaves the
+claim active. A blocking question leaves the task open. Later rework,
+discovered tasks and automatic follow-ups never extend the original batch.
+
+By default Watch wakes the lead once with the goal and the first three
+tasks from this call. Each shows its title or a short requested outcome
+and its verdict. The wake counts the rest, gives reasons for up to three
+problems and points to `squad.result`. Closing a question as final keeps
+the worker's verdict and reason. `wakeOnDone:false` on the call skips it.
+Task-level fields from older callers are ignored. `lead.board` shows the
+batch id and setting. `lead.wake` changes the whole batch by id. A blocking
+question or missing result still wakes the lead. A separate pace alarm can
+check the whole squad once with `{squad:"squad_…",afterMinutes:60,endedBelow:10}`.
+Watch checks running and
 eligible tasks before declaring the team idle, so the gap between a worker
 finishing and the next claim cannot end the run. Other owners keep the
 squad's direct delivery.

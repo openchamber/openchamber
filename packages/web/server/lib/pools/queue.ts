@@ -12,6 +12,7 @@ import { artifactPrompt } from './artifacts.js';
 import { messagePrompt, readdressPending } from './messaging.js';
 import { taskInputs, completionNote, resultLabel } from './results.js';
 import { closeAttempt, workerFor, resumeWorker } from './workers.js';
+import { rememberEnding } from './task-ending.js';
 
 export function taskTotals({ tasks }: Pool) {
   return {
@@ -135,6 +136,7 @@ export function enqueue(pool: Pool, tasks: Task[], source?: string) {
 }
 
 function requeue(task: Item) {
+  rememberEnding(task);
   task.state = 'queued';
   task.queuedAt = Date.now();
   task.accepted = false;
