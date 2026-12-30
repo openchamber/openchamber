@@ -1,6 +1,6 @@
 
 import { GIT_LAUNCH_DIRECTORY, gitArgsIn } from '../git/git-launch.js';
-import { stat } from 'node:fs/promises';
+import { readdir, stat } from 'node:fs/promises';
 import nodePath from 'node:path';
 import type { GitProcess, StartGit } from '../git-process/index.js';
 
@@ -25,6 +25,9 @@ const DEFAULT_TIMEOUT_MS = 5_000;
 const DEFAULT_MAX_OUTPUT_BYTES = 16 * 1024 * 1024;
 const MAX_WORKSPACES = 8;
 const MAX_MATCHES = 20;
+const WALK_CONCURRENCY = 8;
+const SKIPPED_WALK_FOLDERS = new Set(['.git', 'node_modules']);
+const SKIPPED_WALK_ERRORS = new Set(['EACCES', 'EPERM', 'ENOENT', 'ENOTDIR']);
 
 const isLiveFile = async (file: string): Promise<boolean> => {
   try {
@@ -132,11 +135,35 @@ export const createWorkspaceFileNameIndex = ({
     return live.slice(0, MAX_MATCHES);
   };
 
+  const walkForName = async (directory: string, name: string) => {
+    const deadline = now() + timeoutMs;
+    const stalled = new Promise<null>((resolve) => setTimeout(resolve, timeoutMs, null).unref());
+    const fileName = nodePath.posix.basename(name);
+    const named: string[] = [];
+    const folders = [''];
+    while (folders.length) {
+      const batch = folders.splice(-WALK_CONCURRENCY);
+      const listed = await Promise.race([stalled, Promise.all(batch.map((folder) => readdir(nodePath.join(directory, folder), { withFileTypes: true })
+        .catch((error: NodeJS.ErrnoException) => (folder && SKIPPED_WALK_ERRORS.has(error.code || '') ? [] : null))))]);
+      if (!listed || now() > deadline) return null;
+      for (const [at, entries] of listed.entries()) {
+        if (!entries) return null;
+        for (const entry of entries) {
+          const relative = batch[at] ? `${batch[at]}/${entry.name}` : entry.name;
+          if (entry.isDirectory() && !SKIPPED_WALK_FOLDERS.has(entry.name)) folders.push(relative);
+          else if (entry.isFile() && entry.name === fileName) named.push(relative);
+        }
+      }
+    }
+    return matching(directory, name, named).slice(0, MAX_MATCHES);
+  };
+
   const findLive = async (directory: string, name: string) => {
     const latest = listings;
     const found = await liveMatches(directory, name, await load(directory));
     if (found?.length) return found;
-    return liveMatches(directory, name, await load(directory, latest));
+    const listed = await liveMatches(directory, name, await load(directory, latest));
+    return listed?.length ? listed : walkForName(directory, name);
   };
 
   return { find, findLive };

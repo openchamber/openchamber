@@ -15,6 +15,9 @@ Object.assign(globalThis, {
   XMLSerializer: browser.XMLSerializer, IntersectionObserver: browser.IntersectionObserver,
   ResizeObserver: browser.ResizeObserver, IS_REACT_ACT_ENVIRONMENT: true,
 });
+// The directory store looks up its home on import and saves any change 200 ms later, which could land inside a test with runtime APIs registered.
+browser.localStorage.setItem('homeDirectory', '/repo');
+browser.localStorage.setItem('lastDirectory', '/repo');
 const realFetch = globalThis.fetch;
 // Files under /short, and the paths its cached name listing still answers with.
 const shortFiles = new Set<string>();

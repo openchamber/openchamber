@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { execFileSync, spawn as spawnChild } from 'node:child_process';
 import { EventEmitter } from 'node:events';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
@@ -123,5 +123,55 @@ describe('findLive, the lookup behind a click', () => {
     execFileSync('git', ['add', '-A'], { cwd: repo });
     await Promise.all(deleted.map((file) => rm(file)));
     expect(await index.findLive(repo, 'same.ts')).toEqual([kept]);
+  });
+
+  it('finds ignored files and prefers a live match from Git', async () => {
+    await writeFile(path.join(repo, '.gitignore'), 'dist/\nnotes/\nnode_modules/\n');
+    const setup = await write('docs/setup.md');
+    await write('dist/setup.md');
+    const guide = await write('notes/guide.md');
+    await write('notes/plan.md');
+    await write('node_modules/pkg/guide.md');
+
+    expect(await index.findLive(repo, 'setup.md')).toEqual([setup]);
+    expect(await index.findLive(repo, 'guide.md')).toEqual([guide]);
+    expect(await index.find(repo, 'guide.md')).toEqual([]);
+
+    const plan = await write('docs/plan.md');
+    expect(await index.findLive(repo, 'plan.md')).toEqual([plan]);
+  });
+
+  it('walks a folder without Git at a click, and reports a missing folder or a walk past the deadline as failed', async () => {
+    await rm(path.join(repo, '.git'), { recursive: true, force: true });
+    const intro = await write('docs/scripts/intro.md');
+    await Promise.all(Array.from({ length: 21 }, (_, at) => write(`many/${String(at).padStart(2, '0')}/same.md`)));
+    expect(await index.findLive(repo, 'intro.md')).toEqual([intro]);
+    expect(await index.findLive(repo, 'scripts/intro.md')).toEqual([intro]);
+    expect(await index.findLive(repo, 'gone.md')).toEqual([]);
+    expect(await index.findLive(repo, 'same.md')).toHaveLength(20);
+    expect(await index.find(repo, 'intro.md')).toBeNull();
+    expect(await index.findLive(path.join(repo, 'missing'), 'intro.md')).toBeNull();
+
+    let clock = 0;
+    const slow = createWorkspaceFileNameIndex({ spawn: spawnChild, resolveGitBinary: () => 'git', timeoutMs: 2500, now: () => (clock += 1000) });
+    expect(await slow.findLive(repo, 'intro.md')).toBeNull();
+  });
+
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('does not follow links and skips unreadable folders', async () => {
+    await rm(path.join(repo, '.git'), { recursive: true, force: true });
+    const outside = await mkdtemp(path.join(tmpdir(), 'oc-live-outside-'));
+    try {
+      await writeFile(path.join(outside, 'secret.md'), 'x');
+      const intro = await write('docs/intro.md');
+      await symlink(path.join(outside, 'secret.md'), path.join(repo, 'docs/secret.md'));
+      await symlink(outside, path.join(repo, 'linked'));
+      await mkdir(path.join(repo, 'locked'));
+      await chmod(path.join(repo, 'locked'), 0o000);
+
+      expect(await index.findLive(repo, 'secret.md')).toEqual([]);
+      expect(await index.findLive(repo, 'intro.md')).toEqual([intro]);
+    } finally {
+      await rm(outside, { recursive: true, force: true });
+    }
   });
 });
