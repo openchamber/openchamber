@@ -16,10 +16,21 @@ import type { Theme } from '@/types/theme';
 
 export const HTML_RENDER_MIN_HEIGHT = 48;
 const HTML_RENDER_MAX_HEIGHT = 20_000;
+// Full screen shows a try for a taller frame, so from this height up it tries
+// only a scroller spanning the frame. See "A page sized to its frame" in DOCUMENTATION.md.
+const HTML_RENDER_CONTAINED_TRY_BELOW = 200;
+const CONTAINED_MARK_ID = 'oc-html-render-contained';
+// A page that replaces its boxes on every resize makes each one look untried.
+const HTML_RENDER_MAX_FAILED_TRIES = 3;
+// Content that arrives during a try hides whether the box follows the frame, so
+// the height holds until the page has been unchanged this long.
+const HTML_RENDER_QUIET_MS = 150;
 
 const MESSAGE_PREFIX = 'openchamber:html-render:';
 const THEME_MESSAGE = `${MESSAGE_PREFIX}theme`;
 const SIZE_MESSAGE = `${MESSAGE_PREFIX}size`;
+const TRY_SIZE_MESSAGE = `${MESSAGE_PREFIX}try-size`;
+const REPORT_SIZE_MESSAGE = `${MESSAGE_PREFIX}report-size`;
 const OPEN_LINK_MESSAGE = `${MESSAGE_PREFIX}open-link`;
 const OPEN_IMAGE_MESSAGE = `${MESSAGE_PREFIX}open-image`;
 const ANSWER_STATE_MESSAGE = `${MESSAGE_PREFIX}answer-state`;
@@ -245,12 +256,18 @@ const BOOTSTRAP_SCRIPT = `(function(){var s=document.getElementById("oc-html-ren
     + `if(k<0){u=IS(t);n=(t.alt||t.title||"").trim().slice(0,${IMAGE_TITLE_MAX_LENGTH});l=[n?{src:u,title:n}:{src:u}];k=0;}`
     + `window.parent.postMessage({type:${JSON.stringify(OPEN_IMAGE_MESSAGE)},images:l,index:k},"*");};window.addEventListener("click",f);setTimeout(function(){window.removeEventListener("click",f);});},true);`
     + ANNOTATION_BRIDGE
-    + `var h,G=0,HN=0,HF=new WeakMap(),Y=function(){var i=window.innerHeight-document.documentElement.clientHeight;return i&&Math.max(i,G);},z=function(){QA(0);var r=document.documentElement,d=document.body,v=r.scrollHeight>r.clientHeight?r.scrollHeight:r.getBoundingClientRect().height,i,b,k,g;`
+    + `var h,HP=false,G=0,HN=0,HT=null,HS=new WeakMap(),HW=0,HA=function(){clearTimeout(HW);HW=setTimeout(function(){HT=null;z();},${HTML_RENDER_QUIET_MS});},HX=function(b){var k=b.getBoundingClientRect();return k.top<=1&&Math.abs(k.bottom-window.innerHeight)<=1;},`
+    + `HG=function(v,d,r,m){var H=window.innerHeight,f=v>r.clientHeight-1,t=HT,l=[],n=0,i,b,q,s,x,c;if(t&&t.w){if(m)HA();return v>=H+1?v:-H;}if(t&&t.h===H){if(!t.l)return -t.v;t.l=t.l.filter(function(e){e[1]=e[0].scrollHeight-e[0].clientHeight;e[2]=e[0].clientHeight;n=Math.max(n,e[1]);return e[1]>1;});if(t.l.length){t.n=n;t.v=H+n;return Math.max(v,t.v);}t=null;n=0;}`
+    + `for(i=0;i<P.length&&!f;i++)f=getComputedStyle(P[i]).position==="fixed"&&HX(P[i]);`
+    + `if(t&&t.l&&H>t.h){for(i=0;i<t.l.length;i++){b=t.l[i][0];q=t.l[i][1];c=HS.get(b)||0;s=!f?-1:b.scrollHeight-b.clientHeight<q?1:b.clientHeight<=t.l[i][2]?-1:m&&c<3?3:c===3?4:c===2||c===4?-1:2;if(s===3)x=1;HS.set(b,s);if(s>0)n=Math.max(n,q);}if(x){HT={h:H,w:1};HA();return -H;}`
+    + `if(n<t.n&&t.h+n!==H){HN++;HT={h:H,v:t.h+n};return -HT.v;}n=0;}HT=null;if(!f||v>=H+1)return v;`
+    + `for(i=-1;i<SC.length;i++){b=i<0?d:SC[i];if(!b)continue;s=HS.get(b);q=b.scrollHeight-b.clientHeight;if(s<0||q<=1)continue;`
+    + `if(!s){c=getComputedStyle(b).overflowY;if(HN>=${HTML_RENDER_MAX_FAILED_TRIES}||!c||c==="visible")continue;x=HX(b);c=/^(?:scroll|auto)$/.test(c);if(!(x&&c||(x||c)&&(H<${HTML_RENDER_CONTAINED_TRY_BELOW}||!document.getElementById(${JSON.stringify(CONTAINED_MARK_ID)}))))continue;}l.push([b,q,b.clientHeight]);n=Math.max(n,q);}`
+    + `if(!n||H>=${HTML_RENDER_MAX_HEIGHT})return v;HT={h:H,v:H+n,n:n,l:l};return HT.v;},`
+    + `Y=function(){var i=window.innerHeight-document.documentElement.clientHeight;return i&&Math.max(i,G);},z=function(){QA(0);var r=document.documentElement,d=document.body,v=r.scrollHeight>r.clientHeight?r.scrollHeight:r.getBoundingClientRect().height,m=N,i,b,g;`
     + `if(d&&!/^(?:hidden|clip|scroll|auto)$/.test(getComputedStyle(d).overflowY)){b=d.getBoundingClientRect();b=b.top+window.scrollY+(d.clientTop+d.scrollHeight)*(d.offsetHeight?b.height/d.offsetHeight:1);if(b>v)v=b;}if(N){N=0;W();}`
     + `for(i=0;i<P.length;i++){b=P[i].getBoundingClientRect();if(getComputedStyle(P[i]).position==="absolute"&&(b.width||b.height)&&b.bottom+window.scrollY>v)v=b.bottom+window.scrollY;}`
-    + `for(i=-1;i<SC.length;i++){b=i<0?d:SC[i];if(!b||b.scrollHeight<=b.clientHeight+1||i<0&&!/^(?:scroll|auto)$/.test(getComputedStyle(b).overflowY))continue;k=b.getBoundingClientRect();`
-    + `if(k.top>1||Math.abs(k.bottom-window.innerHeight)>1)continue;g=HF.get(b);if(g&&Math.abs(g[0]-k.height)<.5){if(HN>g[2]+1)continue;k=g[1];}else{g=k.height;k=window.innerHeight+b.scrollHeight-b.clientHeight;HF.set(b,[g,k,HN]);}if(k>v)v=k;}`
-    + `i=Y();v=Math.abs(v-window.innerHeight)<1?window.innerHeight:Math.ceil(v);if(i&&!(i===G&&v===window.innerHeight))v+=i;G=i;r.style.overflowY=v>window.innerHeight+1?"auto":"hidden";if(v===h)return;h=v;HN++;window.parent.postMessage({type:${JSON.stringify(SIZE_MESSAGE)},height:v},"*");};window.addEventListener("resize",z);`
+    + `g=HG(v,d,r,m);v=Math.abs(g);i=Y();v=Math.abs(v-window.innerHeight)<1?window.innerHeight:Math.ceil(v);if(g>0&&i&&!(i===G&&v===window.innerHeight))v+=i;G=i;r.style.overflowY=v>window.innerHeight+1?"auto":"hidden";b=!!(HT&&HT.l);if(v===h&&b===HP)return;i=h&&!b&&!HP&&v===window.innerHeight;if(i)return;h=v;HP=b;window.parent.postMessage({type:b?${JSON.stringify(TRY_SIZE_MESSAGE)}:${JSON.stringify(SIZE_MESSAGE)},height:v},"*");};window.addEventListener("resize",z);window.addEventListener("message",function(e){if(e.source!==window.parent||!e.data||e.data.type!==${JSON.stringify(REPORT_SIZE_MESSAGE)})return;h=undefined;requestAnimationFrame(z);});`
     + `if(window.ResizeObserver){var o=new ResizeObserver(z);o.observe(document.documentElement);document.addEventListener("DOMContentLoaded",function(){if(document.body)o.observe(document.body);});}`
     + `document.addEventListener("DOMContentLoaded",z);window.addEventListener("load",z);`
     + `var SE=function(n){var e=n&&(n.nodeType===1?n:n.parentElement);if(!e)return false;if(e.tagName==="INPUT")return /^(?:text|search|url|tel|email|password|number)$/.test(e.type);if(e.tagName==="TEXTAREA")return true;return !/^(?:SELECT|BUTTON)$/.test(e.tagName)&&!!e.isContentEditable;},`
@@ -305,8 +322,8 @@ const BOOTSTRAP_SCRIPT = `(function(){var s=document.getElementById("oc-html-ren
     + `window.addEventListener("touchmove",function(e){var t=e.touches[0],x,y,dx,dy;if(!t||GX===null||GY===null)return;x=t.clientX;y=t.clientY;dx=x-GX;dy=y-GY;GX=x;GY=y;`
     + `if(!e.isTrusted||e.defaultPrevented||Math.abs(dy)<=Math.abs(dx))return;if(dy<0)GS("down");else if(!GU(e.target))GS("up");},{passive:true});`
     + `var P=[],SC=[],Q=0,N=1,C=function(e){for(var a=e.parentElement;a&&a!==document.body;a=a.parentElement){var o=getComputedStyle(a);if(o.overflowX!=="visible"||o.overflowY!=="visible")return 1;}return 0;},`
-    + `W=function(){P=[];SC=[];var a=document.body?document.body.getElementsByTagName("*"):[];for(var i=0;i<a.length&&i<5000;i++){var o=getComputedStyle(a[i]),p=o.position;if((p==="absolute"||p==="fixed")&&!C(a[i]))P.push(a[i]);if(/^(?:scroll|auto)$/.test(o.overflowY))SC.push(a[i]);}},`
-    + `F=function(){Q=0;if(Y()!==G)z();if(N){N=0;W();}var w=document.documentElement.clientWidth;for(var i=0;i<P.length;i++){var e=P[i],x=e.__ocx||0,y=e.__ocy||0,r=e.getBoundingClientRect(),l=r.left-x,g=r.right-x,t=r.top-y,b=r.bottom-y,nx=0,ny=0;if(!r.width&&!r.height)continue;`
+    + `W=function(){P=[];SC=[];var a=document.body?document.body.getElementsByTagName("*"):[];for(var i=0;i<a.length&&i<5000;i++){var o=getComputedStyle(a[i]),p=o.position;if((p==="absolute"||p==="fixed")&&!C(a[i]))P.push(a[i]);if(o.overflowY!=="visible"&&o.overflowY)SC.push(a[i]);}},`
+    + `F=function(){Q=0;if(N||Y()!==G)z();var w=document.documentElement.clientWidth;for(var i=0;i<P.length;i++){var e=P[i],x=e.__ocx||0,y=e.__ocy||0,r=e.getBoundingClientRect(),l=r.left-x,g=r.right-x,t=r.top-y,b=r.bottom-y,nx=0,ny=0;if(!r.width&&!r.height)continue;`
     + `if(g>0&&l<w&&r.width<=w){if(g>w)nx=w-g;if(l+nx<0)nx=-l;}if(t<0&&b>0)ny=-t;if(nx!==x||ny!==y){e.__ocx=nx;e.__ocy=ny;e.style.translate=nx||ny?nx+"px "+ny+"px":"";}}},`
     + `U=function(r){if(r)N=1;if(!Q)Q=requestAnimationFrame(F);};`
     + `new MutationObserver(function(m){for(var i=0;i<m.length;i++)if(m[i].type==="childList"||m[i].attributeName==="class")N=1;U(0);}).observe(document.documentElement,{subtree:true,childList:true,attributes:true,attributeFilter:["style","class"]});`
@@ -362,7 +379,7 @@ export function buildHtmlRenderDocument(
 ): string {
     return insertHeadMarkup(html, [
         `<style id="oc-html-render-theme">${themeCss(theme)}</style>`,
-        contained ? '<style>html{overscroll-behavior:none}</style>' : '',
+        contained ? `<style>html{overscroll-behavior:none}</style><meta id="${CONTAINED_MARK_ID}">` : '',
         `<script>${SANDBOX_STORAGE_SCRIPT}${BOOTSTRAP_SCRIPT}</script>`,
         `<script type="application/json" id="oc-html-render-answer">${scriptJson({ ...answerState, declineLabel })}</script>`,
         `<script>${ANSWER_SCRIPT}</script>`,
@@ -395,6 +412,8 @@ export function insertHeadMarkup(html: string, markup: string): string {
 }
 
 export const htmlRenderThemeMessage = (theme: HtmlRenderTheme) => ({ type: THEME_MESSAGE, ...theme });
+
+export const htmlRenderReportSizeMessage = () => ({ type: REPORT_SIZE_MESSAGE });
 
 export const htmlRenderPointerMessage = (over: boolean) => ({ type: POINTER_MESSAGE, over });
 
@@ -471,6 +490,7 @@ const renderImageSchema = z.object({
 
 type HtmlRenderFrameMessage =
     | { kind: 'size'; height: number }
+    | { kind: 'try-size'; height: number }
     | { kind: 'open-link'; url: string }
     | { kind: 'open-image'; images: HtmlRenderImage[]; index: number }
     | { kind: 'submit'; id: JsonRpcId; submission: HtmlRenderSubmission }
@@ -492,6 +512,7 @@ export interface HtmlRenderMark {
 
 const frameMessageSchema = z.discriminatedUnion('type', [
     z.object({ type: z.literal(SIZE_MESSAGE), height: z.number().positive() }),
+    z.object({ type: z.literal(TRY_SIZE_MESSAGE), height: z.number().positive() }),
     z.object({ type: z.literal(OPEN_LINK_MESSAGE), url: z.string().regex(/^https?:\/\//i) }),
     z.object({
         type: z.literal(OPEN_IMAGE_MESSAGE),
@@ -565,6 +586,7 @@ export function readHtmlRenderFrameMessage(event: Pick<MessageEvent, 'data'>): H
     if (!parsed.success) return null;
     const message = parsed.data;
     if (message.type === SIZE_MESSAGE) return { kind: 'size', height: message.height };
+    if (message.type === TRY_SIZE_MESSAGE) return { kind: 'try-size', height: message.height };
     if (message.type === OPEN_LINK_MESSAGE) return { kind: 'open-link', url: message.url };
     if (message.type === OPEN_IMAGE_MESSAGE) {
         if (message.index >= message.images.length) return null;
