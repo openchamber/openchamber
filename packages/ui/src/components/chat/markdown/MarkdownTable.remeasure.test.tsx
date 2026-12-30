@@ -7,9 +7,19 @@ import type { MarkdownPresentation } from './MarkdownPresentationContext';
 
 const browser = new Window({ url: 'http://localhost/' });
 let measuredCells = 0;
-Object.defineProperty(browser.HTMLElement.prototype, 'clientWidth', { configurable: true, get: () => 2000 });
+let containerWidth = 2000;
+Object.defineProperty(browser.HTMLElement.prototype, 'clientWidth', { configurable: true, get: () => containerWidth });
 Object.defineProperty(browser.HTMLTableCellElement.prototype, 'getBoundingClientRect', { configurable: true, value() {
   measuredCells += 1;
+  if (this.style.width === 'max-content' && this.hasAttribute('data-max-width')) {
+    return new browser.DOMRect(0, 0, Number(this.getAttribute('data-max-width')), 20);
+  }
+  if (this.style.width === 'min-content' && this.hasAttribute('data-min-width')) {
+    return new browser.DOMRect(0, 0, Number(this.getAttribute('data-min-width')), 20);
+  }
+  if (this.hasAttribute('data-width')) {
+    return new browser.DOMRect(0, 0, Number(this.getAttribute('data-width')), 20);
+  }
   return new browser.DOMRect(0, 0, this.textContent.length * 10, 20);
 } });
 class LayoutObserver {
@@ -34,6 +44,7 @@ const { createMarkdownCodePlugin } = await import('./streamdownCode');
 const { getDefaultTheme } = await import('@/lib/theme/themes');
 const { useTableRemeasure } = await import('@/hooks/useTableRemeasure');
 const { I18nProvider } = await import('@/lib/i18n');
+const { useUIStore } = await import('@/stores/useUIStore');
 
 const host = document.createElement('div');
 document.body.append(host);
@@ -57,7 +68,11 @@ const Drawn = ({ text }: { text: string }) => {
 };
 
 let node: Element;
-beforeEach(() => { node = { type: 'element', tagName: 'table', properties: {}, children: [] }; });
+beforeEach(() => {
+  node = { type: 'element', tagName: 'table', properties: {}, children: [] };
+  containerWidth = 2000;
+  act(() => { useUIStore.getState().setTableCellWrap(false); });
+});
 
 const show = async (tables: number, text: string) => {
   await act(async () => {
@@ -97,5 +112,93 @@ test('a table that comes back unchanged keeps its widths without measuring its c
   await show(0, LONG);
   measuredCells = 0;
   expect(await show(1, LONG)).toEqual(before);
+  expect(measuredCells).toBe(0);
+});
+
+const renderTable = async (content: React.ReactNode) => {
+  await act(async () => {
+    root.render(<I18nProvider><MarkdownPresentationContext.Provider value={presentation}>
+      {content}
+    </MarkdownPresentationContext.Provider></I18nProvider>);
+  });
+  for (let turn = 0; turn < 5; turn += 1) await act(async () => { await Promise.resolve(); });
+  return [...host.querySelectorAll('col')].map((column) => column.style.width);
+};
+
+test('wide container expands multi-word header columns into spare width for both wrap modes', async () => {
+  containerWidth = 1000;
+  const table = (
+    <MarkdownTable node={node}>
+      <thead><tr><th data-max-width="190" data-min-width="60">SO evitado 24 / 25</th></tr></thead>
+      <tbody><tr><td data-width="130">72.7 % / 78.2 %</td></tr></tbody>
+    </MarkdownTable>
+  );
+  act(() => { useUIStore.getState().setTableCellWrap(false); });
+  expect(await renderTable(table)).toEqual(['191px']);
+
+  node = { type: 'element', tagName: 'table', properties: {}, children: [] };
+  act(() => { useUIStore.getState().setTableCellWrap(true); });
+  expect(await renderTable(
+    <MarkdownTable node={node}>
+      <thead><tr><th data-max-width="190" data-min-width="60">SO evitado 24 / 25</th></tr></thead>
+      <tbody><tr><td data-width="130">72.7 % / 78.2 %</td></tr></tbody>
+    </MarkdownTable>,
+  )).toEqual(['191px']);
+});
+
+test('tight container keeps compact natural widths without overflowing', async () => {
+  containerWidth = 200;
+  const make = (tableNode: Element) => (
+    <MarkdownTable node={tableNode}>
+      <thead><tr>
+        <th data-max-width="190" data-min-width="60">SO evitado 24 / 25</th>
+        <th data-max-width="80" data-min-width="40">Metric</th>
+      </tr></thead>
+      <tbody><tr>
+        <td data-width="130">72.7 % / 78.2 %</td>
+        <td data-width="80">100</td>
+      </tr></tbody>
+    </MarkdownTable>
+  );
+  act(() => { useUIStore.getState().setTableCellWrap(false); });
+  expect(await renderTable(make(node))).toEqual(['130px', '81px']);
+
+  act(() => { useUIStore.getState().setTableCellWrap(true); });
+  const wrapNode: Element = { type: 'element', tagName: 'table', properties: {}, children: [] };
+  expect(await renderTable(make(wrapNode))).toEqual(['130px', '81px']);
+});
+
+test('partial spare width unwraps the smaller header first without exceeding available width', async () => {
+  containerWidth = 502;
+  const widths = await renderTable(
+    <MarkdownTable node={node}>
+      <thead><tr>
+        <th data-max-width="150" data-min-width="50">Short multi header</th>
+        <th data-max-width="260" data-min-width="60">Much longer multi word header A</th>
+        <th data-max-width="260" data-min-width="60">Much longer multi word header B</th>
+      </tr></thead>
+      <tbody><tr>
+        <td data-width="121">100</td>
+        <td data-width="121">200</td>
+        <td data-width="121">300</td>
+      </tr></tbody>
+    </MarkdownTable>,
+  );
+  expect(widths).toEqual(['151px', '174px', '174px']);
+  expect(widths.reduce((sum, width) => sum + parseInt(width, 10), 0)).toBeLessThanOrEqual(500);
+});
+
+test('remembered measurement remount preserves preferred header widths without re-measuring cells', async () => {
+  containerWidth = 1000;
+  const table = (
+    <MarkdownTable node={node}>
+      <thead><tr><th data-max-width="190" data-min-width="60">SO evitado 24 / 25</th></tr></thead>
+      <tbody><tr><td data-width="130">72.7 % / 78.2 %</td></tr></tbody>
+    </MarkdownTable>
+  );
+  expect(await renderTable(table)).toEqual(['191px']);
+  await renderTable(null);
+  measuredCells = 0;
+  expect(await renderTable(table)).toEqual(['191px']);
   expect(measuredCells).toBe(0);
 });
