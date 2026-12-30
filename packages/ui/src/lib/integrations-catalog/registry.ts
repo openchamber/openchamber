@@ -1,6 +1,8 @@
 import type { IconName } from '@/components/icon/icons';
 import type { I18nKey } from '@/lib/i18n';
 
+import { EMAIL_ENTRIES } from './email';
+
 export type CatalogCategory = 'product' | 'openchamber' | 'code' | 'design' | 'cloud' | 'data' | 'quality' | 'ai' | 'other';
 
 export type CatalogEntryStatus = 'stable' | 'beta';
@@ -1570,24 +1572,7 @@ export const CATALOG_ENTRIES: readonly CatalogEntry[] = [
       { kind: 'skill', source: 'intercom/claude-plugin-external', subpath: 'skills/customer-360', skillDir: 'customer-360' },
     ],
   },
-  {
-    id: 'superhuman',
-    name: 'Superhuman Mail',
-    publisher: 'Superhuman',
-    descriptionKey: 'integrationsCatalog.entry.superhuman.description',
-    detailsKey: 'integrationsCatalog.entry.superhuman.details',
-    categories: ['other'],
-    icon: 'mail',
-    homepage: 'https://superhuman.com',
-    status: 'stable',
-    components: [
-      { kind: 'mcp', auth: 'oauth', remote: { url: 'https://mcp.mail.superhuman.com/mcp' } },
-      { kind: 'skill', source: 'superhuman/mcp-mail', subpath: 'skills/superhuman-mail', skillDir: 'superhuman-mail' },
-      { kind: 'skill', source: 'superhuman/mcp-mail', subpath: 'skills/morning-briefing', skillDir: 'morning-briefing' },
-      { kind: 'skill', source: 'superhuman/mcp-mail', subpath: 'skills/eod-wrapup', skillDir: 'eod-wrapup' },
-      { kind: 'skill', source: 'superhuman/mcp-mail', subpath: 'skills/meeting-scheduler', skillDir: 'meeting-scheduler' },
-    ],
-  },
+  ...EMAIL_ENTRIES,
   {
     id: 'ramp',
     name: 'Ramp',
