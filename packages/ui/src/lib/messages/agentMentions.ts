@@ -37,7 +37,12 @@ export function parseAgentMentions(text: string, agents: readonly Pick<Agent, 'n
     return mentions;
 }
 
-export function alignAgentMentions(original: string, text: string, mentions: AgentMention[]): AgentMention[] {
+export function alignAgentMentions(
+    original: string,
+    text: string,
+    mentions: AgentMention[],
+    unmatched: 'omit' | 'keep-name' = 'omit',
+): AgentMention[] {
     if (!mentions.length || original === text) return mentions;
     let prefix = 0;
     const limit = Math.min(original.length, text.length);
@@ -64,6 +69,7 @@ export function alignAgentMentions(original: string, text: string, mentions: Age
             ? source.start + text.length - original.length
             : positions.get(source.value)?.pop();
         if (start !== undefined) adjusted.push({ name, source: { value: source.value, start, end: start + source.value.length } });
+        else if (unmatched === 'keep-name') adjusted.push({ name });
     }
     return adjusted;
 }

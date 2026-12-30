@@ -2051,8 +2051,9 @@ command can leave the queue untouched and delivery can take only part of it.
   attached context is consumed. Commands that act on session or UI state
   (`/undo`, `/redo`, `/compact`, `/timeline`, `/handoff-review`, `/fork`) take
   only their command text and leave comments, files, and linked context attached;
-   magic prompt commands send that
-  context with the prompt they produce. Their text comes from one read of
+  magic prompt commands send that context with the prompt they produce.
+  If the visible prompt omits a typed mention, the command still sends the
+  agent's name without a text range. The prompt text comes from one read of
   the Magic Prompts that apply in the directory the send lands in, chosen
   when the send starts: the `/btw` fork, the session, else the new-session
   draft; a new chat has no folder yet and reads the global prompts. A failed

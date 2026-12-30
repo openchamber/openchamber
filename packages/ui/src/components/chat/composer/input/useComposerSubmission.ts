@@ -619,7 +619,7 @@ export function useComposerSubmission({
                         modelIdToSend,
                         agentNameToSend,
                         sendableAttachments,
-                        agentMentions && alignAgentMentions(primaryText, visibleText, agentMentions),
+                        agentMentions && alignAgentMentions(primaryText, visibleText, agentMentions, 'keep-name'),
                         [...additionalParts, { text: instructionsText, synthetic: true }],
                         variantToSend,
                         inputMode,
