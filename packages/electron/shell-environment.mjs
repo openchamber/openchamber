@@ -1,4 +1,6 @@
 import { spawn } from 'node:child_process';
+import { statSync } from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 
 const ENV_MARKER = '__OPENCHAMBER_ENV__';
@@ -83,8 +85,16 @@ export const createShellEnvironmentLoader = ({
   env = process.env,
   execute = executeShell,
   timeoutMs = 5_000,
+  cwd = os.homedir(),
   signal,
 }) => {
+  const probeCwd = (() => {
+    try {
+      return statSync(cwd).isDirectory() ? cwd : undefined;
+    } catch {
+      return undefined;
+    }
+  })();
   let pending;
 
   const probe = async (shell, mode) => {
@@ -92,6 +102,7 @@ export const createShellEnvironmentLoader = ({
       const { stdout } = await execute(shell, [mode, '-c', ENV_COMMAND], {
         timeout: timeoutMs,
         windowsHide: true,
+        cwd: probeCwd,
         signal,
       });
       signal?.throwIfAborted();
