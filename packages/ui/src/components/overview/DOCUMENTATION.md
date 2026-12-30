@@ -56,7 +56,12 @@ sidebar's one repository-thread path (`getLinkedSidebarChanges`,
   one Submit, off until every field has an answer (a boolean starts answered),
   while the connection is lost, or while the machine holding the session is
   unreachable. There is no Cancel: cancelling tells the agent so, and "Open"
-  offers it. Enter in a text box submits as the chat's card does; on the phone
+  offers it. A relative link in a question starts from the asking session's
+  folder and opens in the panel on screen. A folder that becomes known or changes
+  later counts from the page's next redraw. On the phone, whose page covers the
+  files, and for a file on another machine than the panel's, it leaves for the
+  row's session and opens beside that chat. With no known folder the text has no
+  links. Enter in a text box submits as the chat's card does; on the phone
   layout only with Ctrl or Cmd. A half-typed answer is the chat's draft for that
   form (same scope as the chat's dock), so it survives closing and "Open"
   shows it. The chat stays mounted under the page, so the dock, the in-chat card

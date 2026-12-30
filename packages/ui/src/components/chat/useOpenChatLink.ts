@@ -10,6 +10,7 @@ import { useSourceControlProviderRegistry } from '@/lib/source-control/providers
 import { commitShaOfUrl } from '@/lib/source-control/repositoryLinks';
 import { openExternalUrl } from '@/lib/url';
 import { useUIStore } from '@/stores/useUIStore';
+import { LinkPanelContext } from './markdown/markdownFileReferences';
 import { useChatSurfaceMode } from './useChatSurfaceMode';
 
 export function useOpenChatLink(directory: string) {
@@ -17,16 +18,17 @@ export function useOpenChatLink(directory: string) {
   const mobile = useMobileAppActions();
   const descriptors = useSourceControlProviderRegistry((state) => state.ordered);
   const inWorkspace = useChatSurfaceMode() !== 'mini-chat';
+  const panelFor = React.useContext(LinkPanelContext);
 
   const openElsewhere = React.useCallback((url: string) => {
     const { openTrackerLinksOnBoard, openLinksInBrowserPanel, openContextPreview } = useUIStore.getState();
     if (inWorkspace && openTrackerLinksOnBoard && showTrackerItem(url, directory)) return;
     if (inWorkspace && openLinksInBrowserPanel && !mobile && isDesktopShell() && directory) {
-      openContextPreview(directory, url);
+      openContextPreview(panelFor?.(directory) ?? directory, url);
       return;
     }
     void openExternalUrl(url);
-  }, [directory, inWorkspace, mobile, showTrackerItem]);
+  }, [directory, inWorkspace, mobile, panelFor, showTrackerItem]);
 
   return React.useCallback((url: string) => {
     const git = getRegisteredRuntimeAPIs()?.git ?? null;
