@@ -1,6 +1,7 @@
 import React, { memo } from 'react';
 
 import { Icon } from '@/components/icon/Icon';
+import type { IconName } from '@/components/icon/icons';
 import { ActivityItem } from './composer/ui/SessionActivity';
 import { useSessionActivity } from './composer/ui/activityDisclosure';
 import { toast } from '@/components/ui';
@@ -27,6 +28,15 @@ const CARD_STATUS_LABEL = {
   unknown: 'chat.prWatch.status.unknown',
 } satisfies Record<PrWatch['status'], I18nKey>;
 
+const STATUS_ICON = {
+  pending: 'time',
+  passed: 'checkbox-circle',
+  failed: 'close-circle',
+  waking: 'time',
+  open: 'git-pull-request',
+  unknown: 'git-pull-request',
+} satisfies Record<PrWatch['status'], IconName>;
+
 const STATUS_COLOR = {
   pending: 'var(--status-info-text)',
   passed: 'var(--status-success-text)',
@@ -42,7 +52,7 @@ const NO_WATCHES: readonly PrWatch[] = [];
 
 const STOP_BUTTON_CLASS = 'typography-meta shrink-0';
 
-const StopButton: React.FC<React.PropsWithChildren<{ onStop: () => void; label?: string }>> = ({ onStop, label, children }) => {
+const StopButton: React.FC<React.PropsWithChildren<{ onStop: () => void; label?: string; className?: string }>> = ({ onStop, label, className, children }) => {
   const { t } = useI18n();
   return (
     <Tooltip>
@@ -54,7 +64,7 @@ const StopButton: React.FC<React.PropsWithChildren<{ onStop: () => void; label?:
           onClick={onStop}
           onMouseDown={(event) => event.preventDefault()}
           aria-label={label}
-          className={STOP_BUTTON_CLASS}
+          className={cn(STOP_BUTTON_CLASS, className)}
         >
           {children}
         </Button>
@@ -85,17 +95,18 @@ const CardWatchRow: React.FC<{ watch: PrWatch; urls: RepositoryUrlMatcher; onSto
   const reference = changeRequestReferenceOfUrl(watch.url, watch.number, urls);
   const title = watch.title.trim();
   const status = t(CARD_STATUS_LABEL[watch.status]);
+  const stopLabel = t('chat.prWatch.actions.stopOne', { reference });
   const lead = (
     <>
       <span className="flex h-[1lh] shrink-0 items-center">
-        <Icon name="git-pull-request" className="size-3.5" style={{ color: STATUS_COLOR[watch.status] }} aria-hidden="true" />
+        <Icon name={STATUS_ICON[watch.status]} className="size-3.5" style={{ color: STATUS_COLOR[watch.status] }} aria-hidden="true" />
       </span>
       <span dir="ltr" className="shrink-0 text-muted-foreground">{reference}</span>
     </>
   );
 
   return (
-    <div ref={row} className="flex oc-composer-row min-w-0 gap-2">
+    <div ref={row} className="@container flex oc-composer-row min-w-0 gap-2">
       {title ? (
         <Button
           type="button"
@@ -107,9 +118,12 @@ const CardWatchRow: React.FC<{ watch: PrWatch; urls: RepositoryUrlMatcher; onSto
           className="typography-meta min-w-0 flex-1 shrink justify-start gap-2 whitespace-normal px-0 text-start font-normal normal-case"
         >
           {lead}
-          <span className="min-w-0 flex-1">
-            <span dir="auto" title={open ? undefined : `${title}\n${status}`} className={cn('block oc-ui-start-align text-foreground', open ? 'wrap-anywhere' : 'truncate')}>{title}</span>
-            <span className={open ? 'block text-muted-foreground' : 'sr-only'}>{status}</span>
+          <span className="min-w-0 flex-1 @lg:flex @lg:gap-3">
+            <span dir="auto" title={open ? undefined : `${title}\n${status}`} className={cn('block oc-ui-start-align text-foreground @lg:min-w-0 @lg:flex-1', open ? 'wrap-anywhere' : 'truncate')}>{title}</span>
+            <span className={cn('text-muted-foreground @lg:shrink-0', open ? 'block' : 'sr-only @lg:not-sr-only')}>{status}</span>
+          </span>
+          <span className="oc-watch-touch flex h-[1lh] shrink-0 items-center text-muted-foreground">
+            <Icon name="arrow-right-s" className={cn('size-3.5', open ? 'rotate-90' : 'rtl:rotate-180')} aria-hidden="true" />
           </span>
         </Button>
       ) : (
@@ -118,9 +132,14 @@ const CardWatchRow: React.FC<{ watch: PrWatch; urls: RepositoryUrlMatcher; onSto
           <span className="min-w-0 flex-1">{status}</span>
         </div>
       )}
-      <StopButton onStop={() => onStop(watch)} label={t('chat.prWatch.actions.stopOne', { reference })}>
+      <StopButton onStop={() => onStop(watch)} label={stopLabel} className="oc-watch-stop">
         <Icon name="close" className="size-4" aria-hidden="true" />
       </StopButton>
+      {title && open ? (
+        <div className="oc-watch-touch flex basis-full justify-end">
+          <StopButton onStop={() => onStop(watch)} label={stopLabel}>{t('chat.prWatch.actions.stop')}</StopButton>
+        </div>
+      ) : null}
     </div>
   );
 };

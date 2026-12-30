@@ -51,19 +51,25 @@ button. Collapsing a list also hides its group action. When Looks done
 is the only entry and Mark done fits, the pill has no disclosure. Narrow
 columns can still reach Mark done in the card.
 Rows in the card grow with their text and show it whole; only queued
-messages, commands and watched pull requests stay on one line. An action stays beside a text that
-fits on one line with it, otherwise it goes below, at the end. There a wait
-hides "Waiting on" from view and keeps it for screen readers. The same rows
-outside the card keep one fixed height.
-On touch, up to 1024px wide, the card sets the meta text size itself, because
+messages, commands and watched pull requests stay on one line. On touch screens
+up to 1024px wide, where `mobile.css` gives the rows outside the card one fixed
+height, an action stays beside a text that fits on one line with it, otherwise
+it goes below, at the end. Elsewhere actions stay beside the text while it keeps
+8rem. In the card a wait hides "Waiting on" from view and keeps it for screen
+readers.
+On the same screens the card sets the meta text size itself, because
 `mobile.css` lets the typography classes inherit there. Text and number fields
-in the card stay at 16px, since iOS zooms in on smaller ones.
-A watched pull request takes one line: an icon in the color of its state,
-the number, the title cut at its end and a button that stops watching. A tap
-on the text opens the row in place, with the full title and the state in
-words. The tapped line keeps its place on screen, unless the open row would
-end below the card's edge. Then the card scrolls just far enough to show it. Closed, the state's words stay in the row's accessible name. A watch
-without a title shows its state in words and doesn't open.
+and selects in the card stay at 16px, since iOS zooms in on smaller ones.
+A watched pull request takes one line: an icon whose shape and color are its
+state, the number and the title cut at its end. In a row at least 32rem wide the
+state follows in words. A narrower closed row keeps them for screen readers. A
+press on the text opens the row in place, with the full title and the state in
+words. The pressed line keeps its place on screen, unless the open row would
+end below the card's edge. Then the card scrolls just far enough to show it.
+With a mouse an x at the end of the line stops watching. Stopping has no undo
+and the rows are close together, so on touch the open row offers "Stop watching"
+in words instead and the line ends in a chevron. A watch without a title shows
+its state in words and doesn't open, so it keeps the x everywhere.
 Each segment reveals its row or section and scrolls it into view without
 closing the others. Clicking the current segment again, clicking outside, pressing
 Escape or using the arrow closes the card. The open sections and draft

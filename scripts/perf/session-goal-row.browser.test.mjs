@@ -98,6 +98,7 @@ async function createGoalRowFixture() {
     let watchRows = false;
     let i18n;
     const fields = [{ key: 'answer', type: 'string' }, { key: 'count', type: 'number' }];
+    const visibleStop = (row) => [...row.querySelectorAll('button[aria-label]')].find((button) => button.getBoundingClientRect().width > 0);
     const SessionGoalRow = (props) => (watchRows ? <><AutoReviewStrip /><PullRequestWatchStrip sessionId={props.sessionId} /></>
       : longRows ? <><AutoReviewStrip /><ExtensionWaitStrip sessionId={props.sessionId} /></> : <GoalRow {...props} />);
     window.measureFormFields = async (font) => {
@@ -106,7 +107,8 @@ async function createGoalRowFixture() {
       const host = document.querySelector('.oc-activity-card').appendChild(document.createElement('div'));
       const form = createRoot(host);
       flushSync(() => form.render(<I18nContext.Provider value={i18n}>{fields.map((field) => <FormFieldControl key={field.key} field={field} values={{}} missing={[]} showErrors={false} isResponding={false} updateValue={() => {}} onTextKeyDown={() => {}} />)}</I18nContext.Provider>));
-      const sizes = [...host.querySelectorAll('input, textarea')].map((field) => [field.type, getComputedStyle(field).fontSize]);
+      host.append(document.createElement('select'));
+      const sizes = [...host.querySelectorAll('input, textarea, select')].map((field) => [field.type, getComputedStyle(field).fontSize]);
       form.unmount();
       host.remove();
       return sizes;
@@ -139,7 +141,8 @@ async function createGoalRowFixture() {
     };
     window.measureWatchRows = () => [...document.querySelectorAll('[data-section=watch] .oc-composer-row')].map((row) => {
       const toggle = row.querySelector('button[aria-expanded]');
-      const stop = row.querySelector('button[aria-label]').getBoundingClientRect();
+      const stopButton = visibleStop(row);
+      const stop = stopButton?.getBoundingClientRect();
       const card = row.closest('.oc-activity-card').getBoundingClientRect();
       const title = toggle.querySelector('[dir=auto]');
       const status = title.nextElementSibling;
@@ -155,9 +158,10 @@ async function createGoalRowFixture() {
         y: firstLine,
         inView: box.top >= card.top && firstLine <= card.bottom,
         lines: Math.round((text.bottom - text.top) / parseFloat(getComputedStyle(toggle).lineHeight)),
-        spare: box.height - stop.height,
-        stopBeside: Math.abs((stop.top + stop.bottom) / 2 - firstLine) <= 2,
-        stopInside: inside(stop, box) && box.left >= card.left && box.right <= card.right,
+        spare: box.height - toggle.getBoundingClientRect().height,
+        stop: stop ? stopButton.textContent || 'x' : null,
+        stopBeside: Boolean(stop) && Math.abs((stop.top + stop.bottom) / 2 - firstLine) <= 2,
+        stopInside: Boolean(stop) && inside(stop, box) && box.left >= card.left && box.right <= card.right,
         titleWhole: title.scrollWidth <= title.clientWidth && title.scrollHeight <= title.clientHeight && inside(titleText, title.getBoundingClientRect()) && inside(titleText, box),
         whole: box.top >= card.top && box.bottom <= card.bottom,
         height: box.height,
@@ -193,6 +197,7 @@ async function createGoalRowFixture() {
         const actions = [...row.querySelectorAll('button')];
         return {
           section: row.closest('[data-section]').dataset.section,
+          minHeight: getComputedStyle(row).minHeight,
           lines: Math.round((lines.bottom - lines.top) / parseFloat(getComputedStyle(text).lineHeight)),
           textWhole: text.scrollWidth <= text.clientWidth && text.scrollHeight <= text.clientHeight && inside(lines, box),
           rowWhole: inside(box, row.closest('.oc-activity-fold').getBoundingClientRect()),
@@ -291,7 +296,7 @@ async function assertWatchRows(client, evaluate) {
   };
   const assertClosed = (row, where) => {
     assert.ok(!row.open && row.lines === 1 && row.spare <= 8, `a closed row is one line high, ${where}`);
-    assert.ok(row.stopBeside && row.stopInside, `the stop button sits on that line, inside the card, ${where}`);
+    assert.equal(row.stop, null, `on touch a closed row that opens has no button a slip can press, ${where}`);
     assert.ok(!row.statusShown, `a closed row leaves its state to the icon, ${where}`);
   };
   const show = async (titles) => {
@@ -306,7 +311,7 @@ async function assertWatchRows(client, evaluate) {
   await evaluate('window.scrollWatchCard(14)');
   for (const index of [14, 13]) {
     const row = await toggleInPlace(index, tap, true);
-    assert.ok(row.titleWhole && row.statusShown && row.stopInside, `an open row shows its whole title and its state: ${JSON.stringify(row)}`);
+    assert.ok(row.titleWhole && row.statusShown && row.stop === 'Stop watching' && row.stopInside, `an open row shows its whole title, its state and Stop watching: ${JSON.stringify(row)}`);
   }
   const opened = await rows();
   assert.ok(opened[14].lines > 3 && opened[14].titleWhole, `the long title takes the lines it needs: ${JSON.stringify(opened[14])}`);
@@ -319,10 +324,28 @@ async function assertWatchRows(client, evaluate) {
   assert.ok(lowest.lines > 2 && lowest.whole && lowest.statusShown, `the lowest row on screen opens into view: ${JSON.stringify(lowest)}`);
   await toggleInPlace((await rows()).findIndex((row) => row.whole), tap, true);
 
+  await show(['', 'Short']);
+  assert.equal(await evaluate("document.querySelector('[data-section=watch] .oc-watch-stop').getBoundingClientRect().width >= 36"), true, 'a row that cannot open keeps its x');
+
   await show(Array.from({ length: 6 }, () => long));
   const card = await evaluate('window.measureWatchCard()');
   assert.ok(card.scrollTop > 0 && card.sectionHeight < card.height, `opening scrolled down to a section that fits: ${JSON.stringify(card)}`);
   await toggleInPlace(4, click, true);
+}
+
+async function assertWatchRowsWithMouse(client, evaluate, open) {
+  for (const [width, words] of [[900, true], [420, false]]) {
+    await client.send('Emulation.setDeviceMetricsOverride', { width, height: 844, deviceScaleFactor: 1, mobile: false });
+    await open();
+    await evaluate("document.documentElement.className = ''");
+    await evaluate(`window.renderWatchRows(${JSON.stringify(TEST_FONTS[0].family)}, ['Short', ${JSON.stringify('A long title that is cut at its end '.repeat(5))}])`);
+    await evaluate('window.activitySettled()');
+    for (const row of await evaluate('window.measureWatchRows()')) {
+      const where = `with a mouse at ${width}px: ${JSON.stringify(row)}`;
+      assert.ok(row.lines === 1 && row.stop === 'x' && row.stopBeside && row.stopInside, `the x ends the one line, ${where}`);
+      assert.equal(row.statusShown, words, `a closed row says its state in words only where it is wide enough, ${where}`);
+    }
+  }
 }
 
 async function assertHintFits(client, url) {
@@ -362,7 +385,7 @@ async function assertHintFits(client, url) {
     if (width === 375) {
       await assertWatchRows(client, evaluate);
       const fields = await evaluate(`window.measureFormFields(${JSON.stringify(TEST_FONTS[0].family)})`);
-      assert.deepEqual(fields, [['textarea', '16px'], ['number', '16px']], 'fields in the card keep the size below which iOS zooms in');
+      assert.deepEqual(fields, [['textarea', '16px'], ['number', '16px'], ['select-one', '16px']], 'fields in the card keep the size below which iOS zooms in');
     }
     for (const locale of width < 390 ? LOCALES : []) {
       await evaluate(`window.renderLongRows(${JSON.stringify(locale)}, ${JSON.stringify(TEST_FONTS[0].family)})`);
@@ -403,6 +426,21 @@ async function assertHintFits(client, url) {
       }
     }
   }
+  for (const [screen, width, pointer] of [['a touch screen wider than 1024px', 1180, 'mobile-pointer'], ['a narrow split with a mouse', 420, '']]) {
+    await client.send('Emulation.setDeviceMetricsOverride', { width, height: 844, deviceScaleFactor: 1, mobile: false });
+    await client.send('Page.navigate', { url });
+    await until('typeof window.renderGoalRow === "function"');
+    await evaluate(`document.documentElement.className = ${JSON.stringify(pointer)}; document.getElementById('root').style.width = '420px'`);
+    await evaluate(`window.renderLongRows('en', ${JSON.stringify(TEST_FONTS[0].family)})`);
+    const [, row] = await evaluate('window.measureLongRows()');
+    const where = `on ${screen}: ${JSON.stringify(row)}`;
+    assert.ok(row.lines >= 2 && row.textWhole && row.rowWhole, `the wait takes several lines and is not cut, ${where}`);
+    assert.deepEqual([row.actionsBelow, row.minHeight], [false, '32px'], `the action stays beside the text and the row keeps its height, ${where}`);
+  }
+  await assertWatchRowsWithMouse(client, evaluate, async () => {
+    await client.send('Page.navigate', { url });
+    await until('typeof window.renderGoalRow === "function"');
+  });
 }
 
 let chrome;

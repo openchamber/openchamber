@@ -181,7 +181,7 @@
   :root.mobile-pointer:not(.desktop-runtime) .oc-activity-card {
     font-size: var(--text-meta);
   }
-  :root.mobile-pointer:not(.desktop-runtime) .oc-activity-card :is(input, textarea) {
+  :root.mobile-pointer:not(.desktop-runtime) .oc-activity-card :is(input, textarea, select) {
     font-size: 16px !important; /* iOS zooms in on smaller fields */
   }
 }
@@ -271,38 +271,12 @@
   height: auto;
   min-height: 2rem;
   flex-wrap: wrap;
-  row-gap: 0;
-  padding: .125rem .5rem;
-}
-/* mobile.css fixes the height of the rows outside the card with this prefix. */
-:root.mobile-pointer:not(.desktop-runtime) .oc-activity-fold .oc-composer-row {
-  height: auto;
-  min-height: 2.5rem;
-}
-.oc-activity-card [data-section]:not([data-section=queue]) .oc-composer-row {
-  justify-content: flex-end;
+  padding-inline: .5rem;
 }
 .oc-activity-card :not([data-section=queue]) > .oc-activity-fold .oc-composer-row > span.truncate {
   min-width: min(8rem, calc(100% - 1.5rem));
   white-space: normal;
   overflow-wrap: anywhere;
-}
-/* The text asks for the width of its one line, so an action that does not fit
-   beside it wraps below. The cap keeps the leading icon and its gap on the
-   text's first line. */
-.oc-activity-card :not([data-section=queue]) > .oc-activity-fold .oc-composer-row > .flex-1:nth-child(2):is(span,[data-section=review] button) {
-  flex: 1 1 auto;
-  min-width: 0;
-  max-width: calc(100% - 1.375rem);
-}
-.oc-activity-card [data-section=review] .oc-composer-row > .flex-1 {
-  height: auto;
-}
-.oc-activity-card [data-section=review] .oc-composer-row > .flex-1 > .truncate {
-  white-space: normal;
-}
-.oc-activity-card [data-section=folder] .oc-composer-row button {
-  margin-block: 0;
 }
 .oc-activity-card [data-section=queue] .oc-queue-action-label {
   position: absolute;
@@ -314,20 +288,66 @@
 .oc-activity-card [data-section=queue] button:has(.oc-queue-action-label) {
   padding-inline: .375rem;
 }
+.oc-activity-card :is([data-section=jobs],[data-section=wait]) .oc-composer-row {
+  justify-content: flex-end;
+}
+.oc-activity-card :is([data-section=done],[data-section=offer]) .oc-composer-row {
+  justify-content: flex-end;
+}
 .oc-activity-card [data-section=watch] .oc-composer-row {
   --oc-watch-line: 1.75rem;
   align-items: flex-start;
-}
-:root.mobile-pointer:not(.desktop-runtime) .oc-activity-card [data-section=watch] .oc-composer-row {
-  --oc-watch-line: 36px;
 }
 .oc-activity-card [data-section=watch] .oc-composer-row > .flex-1 {
   height: auto;
   align-items: flex-start;
   padding-block: calc((var(--oc-watch-line) - 1lh) / 2);
 }
+/* On touch a row that opens keeps its stop button inside, in words. */
+:root:not(.mobile-pointer:not(.desktop-runtime)) .oc-watch-touch,
+:root.mobile-pointer:not(.desktop-runtime) button[aria-expanded] ~ .oc-watch-stop { display: none; }
 .oc-activity-card [data-section=wait] .oc-composer-row > svg:first-child { color: var(--status-info); }
 .oc-activity-card [data-section=done] .oc-composer-row > svg:first-child { color: var(--status-success); }
+/* mobile.css fixes the height of composer rows on these screens. In the card they
+   grow with their text there, and actions go below a text they do not fit beside. */
+@media (max-width: 1024px) {
+  :root.mobile-pointer:not(.desktop-runtime) .oc-activity-fold .oc-composer-row {
+    height: auto;
+    min-height: 2.5rem;
+    row-gap: 0;
+    padding-block: .125rem;
+  }
+  :root.mobile-pointer:not(.desktop-runtime) .oc-activity-card [data-section]:not([data-section=queue]) .oc-composer-row {
+    justify-content: flex-end;
+  }
+  /* The text asks for the width of its one line, so an action that does not fit
+     beside it wraps below. The cap keeps the leading icon and its gap on the
+     text's first line. */
+  :root.mobile-pointer:not(.desktop-runtime) .oc-activity-card :not([data-section=queue]) > .oc-activity-fold .oc-composer-row > .flex-1:nth-child(2):is(span,[data-section=review] button) {
+    flex: 1 1 auto;
+    min-width: 0;
+    max-width: calc(100% - 1.375rem);
+  }
+  :root.mobile-pointer:not(.desktop-runtime) .oc-activity-card .oc-row-actions {
+    display: flex;
+    flex-shrink: 0;
+    align-items: center;
+    gap: .5rem;
+  }
+  :root.mobile-pointer:not(.desktop-runtime) .oc-activity-card [data-section=review] .oc-composer-row > .flex-1 {
+    height: auto;
+  }
+  :root.mobile-pointer:not(.desktop-runtime) .oc-activity-card [data-section=review] .oc-composer-row > .flex-1 > .truncate {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  :root.mobile-pointer:not(.desktop-runtime) .oc-activity-card [data-section=watch] .oc-composer-row {
+    --oc-watch-line: 36px;
+  }
+  :root.mobile-pointer:not(.desktop-runtime) .oc-activity-card [data-section=folder] .oc-composer-row button {
+    margin-block: 0;
+  }
+}
 @media (prefers-reduced-motion: reduce) {
   .oc-activity-anchor { --oc-activity-open-duration: 0ms; --oc-motion-layout-duration: 0ms; }
   .oc-activity-anchor :is(.oc-activity-card,.oc-activity-fold,.oc-activity-pill,button,svg) { transition: none; }

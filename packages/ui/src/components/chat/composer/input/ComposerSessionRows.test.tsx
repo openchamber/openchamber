@@ -198,12 +198,13 @@ test('watched pull requests open independently and keep their state in the acces
   expect(watchToggle(watchRows()[1])?.textContent).toBe('#12Speed up the lista check failed');
   await toggle(0);
   expect(state()).toEqual(['true', 'false']);
-  expect(watchRows().map(shownText)).toEqual(['#11Fix the loginchecks running', '#12Speed up the list']);
+  expect(watchRows().map(shownText)).toEqual(['#11Fix the loginchecks runningStop watching', '#12Speed up the list']);
   await toggle(1);
   expect(state()).toEqual(['true', 'true']);
   await toggle(0);
   expect(state()).toEqual(['false', 'true']);
   expect(shownText(watchRows()[0])).toBe('#11Fix the login');
+  expect(watchRows().map((row) => row.querySelector('.oc-watch-touch button')?.textContent)).toEqual([undefined, 'Stop watching']);
 });
 
 test('a single watched pull request shows the same row as one in a list', async () => {
@@ -230,7 +231,7 @@ test('the stop button names its pull or merge request by number and stops only t
     await act(async () => useSourceControlProviderRegistry.setState({ ordered: [githubLikeDescriptor(), gitlabLikeDescriptor()] }));
     const merge = watch({ number: 7, title: 'Merge me', url: 'https://gitlab.com/group/app/-/merge_requests/7' });
     await watching([watch({ number: 7, title: 'Pull me' }), merge, watch({ number: 8, title: 'Leave me' })]);
-    const stops = () => watchRows().map((row) => row.querySelector<HTMLButtonElement>('button[aria-label]')!);
+    const stops = () => watchRows().map((row) => row.querySelector<HTMLButtonElement>('.oc-watch-stop')!);
     expect(watchRows().map(shownText)).toEqual(['#7Pull me', '!7Merge me', '#8Leave me']);
     expect(stops().map((stop) => stop.getAttribute('aria-label'))).toEqual(['Stop watching #7', 'Stop watching !7', 'Stop watching #8']);
     await act(async () => stops()[1].click());
@@ -249,20 +250,23 @@ test('the stop button names its pull or merge request by number and stops only t
 test('a watch without a title shows its number and state and has nothing to open', async () => {
   await watching([watch({ number: 11, status: 'passed' }), watch({ number: 12, title: '  ', status: 'waking' }), watch({ number: 13, status: 'unknown' })]);
   expect(watchRows().map(watchToggle)).toEqual([null, null, null]);
+  expect(watchRows().map((row) => row.querySelectorAll('.oc-watch-stop').length)).toEqual([1, 1, 1]);
   expect(watchRows().map(shownText)).toEqual(['#11checks passed', '#12waking the agent', '#13waiting for the first result']);
 });
 
-test('every state has its icon color, its words after a tap and its words in the title of the cut line', async () => {
+test('every state has its icon and color, its words after a tap and its words in the title of the cut line', async () => {
   const statuses = ['pending', 'waking', 'passed', 'failed', 'open', 'unknown'] as const;
   await watching(statuses.map((status, index) => watch({ number: index + 1, title: 'Title', status })));
   expect(watchRows().map((row) => row.querySelector('svg')?.style.color)).toEqual([
     'var(--status-info-text)', 'var(--status-info-text)', 'var(--status-success-text)', 'var(--status-error-text)', 'var(--muted-foreground)', 'var(--muted-foreground)',
   ]);
+  const [pending, , passed, failed] = watchRows().map((row) => row.querySelector('svg')?.innerHTML);
+  expect(new Set([pending, passed, failed]).size).toBe(3);
   const words = ['checks running', 'waking the agent', 'checks passed', 'a check failed', 'no check results', 'waiting for the first result'];
   expect(watchRows().map((row) => row.querySelector('[dir=auto]')?.getAttribute('title'))).toEqual(words.map((word) => `Title\n${word}`));
   for (const [index, word] of words.entries()) {
     await act(async () => watchToggle(watchRows()[index])!.click());
-    expect(shownText(watchRows()[index])).toBe(`#${index + 1}Title${word}`);
+    expect(shownText(watchRows()[index])).toBe(`#${index + 1}Title${word}Stop watching`);
   }
 });
 
