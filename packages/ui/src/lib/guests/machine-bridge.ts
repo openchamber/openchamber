@@ -27,6 +27,7 @@ type MachineFrame = {
   popoverBlock?: string | null;
   closePopoverBlock?: (reason: 'closed' | 'escape') => void;
   resize?: (height: number) => void;
+  close?: () => void;
   subscriptions: ReturnType<typeof createGuestFrameSubscriptions>;
   post: (message: HostMessage) => void;
 };
@@ -123,6 +124,10 @@ export const answerMachineGuest = async (message: GuestMessage, frame: MachineFr
       case 'resize':
         if (!resize) break;
         resize(message.payload.height);
+        return okResult(message.id);
+      case 'close':
+        if (!frame.close) break;
+        frame.close();
         return okResult(message.id);
       default:
         break;

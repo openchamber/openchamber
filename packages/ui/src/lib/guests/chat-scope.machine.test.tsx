@@ -1,6 +1,6 @@
 import React, { act } from 'react';
 import { afterAll, afterEach, beforeEach, expect, spyOn, test } from 'bun:test';
-import { OPENCHAMBER_SDK_API_VERSION, OPENCHAMBER_SDK_CHANNEL, type HostMessage, type HostReadyContext } from '@openchamber/sdk';
+import { OPENCHAMBER_SDK_API_VERSION, OPENCHAMBER_SDK_CHANNEL, type GuestMessage, type HostMessage, type HostReadyContext } from '@openchamber/sdk';
 import { Window } from 'happy-dom';
 
 const NODE = 'a1b2c3d4e5f6';
@@ -21,11 +21,14 @@ Object.defineProperty(dom.navigator, 'userActivation', { configurable: true, get
 for (const [name, value] of Object.entries({
   window: dom, document: dom.document, navigator: dom.navigator, localStorage: dom.localStorage, DOMParser: dom.DOMParser,
   Element: dom.Element, HTMLElement: dom.HTMLElement, Node: dom.Node, Event: dom.Event, CustomEvent: dom.CustomEvent,
+  MouseEvent: dom.MouseEvent, KeyboardEvent: dom.KeyboardEvent,
+  MutationObserver: dom.MutationObserver, ResizeObserver: dom.ResizeObserver,
+  requestAnimationFrame: dom.requestAnimationFrame.bind(dom), cancelAnimationFrame: dom.cancelAnimationFrame.bind(dom),
   getComputedStyle: dom.getComputedStyle.bind(dom), EventSource: EventSourceFixture, IS_REACT_ACT_ENVIRONMENT: true,
 })) Object.defineProperty(globalThis, name, { configurable: true, writable: true, value });
 
 const machineGuest = {
-  id: 'desk', name: 'Desk', icon: 'apps', version: '1.0.0', entry: 'machine.html',
+  id: 'desk', name: 'Desk', icon: 'apps', version: '1.0.0', entry: 'machine.html', pageEntry: 'machine-page.html',
   capabilities: { requested: [], granted: [] },
   commands: [{ name: 'task', description: 'Open a task' }],
   actions: [
@@ -33,11 +36,15 @@ const machineGuest = {
     { id: 'openact', label: 'Open act', where: 'message', mode: 'open' },
   ],
 };
-spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+const machineFiles: string[] = [];
+spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
   const address = input instanceof Request ? input.url : String(input);
   const { pathname } = new URL(address, 'http://machine.test');
   if (pathname.endsWith('/guests')) return Response.json({ guests: [machineGuest] });
-  if (pathname.endsWith('/file')) return new Response('<html><head></head><body>Desk</body></html>', { headers: { 'x-openchamber-file-type': 'text/html' } });
+  if (pathname.endsWith('/file')) {
+    machineFiles.push(String(init?.body ?? ''));
+    return new Response('<html><head></head><body>Desk</body></html>', { headers: { 'x-openchamber-file-type': 'text/html' } });
+  }
   if (pathname === '/api/fs/home') return Response.json({ home: '/home/test', chatsRoot: '/chats', canonicalChatsRoot: '/chats', canonicalLegacyChatsRoot: '/home/test/.config/openchamber/chats' });
   if (pathname === '/api/location') return Response.json({ directory: WINDOW_DIRECTORY, project: { directory: WINDOW_DIRECTORY } });
   if (pathname === '/api/fs/stat') return Response.json({ exists: false });
@@ -76,6 +83,7 @@ const { getDefaultTheme } = await import('@/lib/theme/themes');
 const { ThemeSystemContext } = await import('@/contexts/theme-system-context');
 const { I18nProvider } = await import('@/lib/i18n');
 const { MachinePluginPane } = await import('@/components/layout/MachinePluginPane');
+const { GuestPagePane } = await import('@/components/layout/GuestPagePane');
 const { useMachineGuestsWatch } = await import('./machine-store');
 const { zoneOfMode } = await import('@/lib/workspace/zones');
 
@@ -230,7 +238,13 @@ const paneReadyFacts = (payload: HostReadyContext) => ({
   surface: payload.surface,
 });
 
-type PaneProps = { pinnedDirectory?: string; pinnedSessionId?: string; panelOpen?: boolean };
+type PaneProps = {
+  pinnedDirectory?: string;
+  pinnedSessionId?: string;
+  panelOpen?: boolean;
+  surface?: 'panel' | 'page';
+  onDismiss?: () => void;
+};
 const mountMachinePane = async (initial: PaneProps) => {
   const container = document.body.appendChild(document.createElement('div'));
   const paneRoot = createRoot(container);
@@ -244,7 +258,7 @@ const mountMachinePane = async (initial: PaneProps) => {
   const render = async () => act(async () => paneRoot.render(
     <I18nProvider><ThemeSystemContext.Provider value={themeContext}><SyncRuntimeContext.Provider value={sync}>
       <Watch />
-      <MachinePluginPane nodeId={NODE} guestId="desk" panelOpen={props.panelOpen ?? true} pinnedDirectory={props.pinnedDirectory} pinnedSessionId={props.pinnedSessionId} />
+      <MachinePluginPane nodeId={NODE} guestId="desk" panelOpen={props.panelOpen ?? true} surface={props.surface} onDismiss={props.onDismiss} pinnedDirectory={props.pinnedDirectory} pinnedSessionId={props.pinnedSessionId} />
     </SyncRuntimeContext.Provider></ThemeSystemContext.Provider></I18nProvider>,
   ));
   await render();
@@ -256,14 +270,17 @@ const mountMachinePane = async (initial: PaneProps) => {
   if (!frame) throw new Error('MachinePluginPane did not mount its frame');
   Object.defineProperty(frame, 'contentWindow', { configurable: true, value: guestWindow });
   await flush();
-  const hello = async () => {
+  const send = async (message: GuestMessage) => {
     const event = new dom.Event('message');
     Object.defineProperties(event, {
-      data: { value: { message: { channel: OPENCHAMBER_SDK_CHANNEL, v: OPENCHAMBER_SDK_API_VERSION, type: 'hello' }, clicked: false } },
+      data: { value: { message, clicked: false } },
       source: { value: guestWindow },
     });
     await act(async () => { dom.dispatchEvent(event); });
     await flush();
+  };
+  const hello = async () => {
+    await send({ channel: OPENCHAMBER_SDK_CHANNEL, v: OPENCHAMBER_SDK_API_VERSION, type: 'hello' });
   };
   await hello();
   const ready = (): HostReadyContext => {
@@ -278,6 +295,7 @@ const mountMachinePane = async (initial: PaneProps) => {
     readyCount: () => posted.filter((message) => message.type === 'ready').length,
     frame: () => frame,
     hello,
+    send,
     update: async (next: PaneProps, options?: { hello?: boolean }) => {
       props = { ...props, ...next };
       await render();
@@ -482,6 +500,87 @@ test('ordinary open on a hidden panel resets a pinned binding and drops its unde
     expect(pane.ready()).toEqual({ directory: '/window', session: { id: 'ses_window' }, item: null, surface: 'panel' });
   } finally {
     await pane.unmount();
+  }
+});
+
+test('a machine full-screen page loads its page entry, reports the page surface, and closes itself', async () => {
+  useGlobalSessionsStore.setState({ entityById: new Map([
+    ['ses_page', session('ses_page', DIRECTORY)],
+  ]) });
+  useSessionUIStore.setState({ currentSessionId: 'ses_page', currentSessionDirectory: DIRECTORY });
+  setGuestScopePaths([DIRECTORY]);
+  const before = machineFiles.length;
+  let dismissed = 0;
+  const pane = await mountMachinePane({ surface: 'page', onDismiss: () => { dismissed += 1; } });
+  try {
+    expect(pane.ready()).toEqual({
+      directory: '/repo',
+      session: { id: 'ses_page' },
+      item: null,
+      surface: 'page',
+    });
+    expect(machineFiles.slice(before)).toContain(JSON.stringify({ path: 'machine-page.html' }));
+    await pane.send({ channel: OPENCHAMBER_SDK_CHANNEL, v: OPENCHAMBER_SDK_API_VERSION, type: 'close', id: 'close-page' });
+    expect(dismissed).toBe(1);
+  } finally {
+    await pane.unmount();
+  }
+});
+
+test('a machine full-screen page unmounts behind a host modal and returns after the modal closes', async () => {
+  useGlobalSessionsStore.setState({ entityById: new Map([
+    ['ses_page', session('ses_page', DIRECTORY)],
+  ]) });
+  useSessionUIStore.setState({ currentSessionId: 'ses_page', currentSessionDirectory: DIRECTORY });
+  setGuestScopePaths([DIRECTORY]);
+  const { Dialog } = await import('@base-ui/react/dialog');
+  const page = { id: `node:${NODE}:desk`, label: 'Desk · Shop', icon: 'apps' as const, iconSrc: null, machine: { nodeId: NODE, guestId: 'desk' } };
+  const container = document.body.appendChild(document.createElement('div'));
+  const pageRoot = createRoot(container);
+  let modalOpen = false;
+  function Watch() {
+    useMachineGuestsWatch(NODE);
+    return null;
+  }
+  function View() {
+    return (
+      <I18nProvider><ThemeSystemContext.Provider value={themeContext}><SyncRuntimeContext.Provider value={sync}>
+        <Watch />
+        <React.Suspense fallback={null}>
+          <GuestPagePane page={page} onDismiss={() => {}} />
+        </React.Suspense>
+        {modalOpen ? (
+          <Dialog.Root open>
+            <Dialog.Portal>
+              <Dialog.Backdrop />
+              <Dialog.Popup aria-label="Host modal">
+                <Dialog.Title>Host modal</Dialog.Title>
+              </Dialog.Popup>
+            </Dialog.Portal>
+          </Dialog.Root>
+        ) : null}
+      </SyncRuntimeContext.Provider></ThemeSystemContext.Provider></I18nProvider>
+    );
+  }
+  const render = async () => act(async () => pageRoot.render(<View />));
+  const until = async (check: () => boolean) => {
+    for (let round = 0; round < 50 && !check(); round += 1) await flush();
+    expect(check()).toBe(true);
+  };
+  try {
+    await render();
+    await until(() => container.querySelector('iframe') !== null);
+    modalOpen = true;
+    await render();
+    await flush();
+    expect(container.querySelector('iframe')).toBeNull();
+    modalOpen = false;
+    await render();
+    await flush();
+    await until(() => container.querySelector('iframe') !== null);
+  } finally {
+    await act(async () => pageRoot.unmount());
+    container.remove();
   }
 });
 

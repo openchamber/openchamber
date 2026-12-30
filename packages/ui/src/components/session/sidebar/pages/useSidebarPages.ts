@@ -2,8 +2,6 @@ import React from 'react';
 import type { IconName } from '@/components/icon/icons';
 import { useGuestPages } from '@/hooks/useGuestSurfaces';
 import { useI18n } from '@/lib/i18n';
-import { guestPackageIconSrc, resolveGuestIconName } from '@/lib/guests/icon';
-import { getRuntimeUrlResolver } from '@/lib/runtime-url';
 import type { ShortcutActionId } from '@/lib/shortcuts';
 import { useEnterpriseMode } from '@/stores/useEnterprisePolicyStore';
 import { useSessionDisplayStore } from '@/stores/useSessionDisplayStore';
@@ -85,9 +83,9 @@ const useAvailableSidebarPages = (enabled: boolean): readonly SidebarPage[] => {
       const open = openGuestPageId === guest.id;
       pages.push({
         id: `guest:${guest.id}`,
-        label: guest.pageTitle ?? guest.name,
-        icon: resolveGuestIconName(guest.icon),
-        iconSrc: guestPackageIconSrc(guest.id, guest.icon, getRuntimeUrlResolver().authenticatedAsset) ?? null,
+        label: guest.label,
+        icon: guest.icon,
+        iconSrc: guest.iconSrc,
         open,
         toggle: () => ui().setOpenGuestPage(open ? null : guest.id),
         shortcut: null,

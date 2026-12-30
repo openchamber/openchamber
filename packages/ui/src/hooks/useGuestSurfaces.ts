@@ -4,6 +4,8 @@ import { hasGuestPage, resolveAttachMode, type AttachMode } from '@openchamber/s
 import type { IconName } from '@/components/icon/icons';
 import { isVSCodeRuntime } from '@/lib/desktop';
 import { isMobileSurfaceRuntime } from '@/lib/runtimeSurface';
+import { formatMessage, useI18nStore } from '@/lib/i18n';
+import { useNodeMark } from '@/lib/locations/nodes-store';
 import { guestActionEntries, type GuestActionEntry } from '@/lib/guests/actions';
 import { isGuestActive } from '@/lib/guests/capabilities';
 import { useIsGuestPageDirty } from '@/lib/guests/page-dirty';
@@ -12,7 +14,7 @@ import { guestPackageIconSrc, resolveGuestIconName } from '@/lib/guests/icon';
 import { enabledGuestSurfaces } from '@/lib/guests/surfaces';
 import { guestPanelOpensHere, mayGuestShowOnPhone, phoneGuestPanelModes } from '@/lib/guests/phone';
 import { guestsInScope, isGuestInFolders, isGuestTabHidden, toGuestScopePaths, useGuestScopeStore } from '@/lib/guests/folders';
-import { machineIconSrc, useMachineGuestShown, useMachineGuestsInScope, useMachineGuestSurfaces } from '@/lib/guests/machine-store';
+import { machineIconSrc, machineOfGuest, useMachineGuestShown, useMachineGuestsInScope, useMachineGuestSurfaces, withMachineName } from '@/lib/guests/machine-store';
 import { useChatGuestScope } from '@/lib/guests/machine-scope-context';
 import { loadGuestCatalog } from '@/lib/guests/load-catalog';
 import { useGuestsStore } from '@/lib/guests/store';
@@ -73,28 +75,72 @@ export const useGuestSurfaces = (): ContextSurfaceDescriptor[] => {
   }, [guests, machineSurfaces, runtimeKey]);
 };
 
-export const useGuestPages = () => {
-  const guests = useScopedGuests();
-  return React.useMemo(() => {
-    if (isVSCodeRuntime()) return [];
-    const phone = isMobileSurfaceRuntime();
-    return guests.filter((guest) => guest.pageEntry && isGuestActive(guest) && (!phone || mayGuestShowOnPhone(guest, 'page')));
-  }, [guests]);
+export type GuestPage = {
+  id: string;
+  label: string;
+  icon: IconName;
+  iconSrc: string | null;
+  machine: { nodeId: string; guestId: string } | null;
 };
 
-export const useOpenGuestPage = (openGuestPageId: string | null): InstalledGuest | null => {
+const toLocalGuestPage = (guest: InstalledGuest, authenticatedAsset: (path: string) => string): GuestPage => ({
+  id: guest.id,
+  label: guest.pageTitle ?? guest.name,
+  icon: resolveGuestIconName(guest.icon),
+  iconSrc: guestPackageIconSrc(guest.id, guest.icon, authenticatedAsset) ?? null,
+  machine: null,
+});
+
+const useMachineGuestPages = (): GuestPage[] => {
+  const { nodeId, guests } = useMachineGuestsInScope(undefined, false);
+  const machine = useNodeMark(nodeId)?.name;
+  const dictionary = useI18nStore((state) => state.dictionary);
+  return React.useMemo(() => {
+    if (!nodeId || isVSCodeRuntime()) return [];
+    const phone = isMobileSurfaceRuntime();
+    const machineLabel = machine || formatMessage(dictionary, 'sessions.sidebar.grouping.machineUnnamed');
+    const pages: GuestPage[] = [];
+    for (const guest of guests) {
+      if (!guest.pageEntry || !isGuestActive(guest) || (phone && !mayGuestShowOnPhone(guest, 'page'))) continue;
+      pages.push({
+        id: pluginIdFromMode(machinePluginMode(nodeId, guest.id)),
+        label: withMachineName(guest.pageTitle ?? guest.name, machineLabel),
+        icon: resolveGuestIconName(guest.icon),
+        iconSrc: machineIconSrc(guest, guest.icon) ?? null,
+        machine: { nodeId, guestId: guest.id },
+      });
+    }
+    return pages;
+  }, [dictionary, guests, machine, nodeId]);
+};
+
+export const useGuestPages = (): GuestPage[] => {
+  const guests = useScopedGuests();
+  const localPages = React.useMemo(() => {
+    if (isVSCodeRuntime()) return [];
+    const phone = isMobileSurfaceRuntime();
+    const authenticatedAsset = getRuntimeUrlResolver().authenticatedAsset;
+    return guests
+      .filter((guest) => guest.pageEntry && isGuestActive(guest) && (!phone || mayGuestShowOnPhone(guest, 'page')))
+      .map((guest) => toLocalGuestPage(guest, authenticatedAsset));
+  }, [guests]);
+  const machinePages = useMachineGuestPages();
+  return React.useMemo(() => (localPages.length === 0 ? machinePages : machinePages.length === 0 ? localPages : [...localPages, ...machinePages]), [localPages, machinePages]);
+};
+
+export const useOpenGuestPage = (openGuestPageId: string | null): GuestPage | null => {
   const scopedPages = useGuestPages();
   const allGuests = useGuestsStore((state) => state.guests);
   const dirty = useIsGuestPageDirty(openGuestPageId);
   return React.useMemo(() => {
     if (!openGuestPageId || isVSCodeRuntime()) return null;
-    const scoped = scopedPages.find((guest) => guest.id === openGuestPageId);
+    const scoped = scopedPages.find((page) => page.id === openGuestPageId);
     if (scoped) return scoped;
-    if (!dirty) return null;
+    if (!dirty || machineOfGuest(openGuestPageId) !== null) return null;
     const phone = isMobileSurfaceRuntime();
     const fallback = allGuests.find((guest) => guest.id === openGuestPageId);
     return fallback && fallback.pageEntry && isGuestActive(fallback) && (!phone || mayGuestShowOnPhone(fallback, 'page'))
-      ? fallback
+      ? toLocalGuestPage(fallback, getRuntimeUrlResolver().authenticatedAsset)
       : null;
   }, [allGuests, dirty, openGuestPageId, scopedPages]);
 };

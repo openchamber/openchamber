@@ -178,6 +178,15 @@ describe('a machine\'s extensions on the hub', () => {
     expect(hub.wanted).toEqual([NODE]);
   });
 
+  it('lists the page fields a machine extension contributes, dropping invalid values', async () => {
+    const pageGuest = { ...ROW, pageEntry: 'page/index.html', pageTitle: 'Print queue', pageMobile: true };
+    const hub = await startHub({ body: { guests: [
+      pageGuest,
+      { ...ROW, id: 'bad-page', pageEntry: '../escape.html', pageTitle: 'x'.repeat(201), pageMobile: 'yes' },
+    ] } });
+    expect((await (await hub.ask(ROUTE)).json()).guests).toEqual([pageGuest, { ...ROW, id: 'bad-page' }]);
+  });
+
   it('lists the rules of links, tool cards and logos, and drops those no extension could declare', async () => {
     const links = {
       action: 'open', keys: ['DEMO'],

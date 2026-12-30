@@ -415,7 +415,9 @@ so it survives the sidebar closing and reopening. A folder change remounts the t
   block call carries `placement: 'popover'`, so `PluginPane` and the machine
   bridge refuse `answerBlock` and accept `closePopover` for that block's name
   only. A machine's extension mounts `MachinePluginPane`. Both panes are
-  pinned to the session and directory of the chat that opened the block. When the opener
+  pinned to the session and directory of the chat that opened the block. A
+  machine's full-screen page also mounts `MachinePluginPane`, with
+  `surface="page"` and its page entry. When the opener
   stands for a link, a host row under the frame shows the link and opens it
   through the route a click on it would have taken. The popover opens below
   the opener with its edge on the opener's starting edge (`align: 'start'` in
