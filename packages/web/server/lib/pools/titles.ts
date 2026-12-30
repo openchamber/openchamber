@@ -12,24 +12,50 @@ export function readable(title?: string, key?: string) {
   return value && value !== key && !/^task\s*\d+$/i.test(value) && /[\p{L}\p{N}]/u.test(value.replace(identifiers, '')) ? value : undefined;
 }
 
-export function deriveTitle(text: string, key?: string) {
+const connectors = new Set([
+  ...'a an the and or but nor so yet if when while because as at by for from in into of on onto per to via with without within about above across after against along among around before below between beyond during except over past since through throughout toward towards under until upon using including all'.split(' '),
+  ...'і й та або чи а але проте однак що щоб якщо коли бо як у в на до з із зі від для за під над перед між поміж через після без по біля про при проти крім щодо серед об попри відповідно'.split(' '),
+]);
+
+function titlePrefix(text: string, key?: string) {
   let source = trim(trim(text.replace(identifiers, ' ')).replace(label, ''));
   if (key && source.startsWith(key) && /^(?:$|[\s:.)\]-])/.test(source.slice(key.length))) {
     source = trim(source.slice(key.length)).replace(label, '');
   }
   const clause = trim(source.split(/[\r\n,;!?。！？；，：]|[.:](?=\s)|\s[–—-]\s/u, 1)[0] ?? '').replace(/\s+/g, ' ');
   const chars = Array.from(clause);
-  if (chars.length <= 60) return clause;
+  if (chars.length <= 60) return { prefix: clause, cut: false };
   const prefix = chars.slice(0, 60).join('');
-  return trim(chars[60] === ' ' ? prefix : prefix.replace(/\s+\S*$/, ''));
+  return { prefix: trim(chars[60] === ' ' ? prefix : prefix.replace(/\s+\S*$/, '')), cut: true };
+}
+
+function finishTitle(prefix: string) {
+  let title = prefix;
+  for (;;) {
+    const split = title.lastIndexOf(' ');
+    if (split < 0 || !connectors.has(title.slice(split + 1).toLowerCase())) return title;
+    title = trim(title.slice(0, split));
+  }
+}
+
+export function deriveTitle(text: string, key?: string) {
+  const { prefix, cut } = titlePrefix(text, key);
+  return cut || /[\/\\\p{Ps}]\s*$/u.test(text) ? finishTitle(prefix) : prefix;
+}
+
+function restoredTitle(saved: string | undefined, text: string, key?: string) {
+  if (!saved) return deriveTitle(text, key);
+  if (finishTitle(saved) === saved) return saved;
+  const { prefix, cut } = titlePrefix(text, key);
+  return cut && saved === prefix ? finishTitle(prefix) : saved;
 }
 
 export function taskTitle(task: { title?: string | undefined; key: string; brief: string }) {
-  return readable(task.title, task.key) ?? (deriveTitle(task.brief, task.key) || 'Assigned work');
+  return restoredTitle(readable(task.title, task.key), task.brief, task.key) || 'Assigned work';
 }
 
 export function squadTitle(pool: { title?: string | undefined; poolId: string; goal: string }) {
-  return readable(pool.title, pool.poolId) ?? (deriveTitle(pool.goal) || 'Squad');
+  return restoredTitle(readable(pool.title, pool.poolId), pool.goal) || 'Squad';
 }
 
 export function namePool(pool: Pool) {

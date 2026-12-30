@@ -11,7 +11,7 @@ import { createLeadHandover } from './handover.js';
 import { createOpenCodeClient } from '../openchamber-sessions/opencode-client.js';
 import { dropInheritedReportRule, inheritedFromParentPatch } from '../openchamber-sessions/fork-inheritance.js';
 import { readLead } from './metadata.js';
-import { summaryFacts } from './summary.js';
+import { summaryFacts, userLanguage } from './summary.js';
 import { createDirections } from './directions.js';
 import { createRoster } from './roster.js';
 import { createReviewSessions, reviewCallback } from './review-session.js';
@@ -163,6 +163,7 @@ export const createSessionLeadServer = ({
   };
   const overviewOptions: Parameters<typeof createLeadOverview>[0] = {
     journal, listPools, readWatch, eligible, saveRecap,
+    readUserLanguage: (sessionID, directory, signal) => userLanguage(openCode(directory), sessionID, signal),
     readReply: async (sessionID, directory, messageID, signal) => chatReplies.get(sessionID, messageID) ?? openCode(directory).session.message.get(
       { sessionID, messageID }, { signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]) }),
     identity: (id) => {
@@ -341,7 +342,7 @@ export const createSessionLeadServer = ({
       const detail = directions.project(id, digest, pools, 0, roster.live(id), roster.known, team.continuing, team.background, { compact: false, directionId });
       return { direction: detail.directions[0] ?? null };
     }
-    const snapshot = overview.overview(id, before, summaryFacts(metadata, await board.units(id)), language);
+    const snapshot = overview.overview(id, before, await recapFacts(id, metadata), language);
     return {
       ...snapshot, evidence: compact ? [] : snapshot.evidence, strategy: strategy.state(id),
       ...directions.project(id, digest, snapshot.pools, snapshot.activeMs, roster.live(id), roster.known, team.continuing, team.background, { compact }),
@@ -353,7 +354,7 @@ export const createSessionLeadServer = ({
     const own = ownSessionsSchema.parse(await executeControl('session.list', { mine: true }, undefined, { contextSessionId: owner }));
     return readTeam(owner, undefined, observedTeam(own, Date.now()), fullReports);
   };
-  const board = createWorkBoard({
+  const boardSources: Parameters<typeof createWorkBoard>[0] = {
     readSquads, readRuns, createError, database: journal.database,
     readLastReply: async (sessionID, assignmentId) => {
       const directory = await resolveSessionDirectory(sessionID);
@@ -369,7 +370,17 @@ export const createSessionLeadServer = ({
       return null;
     },
     judged: overviewChanged, readTeam: ownerTeam,
-  });
+  };
+  const board = createWorkBoard(boardSources);
+  const recapFacts = async (id: string, metadata: SessionMetadata | null | undefined) => {
+    let squads: ReturnType<typeof readSquads>['squads'] = [];
+    const snapshot = await createWorkBoard({ ...boardSources, readSquads: owner => {
+      const source = readSquads(owner);
+      squads = source.squads;
+      return source;
+    } }).units(id);
+    return summaryFacts(metadata, snapshot, squads);
+  };
   const userBoard = createUserBoard({
     board, createError, isHeld: team.isHeld, readSquad: (owner, poolId) => readSquads(owner, poolId).squads,
     readNodes: (owner) => new Map([...directions.inventory(owner).workers].flatMap(([key, { sessionId, machine }]) => (machine && key !== sessionId ? [[sessionId, key.slice(0, -sessionId.length - 1)] as const] : []))),
@@ -385,7 +396,7 @@ export const createSessionLeadServer = ({
       directionId ? DEFAULT_LANGUAGE : await overviewLanguage(locale)),
     refreshOverview: async (id, directory, metadata, compact, locale) => {
       const language = await overviewLanguage(locale);
-      await overview.ensureSummary(id, directory, summaryFacts(metadata, await board.units(id)), language);
+      await overview.ensureSummary(id, directory, await recapFacts(id, metadata), language);
       return projection(id, await readSessionMetadata(id, { directory }), undefined, compact, undefined, language);
     },
     strategy: async (id, _directory, enabled, metadata, compact, locale) => {

@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createLeadJournal } from './journal.js';
 import { measureAssignment } from '../dispatch-results/assignment.js';
 import { createLeadOverview } from './overview.js';
-import { summaryChanges, summaryFacts, summaryLeak, summaryPrompt } from './summary.js';
+import { summaryChanges, summaryFacts, summaryLeak, summaryPrompt, userLanguage } from './summary.js';
 import { createDirections } from './directions.js';
 import { createStrategy } from './strategy.js';
 import { createLeadTeam } from './team.js';
@@ -59,10 +59,11 @@ const localeSources = {
   listLeads: async () => [{ id: owner, directory: dataDir }], pendingRequests: () => ({}),
   readInstanceSettings: async () => ({ leadsAutoCompact: false }),
 };
-const startOverview = async (server, replies = {}) => {
+const startOverview = async (server, replies = {}, users = []) => {
   vi.stubGlobal('fetch', async input => {
     const url = new URL(input instanceof Request ? input.url : input);
     const id = url.pathname.split('/').pop();
+    if (url.searchParams.get('type') === 'user') return Response.json({ data: users });
     if (Object.hasOwn(replies, id)) return Response.json({ data: replies[id] });
     return Response.json({ data: url.pathname.endsWith('/active') ? {} : [] });
   });
@@ -865,7 +866,7 @@ describe('lead history', () => {
     const generateOverview = vi.fn().mockResolvedValueOnce({ text: 'Offline support' })
       .mockRejectedValueOnce(new Error('Offline')).mockResolvedValue({ text: 'New settings' });
     const server = createSessionLeadServer({
-      ...localeSources, ...sources, dataDir, createError, generateOverview, readOverviewLocale: async () => 'uk',
+      ...localeSources, ...sources, dataDir, createError, generateOverview, readOverviewLocale: async () => 'en',
       updateMetadata: async (id, decide) => {
         expect(id).toBe(owner);
         const patch = decide(metadata);
@@ -878,7 +879,12 @@ describe('lead history', () => {
     });
     const call = action => server.actions.execute(action, { sessionId: owner }, null);
     try {
-      await startOverview(server, { first: reply('first', 'Public reply one'), second: reply('second', 'Public reply two') });
+      await startOverview(server, { first: reply('first', 'Public reply one'), second: reply('second', 'Public reply two') }, [
+        { type: 'user', text: '<background-result>New release shipped.</background-result>' },
+        { type: 'user', metadata: { openchamber: { promptedBy: { sessionID: 'ses_worker' } } }, text: 'English report' },
+        { type: 'user', text: 'Як там справи з випуском?' },
+        { type: 'user', text: 'Please start the release.' },
+      ]);
       expect((await call('lead.overview')).refresh.needed).toBe(true);
       expect(generateOverview).not.toHaveBeenCalled();
       expect((await call('lead.refreshOverview')).summary).toBe('Offline support');
@@ -905,7 +911,8 @@ describe('lead history', () => {
         expect(prompt).toContain('Public reply two');
         expect(prompt).toContain('Choose theme revision 2');
         expect(prompt).toContain('Keep the switch');
-        expect(prompt).not.toMatch(/Public reply one|Choose theme revision 1|Choose icons|Support offline reading/);
+        expect(prompt).toContain('Choose icons');
+        expect(prompt).not.toMatch(/Public reply one|Choose theme revision 1|Support offline reading/);
       }
       expect((await call('lead.overview')).refresh.needed).toBe(false);
       metadata.openchamber.lead.answered.push('theme@2');
@@ -1085,6 +1092,94 @@ describe('lead history', () => {
     expect((await refresh()).refresh.needed).toBe(false);
     board.items[0].state = 'landed';
     expect((await refresh()).refresh.needed).toBe(true);
+  });
+
+  it('uses published Ukrainian when the lead has no human prose', async () => {
+    const generate = vi.fn(async () => ({ text: 'Готово.' }));
+    const readReply = async () => ({ id: 'reply', type: 'assistant', finish: 'stop', time: { completed: HOUR },
+      content: [{ type: 'text', text: 'Збірка вже працює на обох машинах.' }] });
+    const overview = createLeadOverview({ journal, ...sources, generate, readReply });
+    await overview.refreshOverview(owner, '/repo', { ...facts('English title'), published: ['reply'] }, 'en');
+    expect(generate.mock.calls[0][0].system).toContain('Ukrainian');
+  });
+
+  it('puts stalled directions and a still-open question before recent successes, and ages out progress', () => {
+    const told = facts('Windows', 'Android', 'Integration');
+    const [win, mobile, integration] = told.board.items;
+    Object.assign(win, { kind: 'squad', state: 'submitted', resultAt: HOUR, result: { conclusion: 'met', summary: 'Windows built.' } });
+    Object.assign(mobile, { kind: 'squad', state: 'working', said: 'Waiting for an emulator.' });
+    Object.assign(integration, { kind: 'squad', state: 'submitted', result: { conclusion: 'partly', summary: 'Checking.', remaining: 'Package not built.' } });
+    told.questions.push({ id: 'hosts', at: 1, title: 'Devices', question: 'Which Mac is available?' });
+    const saved = summaryChanges(told, 0, 'uk');
+    told.board.at += 31 * 60_000;
+    const after = summaryChanges(told, 0, 'uk', saved.basis);
+    expect(after.needed).toBe(true);
+    const { prompt } = summaryPrompt('uk', told, after, [], [{ text: 'New Windows success.', at: HOUR }], '');
+    for (const fact of ['1 of 3', 'Waiting for an emulator.', 'Package not built.', 'Which Mac is available?', 'No progress']) {
+      expect(prompt).toContain(fact);
+      expect(prompt.indexOf(fact)).toBeLessThan(prompt.indexOf('New Windows success.'));
+    }
+  });
+
+  it.each(['creation', 'planning', 'new request', 'claim'])('counts coordinator progress at %s', phase => {
+    const input = facts('Build');
+    const now = input.board.at;
+    Object.assign(input.board.items[0], { id: 'squad_build', kind: 'squad', state: 'working', since: phase === 'creation' ? now : 1 });
+    const manager = { key: 'coordinator', state: 'running', startedAt: 1, queuedAt: phase === 'new request' ? now : 1,
+      attempt: { claimedAt: phase === 'claim' ? now : 1, progressAt: 0 } };
+    const tasks = phase === 'new request' ? [manager, { key: 'old', state: 'done', finishedAt: 1 }] : [manager];
+    input.squads = [{ pool: { poolId: 'pool_build', requests: [{ batch: 2 }], tasks },
+      status: { tasks: [{ key: 'coordinator', progressAt: phase === 'planning' ? now : 0 }] } }];
+    expect(summaryChanges(input, 0, 'uk').work[0]).toMatchObject({ moved: true, status: 'in progress' });
+    input.board.at += 31 * 60_000;
+    expect(summaryChanges(input, 0, 'uk').work[0].moved).toBe(false);
+  });
+
+  const languageOf = (...data) => userLanguage({ message: { list: async () => ({
+    data: data.map(value => ({ type: 'user', text: value.text ?? value, metadata: value.metadata })),
+  }) } }, owner, new AbortController().signal);
+
+  it.each(['ok.', 'Ok!', 'YES…', 'No?', 'Okay!!', 'thanks.', 'INFO Starting server\nERROR Failed to connect to the database',
+    '[ERROR] Failed to connect to the server\n    at start (app.js:1:5)', 'Failed to connect to the server: ECONNREFUSED',
+    '2026-12-30 12:00:00 [WARN] The server is not ready', 'Build release candidate successfully completed.'])(
+    'skips acknowledgements, logs and guesses: %s', async text => {
+      expect(await languageOf(text, 'Перевір це українською')).toBe('uk');
+      expect(await languageOf(text)).toBeUndefined();
+    });
+
+  it.each([
+    'The user selected this fragment of an earlier message in this conversation:\n> The project is ready for the release.\n\nThe user wrote this to you about it:\nПеревір це',
+    'The user selected this fragment of `file.md` lines 2-3:\n> The project is ready for the release.\n\nThe user wrote this to you about it:\nПеревір це',
+    'The user selected `file.ts` lines 1-2:\n```ts\ntext\n```\n\nThe user wrote this to you about these lines:\nПеревір це',
+    'Перевір це\n<pasted_content id="1">The project is ready for the release.</pasted_content>',
+    'Перевір це\n<file_mention>The project is ready for the release.</file_mention>',
+    'Перевір це\nThe user referenced another OpenChamber session, "The build" (ses_x). Its messages can be read with the openchamber tool (session.messages, sessionId ses_x).',
+    'Перевір це\nThe user attached a message from another OpenChamber session, "Build" (ses_x, message msg_x). It was written by the agent of that session. The message:\n\nThe project is ready for the release.',
+    { metadata: { openchamberContext: { kind: 'pr-comment', text: 'Перевір це' } }, text: 'Attached pull request comment (Review):\n\nThe project is ready for the release.' },
+  ])('reads only the author comment in %j', async text => {
+    expect(await languageOf(text, 'Can you check the release?')).toBe('uk');
+  });
+
+  it.each([['请检查这个项目的最新进展。', 'zh-CN'], ['Você pode verificar se a versão está pronta?', 'pt-BR'],
+    ['Can you check the release?', 'en']])('recognizes %s', async (text, expected) => {
+    expect(await languageOf(text)).toBe(expected);
+  });
+
+  it('distinguishes a live worker from a repeated wait and includes closed directions', () => {
+    const input = facts('Mobile');
+    const [item] = input.board.items;
+    Object.assign(item, { kind: 'squad', state: 'working', id: 'squad_mobile' });
+    const attempt = { progressAt: 1 };
+    input.squads = [{ pool: { poolId: 'pool_mobile', tasks: [{ key: 'device', state: 'running', attempt }] },
+      status: { tasks: [{ key: 'device', progressAt: input.board.at }] } }];
+    const prompt = () => summaryPrompt('uk', input, summaryChanges(input, 0, 'uk', null, [
+      { state: 'done', closedAt: 1, outcome: 'pass' },
+    ]), [], [], '').prompt;
+    expect(prompt()).toContain('1 of 2');
+    expect(prompt()).toContain('Progress recorded');
+    Object.assign(attempt, { waitSince: 1, updates: [{ state: 'waiting', waitingFor: 'Android emulator' }] });
+    expect(prompt()).toContain('No progress recorded');
+    expect(prompt()).toContain('Android emulator');
   });
 
   it('marks an Overview summary outdated and needed when the locale changes', async () => {
