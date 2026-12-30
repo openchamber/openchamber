@@ -1,7 +1,16 @@
 
 type FileSharePlugin = {
   share: (options: { fileName: string; mimeType: string; data: string }) => Promise<void>;
+  // Chunked streaming into Downloads: begin once, write each chunk, finish
+  // (publish + installer for APKs). Each chunk is bounded, so a whole APK
+  // never lives in the JS heap or on the Java heap at once.
+  beginDownload?: (options: { fileName: string; mimeType: string }) => Promise<void>;
+  writeDownloadChunk?: (options: { data: string }) => Promise<void>;
+  finishDownload?: () => Promise<void>;
+  abortDownload?: () => Promise<void>;
 };
+
+const DOWNLOAD_CHUNK_BYTES = 512 * 1024;
 
 type CapacitorGlobal = {
   getPlatform?: () => string;
@@ -57,4 +66,60 @@ export const shareFileFromNativeApp = async (file: File): Promise<void> => {
     throw new Error('File sharing is unavailable in this mobile runtime');
   }
   await navigator.share({ files: [file] });
+};
+
+// An APK shared through the share sheet only ever offers install/share
+// targets, never a plain save, so the download button streams it into
+// Downloads/OpenChamber and the native side opens the system installer.
+// Chunks are bounded: a whole APK at once OOMs both heaps (seen on device).
+// Every other file keeps the share sheet.
+export const downloadFileFromNativeApp = async (response: Response, fileName: string): Promise<void> => {
+  const capacitor = getCapacitor();
+  const plugin = capacitor ? getAndroidPlugin(capacitor) : null;
+  const mimeType = response.headers.get('content-type') || 'application/octet-stream';
+  // Optional members: an older native build has no chunked download yet.
+  if (
+    plugin
+    && /\.apk$/i.test(fileName)
+    && typeof plugin.beginDownload === 'function'
+    && typeof plugin.writeDownloadChunk === 'function'
+    && typeof plugin.finishDownload === 'function'
+  ) {
+    await plugin.beginDownload({ fileName, mimeType });
+    try {
+      const reader = response.body?.getReader();
+      if (!reader) throw new Error('Download stream is unavailable');
+      let pending: Uint8Array[] = [];
+      let pendingBytes = 0;
+      const flush = async (force: boolean) => {
+        if (pendingBytes === 0 || (!force && pendingBytes < DOWNLOAD_CHUNK_BYTES)) return;
+        const merged = new Uint8Array(pendingBytes);
+        let offset = 0;
+        for (const chunk of pending) {
+          merged.set(chunk, offset);
+          offset += chunk.byteLength;
+        }
+        pending = [];
+        pendingBytes = 0;
+        await plugin.writeDownloadChunk!({ data: await readAsBase64(new Blob([merged])) });
+      };
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (!value || value.byteLength === 0) continue;
+        pending.push(value);
+        pendingBytes += value.byteLength;
+        await flush(false);
+      }
+      await flush(true);
+      await plugin.finishDownload();
+    } catch (error) {
+      await plugin.abortDownload?.().catch(() => {});
+      throw error;
+    }
+    return;
+  }
+
+  const blob = await response.blob();
+  await shareFileFromNativeApp(new File([blob], fileName, { type: blob.type || 'application/octet-stream' }));
 };

@@ -24,7 +24,7 @@ import { getRuntimeUrlResolver, type RuntimeUrlResolver } from '@openchamber/ui/
 import { directoryKeyOn, isSameUpstream, locationOf, remoteDirectoryHeaders } from '@openchamber/ui/lib/locations/location';
 import { spaceRootDirectory } from '@openchamber/ui/lib/spaces/space-route';
 import { localProjectRootOf } from '@openchamber/ui/lib/locations/localProjectRoots';
-import { shareFileFromNativeApp } from '@openchamber/ui/lib/nativeFileShare';
+import { downloadFileFromNativeApp } from '@openchamber/ui/lib/nativeFileShare';
 import { downloadRuntimeFile } from './file-download';
 
 const normalizePath = (path: string): string => path.replace(/\\/g, '/');
@@ -523,9 +523,8 @@ export const createWebFilesAPI = ({ urls, getDirectory, searchFiles = defaultSea
         if (!response.ok) {
           throw new Error(`Download failed (${response.status})`);
         }
-        const blob = await response.blob();
         const filename = target.split('/').pop() || 'file';
-        await shareFileFromNativeApp(new File([blob], filename, { type: blob.type || 'application/octet-stream' }));
+        await downloadFileFromNativeApp(response, filename);
         return;
       }
 
