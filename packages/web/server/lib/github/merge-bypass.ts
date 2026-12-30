@@ -45,11 +45,18 @@ query MergeBypassHolds($owner: String!, $repo: String!, $number: Int!) {
   repository(owner: $owner, name: $repo) {
     pullRequest(number: $number) {
       reviewDecision
-      latestOpinionatedReviews(first: 100, writersOnly: true) { nodes { state } }
-      reviewThreads(first: 100) { nodes { isResolved } }
+      latestOpinionatedReviews(first: 100, writersOnly: true) {
+        pageInfo { hasNextPage }
+        nodes { state }
+      }
+      reviewThreads(first: 100) {
+        pageInfo { hasNextPage }
+        nodes { isResolved }
+      }
       baseRef {
         refUpdateRule { requiredApprovingReviewCount requiredStatusCheckContexts requiresConversationResolution }
         rules(first: 100) {
+          pageInfo { hasNextPage }
           nodes {
             parameters {
               __typename
@@ -80,12 +87,20 @@ query MergeBypassHolds($owner: String!, $repo: String!, $number: Int!) {
 }
 `;
 
+const pageInfoSchema = z.object({ hasNextPage: z.boolean() }).optional();
+
 const holdsSchema = z.object({
   repository: z.object({
     pullRequest: z.object({
       reviewDecision: z.string().nullable(),
-      latestOpinionatedReviews: z.object({ nodes: z.array(z.object({ state: z.string() })) }).nullable(),
-      reviewThreads: z.object({ nodes: z.array(z.object({ isResolved: z.boolean() })) }),
+      latestOpinionatedReviews: z.object({
+        pageInfo: pageInfoSchema,
+        nodes: z.array(z.object({ state: z.string() })),
+      }).nullable(),
+      reviewThreads: z.object({
+        pageInfo: pageInfoSchema,
+        nodes: z.array(z.object({ isResolved: z.boolean() })),
+      }),
       baseRef: z.object({
         refUpdateRule: z.object({
           requiredApprovingReviewCount: z.number().nullable(),
@@ -93,6 +108,7 @@ const holdsSchema = z.object({
           requiresConversationResolution: z.boolean(),
         }).nullable(),
         rules: z.object({
+          pageInfo: pageInfoSchema,
           nodes: z.array(z.object({
             parameters: z.object({
               requiredApprovingReviewCount: z.number().optional(),
@@ -151,6 +167,12 @@ function ruleHolds(pull: HoldsPull): MergeBypassHold[] {
   const resolvesThreads = classic?.requiresConversationResolution === true || rules.some((rule) => rule.requiredReviewThreadResolution === true);
   const holds = [reviewHold(pull, requiredApprovals), checksHold(pull, requiredChecks)].flatMap((hold) => hold ?? []);
   if (resolvesThreads && pull.reviewThreads.nodes.some((thread) => !thread.isResolved)) holds.push({ kind: 'conversations' });
+  const incomplete =
+    pull.latestOpinionatedReviews?.pageInfo?.hasNextPage === true ||
+    (resolvesThreads && pull.reviewThreads.pageInfo?.hasNextPage === true) ||
+    pull.baseRef?.rules?.pageInfo?.hasNextPage === true ||
+    pull.headCommit.nodes[0]?.commit.statusCheckRollup?.contexts?.pageInfo.hasNextPage === true;
+  if (incomplete) holds.push({ kind: 'unknown' });
   return holds;
 }
 
