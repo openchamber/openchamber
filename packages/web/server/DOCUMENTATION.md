@@ -106,9 +106,11 @@ it imports.
   can distinguish user exports from OpenChamber configuration without a
   separate list of variable names.
 - AppImage list cleanup removes launcher entries and launcher-created empty
-  entries, while preserving the user's empty PATH entries. Outbound proxy
-  configuration always bypasses loopback and writes that bypass into the
-  environment for child processes and runtimes that read it themselves.
+  entries, including entries under a previous instance's AppImage mount left
+  behind by an auto-update relaunch, while preserving the user's empty PATH
+  entries. Outbound proxy configuration always bypasses loopback and writes
+  that bypass into the environment for child processes and runtimes that read
+  it themselves.
 - TLS defaults add system trust once without discarding a selected OpenSSL
   store. A runtime lacking the TLS API leaves its trust settings unchanged.
   Proxy defaults are applied again at startup after the desktop login-shell

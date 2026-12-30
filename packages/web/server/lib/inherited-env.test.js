@@ -64,10 +64,42 @@ describe('stripAppImageLauncherEnv', () => {
     expect(env.GSETTINGS_SCHEMA_DIR).toBe('/home/me/schemas');
   });
 
-  it('keeps other directories inside the AppImage and paths that only share its prefix', () => {
-    const env = { APPDIR, LD_LIBRARY_PATH: `${APPDIR}-other/usr/lib:${APPDIR}/usr/lib:${APPDIR}/resources/lib` };
+  it('keeps other directories inside the AppImage and mount-like paths outside /tmp', () => {
+    const env = { APPDIR, LD_LIBRARY_PATH: `/opt/.mount_OpenChAbC123/usr/lib:${APPDIR}/usr/lib:${APPDIR}/resources/lib` };
     stripAppImageLauncherEnv(env);
-    expect(env.LD_LIBRARY_PATH).toBe(`${APPDIR}-other/usr/lib:${APPDIR}/resources/lib`);
+    expect(env.LD_LIBRARY_PATH).toBe(`/opt/.mount_OpenChAbC123/usr/lib:${APPDIR}/resources/lib`);
+  });
+
+  it('removes entries from a previous AppImage mount left behind by an auto-update relaunch', () => {
+    const OLD = '/tmp/.mount_OpenChOlD456';
+    const env = {
+      APPDIR,
+      APPIMAGE: '/home/me/Applications/OpenChamber',
+      PATH: `${APPDIR}/resources/opencode-cli:${OLD}:${OLD}/usr/sbin:/usr/local/bin:/usr/bin:${APPDIR}:${APPDIR}/usr/sbin`,
+      LD_LIBRARY_PATH: `${APPDIR}/usr/lib:${OLD}/usr/lib:/opt/cuda/lib64`,
+      GSETTINGS_SCHEMA_DIR: `${APPDIR}/usr/share/glib-2.0/schemas:${OLD}/usr/share/glib-2.0/schemas:/home/me/schemas`,
+      XDG_DATA_DIRS: `${APPDIR}/usr/share:${OLD}/usr/share:/usr/share`,
+    };
+    stripAppImageLauncherEnv(env);
+    expect(env).toEqual({
+      APPDIR,
+      APPIMAGE: '/home/me/Applications/OpenChamber',
+      PATH: `${APPDIR}/resources/opencode-cli:/usr/local/bin:/usr/bin`,
+      LD_LIBRARY_PATH: '/opt/cuda/lib64',
+      GSETTINGS_SCHEMA_DIR: '/home/me/schemas',
+      XDG_DATA_DIRS: '/usr/share',
+    });
+  });
+
+  it('removes previous-mount entries written with trailing slashes', () => {
+    const env = {
+      APPDIR,
+      PATH: '/tmp/.mount_OpenChOlD456/:/tmp/.mount_OpenChOlD456/usr/sbin/:/usr/bin',
+      LD_LIBRARY_PATH: '/tmp/.mount_OpenChOlD456/usr/lib/',
+    };
+    stripAppImageLauncherEnv(env);
+    expect(env.PATH).toBe('/usr/bin');
+    expect(env.LD_LIBRARY_PATH).toBeUndefined();
   });
 
   it('keeps empty PATH entries, which the launcher never adds', () => {

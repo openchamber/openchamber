@@ -35,6 +35,13 @@ const APPIMAGE_LAUNCHER_ENTRIES = Object.freeze({
 
 const withoutTrailingSlashes = (entry: string) => (entry.length > 1 ? entry.replace(/\/+$/, '') : entry);
 
+const APPIMAGE_MOUNT_ROOT = /^(\/tmp\/\.mount_[^/]+)(?:\/|$)/;
+
+const isStaleAppImageMountEntry = (entry: string, appDir: string) => {
+  const mountRoot = APPIMAGE_MOUNT_ROOT.exec(entry)?.[1];
+  return mountRoot !== undefined && mountRoot !== appDir;
+};
+
 export function stripAppImageLauncherEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv;
 export function stripAppImageLauncherEnv(env: null): null;
 export function stripAppImageLauncherEnv(env: undefined): undefined;
@@ -48,7 +55,10 @@ export function stripAppImageLauncherEnv(env: NodeJS.ProcessEnv | null | undefin
     const added = new Set(launcher.entries(appDir));
     const kept = value
       .split(':')
-      .filter((entry) => !(launcher.dropEmpty && entry === '') && !added.has(withoutTrailingSlashes(entry)));
+      .filter((entry) => {
+        const normalized = withoutTrailingSlashes(entry);
+        return !(launcher.dropEmpty && entry === '') && !added.has(normalized) && !isStaleAppImageMountEntry(normalized, appDir);
+      });
     if (kept.length > 0) {
       env[name] = kept.join(':');
     } else {
