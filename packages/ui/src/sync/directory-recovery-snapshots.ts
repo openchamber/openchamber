@@ -93,20 +93,41 @@ const indexRequests = <T extends BlockingRequest>(groups: Record<string, T[]>) =
   new Map(Object.values(groups).flatMap((requests) => requests.map((request) => [blockingRequestKey(request.sessionID, request.id), request] as const)))
 )
 
+type BlockingKind = "permissions" | "forms"
+type SettledObserver = (kind: BlockingKind, sessionID: string, requestID: string) => void
+const settledObservers = new Set<SettledObserver>()
+
+export function recordSettledBlockingRequest(kind: BlockingKind, sessionID: string, requestID: string): void {
+  for (const observer of settledObservers) observer(kind, sessionID, requestID)
+}
+
+function observeSettledBlockingRequests(observer: SettledObserver): () => void {
+  settledObservers.add(observer)
+  return () => { settledObservers.delete(observer) }
+}
+
 function watchBlockingSnapshot<T extends BlockingRequest>(
   source: DirectoryRecoverySource,
+  kind: BlockingKind,
   currentGroups: () => Record<string, T[]>,
   mutation: (event: SyncEvent) => BlockingMutation<T> | undefined,
 ) {
   const before = indexRequests(currentGroups())
   const changes = new Map<string, T | null>()
   const removedSessions = new Set<string>()
-  const stop = observeDirectoryRecoveryEvents(source, (event) => {
+  const stopEvents = observeDirectoryRecoveryEvents(source, (event) => {
     const change = mutation(event)
     if (change) changes.set(blockingRequestKey(change.sessionID, change.id), change.request)
     const removed = removedSessionID(event)
     if (removed) removedSessions.add(removed)
   })
+  const stopSettled = observeSettledBlockingRequests((settledKind, sessionID, requestID) => {
+    if (settledKind === kind) changes.set(blockingRequestKey(sessionID, requestID), null)
+  })
+  const stop = () => {
+    stopEvents()
+    stopSettled()
+  }
   return {
     answered: (request: T) => changes.get(blockingRequestKey(request.sessionID, request.id)) === null,
     reconcile: (fetched: readonly T[], isRemoved?: (request: T) => boolean) => {
@@ -154,11 +175,11 @@ const formMutation = (event: SyncEvent): BlockingMutation<FormRequest> | undefin
 }
 
 export const watchDirectoryPermissionSnapshot = (source: DirectoryRecoverySource) => (
-  watchBlockingSnapshot(source, () => source.getState().permission, permissionMutation)
+  watchBlockingSnapshot(source, "permissions", () => source.getState().permission, permissionMutation)
 )
 
 export const watchDirectoryFormSnapshot = (source: DirectoryRecoverySource) => (
-  watchBlockingSnapshot(source, () => source.getState().form, formMutation)
+  watchBlockingSnapshot(source, "forms", () => source.getState().form, formMutation)
 )
 
 export const readDirectoryPermissionSnapshot = (source: DirectoryRecoverySource, read: () => Promise<PermissionRequest[]>) => (

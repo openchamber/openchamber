@@ -9,6 +9,7 @@ import { afterDelay } from '@/lib/timing/afterDelay';
 import { collectSessionAndAncestorIds } from './global-session-status';
 import { promoteSessionAttentionOrdering } from './session-ordering';
 import { sessionReadDirectory } from './session-read-directory';
+import { recordSettledBlockingRequest } from './directory-recovery-snapshots';
 
 export type BlockingPermissionRequest = Pick<PermissionRequest, 'id' | 'sessionID' | 'action' | 'resources' | 'save' | 'message'>;
 export type BlockingFormRequest = Pick<FormRequest, 'id' | 'sessionID' | 'title' | 'metadata'> & { fields?: FormField[] };
@@ -169,6 +170,7 @@ class Reducer {
 
 export const settleBlockingRequest = (kind: 'permissions' | 'forms', sessionId: string, requestId: string): void => {
   markSettled(settledKey(kind, sessionId, requestId));
+  recordSettledBlockingRequest(kind, sessionId, requestId);
   const reducer = new Reducer(useGlobalBlockingRequestsStore.getState());
   reducer.settle(kind, sessionId, requestId);
   reducer.publish();
