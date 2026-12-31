@@ -285,6 +285,120 @@ describe('parseUiBlock', () => {
     expect(parsed.errors.join()).toContain('missing');
   });
 
+  test('an unmatched closing delimiter is dropped, and the block draws as if it were not there', () => {
+    const repairs = [
+      [
+        'root = Stack([scene])\nscene = Card("The test", [KeyValue([{label: "A", value: "1"}, {label: "B", value: "2"}]])])',
+        'root = Stack([scene])\nscene = Card("The test", [KeyValue([{label: "A", value: "1"}, {label: "B", value: "2"}])])',
+      ],
+      [
+        'root = Stack([t])\nt = Table(["A", "B"], [["1", "2"]]])',
+        'root = Stack([t])\nt = Table(["A", "B"], [["1", "2"]])',
+      ],
+      [
+        'root = Stack([gate])\ngate = Card("Acceptance gate", [Text("Pick one."), Choice("gate", ["A", "B"]], "Which gate?"), Button("Lock it in", "primary", "lock"), Button("Not yet", "secondary", "wait")])',
+        'root = Stack([gate])\ngate = Card("Acceptance gate", [Text("Pick one."), Choice("gate", ["A", "B"], "Which gate?"), Button("Lock it in", "primary", "lock"), Button("Not yet", "secondary", "wait")])',
+      ],
+      [
+        'root = Stack([c])\nc = Card("T", [Text("x")}])',
+        'root = Stack([c])\nc = Card("T", [Text("x")])',
+      ],
+      [
+        'root = Stack([k])\nk = KeyValue([{label: "A", value: "x"}]]] )',
+        'root = Stack([k])\nk = KeyValue([{label: "A", value: "x"}])',
+      ],
+    ];
+    for (const [broken, intended] of repairs) {
+      const expected = parseUiBlock(intended, true);
+      expect(expected.kind).toBe('ready');
+      expect(parseUiBlock(broken, true)).toEqual(expected);
+      expect(parseUiBlock(broken, true, true)).toEqual(expected);
+    }
+  });
+
+  test('unmatched closer recovery leaves strings, comments and quoted delimiters whole', () => {
+    const repairs = [
+      [
+        'root = Stack([t, k])\nt = Text("closers ] ) } inside")\nk = KeyValue([{label: "A", value: "x"}]] )',
+        'root = Stack([t, k])\nt = Text("closers ] ) } inside")\nk = KeyValue([{label: "A", value: "x"}])',
+      ],
+      [
+        'root = Stack([t, k])\nt = Text("line 1\\nline 2 \\"quoted\\" ] )")\nk = KeyValue([{label: "A", value: "x"}]] )',
+        'root = Stack([t, k])\nt = Text("line 1\\nline 2 \\"quoted\\" ] )")\nk = KeyValue([{label: "A", value: "x"}])',
+      ],
+      [
+        'root = Stack([k, t]) // note ] )\n# another ] }\nk = KeyValue([{label: "A", value: "x"}]] ) # after ]\nt = Text("ok")',
+        'root = Stack([k, t]) // note ] )\n# another ] }\nk = KeyValue([{label: "A", value: "x"}]) # after ]\nt = Text("ok")',
+      ],
+    ];
+    for (const [broken, intended] of repairs) {
+      const expected = parseUiBlock(intended, true);
+      expect(expected.kind).toBe('ready');
+      expect(parseUiBlock(broken, true)).toEqual(expected);
+      expect(parseUiBlock(broken, true, true)).toEqual(expected);
+    }
+    const quoted = parseUiBlock(repairs[0][0], true);
+    if (quoted.kind !== 'ready') throw new Error(`expected ready, got ${quoted.kind}`);
+    expect(childrenOf(quoted.root).map((child) => child.typeName)).toEqual(['Text', 'KeyValue']);
+    expect(blockProps.Text.parse(childrenOf(quoted.root)[0].props).markdown).toBe('closers ] ) } inside');
+    const escaped = parseUiBlock(repairs[1][0], true);
+    if (escaped.kind !== 'ready') throw new Error(`expected ready, got ${escaped.kind}`);
+    expect(blockProps.Text.parse(childrenOf(escaped.root)[0].props).markdown).toBe('line 1\nline 2 "quoted" ] )');
+    const comments = parseUiBlock(repairs[2][0], true);
+    if (comments.kind !== 'ready') throw new Error(`expected ready, got ${comments.kind}`);
+    expect(childrenOf(comments.root).map((child) => child.typeName)).toEqual(['KeyValue', 'Text']);
+    expect(blockProps.KeyValue.parse(childrenOf(comments.root)[0].props).items).toEqual([{ label: 'A', value: 'x' }]);
+    expect(blockProps.Text.parse(childrenOf(comments.root)[1].props).markdown).toBe('ok');
+  });
+
+  test('unmatched closer recovery keeps real diagnostics', () => {
+    const invalid = [
+      'root = Stack([s])\ns = Stat("CPU", 1]0)',
+      'root = Stack([t])\nt = Text("a" /]/ "b")',
+      'root = Stack([k])\nk = KeyValue([{label: "A", value: "x" ]])',
+      'root = Stack([s])\ns = Stat("CPU"] )',
+      'root = Stack([t])\nt = Text("a ] b)',
+      'root = Stack([t])\nt = Text("hi"]',
+      'root = Stack([a, b])\na = Text("x"]\nb = Text("y")',
+    ];
+    for (const source of invalid) {
+      for (const salvage of [false, true]) {
+        const parsed = parseUiBlock(source, true, salvage);
+        if (parsed.kind !== 'invalid') throw new Error(`expected invalid, got ${parsed.kind} for ${source}`);
+        expect(parsed.errors.length).toBeGreaterThan(0);
+      }
+    }
+    for (const source of ['root = Stack([t])\nt = Text("hello", "world")', 'root = Stack([t])\nt = Text("hello", null)']) {
+      const extra = parseUiBlock(source, true, true);
+      if (extra.kind !== 'ready') throw new Error(`expected ready, got ${extra.kind}`);
+      expect(extra.dropped).toEqual(['Text: Text takes 1 arg(s), got 2 (1 excess dropped)']);
+    }
+    const undefinedName = parseUiBlock('root = Stack([t, missing])\nt = Card("T", [Text("x")]] )', true, true);
+    if (undefinedName.kind !== 'ready') throw new Error(`expected ready, got ${undefinedName.kind}`);
+    expect(undefinedName.dropped.join('\n')).toContain('Undefined names: missing');
+    const undefinedPage = parseUiBlock('root = Stack([t, missing])\nt = Card("T", [Text("x")]] )', true);
+    if (undefinedPage.kind !== 'invalid') throw new Error(`expected invalid, got ${undefinedPage.kind}`);
+    expect(undefinedPage.errors.join('\n')).toContain('missing');
+    const inString = parseUiBlock('root = Stack([t])\nt = Text("a ] b")', true);
+    if (inString.kind !== 'ready') throw new Error(`expected ready, got ${inString.kind}`);
+    expect(blockProps.Text.parse(childrenOf(inString.root)[0].props).markdown).toBe('a ] b');
+  });
+
+  test('unmatched closer recovery keeps unused definitions and leaves streaming prefixes alone', () => {
+    const broken = 'root = Stack([k])\nk = KeyValue([{label: "A", value: "1"}]] )\nu = Text("never")';
+    const intended = 'root = Stack([k])\nk = KeyValue([{label: "A", value: "1"}])\nu = Text("never")';
+    expect(parseUiBlock(broken, true, true)).toEqual(parseUiBlock(intended, true, true));
+    expect(parseUiBlock(broken, true)).toEqual(parseUiBlock(intended, true));
+    const page = parseUiBlock(broken, true);
+    if (page.kind !== 'ready') throw new Error(`expected ready, got ${page.kind}`);
+    expect(page.unused).toEqual(['u']);
+    const streamingSource = 'root = Stack([k])\nk = KeyValue([{label: "A", value: "1"}]]';
+    const streaming = parseUiBlock(streamingSource, false, true);
+    if (streaming.kind !== 'ready') throw new Error(`expected ready, got ${streaming.kind}`);
+    expect(childrenOf(streaming.root)[0].partial).toBe(true);
+    expect(parseUiBlock(streamingSource, true, true).kind).toBe('invalid');
+  });
+
   test('Choice options take a label or a label with a description', () => {
     const parsed = parseUiBlock('root = Stack([Choice("plan", ["Keep", {label: "Move", description: "Moves the job to Monday"}])])', true);
     if (parsed.kind !== 'ready') throw new Error(`expected ready, got ${parsed.kind}`);
@@ -599,6 +713,28 @@ describe('extension blocks', () => {
     if (salvaged.kind !== 'ready') throw new Error(`expected ready, got ${salvaged.kind}`);
     expect(childrenOf(salvaged.root).map((child) => child.typeName)).toEqual(['Text']);
     expect(salvaged.dropped.join('\n')).toContain('DeskChart');
+  });
+
+  test('an unmatched closer is dropped before an extension call is validated', () => {
+    const broken = 'root = Stack([chart])\nchart = DeskChart("Builds"] , "3,5")';
+    const intended = 'root = Stack([chart])\nchart = DeskChart("Builds", "3,5")';
+    for (const salvage of [false, true]) {
+      const expected = parseUiBlock(intended, true, salvage, extensions);
+      expect(expected.kind).toBe('ready');
+      expect(parseUiBlock(broken, true, salvage, extensions)).toEqual(expected);
+    }
+    const parsed = parseUiBlock(broken, true, false, extensions);
+    if (parsed.kind !== 'ready') throw new Error(`expected ready, got ${parsed.kind}`);
+    expect(childrenOf(parsed.root)[0].props).toMatchObject({ title: 'Builds', values: '3,5' });
+  });
+
+  test('an unmatched closer never turns a malformed extension call into a valid one', () => {
+    const broken = 'root = Stack([d])\nd = DeskDiagram({"nodes": []}], {text: "Draft"})';
+    for (const salvage of [false, true]) {
+      const parsed = parseUiBlock(broken, true, salvage, diagram);
+      if (parsed.kind !== 'invalid') throw new Error(`expected invalid, got ${parsed.kind}`);
+      expect(parsed.errors.join('\n')).toContain('DeskDiagram');
+    }
   });
 
   test('a name the catalog or an earlier extension holds is left out', () => {

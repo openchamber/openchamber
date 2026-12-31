@@ -4,6 +4,7 @@ import type { GuestBlockContribution } from '@openchamber/sdk';
 import { isRecord } from '@/lib/utils';
 import { STRAY_QUOTE_ERROR, escapeStrayQuotes } from './strayQuote';
 import { closeDanglingCalls } from './danglingCall';
+import { dropUnmatchedClosers } from './unmatchedCloser';
 import { recoverReply } from './recoverReply';
 import { protectLiteralExtensionArgs } from './literalExtensionArgs';
 
@@ -300,6 +301,11 @@ export function parseUiBlock(source: string, complete: boolean, salvage = false,
   const closed = errors.includes(INCOMPLETE_ERROR) && withoutComments(source) !== null ? closeDanglingCalls(source.trimEnd()) : null;
   if (closed !== null) {
     const repaired = parseProgram(closed, complete, salvage, extensions);
+    if (repaired.kind === 'ready' && !repaired.dropped.length) return repaired;
+  }
+  const matched = errors.length && withoutComments(source) !== null ? dropUnmatchedClosers(source) : null;
+  if (matched !== null) {
+    const repaired = parseProgram(matched, complete, false, extensions);
     if (repaired.kind === 'ready' && !repaired.dropped.length) return repaired;
   }
   const checkObject = salvage && source.includes('{') && source.includes(':') && withoutComments(source) === null;
