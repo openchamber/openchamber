@@ -132,6 +132,7 @@ function readMessage(message: AssistRecord): AssistMessage {
     transparent: isTransparent(message),
     providerID: message.model?.providerID,
     modelID: message.model?.id,
+    variant: message.model?.variant,
     snapshotFiles: role === 'assistant' && Array.isArray(message.snapshot?.files) ? message.snapshot.files : null,
     complete: role === 'assistant'
       && message.finish === 'stop'

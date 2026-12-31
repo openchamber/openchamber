@@ -465,6 +465,109 @@ describe('preserving the prompt cache', () => {
   it('switches when the session has no settled answer to have warmed a cache', async () => {
     expect((await route({ choice: 'trivial', lastAnswer: null })).resolved.decision.category).toBe('trivial');
   });
+
+  // The gate: an uncertain or failed classification must not evict a warm model either.
+  const uncertain = async ({ confidence = 0.4, choice = 'hard', askError, config = cacheConfig(), lastAnswer, configEntries, agent = 'build', warmSessions, sessionAgents } = {}) => {
+    const made = makeRuntime({ config, lastAnswer, configEntries, warmSessions, sessionAgents, nowMs: NOW, answers: { category: { choice, confidence } }, askError });
+    const resolved = await made.runtime.resolveAutoSelection({ sessionId: 's1', model: AUTO, agent, requestText: 'push it' });
+    return { ...made, resolved };
+  };
+
+  it('holds the warm model when the classifier is not sure, keeping the variant it answered on', async () => {
+    const { resolved } = await uncertain({ lastAnswer: { ...answeredBy(HARD, 2), variant: 'xhigh' } });
+    expect(resolved.model).toEqual({ providerID: 'openai', id: 'gpt-6-astra', variant: 'xhigh' });
+    expect(resolved.agent).toBe('build');
+    expect(resolved.decision).toMatchObject({ category: 'hard', reason: 'low-confidence', cacheHold: { requested: 'low-confidence' } });
+  });
+
+  it("falls back to the held category's variant when the answer carries none", async () => {
+    const { resolved } = await uncertain({ lastAnswer: answeredBy(HARD, 2) });
+    expect(resolved.model).toEqual({ providerID: 'openai', id: 'gpt-6-astra', variant: 'high' });
+  });
+
+  it('holds the warm model when the classifier fails', async () => {
+    const { resolved } = await uncertain({ askError: new Error('Jev down'), lastAnswer: answeredBy(HARD, 2) });
+    expect(resolved.model).toMatchObject({ providerID: 'openai', id: 'gpt-6-astra' });
+    expect(resolved.decision).toMatchObject({ category: 'hard', reason: 'error', cacheHold: { requested: 'error' } });
+  });
+
+  it('holds the warm model when the classifier names an unknown category', async () => {
+    const { resolved } = await uncertain({ choice: 'no-such-category', confidence: 0.95, lastAnswer: answeredBy(HARD, 2) });
+    expect(resolved.model).toMatchObject({ providerID: 'openai', id: 'gpt-6-astra' });
+    expect(resolved.decision).toMatchObject({ category: 'hard', reason: 'unknown-category', cacheHold: { requested: 'unknown-category' } });
+  });
+
+  it('gates the not-ready fallback too', async () => {
+    const config = cacheConfig();
+    config.enabled = false;
+    const { resolved } = await uncertain({ config, lastAnswer: answeredBy(HARD, 2) });
+    expect(resolved.model).toMatchObject({ providerID: 'openai', id: 'gpt-6-astra' });
+    expect(resolved.decision).toMatchObject({ category: 'hard', reason: 'not-ready', cacheHold: { requested: 'not-ready' } });
+  });
+
+  it('drops to the fallback once the cache is cold, and counts the warming window', async () => {
+    const cold = await uncertain({ lastAnswer: answeredBy(HARD, 6) });
+    expect(cold.resolved.model).toMatchObject({ providerID: 'anthropic', id: 'claude-sonnet-5' });
+    expect(cold.resolved.decision.cacheHold).toBeUndefined();
+
+    const warming = [{ info: { warming: true } }];
+    expect((await uncertain({ lastAnswer: answeredBy(HARD, 20), configEntries: warming })).resolved.decision.category).toBe('hard');
+    const expired = await uncertain({ lastAnswer: answeredBy(HARD, 36), configEntries: warming });
+    expect(expired.resolved.model).toMatchObject({ providerID: 'anthropic', id: 'claude-sonnet-5' });
+    expect(expired.resolved.decision.cacheHold).toBeUndefined();
+  });
+
+  it('holds a kept-warm session without reading the OpenCode config, and treats an unreadable one as cold', async () => {
+    const warm = await uncertain({ lastAnswer: answeredBy(HARD, 50), warmSessions: ['s1'] });
+    expect(warm.resolved.decision.category).toBe('hard');
+    expect(warm.readConfigEntries).not.toHaveBeenCalled();
+
+    const unreadable = await uncertain({ lastAnswer: answeredBy(HARD, 20), configEntries: new Error('OpenCode down') });
+    expect(unreadable.resolved.model).toMatchObject({ providerID: 'anthropic', id: 'claude-sonnet-5' });
+  });
+
+  it('switches with the setting off or no settled answer', async () => {
+    const off = cacheConfig();
+    off.preserveCache = false;
+    expect((await uncertain({ config: off, lastAnswer: answeredBy(HARD, 1) })).resolved.model).toMatchObject({ providerID: 'anthropic', id: 'claude-sonnet-5' });
+    expect((await uncertain({ lastAnswer: null })).resolved.model).toMatchObject({ providerID: 'anthropic', id: 'claude-sonnet-5' });
+  });
+
+  it('does not hold a fallback model no enabled category runs on', async () => {
+    const config = cacheConfig();
+    config.categories = config.categories.map((c) => {
+      if (c.id === 'trivial') return { ...c, model: { providerID: 'anthropic', modelID: 'claude-haiku-4' } };
+      if (c.id === 'research' || c.id === 'implement') return { ...c, enabled: false };
+      return c;
+    });
+    const { resolved } = await uncertain({ config, lastAnswer: answeredBy(HARD, 1) });
+    expect(resolved.model).toMatchObject({ providerID: 'anthropic', id: 'claude-sonnet-5' });
+    expect(resolved.decision.cacheHold).toBeUndefined();
+  });
+
+  it('leaves a user category alone even while the cache is warm', async () => {
+    const config = cacheConfig();
+    config.categories.push({ id: 'docs', builtin: false, enabled: true, name: 'Docs', description: 'Docs', model: null, variant: null, agent: null });
+    const { resolved } = await uncertain({ choice: 'docs', confidence: 0.95, config, lastAnswer: answeredBy(HARD, 1) });
+    expect(resolved.decision.category).toBe('docs');
+    expect(resolved.decision.cacheHold).toBeUndefined();
+    expect(resolved.model).toMatchObject({ providerID: 'anthropic', id: 'claude-sonnet-5' });
+  });
+
+  it('does not hold when the send would restore the agent routing set', async () => {
+    // readyConfig's hard runs the plan agent; after a hard turn the session is on plan.
+    const answers = { category: { choice: 'hard', confidence: 0.95 } };
+    const sessionAgents = { s1: 'build' };
+    const made = makeRuntime({ config: readyConfig(), sessionAgents, answers, lastAnswer: answeredBy(HARD, 1), nowMs: NOW });
+    const first = await made.runtime.resolveAutoSelection({ sessionId: 's1', model: AUTO, agent: null, requestText: 'plan it' });
+    expect(first.agent).toBe('plan');
+    sessionAgents.s1 = 'plan';
+    answers.category = { choice: 'hard', confidence: 0.4 };
+    const resolved = await made.runtime.resolveAutoSelection({ sessionId: 's1', model: AUTO, agent: 'plan', requestText: 'push it' });
+    expect(resolved.decision.cacheHold).toBeUndefined();
+    expect(resolved.model).toMatchObject({ providerID: 'anthropic', id: 'claude-sonnet-5' });
+    expect(resolved.agent).toBe('build');
+  });
 });
 
 describe('jev endpoint', () => {
