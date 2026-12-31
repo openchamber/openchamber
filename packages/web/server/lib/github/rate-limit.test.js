@@ -85,6 +85,23 @@ describe('rate-limit', () => {
     expect(isGitHubRateLimited('enterprise.do-not-collide.test')).toBe(false);
   });
 
+  test('an exhausted search bucket does not pause the host; core still does', () => {
+    setNow(NOW_BASE);
+
+    const searchError = rateLimit403();
+    searchError.request = { url: 'https://api.github.com/search/issues?q=is%3Apr' };
+    searchError.response.headers['x-ratelimit-resource'] = 'search';
+    expect(isGitHubRateLimitError(searchError)).toBe(true);
+    expect(noteIfGitHubRateLimit(searchError, 'search-bucket.do-not-collide.test')).toBe(true);
+    expect(isGitHubRateLimited('search-bucket.do-not-collide.test')).toBe(false);
+
+    const coreError = rateLimit403();
+    coreError.request = { url: 'https://api.github.com/repos/acme/app' };
+    coreError.response.headers['x-ratelimit-resource'] = 'core';
+    noteIfGitHubRateLimit(coreError, 'search-bucket.do-not-collide.test');
+    expect(isGitHubRateLimited('search-bucket.do-not-collide.test')).toBe(true);
+  });
+
   test('cooldown expires after the retry window', () => {
     setNow(NOW_BASE);
 
