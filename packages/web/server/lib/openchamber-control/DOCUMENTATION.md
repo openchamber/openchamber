@@ -4,6 +4,10 @@
 
 The `watch.*` actions operate on the calling session only. `../watch` owns
 the report policy, cursor reads, scheduled delivery and usage subscriptions.
+Quota fields select quota mode. A single usage window needs no name.
+Report batching defaults to five minutes. `watch.stop` and `wait.stop`
+infer a sole id; with several entries choose an id or pass `all: true`.
+`wait.start` infers an alarm from `when` and supplies a note if omitted.
 
 This module owns the typed control contract shared by the OpenChamber CLI and
 the managed OpenCode `openchamber` tool. Both adapters delegate to
@@ -32,6 +36,11 @@ constructor retains its existing `Object.assign` behavior.
   `../nodes/wiring.ts`), so a revoked or expired credential reads as revoked.
   A hub call without `hubStanding` is refused.
   `schedule.list` also returns scheduler status as `scheduler`.
+  With a task id and no explicit scope, look up its project locally first,
+  then ask paired agent machines on a local miss. Checks default to changed
+  output only. A local lead or owner check targets the caller unless the
+  caller specifies a target or a setting that requires a new session.
+  An empty model on update restores inheritance from a target session.
   `schedule.update` patches a task in place: only the fields the call names
   change, the id and run history stay, and a task driven by a loop file is
   refused (the file is its source). The save is refused when the task changed
@@ -67,9 +76,9 @@ constructor retains its existing `Object.assign` behavior.
   Capacitor clients; the VS Code extension does not run it.
   `schedule.create` and `schedule.update` also accept the isolation fields
   `runInWorktree`, `baseBranch` and `cleanupWorktree`, the same choices the
-  editor stores for a git project's task. All three are refused together with
-  an existing-session target, because that session's own directory wins and
-  the fields would otherwise be stored and ignored. `runInWorktree` and
+  editor stores for a git project's task. An existing-session target accepts
+  the defaults (`runInWorktree: false`, `cleanupWorktree: true`, empty branch).
+  Other isolation settings conflict with its directory. `runInWorktree` and
   `cleanupWorktree` must be booleans, and `baseBranch` a nonempty string, or
   empty or null on update to clear the stored branch. Anything else is a 400
   before upsert, because the CLI HTTP route forwards raw JSON and a wrong type
@@ -569,20 +578,28 @@ constructor retains its existing `Object.assign` behavior.
   result carries `resultDelivery`: `pending` with a note for the agent, or
   `not-scheduled` with the reason (the prompt never landed, or registering
   failed); the session keeps running either way, so neither is thrown.
-  `result-returns.ts` holds this registration. A later `session.send` from the
-  parent without `returnResult` is only noted there, so the child's next answer
-  still reaches the parent at once.
+  `result-returns.ts` retries failed registrations and passes the dispatch
+  receipt to recovery. A follow-up to an owned worker registers automatically.
+  `session-handoff.ts` prepares the session request and preserves the local
+  assignment for provider recovery. It connects the replacement session to
+  the same owner and directory. Both ordinary sends and sends that request
+  delivery retain the owned session's authority from session metadata when
+  the follow-up omits it.
 - A lead calling `session.create` with `ownWork: true` supplies two nonempty
   strings: `outcome` describes what must be true and why, and `authority`
-  names decisions the child can make. A missing field or a `prompt` alongside
-  them fails before routing or creating a worktree. The control service turns
-  the pair into the initial prompt before choosing a machine, so prompt
+  names decisions the child can make. A missing field fails before routing
+  or creating a worktree. The control service appends any nonblank `prompt`
+  after the pair under `Context:` in the same message before choosing a machine.
+  All three fields share the request size limit. Prompt
   delivery and reporting follow the usual path. The child also keeps
   `authority` in its instructions through compaction. Other callers can use
   this pair or keep their existing `prompt`. Goal Mode is independent.
   For squads, `handoff.ts` stores the requested outcome as `brief` because
   retries and discovery reports use the stored `outcome` for the verdict.
-- `session.create` with `ownWork: true` makes a session that is part of the
+- `session.create` with `outcome` and `authority` implies `ownWork: true`.
+  A prompt alone creates a user-facing session. `session.stop` interrupts
+  only a direct child of the caller, leaving the session and any partial
+  reply available. `session.create` with `ownWork: true` makes a session that is part of the
   calling agent's own work (an operator's child), not one the user asked for.
   It needs a calling session (400 without one) and applies to create only.
   On send or fork the 400 from a calling session tells the agent to pass
@@ -601,10 +618,9 @@ constructor retains its existing `Object.assign` behavior.
   decision, the child puts the question in its plain-text answer and in a
   `needs-decision` report. With result delivery active, the report can wake
   the parent when the child's turn ends, and the parent can reply with
-  `session.send`. A create with a prompt enables result delivery by default
-  unless the caller asks to wait or sets `returnResult: false`. Without result
-  delivery, the child can still file a report in session metadata without
-  waking the parent. A failed note is logged and the session stays: the
+  `session.send`. Background assignments to owned sessions register results
+  automatically, including follow-ups. A message to another session needs
+  `returnResult: true` to request a reply. A failed note is logged and the session stays: the
   refusals below still tell the agent. `sessionParentId` (`../session-lineage.js`) reads
   the link, so the session is a subsession for In work, goals, assist,
   auto-accept lineage and `session.list`, and the UI nests it under the
@@ -836,9 +852,10 @@ constructor retains its existing `Object.assign` behavior.
   while the done hint is off in `sessionDoneHintEnabled`). Filters:
   `inWork`, `busy` (in OpenCode's active map, so busy or waiting) and `query`
   (every word in the title, case-insensitive, matched here because OpenCode's
-  `search` is SQLite `LIKE`, case-sensitive outside ASCII). `inWork` and
-  `busy` read every project unless `projectId` or `directory` scopes them and
-  return every match unless `limit` is given; a filtered read asks for pages
+  `search` is SQLite `LIKE`, case-sensitive outside ASCII). Filters keep
+  the caller's scope unless `allProjects: true` is requested. The default
+  page has 10 matches. Pass `cursor` with the same filters for the next
+  page. Internally a filtered read asks for pages
   of 200. `inWork` while In work is off is a 409, and a failed active-map read
   under `busy` is a 503, never an empty list. `busy` stops paging once it saw
   every running session.
@@ -858,7 +875,7 @@ constructor retains its existing `Object.assign` behavior.
   composer does: the user follows that session and would otherwise find it
   only in the archive. A send from the owner to its archived `ownWork` child
   restores just that child and registers result delivery again, unless
-  `returnResult: false` or `wait: true` was supplied. The dispatch's pre-send
+  `wait: true` was supplied. The dispatch's pre-send
   idle record is the baseline for a new registration. A failed restore is
   logged and leaves the send standing. For an archived child on another machine
   that reports back, its machine reads before the send that the session was
@@ -908,14 +925,14 @@ constructor retains its existing `Object.assign` behavior.
   service follows (`../extension-waits/DOCUMENTATION.md`), and on a pull
   request (`../pr-watch/DOCUMENTATION.md`). `wait.start` takes `source`
   (`alarm`, `timer`, `script`, `pr` or `<extension>/<wait>`) and `args`.
-  `alarm` takes `{note,when}` with one condition or an array for the first
+  `alarm` takes `{when, note?}` with one condition or an array for the first
   match. `waitId` replaces an existing wait only after the new one starts.
   `pr` reads `args.url`,
   or `url` beside it, and is handed to `prWatch`, which keeps its own store.
   `wait.list` merges both stores, `pr` listed after the timer while `prWatch`
   offers it (never inside a space). A pull request's `waitId` is its address,
-  every other one is `wait_…`, so `wait.stop` routes by the id and without
-  one stops both kinds.
+  every other one is `wait_…`, so `wait.stop` routes by the id and
+  `all: true` stops both kinds.
 - `pr.watch` and `pr.unwatch` are the same pull request wait under its older
   names. They stay for the CLI and for transcripts that call them, and are off
   the agent's tool (`agentExposed: false`): an agent that saw two ways to wait
@@ -1351,9 +1368,9 @@ it reads its workers (`returnResult`, `session.messages`).
 
 ### Why a machine's session is created through the control route and owned by the hub's record
 
-On another machine the hub uses that machine's own `session.create` for worktree setup and model selection. The machine accepts `remoteOwner` and `requireSlot` only from an authenticated hub and takes the hub identity from its client record. `remote-children.ts` gives the session an owner and operator rules only for `ownWork`. Result registration precedes the initial prompt. A failed dispatch releases the slot, unregisters delivery, removes the pending ownership note, and restores ordinary permissions. For an owned child that started silently, `session.send` can register delivery from the pre-prompt idle record. That request must name the existing owner and come from its hub.
+On another machine the hub uses that machine's own `session.create` for worktree setup and model selection. The machine accepts `remoteOwner` and `requireSlot` only from an authenticated hub and takes the hub identity from its client record. `remote-children.ts` gives the session an owner and operator rules only for `ownWork`. Result registration precedes the initial prompt. A failed dispatch clears the pending start, unregisters delivery, removes the pending ownership note, and restores ordinary permissions. For an owned child that started silently, `session.send` can register delivery from the pre-prompt idle record. That request must name the existing owner and come from its hub.
 
-The hub side of the same actions (`target`, `machines.list`, session actions by id of a machine's session, Auto) is `../nodes/machine-work.ts`, injected as `machineWork`; `models.search` lives in `model-search.ts` so `service.ts` stays within its size.
+The hub side of the same actions (`target`, `machines.list`, session actions by id of a machine's session) is `../nodes/machine-work.ts`, injected as `machineWork`; `models.search` lives in `model-search.ts` so `service.ts` stays within its size.
 
 ### Why Chats uses an explicit destination id
 

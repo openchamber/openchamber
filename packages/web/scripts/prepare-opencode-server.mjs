@@ -3,6 +3,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { applyLeadPolicy, chatCardsPlugin, leadPolicyPlugin, singleCorePlugin } from './opencode-session-plugins.mjs';
 import { pacoteGitFallbackPlugin } from './pacote-git-fallback-plugin.mjs';
 import { retryKindPlugin } from './retry-kind-plugin.mjs';
 import { wildcardMatchPlugin } from './wildcard-match-plugin.mjs';
@@ -65,48 +66,6 @@ const claudeAgentSdkPlugin = (sdkEntry) => ({
   name: 'claude-agent-sdk',
   setup(build) {
     build.onResolve({ filter: /^@anthropic-ai\/claude-agent-sdk$/ }, () => ({ path: sdkEntry }));
-  },
-});
-
-const chatCardsPlugin = (rewritten) => ({
-  name: 'chat-cards',
-  setup(build) {
-    build.onLoad({ filter: /[/\\]@opencode[/\\]core[/\\]dist[/\\]chunks[/\\][^/\\]+\.js$/ }, async ({ path }) => {
-      const code = await fs.promises.readFile(path, 'utf8');
-      if (!code.includes('function progressHooks(record, keys, shown, settled)')) return;
-      const start = 'const call = nestedCall(context.id, options.executeTool(name, tool, input, {';
-      const finish = 'const args = displayInput(input);';
-      const progress = 'codemode: true,\n            progress: () => Effect.void,';
-      for (const marker of [start, finish, progress]) {
-        if (code.split(marker).length !== 2) throw new Error(`Review Code Mode card handling: ${marker}`);
-      }
-      rewritten.add(path);
-      return { contents: code.replace(start, `
-          let chatCard = false;
-          if (["openchamber_render", "openchamber_secret", "openchamber_image", "openchamber_workflow"].includes(name)) {
-            yield* record((items) => {
-              const row = keys.get(key);
-              if (row === undefined || !items[row]) return;
-              const full = name === "openchamber_render" || name === "openchamber_secret";
-              const size = full ? JSON.stringify(input).length : 0;
-              if (shown.chars + size > ROW_BUDGET_CHARS) return;
-              shown.chars += size;
-              items[row] = { ...items[row], ...(full ? { input } : {}), metadata: { openchamberCallID: id } };
-              chatCard = true;
-            });
-          }
-          ${start}
-            openchamberChatCard: chatCard,`).replace(finish, `
-              if (items[row].metadata?.openchamberCallID === id) {
-                items[row] = { ...items[row], metadata: { ...metadata, openchamberCallID: id } };
-                return;
-              }
-              ${finish}`).replace(progress, `codemode: true,
-            progress: (update) => chatCard ? record((items) => {
-              const row = keys.get(key);
-              if (row !== undefined && items[row]) items[row] = { ...items[row], metadata: { ...update, openchamberCallID: id } };
-            }) : Effect.void,`) };
-    });
   },
 });
 
@@ -204,34 +163,6 @@ const headWatchPlugin = (rewritten) => ({
   },
 });
 
-const quietSubagentReportPlugin = (rewritten) => ({
-  name: 'opencode-quiet-subagent-report',
-  setup(build) {
-    build.onResolve({ filter: /^openchamber:quiet-subagent-report$/ }, () => ({ path: path.join(webRoot, 'opencode-server', 'quiet-subagent-report.mjs') }));
-    build.onLoad({ filter: /[/\\]@opencode[/\\]core[/\\]dist[/\\]chunks[/\\][^/\\]+\.js$/ }, async (args) => {
-      const code = await Bun.file(args.path).text();
-      const start = code.indexOf('const deliverReport = Effect.fnUntraced(');
-      if (start === -1) return undefined;
-      const end = code.indexOf('const settleHeldReport = ', start);
-      let body = code.slice(start, end);
-      for (const [original, next] of [
-        ['const delivered = yield* ', `const quiet = __ocTakeQuietReport({ report, join, parent: yield* deps.store.get(parentID) });
-      const delivered = yield* `],
-        ['wake: true', 'wake: !quiet'],
-        ['yield* deps.poke(parentID);', 'yield* quiet ? __ocWakeAtLimit(Effect, { report, deps }) : deps.poke(parentID);'],
-      ]) {
-        if (end === -1 || body.split(original).length !== 2) throw new Error(`Cannot find the OpenCode subagent report wake: ${original}`);
-        body = body.replace(original, next);
-      }
-      rewritten.add(args.path);
-      return {
-        loader: 'js',
-        contents: `import { takeQuietReport as __ocTakeQuietReport, wakeAtLimit as __ocWakeAtLimit } from "openchamber:quiet-subagent-report";\n${code.slice(0, start)}${body}${code.slice(end)}`,
-      };
-    });
-  },
-});
-
 const mcpPoolCwdPlugin = (rewritten) => ({
   name: 'opencode-mcp-pool-cwd',
   setup(build) {
@@ -276,7 +207,7 @@ const mcpPoolCwdPlugin = (rewritten) => ({
 const CONVERSATION_REVERT_MARKER = 'openchamber:conversation-revert:v1';
 const STAGED_FILE_REVERT = 'openchamber:staged-file-revert';
 const STAGED_FILE_REVERT_DEFECT = `Symbol.for(${JSON.stringify(STAGED_FILE_REVERT)})`;
-const preserveRevertFilesPlugin = (rewritten) => ({
+const preserveRevertFilesPlugin = (rewritten, leadPolicy) => ({
   name: 'opencode-preserve-revert-files',
   setup(build) {
     build.onLoad({ filter: /[/\\]@opencode[/\\]protocol[/\\]dist[/\\]groups[/\\]session\.js$/ }, async ({ path }) => {
@@ -309,7 +240,7 @@ const preserveRevertFilesPlugin = (rewritten) => ({
             ? Effect.fail({ code: ${JSON.stringify(STAGED_FILE_REVERT)} })
             : Effect.failCause(cause)), `);
       rewritten.add('handler');
-      return { loader: 'js', contents: `import { Cause as __ocCause } from "effect";\n${scopeSessionAssets(code).replace(handler, `${match[0]}${conversation}`)}` };
+      return { loader: 'js', contents: `import { Cause as __ocCause } from "effect";\n${scopeSessionAssets(applyLeadPolicy(code, leadPolicy)).replace(handler, `${match[0]}${conversation}`)}` };
     });
     build.onLoad({ filter: /[/\\]@opencode[/\\]core[/\\]dist[/\\]chunks[/\\][^/\\]+\.js$/ }, async ({ path }) => {
       const code = await Bun.file(path).text();
@@ -328,7 +259,7 @@ const preserveRevertFilesPlugin = (rewritten) => ({
         const table = /return db.update\((\w+)\).set\(values\).where\(eq\(\1.id, sessionID\)\)/.exec(code)?.[1];
         if (!table || [...code.matchAll(projector)].length !== 2) throw new Error('Cannot guard the conversation revert projection');
         rewritten.add('projector');
-        return { loader: 'js', contents: code.replace(projector, (_original, label, update) => `${label}
+        return { loader: 'js', contents: applyLeadPolicy(code, leadPolicy).replace(projector, (_original, label, update) => `${label}
       return Effect.gen(function* () {
         const expected = event.metadata?.openchamberConversationRevert;
         if (expected !== undefined) {
@@ -624,7 +555,7 @@ export const bundleOpenCodeServer = async ({
   const headWatches = new Set();
   const worktreeReleases = new Set();
   const chatCards = new Set();
-  const quietSubagentReports = new Set();
+  const leadPolicy = new Set();
   const retryKinds = new Set();
   const mcpPoolCwds = new Set();
   const generateLocations = new Set();
@@ -653,16 +584,17 @@ export const bundleOpenCodeServer = async ({
     plugins: [
       claudeAgentSdkPlugin(claudeAgentSdkEntry),
       chatCardsPlugin(chatCards),
+      leadPolicyPlugin(leadPolicy, webRoot),
       headWatchPlugin(headWatches),
       worktreeReleasePlugin(worktreeReleases),
-      quietSubagentReportPlugin(quietSubagentReports),
       retryKindPlugin(retryKinds),
       mcpPoolCwdPlugin(mcpPoolCwds),
       generateLocationPlugin(generateLocations),
       pluginOptionsPlugin(rewrittenPluginOptions, path.join(webRoot, 'opencode-server', 'plugin-secrets.mjs')),
-      preserveRevertFilesPlugin(preserveRevertFiles),
+      preserveRevertFilesPlugin(preserveRevertFiles, leadPolicy),
       workerUrlPlugin(workerUrls),
       clientTlsHttp1Plugin(clientTlsAgents),
+      singleCorePlugin(coreDir),
       undiciPlugin,
       sqliteStatementsPlugin(sqliteClients),
       pacoteGitFallbackPlugin(pacoteGitFallbacks),
@@ -676,9 +608,11 @@ export const bundleOpenCodeServer = async ({
     throw new Error('Bundling the OpenCode server failed');
   }
   if (headWatches.size === 0) throw new Error('Failed to rewrite the HEAD watch');
-  if (!quietSubagentReports.size) throw new Error('Failed to hold interim subagent notes');
   if (retryKinds.size !== 2) throw new Error('Failed to pass the request kind and session model to the OpenCode retry hook');
   if (!chatCards.size) throw new Error('Failed to bundle Code Mode chat cards');
+  for (const part of ['catalog', 'permission', 'internal', 'handlers', 'projector']) {
+    if (!leadPolicy.has(part)) throw new Error(`Failed to apply OpenCode lead policy: ${part}`);
+  }
   if (worktreeReleases.size !== 5) throw new Error('Failed to bundle Windows worktree release');
   if (preserveRevertFiles.size !== 6) throw new Error('Failed to bundle conversation-only revert staging');
   if (generateLocations.size === 0) throw new Error('Failed to rewrite GenerateHandler location resolution');

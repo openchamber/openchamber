@@ -124,6 +124,8 @@ import { tooltipsChatI18n } from './tooltips-chat.i18n';
 
 export const dict: Record<I18nKey, string> = {
   'chat.activity.title': 'Події сесії',
+  'chat.activity.titleMore': 'Події сесії, ще {count}',
+  'chat.activity.status': 'Деталі стану',
   'chat.activity.permission': 'Дозвіл',
   'chat.activity.question': 'Запитання',
   'chat.activity.queue': 'У черзі: {count}',
@@ -1991,6 +1993,9 @@ export const dict: Record<I18nKey, string> = {
   'chat.prWatch.status.failed': 'перевірка впала',
   'chat.prWatch.status.waking': 'будить агента',
   'chat.prWatch.actions.stop': 'Не стежити',
+  'chat.prWatch.status.open': 'немає результатів перевірок',
+  'chat.prWatch.status.unknown': 'чекає на перший результат',
+  'chat.prWatch.actions.stopOne': 'Не стежити за {reference}',
   'chat.prWatch.actions.stopAll': 'Зупинити всі',
   'chat.prWatch.toast.stopFailed': 'Не вдалося звʼязатися із сервером, щоб припинити стеження. Спробуйте ще раз.',
   'chat.extensionWait.title': 'Чекає на {title}',
@@ -3575,6 +3580,7 @@ export const dict: Record<I18nKey, string> = {
   'chat.permissionCard.summary.grep': "Пошук у вмісті файлів",
   'chat.permissionCard.summary.webfetch': "Відкрити вебсторінку",
   'chat.permissionCard.summary.websearch': "Пошук в інтернеті",
+  'chat.tool.readSkill': 'Прочитати скіл',
   'chat.permissionCard.summary.skill': "Завантажити скіл",
   'chat.permissionCard.summary.tool': "Використати {tool}",
   'chat.permissionCard.summary.inPath': "у {path}",

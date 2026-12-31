@@ -1,42 +1,44 @@
 import { squadActions } from '../pools/actions.js';
 
 export const OPENCHAMBER_CONTROL_ACTION_DEFINITIONS = Object.freeze([
-  { action: 'watch.start', title: 'Watch reports or usage', description: 'Mode quota watches providerId and window from usage.read for a drop to remainingPercent or a reset. Leads use only quota here. For other sessions, immediate delivers each result, batch groups them every minutes. Optional childIds selects a group. Specific beats general, newest match wins. Reuse watchId to replace. Decisions, failures and cancellations bypass deferral.' },
+  { action: 'watch.start', title: 'Watch reports or usage', description: 'Quota (only option for leads): providerId and remainingPercent or reset:true. Choose window if several. Reports (other owners): batch every 5 minutes or mode:"immediate". Optional childIds. Specific then newest wins. Decisions, failures and cancellations bypass batches. Reuse watchId to replace.' },
   { action: 'watch.list', title: 'List watches', description: 'Subscriptions of this session, including the next check and latest usage reading' },
   { action: 'watch.read', title: 'Read watch activity', description: 'Full reports for this session, oldest first. Optional watchId and limit, at most 100. Pass the returned cursor to continue.' },
-  { action: 'watch.stop', title: 'Stop watching', description: 'Stop watchId or all watches in this session. Pending scheduled results arrive together. History remains readable.' },
+  { action: 'watch.stop', title: 'Stop watching', description: 'Stop the sole watch, watchId or all:true. Pending reports arrive together. History stays.' },
   ...squadActions,
   { action: 'projects.list', title: 'List session destinations', description: 'Projects and Chats on the target machine, by default the one running this agent' },
   { action: 'models.list', title: 'Show model preferences', description: 'Default, favorite and recent models on the target machine, by default the one running this agent' },
   { action: 'models.search', title: 'Search models', description: 'The model catalog, favorites and recent models first; optional query, provider, all, limit, offset' },
-  { action: 'machines.list', title: 'List machines', description: 'This computer and any other machine you may use: name, reach, free agent slots, inclusion in auto machine selection, and whether it has this project (its folders as directory keys). One with refusesAgents takes no work from you. No parameters' },
-  { action: 'session.list', title: 'List sessions', description: 'Newest top-level sessions on this agent\'s machine or the explicit target. mine:true lists the children you created with ownWork across every machine unless target is explicit. peers:true, from a session another agent runs, lists that agent\'s other sessions. Each row has inWork and doneSuggested; leads have lead:true. Filters: inWork, busy, leads, mine, peers, query (title words); inWork, busy, leads and mine span every project unless scoped. Optional limit, all, children, withStatus' },
-  { action: 'session.archive', title: 'Archive a session', description: "Archive sessionId, a session you created with ownWork. If you send it work again, it returns from the archive and resumes reporting to you" },
+  { action: 'machines.list', title: 'List machines', description: 'This computer and other machines: name, reach, version and project folders as directory keys. A machine with refusesAgents takes no work from you. No parameters' },
+  { action: 'session.list', title: 'List sessions', description: 'Newest top-level sessions here. Filter by busy, inWork, leads, mine, peers or query. Pass the returned cursor with the same filters to continue. allProjects:true spans projects. Optional target, children, all, withStatus.' },
+  { action: 'session.stop', title: 'Stop delegated work', description: 'Interrupt your own worker by sessionId. Its work so far stays on the board.' },
+  { action: 'session.archive', title: 'Archive a session', description: 'Archive your own worker by sessionId. Sending more work restores it. Use session.stop to interrupt work.' },
   { action: 'session.markDone', title: 'Mark a session done', description: 'Take sessionId (default: this session) out of In work, as the Done button does. Only on the user\'s word; a later message puts it back' },
   { action: 'session.track', title: 'Put a session in work', description: 'Put sessionId back in In work, as the Track button does, such as to undo a markDone' },
-  { action: 'session.create', title: 'Create a session', description: 'In this directory by default; projectId from projects.list selects a project or openchamber:chats for a new Chat. Use the returned directory for later session actions. Leads with ownWork:true must give outcome and authority in place of prompt. Otherwise prompt is optional' },
+  { action: 'session.create', title: 'Create a session', description: 'Delegate with {outcome,authority}. Optional prompt adds context. Use prompt alone for a session the user will follow. projectId from projects.list selects another project or openchamber:chats for a new Chat.' },
   { action: 'session.send', title: 'Send a prompt', description: 'New prompt to sessionId. When the result has waitingOn, the prompt waits until the user answers that in the session' },
   { action: 'session.fork', title: 'Fork a session', description: 'Fork sessionId at messageId; prompt optional' },
   { action: 'session.status', title: 'Check session status', description: 'Status of sessionId: busy, idle, or waiting when it cannot go on until the user answers it, with waitingOn listing each page, form or permission it waits on. An unknown id is an error' },
-  { action: 'session.messages', title: 'Read session messages', description: 'Text messages and sessionStatus of sessionId' },
+  { action: 'session.messages', title: 'Read session messages', description: 'Text and status for sessionId. Use role, limit and offset. Last reply: role:"assistant", limit:1.' },
   { action: 'session.moveToWorktree', title: 'Move a session into a new worktree', description: 'Move sessionId (default: this session) and its carry files into a new worktree, made the way the New worktree dialog makes one; requires worktree. Nothing moves when carry cannot be applied; directory is ignored' },
   { action: 'session.link', title: 'Link a change or issue to a session', description: 'Add link to sessionId (default: this session); the same link again updates its title' },
   { action: 'session.unlink', title: 'Remove a link from a session', description: 'Remove a link from sessionId (default: this session), named by the url or identifier it was linked with' },
   { action: 'pr.watch', title: 'Wait on a pull request', description: 'Requires url of a GitHub pull request or GitLab merge request. Same as wait.start with source "pr"', agentExposed: false },
   { action: 'pr.unwatch', title: 'Stop waiting on a pull request', description: 'This session stops waiting on the pull request at url, or on every one without url', agentExposed: false },
   { action: 'wait.list', title: 'List waits', description: "This session's waits and available sources, starting with alarm conditions and examples" },
-  { action: 'wait.start', title: 'Wake this session once', description: 'source:"alarm", args:{note:"Review the build",when:[{session:"ses_…"},{waitingMinutes:30,sessionId:"ses_…"}]} wakes on whichever comes first within 7 days, with your note and any matching answer. when takes one condition or a list. Choose {session:id}, {all:[ids]}, {any:[ids]}, {task:"squad_…/key"}, {silentMinutes:30}, {waitingMinutes:60} or {at:ISO time with offset}. Silence and waiting cover your children and squad workers, optionally narrowed by sessionId. waitId replaces an earlier wait. Other sources: "timer" with {minutes,note?} (1 to 1440), "pr" with {url} for GitHub or GitLab checks, comments, reviews, conflicts, falling behind, queue removal, merge or closure, or an extension from wait.list. For other conditions "script" with {code,minutes,hours?} runs Code Mode without a model every 1 to 1440 whole minutes for 1 to 168 whole hours (default 24). Return {state} to keep waiting or {wake:"reason"} to finish. An uncaught error or expiry ends the wait and reports why. Start another wait only for something still pending that will not wake you itself.' },
-  { action: 'wait.stop', title: 'Stop a wait', description: 'Stop waitId (a pull request wait\'s waitId is its address), or every wait of this session without it' },
+  { action: 'wait.start', title: 'Wake this session once', description: 'Only for pending work without its own wake. args:{when:{all:[ids]},note?} or an array in when for the first match within 7 days. wait.list has conditions and extensions. Other sources: timer {minutes,note?}, pr {url} for GitHub/GitLab changes, script {code,minutes,hours?} runs Code Mode without a model every 1–1440 whole minutes for 1–168 hours (default 24). Return {state} to continue or {wake:"reason"} to finish. Errors and expiry end the wait and report why.' },
+  { action: 'wait.stop', title: 'Stop a wait', description: 'Stop the sole wait, waitId (URL for a PR) or all:true.' },
   { action: 'work.name', title: 'Name the task', description: 'Name the worktree\'s or isolated space\'s task for sessionId (default: this session), never a session; a lead\'s name is its session title, so for a lead it renames the session. In title: at most 4 words in the user\'s latest language; rename only for a different task. A user-given name stays. Main checkout and plain folders need no naming. A worktree on an OpenChamber-generated placeholder branch also requires branch, the English branch name after the task, and renames it; any other branch stays' },
-  { action: 'lead.publish', title: 'Send an answer to Chat', description: 'Lead only. On a background turn, pass the complete answer in text (Markdown, up to 32,000 characters). Each call sends that text to Chat immediately. Your ordinary reply stays in Activity. If the call returns new user messages, account for them and call again. On a turn the user started, reply normally. A refusal throws inside a script.' },
+  { action: 'lead.publish', title: 'Send an answer to Chat', description: 'Lead background turn: send text to Chat (Markdown, up to 32,000 characters). Ordinary replies stay in Activity. If new user messages come back, revise and retry. Never resend a saved reply. On user turns reply normally.' },
   { action: 'lead.board', title: 'Read your board', description: 'One short text about decisions, unjudged results, stopped or stuck work and why, who works on what, what each child waits for, since when, last command output time if known, and spend. Any session with ownWork sessions, squads or workflow runs may call it. No parameters for the board. item with one id, such as squad_…/build, ses_… or wf_…, gives that item in full: report, evidence, attempts and individual waits. item "unfinished" or "finished" gives that whole list. judged with a list of ids, or ["finished"] for all work that ended with nothing open, takes finished or stopped work you have dealt with off the board; accept, rework, new work and archive do that by themselves' },
+  { action: 'lead.wake', title: 'Change a finish wake', description: 'Lead only. item from lead.board (ses_… or squad_…#1), wakeOnDone:false to clear, true or {note} to set. Results stay on the board.' },
   { action: 'lead.team', title: "Read the lead's team", description: 'Lead only. The data behind the session part of lead.board, for scripts: who works, waits, is blocked or idle, what each spent and what every unfinished Squad has queued and why. No parameters' },
   { action: 'lead.decisions', title: 'Read or record a lead decision', description: 'Lead only. Read newest decisions first, or pass nextBefore as before for older ones. Record your own choice with topic, decision and reason. supersedes replaces a current decision of yours by id. User answers are recorded automatically.' },
   { action: 'lead.brief', title: "Find the lead's brief", description: 'Lead only. No parameters. Returns the Markdown path, character count, recommended size and excess. Edit the file directly. Keep the goal, outcomes, rules and user corrections there. Read work status on lead.board' },
-  { action: 'lead.digest', title: "Update the lead's digest", description: 'Lead only. Set or close questions by id or replace suggestions in the user’s language. Omitted sections stay. Without parameters it returns the digest. Overview summarizes changes automatically. A refusal throws inside a script' },
+  { action: 'lead.digest', title: "Update the lead's digest", description: 'Lead only. Read with no parameters. Add or update questions, or replace suggestions. Omitted sections stay. Overview summarizes changes automatically.' },
   { action: 'schedule.status', title: 'Check scheduler status', description: 'No parameters', agentExposed: false },
   { action: 'schedule.list', title: 'List scheduled tasks', description: 'Tasks and scheduler status' },
-  { action: 'schedule.create', title: 'Create a scheduled task', description: 'Requires name, prompt, one schedule selector, and model unless targetSessionId is set. That session keeps its model and agent unless the task names others, which then become the session\'s. A named model is checked against the catalog when the task is written. runInWorktree (git only) runs each run in a fresh worktree on baseBranch (default HEAD); cleanupWorktree false keeps it. check is a shell command that decides before each run whether there is anything to do' },
+  { action: 'schedule.create', title: 'Create a scheduled task', description: 'Give name, prompt and one of daily, weekly, once or cron. A local check for a lead or owner defaults to this session. Otherwise starts new sessions unless targetSessionId is set.' },
   { action: 'schedule.update', title: 'Change a scheduled task', description: 'Change taskId in place, keeping its id and run state; pass only what changes. runInWorktree, baseBranch and cleanupWorktree switch a task to run in an isolated worktree (git only)' },
   { action: 'schedule.run', title: 'Run a scheduled task', description: 'Run taskId now' },
   { action: 'schedule.delete', title: 'Delete a scheduled task', description: 'Delete taskId' },
@@ -127,7 +129,7 @@ export const OPENCHAMBER_NOTIFY_ACTIONS = Object.freeze(
 );
 
 export const OPENCHAMBER_RENDER_ACTION_DEFINITIONS = Object.freeze([
-  { action: 'render.page', title: 'Show a page', description: 'Requires html and title' },
+  { action: 'render.page', title: 'Show a page', description: 'ui or html. Title optional.' },
 ]);
 
 export const OPENCHAMBER_RENDER_ACTIONS = Object.freeze(
@@ -162,7 +164,7 @@ export const OPENCHAMBER_USAGE_ACTIONS = Object.freeze(
 );
 
 export const OPENCHAMBER_TERMINAL_ACTION_DEFINITIONS = Object.freeze([
-  { action: 'terminal.list', title: 'List terminals', description: "This folder's terminal panels: sessionId, cwd, status, createdAt, mode and purpose, without their output; directory lists another folder's" },
+  { action: 'terminal.list', title: 'List terminals', description: "This folder’s terminals: terminalId, cwd, status, createdAt, mode and purpose, without output." },
   { action: 'terminal.read', title: 'Read a terminal', description: 'The output a terminal from terminal.list printed, as plain text end-aligned to a line; maxBytes caps it, truncated says older output was dropped and retainedBytes how much this server still holds' },
 ]);
 
@@ -201,10 +203,10 @@ export const WORKFLOW_ANSWER_TOOL = 'openchamber_workflow_answer';
 
 export const CONTROL_ONLY_PARAMETER_PROPERTIES = Object.freeze({
   watchId: { type: 'string', description: 'A subscription in this session' },
-  mode: { type: 'string', enum: ['immediate', 'batch', 'quota'], description: 'Default batch' },
+  mode: { type: 'string', enum: ['immediate', 'batch', 'quota'] },
   childIds: { type: 'array', items: { type: 'string' }, description: 'IDs of sessions returning reports here' },
-  minutes: { type: 'integer', minimum: 1, maximum: 1440, description: 'Required for batch. Quota defaults to 5.' },
-  cursor: { type: 'string', description: 'Continue after this watch.read cursor' },
+  minutes: { type: 'integer', minimum: 1, maximum: 1440, description: 'Default 5' },
+  cursor: { type: 'string', description: 'From session.list or watch.read' },
   providerId: { type: 'string', description: 'Provider from usage.read' },
   window: { type: 'string', description: 'Usage window key from the provider' },
   remainingPercent: { type: 'number', minimum: 0, maximum: 100 },
@@ -222,7 +224,7 @@ export const CONTROL_ONLY_PARAMETER_PROPERTIES = Object.freeze({
   identifier: { type: 'string', description: 'session.unlink: the identifier of the link to remove, when no url' },
   source: { type: 'string', description: 'wait.start: "alarm", "timer", "script", "pr", or <extension>/<wait> from wait.list' },
   args: { type: 'object', description: 'wait.start: for alarm, {note:"Check results",when:{all:["ses_a","ses_b"]}}. See wait.list for each source.' },
-  waitId: { type: 'string', description: 'wait.stop: the wait to stop; without it every wait of this session. wait.start: the wait this one replaces' },
+  waitId: { type: 'string', description: 'Wait to stop or replace' },
   questions: {
     type: 'array',
     items: {
@@ -234,16 +236,14 @@ export const CONTROL_ONLY_PARAMETER_PROPERTIES = Object.freeze({
         question: { type: 'string', description: 'At most 300 characters' },
         options: {
           type: 'array',
-          items: { type: 'object', properties: { label: { type: 'string', description: 'At most 60 characters' }, effect: { type: 'string', description: 'What the user will notice if they pick it, at most 200 characters' } }, required: ['label'] },
-          description: '2 to 5',
+          items: { type: 'object', properties: { label: { type: 'string', description: 'At most 60 characters' }, recommended: { type: 'boolean' }, effect: { type: 'string', description: 'What the user will notice, up to 200 characters' } }, required: ['label'] },
+          description: 'Omit for a fact. For a choice give 2–5, marking one recommended:true.',
         },
-        recommended: { type: 'string', description: 'One of the labels, word for word' },
         sessionId: { type: 'string', description: 'The child the question came from' },
         close: { type: 'boolean' },
       },
-      required: ['id'],
     },
-    description: 'lead.digest: only decisions the user must make. Name the visible feature and where it is, then explain what each choice changes in the user’s language. Set or replace a card by id; { id, close: true } removes one. Other cards stay, at most 12 open.',
+    description: 'lead.digest: ask in the user’s language. Name the feature and where it is. Omit id to add, give id to replace, {id,close:true} to close. At most 12 open.',
   },
   suggestions: { type: 'array', items: { type: 'string' }, description: 'lead.digest: replaces the list; at most 3 lines, work worth doing outside what the user gave you, with why' },
   mine: { type: 'boolean', description: 'session.list: only the sessions you created with ownWork, each with its status' },

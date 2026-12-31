@@ -124,6 +124,8 @@ import { tooltipsChatI18n } from './tooltips-chat.i18n';
 
 export const dict: LocaleDictionary = {
   'chat.activity.title': 'Sessieactiviteit',
+  'chat.activity.titleMore': 'Sessieactiviteit, nog {count}',
+  'chat.activity.status': 'Statusdetails',
   'chat.activity.permission': 'Toestemming',
   'chat.activity.question': 'Vraag',
   'chat.activity.queue': '{count} in de wachtrij',
@@ -1968,6 +1970,9 @@ export const dict: LocaleDictionary = {
   'chat.prWatch.status.failed': 'een controle is mislukt',
   'chat.prWatch.status.waking': 'wekt de agent',
   'chat.prWatch.actions.stop': 'Niet meer volgen',
+  'chat.prWatch.status.open': 'geen controleresultaten',
+  'chat.prWatch.status.unknown': 'wacht op het eerste resultaat',
+  'chat.prWatch.actions.stopOne': '{reference} niet meer volgen',
   'chat.prWatch.actions.stopAll': 'Alles stoppen',
   'chat.prWatch.toast.stopFailed': 'Kan de server niet bereiken om het volgen te stoppen. Probeer het opnieuw.',
   'chat.extensionWait.title': 'Wacht op {title}',
@@ -3564,6 +3569,7 @@ export const dict: LocaleDictionary = {
   'chat.permissionCard.summary.grep': "Inhoud van bestanden doorzoeken",
   'chat.permissionCard.summary.webfetch': "Een webpagina openen",
   'chat.permissionCard.summary.websearch': "Het web doorzoeken",
+  'chat.tool.readSkill': 'Skill lezen',
   'chat.permissionCard.summary.skill': "Een skill laden",
   'chat.permissionCard.summary.tool': "{tool} gebruiken",
   'chat.permissionCard.summary.inPath': "in {path}",

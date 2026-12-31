@@ -142,16 +142,23 @@ export function createKeyboardFollowGlide(options: KeyboardFollowGlideOptions): 
     };
 
     const retarget = () => {
-        if (!motion || motion.finalTop === null) return;
-        const offset = currentOffset(motion.content);
+        if (!motion || !canFollow()) return;
         const target = motion.target();
-        if (Math.abs(target - motion.finalTop) < 1) return;
+        const shift = target - (motion.finalTop ?? scrollNode.scrollTop);
+        if (Math.abs(shift) < (motion.finalTop === null ? 0.5 : 1)) return;
+        const offset = currentOffset(motion.content);
         const remaining = Math.max(16, motion.endsAt - performance.now());
         const visualTop = scrollNode.scrollTop - offset;
-        if (crossesStickyEdge(motion.content, target - visualTop)) {
+        const crosses = crossesStickyEdge(motion.content, target - visualTop)
+            || (motion.finalTop === null && crossesStickyEdge(motion.content, shift));
+        if (crosses) {
             const follow = motion.target;
             settleMotion(false);
             glideScrollTop(visualTop, follow, remaining, performance.now());
+            return;
+        }
+        if (motion.finalTop === null) {
+            scrollNode.scrollTop = target;
             return;
         }
         for (const animation of motion.animations) animation.cancel();
@@ -196,7 +203,7 @@ export function createKeyboardFollowGlide(options: KeyboardFollowGlideOptions): 
                 : animateOffset(content, headers, travel, 0, durationMs);
             const elapsed = Math.min(Math.max(0, now - startedAt), durationMs);
             for (const animation of animations) animation.currentTime = elapsed;
-            const observer = rising && typeof ResizeObserver !== 'undefined' ? new ResizeObserver(retarget) : null;
+            const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(retarget) : null;
             motion = { animations, content, headers, finalTop: rising ? target : null, target: targetNow, endsAt: now - elapsed + durationMs, observer };
             observer?.observe(content);
             finishWith(animations);

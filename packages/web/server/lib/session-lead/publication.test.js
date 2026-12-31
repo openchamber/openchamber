@@ -292,6 +292,7 @@ describe('a background reply the user has not seen', () => {
     const { call } = publishing([tool, report, start], [], true);
     const result = await call('Saved before restart');
     expect(result.pending).toBe(true);
+    expect(await call()).toMatchObject({ pending: true, messageId: result.messageId, instruction: expect.stringContaining('Do not send it again') });
     expect(metadata.openchamber.leadPublished).toBeUndefined();
     journal.close();
     journal = createLeadJournal(dataDir, text => new Error(text));
@@ -358,6 +359,12 @@ describe('a background reply the user has not seen', () => {
     expect(await background.call()).toMatchObject({ pending: true });
     await settle([[idle, answer, tool, report, start]], []);
     expect(metadata.openchamber.leadPublished).toEqual({ answer: true });
+  });
+
+  it('never reminds a child whose copied lead marker has not been cleared yet', async () => {
+    session.parentID = 'ses_parent';
+    await settle([[idle, answer, tool, report, start]], [card]);
+    expect(synthetic).not.toHaveBeenCalled();
   });
 
   it('reminds the lead once about a question card it did not publish, even when the turn spans pages', async () => {

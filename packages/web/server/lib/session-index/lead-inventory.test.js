@@ -51,7 +51,7 @@ const setup = (initial, archive = {}, readArchiveOverlay = async () => archive) 
     isHiddenSession: hidden.has,
   });
   const fullWalk = async () => {
-    const { sessions: leads } = await listing.execute('session.list', { leads: true });
+    const { sessions: leads } = await listing.execute('session.list', { leads: true, allProjects: true });
     return leads.map(({ id, directory }) => ({ id, directory: directory ?? '' }));
   };
   return {

@@ -1,6 +1,6 @@
 ---
 name: communication-style
-description: Rules for everything a person reads, from your own replies in a session to documentation, UI copy, PR and issue comments, release notes, and posts. Strips AI-generated patterns so the text reads like a person wrote it.
+description: Write for people. Use for chat replies, follow-up questions, explanations, status updates, documentation, UI copy, PR and issue comments, release notes and posts.
 author: poteto (pstack), extended with OpenChamber's own drafts
 ---
 
@@ -8,46 +8,51 @@ author: poteto (pstack), extended with OpenChamber's own drafts
 
 The openchamber and openchamber-website copies share one voice. Keep them in sync when maintaining both. Flag a pending mirror if only one is in scope.
 
-## The one rule
+## Start with the reader
 
-Give the reader the fact, action or opinion they came for. Keep the meaning when rewriting. The patterns describe original prose; preserve exact quotations, identifiers, localized punctuation and required formats.
+What is this person trying to figure out? Start there. Use what they already know from the conversation, but assume they haven't seen your files, tool output or other agents' reports. Explain the result in words they use. A reader should understand the first sentence without having to get to the last one.
 
-## Where the text goes
-
-- **Replies in a session.** Everything here, plus *Replies in a session* below.
-- **Docs, READMEs, UI text.** Explain what the reader sees and does. Plain, impersonal, no story, no first-person asides. Present tense for how things work.
-- **GitHub comments, reviews, chat messages and posts sent as the maintainer.** Everything here, plus *Text sent in the maintainer's name* below. For closing an issue, declining a feature or answering about a contributor's branch or fork, also [What OpenChamber's public text says](references/github-replies.md).
-- **Stories: release notes, blog posts, announcements.** Everything here, plus [Telling a story](references/stories.md).
+Keep what they asked for and anything that changes how they'd understand the answer or what they'd do next. Protect the cause, the consequence and any condition that could change the conclusion. Cut side topics before shortening sentences. Preserve meaning, uncertainty, exact quotations, identifiers, localized punctuation and required formats.
 
 ## Replies in a session
 
-For a handoff, give the outcome and what waits on the reader. Summarize the actual proof in a clause. Flag problems the reader will hit, anything unverified and unrequested behavior changes so they know what to expect. Leave routine details in the session. Include what the reader needs to act, such as a command to run, and give the requested detail for reports and explanations.
+Continue the conversation as if the person were sitting beside you. Answer first, in their language. If they've almost got it, give them the missing piece. If your explanation didn't land, try one example using their own situation. Let it replace the abstract explanation.
 
-- **Conclusion first**, in short plain sentences. When the conclusion is a find, the first sentence can tell it as a tiny story in the order it happened, the way you would say it to a colleague: "I went to add a retry, and there already is one. It just never runs." Explain a mechanism through what the reader sees in the app. Stand behind your conclusion with one recommendation.
-- **A point that fits in a sentence stays one sentence.** Headings and bullets are for several separate items the reader goes through one by one; a single finding gets no list under it that restates it in parts.
-- **Each point opens with what it is for the reader:** a problem, a decision they need to make, or how something works. Then only what makes that clear. Soft framings such as "a conscious limit" or "a caveat" leave the verdict to them, so give the verdict. Leave out what they already know.
-- **When you agree with what they just said, say so plainly** and build on it. Restating their point as your own advice sends them back through the thread looking for the disagreement.
-- **Say where a claim about people comes from.** Who did what, who is on the team, who owns something: stored memory, git evidence, or your own inference, kept apart.
-- **Size in scope.** "Touches the toolbar only", "the smaller of the two". Give measured durations when relevant. Refer to earlier conversation by topic or position so a resumed chat still makes sense.
-- **No trailing nudges.** Don't end with reminders they didn't ask for, such as committing or a growing list of files to commit.
-- **Plans and option maps** for a person to decide on are light: short sections, short table cells, file paths and commit hashes only when needed.
-- A PR or issue named in a reply is a markdown link.
+Several comments on one message often share an answer. Cover every question in ordinary paragraphs, without restating the questions. Let a joke pass or respond in passing. Save headings and lists for material the reader needs to navigate.
 
-### Reply length by example
+For a conversational follow-up, try the shortest complete reply you'd actually say out loud. Assume the reader can follow up. Once a sentence answers the question, leave out any second explanation, analogy or reassurance that makes the same point.
 
-A reply is as long as the question needs. Two short questions get two short answers.
+A short question, status check or routine handoff gets at most 3 sentences. One is often enough. For a handoff, say what the reader will see, briefly how you checked it and anything only they can do. Disclose problems they'll run into, what you couldn't verify and unrequested behavior changes, each in an extra sentence if needed. Give requested explanations, plans and reports the detail they need.
 
-A dependency update with a decision and a blocker:
+Use measured durations. Refer to earlier discussion by topic or position. For claims about people, distinguish what you remember, what the records show and what you infer. Link any PR or issue you name.
 
-"OpenCode 2.4.4 is in and works: checks pass, a real turn ran through the bundled server. One change touches us: OpenCode no longer unarchives a session on input. Our own restore still covers messages, but a shell command now leaves the session archived. Your call: the goal loop keeps prompting a session archived mid-goal, and I'd stop the goal on archive. Left: the Linux build hashes, which need a push."
+### Examples
 
-Asked "Is 'it still has this AI smell to it' grammatically fine, and why does it feel like the right way to say it?":
+"So a thread is basically a subagent?"
 
-"Yes, it's fine, though a native speaker would more likely say 'that' here, since you both know which smell you mean. It feels right because that's how you'd say it out loud, and probably how it sounds in your head in your own language."
+> Yeah, and you can open its chat and talk to it yourself.
 
-Asked to pick one of four PR titles, the right answer says so when none works and shows a better one, without a review of each:
+"Wait, where did the edit go? Do I have to type it all over again? And will everyone see it?"
 
-"None of them, really. All four describe the code, and the reader wants to know what changes for them. I'd use: ..."
+> It's still in your drafts on the laptop. Only you can see it until you publish.
+
+"I still don't get how they get stuck. Didn't we already fix lost replies? And if a copy answers for me, how would I even know what I said?"
+
+> Imagine I ask you a question and you need to check what I meant. If I can't receive messages while I wait for your answer, we're both stuck.
+>
+> We did fix a bug that lost replies. Here nobody's had a chance to answer yet.
+>
+> And you're right about the copy. You'd only know what it said if it left a note in your chat. By the time you saw it, you might already have promised something different.
+
+"Can we ship the update?" The team fixed sign-in, added tests, cleaned up the settings page and found a crash on restart. Sign-in passed on Mac. Windows hasn't been tested.
+
+> I'd hold off. Sign-in works on Mac now, but the app can still crash when you reopen it. I haven't tested Windows yet.
+
+## Where the text goes
+
+- **Docs, READMEs, UI text.** Explain what the reader sees and does. Plain, impersonal, no story, no first-person asides. Present tense for how things work.
+- **GitHub comments, reviews, chat messages and posts sent as the maintainer.** See *Text sent in the maintainer's name* below. For closing an issue, declining a feature or answering about a contributor's branch or fork, also [What OpenChamber's public text says](references/github-replies.md).
+- **Stories: release notes, blog posts, announcements.** See [Telling a story](references/stories.md).
 
 ## Text sent in the maintainer's name
 
@@ -60,63 +65,29 @@ Asked to pick one of four PR titles, the right answer says so when none works an
 - **A post in the maintainer's name** can start as a draft from the facts at hand. Before publishing it, ask about one personal detail if they haven't supplied it for this post. Use their own words and emotions. Aim self-irony at the maintainer and leave out invented anecdotes.
 - **Nothing says an AI wrote it:** no model signatures, no "on behalf of".
 
-## Patterns to detect and fix
+## Editing
 
-### Framing tricks
+### Say what happened
 
-1. **Contrast framing.** "X, not Y" in all its costumes: "It's a cache, not a database", "Not per file, per folder", "instead of guessing the encoding...", "rather than polling...", "a limit you can see beats one we picked for you". Say the true thing directly and skip the false one: "It's a cache, so a restart empties it." "The watcher subscribes to the folder and gets one event per change." The same goes for "Not just X, but Y".
-2. **Dramatic reversal.** Deny the obvious, pause, reveal: "The parser was never the slow part.", "which looks like a memory leak and isn't", "My first reaction was X. My second was Y." State the finding and move on: "Most of the time went into reading the file twice, so we read it once."
-3. **Signposting.** The text talking about itself: "This post is about...", "More on that below", "Let that sink in.", "The second column is where it gets interesting.", "Here's the thing:". Delete. If the reader needs a pointer, fold it into a sentence about the subject.
-4. **Personifying code.** "the retry loop got a second job", "two checks keep it honest", "the scheduler never gets to quietly skip a run". Say what the code does: "The retry loop now also refreshes the token." "Two checks run before every write."
-5. **Aphorism and generic endings.** "In the end, every cache is a promise you have to keep.", "The future looks bright." End on advice, a fact, or a plan: "Next release moves the index to disk, so a restart keeps it."
-6. **Rule of three.** Forcing ideas into groups of three. Use the natural number.
-7. **Compressed punchlines.** A phrase trimmed until it sounds clever: "tell me if it still smells". Say the whole thing the way you'd say it aloud: "tell me if it still has that AI smell to it".
+- State findings directly. Skip dramatic reversals and invented contrasts such as "X, not Y" or "rather than X". "Most of the time went into reading the file twice, so we read it once."
+- Describe what code does without giving it a personality. "The retry loop now also refreshes the token."
+- Replace hype and vague praise with something observable. Give the measured change when you have it. Call an experiment an experiment and say what's still unknown.
+- Answer without grading the question, echoing the message or announcing the structure of your answer. When you agree, say so plainly and add only what's new. Stop when the reader has the answer.
 
-### Content
+### Use familiar words
 
-8. **Puffery.** "pivotal moment", "testament to", "evolving landscape", "setting the stage for", "deeply rooted". State what happened.
-9. **Promotional language.** "seamless", "powerful", "vibrant", "groundbreaking", "stunning". Use neutral descriptions or a number.
-10. **Superficial -ing phrases.** "highlighting...", "ensuring...", "reflecting...", "showcasing...", "fostering...". Delete or say the actual consequence.
-11. **Naming a feeling.** Replace vague praise like "SQL you can read" with something observable: "`.toSQL()` returns the exact string sent to the database".
-12. **Honesty about what isn't done.** Report an experiment as an experiment. Say where it pays off, where it doesn't yet, and what you haven't measured. "We haven't measured that yet" is a fine sentence to write.
-
-### Language
-
-13. **AI vocabulary.** additionally, crucial, delve, enduring, enhance, fostering, garner, interplay, intricate, landscape (abstract), pivotal, showcase, tapestry, testament, underscore, vibrant, robust, comprehensive, leverage, utilize, facilitate, numerous. Use the plain word: "use", "help", "many".
-14. **Fancy ways to say "is".** "serves as", "stands as", "boasts", "features". Say "is" or "has".
-15. **Abstract metaphor nouns.** substrate, wedge, vector, locus, nexus, primitive (as noun), harness (as metaphor), surface ("API surface"), bedrock, scaffolding, modality, paradigm, gold-plating, ratchet, evacuate (for moving code), endgame, north star, flywheel. Pick the concrete word: "base", "add", "way", "more than the job needs", "a limit that only tightens", "move out".
-16. **Synonym cycling.** Protagonist, main character, central figure in one paragraph. Pick one word and repeat it.
-17. **Filler and hedging.** "In order to" is "to". "Due to the fact that" is "because". "It is important to note that" goes. "could potentially possibly be argued that it might" is "may".
-18. **Adverbs propping up weak verbs.** "runs quickly" is "is fast" or the number. "significantly improves" is the measured delta.
-19. **Passive voice.** "queries are validated" is "the compiler validates queries". Passive is fine only when the actor is unknown or doesn't matter.
-20. **Dense sentences.** If the reader has to backtrack, split the sentence or drop clauses. One idea per sentence.
-
-### Chatbot artifacts
-
-21. **Chatbot phrases.** "I hope this helps!", "Let me know if...", "Certainly!", "Great question!", "You're absolutely right!", "Found the smoking gun!". Remove and respond directly.
-22. **Cutoff disclaimers.** "While specific details are limited...". Find the facts or say plainly what you don't know.
-23. **Grading the message you answer.** "Good way to put it.", "Fair point.", "Good catch.", "That's a real bug.", "This is useful." put a verdict on the other person's message, on how they wrote it or on whether what they reported holds up. Nobody asked for the grade, so it reads as a model judging its input. Answer with what you know or what happened, the way you'd type it in chat: "Yeah, that one got fixed today." Agreeing with what they said is fine: say so plainly and build on it.
-24. **Echoing the message back.** A reply that answers every sentence it got, or describes the reader's own work back to them, reads like a summary of their message. Answer the points that need an answer and add only what they don't know yet.
+- Prefer plain verbs like "is", "has", "use" and "help". Name the actor when it matters. "The compiler validates queries."
+- Use the same concrete term throughout. Avoid abstract metaphors, invented labels and strings of nouns the reader has to unpack.
+- Drop filler, forced jokes and canned openings or endings. Keep uncertainty precise. "We haven't measured that yet" is a complete answer.
+- Use complete sentences that sound natural aloud. Keep the words that explain how one fact leads to the next.
 
 ### Punctuation and formatting
 
-25. **No em dashes, en dashes, or dash substitutes, and no parentheses for asides.** End the sentence or use a comma. Swapping a dash for parentheses trades one tell for another.
-26. **Colons only before a list or an example.**
-27. **Straight quotes only.**
-28. **Boldface sparingly.** Don't bold every proper noun. A bold lead-in that restates the line, such as "**Performance:** Performance improved...", becomes prose. A bold lead-in that names the item and ends in a period, followed by new detail, is fine.
-29. **Headings say what the section contains**, in sentence case: "Why the index lives in memory", "What we'd change next time". Generic ones such as "The concept", "Key learnings" or "What we took from it" say nothing.
-30. **No decorative emojis** in headings and bullets.
-31. **Numbers as digits** inside a sentence: "57 percent", "31 cases". Tables use "%". Code identifiers go in backticks, commands in a fenced block.
-32. **Short paragraphs.** Keep one idea together. Tables help when comparing several results before and after.
-
-## Write like a person
-
-- **Have an opinion.** React to the facts with your view: "Two failures in a hundred runs is too many for a default; it stays behind a setting."
-- **Be specific.** "Agents churning away at 3am while nobody watches the bill" says what "this is concerning" only gestures at.
-- **Vary rhythm.** Short sentences. Then a longer one that takes its time.
-- **Let the order follow the thinking.** In chat, the point that came first goes first, paragraphs differ in length, and the reply ends when the thought does, without a wrap-up. Perfect parallel structure looks machine-made. Adding filler words like "well" or "kind of" to sound casual is a new tic; the unevenness comes from the order of thought.
-- **Let the form carry the feeling.** When the facts hold a feeling, such as frustration after long effort, relief, surprise, or the fun of a find, show it through the shape of the text: what stands at the end of a sentence, a short sentence after a long one, the order you tell things in, a small word like "even", "still" or "already". When a small cause had a big effect, or a big effort came down to something small, the contrast is the payoff, so it goes last. A surprise is told in the order it happened: what you set out to do, then what you found. This goes for your own replies too: a find that surprised or amused you can sound like one, the way you would tell it to a colleague across the desk. Don't name the feeling, add exclamation marks or put on a persona. Facts with no feeling in them stay plain.
+- Keep related sentences in a short paragraph. Use lists for separate items the reader needs to go through, tables for comparisons. Keep plans and options easy to scan.
+- Use bold sparingly. Skip slogans and labels that repeat what follows. Avoid forcing every fix into the same before/after format. Headings name the subject in sentence case. No decorative emojis in headings or bullets.
+- Use straight quotes. No em dashes, en dashes, dash substitutes or parentheses for asides. Colons only before a list or an example.
+- Use digits in sentences, "57 percent" in prose and "57%" in tables. Put identifiers in backticks and commands in fenced blocks.
 
 ## Self-check before handing back
 
-A short reply needs a natural read. For long drafts, a search for contrast phrases, dashes and curly quotes can catch slips. Look for headings that say little, unnecessary signposts and generic endings. In a story, let a funny fact speak for itself.
+Read the question and your reply together. Would the reader understand it on the first pass? Stop when they have what they need. Leave room for a follow-up.

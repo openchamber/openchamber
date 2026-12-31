@@ -1,11 +1,11 @@
 import type { TurnActivityRecord } from '../../../lib/turns/types';
 import { isSkillTool, normalizeToolName } from '@/lib/opencode/tools';
 import { getRelativeFilePath } from '@/lib/path-utils';
-import { isImageFile, getToolMetadata } from '@/lib/toolHelpers';
+import { isImageFile } from '@/lib/toolHelpers';
 import { TOOL_LINK_ICON_CLASS, linkIcon, mountLinkIcon } from '../../../markdown/linkIcon';
 import { openSkillSettings } from '@/components/sections/skills/openSkillSettings';
 import {
-    getToolFilePath, getToolReadOffset, getToolShortDescription, getToolSkillEntries,
+    getStaticToolTitle, getToolFilePath, getToolReadOffset, getToolShortDescription, getToolSkillEntries,
     isActivityRunning, openStaticToolFile, openStaticToolImage, type SkillEntry,
 } from '../../../message/parts/staticToolDetails';
 import { TOOL_ICON_ACTION_CLASS, TOOL_LINK_CLASS, TOOL_ROW_DESCRIPTION_CLASS, TOOL_ROW_TITLE_CLASS } from '../../../message/parts/toolRow/toolRowStyles';
@@ -159,11 +159,11 @@ export function createStaticToolRow(input: StaticToolRowInput, context: NativeCo
     const update = ({ toolName, activities, animateTailText: animate }: StaticToolRowInput, next: NativeContext) => {
         const firstPart = activities[0]?.part;
         const presentation = firstPart?.type === 'tool' ? next.toolRows?.resolvePresentation(firstPart.tool) ?? null : null;
-        const displayName = presentation?.name ?? getToolMetadata(toolName).displayName;
         const accent = activities.length === 1 && firstPart?.type === 'tool' ? next.toolRows?.resolveAccent?.(firstPart) : undefined;
         syncColor(title, accent ?? DESCRIPTION_COLOR);
         const kind = normalizeToolName(toolName);
         const skills = getToolSkillEntries(toolName, activities, next.toolRows?.skills);
+        const displayName = presentation?.name ?? getStaticToolTitle(toolName, skills, next.i18n.t);
         icon.update(skills.length ? 'skill' : toolName, presentation, next.islands);
         const running = activities.filter(isActivityRunning);
         const awaiting = next.toolRows?.callsAwaitingPermission;

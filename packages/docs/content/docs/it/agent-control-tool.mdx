@@ -31,9 +31,7 @@ Lo strumento di controllo può elencare i progetti e le preferenze sui modelli, 
 
 Prima [aggiungi la macchina](/it/remote-instances/), attiva **Gli agenti possono usare questa macchina** nel menu della sua riga e [prepara lì il progetto](/it/projects-on-machines/). Chiedi all'agente di avviare una sessione su una macchina con un nome preciso, per esempio: "Avvia una sessione su studio e chiedile di rivedere il README." Indica i percorsi dei file relativi al progetto, così la sessione li trova nel proprio checkout.
 
-Chiedi la **selezione automatica della macchina** per scegliere, tra le macchine idonee, quella con più slot liberi per gli agenti. Anche questo computer può essere idoneo. Il risultato dice **La selezione automatica della macchina ha scelto** seguito dal nome della macchina, oppure **La selezione automatica della macchina ha scelto questo computer**.
-
-Lo strumento di controllo usa `session.create` con `target: { kind: 'node', node: 'studio' }` per una macchina indicata per nome, oppure `target: { kind: 'auto' }` per la selezione automatica. Anche [un workflow può distribuire i suoi agenti sulle macchine](/it/workflows/#eseguire-agenti-su-altre-macchine).
+`session.create` → `target: { kind: 'node', node: 'studio' }` · [un workflow può distribuire i suoi agenti sulle macchine](/it/workflows/#eseguire-agenti-su-altre-macchine)
 
 ## Attivare o disattivare gli strumenti
 

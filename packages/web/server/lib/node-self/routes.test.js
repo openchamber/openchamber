@@ -92,13 +92,12 @@ describe('what a machine answers a hub about the results it holds', () => {
     expect(listed.body.entries[0].metadata.wait).toEqual(wait);
   });
 
-  it('sets its agent slots only for a hub and only to a whole number from 1 to 64', async () => {
+  it('accepts a valid legacy update only from a hub without writing it', async () => {
     const { app, writeSlotSetting } = await createApp();
     await request(app).put('/api/openchamber/node/slots').send({ total: 3 }).expect(403);
     await request(app).put('/api/openchamber/node/slots').set('authorization', 'Bearer oc_client_a').send({ total: 0 }).expect(400);
     await request(app).put('/api/openchamber/node/slots').set('authorization', 'Bearer oc_client_a').send({ total: 3 }).expect(200);
-    expect(writeSlotSetting).toHaveBeenCalledTimes(1);
-    expect(writeSlotSetting).toHaveBeenCalledWith(3);
+    expect(writeSlotSetting).not.toHaveBeenCalled();
   });
 
   it('serves pages bounded by UTF-8 bytes and ack count in insertion order', async () => {

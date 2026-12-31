@@ -85,6 +85,18 @@ describe('a phone composer whose closed box hides the model line', () => {
 });
 
 describe('workingTailInset', () => {
+    test('the morph predicts the end move that closing the composer publishes during a turn', () => {
+        // SAFETY: the column is only a WeakMap key here, so any object stands in for it.
+        const column = {} as HTMLElement;
+        const publish = (height: number) => workingTailInset(column, recordComposerSlotHeight(column, height).tailInset, height, true);
+        publish(100);
+        settleWorkingTailInset(column);
+        const open = publish(148);
+        const predicted = composerTailInsetFor(column, 148) - composerTailInsetFor(column, 100);
+        expect(predicted).toBe(48);
+        expect(open - publish(100)).toBe(predicted);
+    });
+
     test('a send from a grown composer does not raise the end before the composer shrinks', () => {
         // SAFETY: the column is only a WeakMap key here, so any object stands in for it.
         const column = {} as HTMLElement;
@@ -114,7 +126,8 @@ describe('workingTailInset', () => {
         expect(workingTailInset(column, idle.tailInset, 160, true)).toBe(240);
         // Typing while the persistent strip is visible still uses the growth allowance.
         expect(recordComposerSlotHeight(column, 208, true, 32)).toEqual({ tailInset: 240, grown: true });
-        // Mobile morph prediction matches the published tail inset with the persistent strip.
+        // With no turn running, the morph's prediction matches the published inset.
+        workingTailInset(column, idle.tailInset, 160, false);
         expect(composerTailInsetFor(column, 208) - composerTailInsetFor(column, 160)).toBe(0);
         // Dropping the persistent strip restores the base resting height.
         expect(recordComposerSlotHeight(column, 128, true, 0)).toEqual({ tailInset: 208, grown: false });

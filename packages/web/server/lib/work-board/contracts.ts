@@ -9,7 +9,7 @@ export const LISTS = ['unfinished', 'finished'] as const;
 export type List = typeof LISTS[number];
 
 export const CAUSES = [
-  'noResult', 'idle', 'notStarted', 'asksInSession', 'needsLead', 'waits', 'toJudge', 'failed', 'machineSilent', 'squadPaused', 'noSlot', 'workerBusy',
+  'noResult', 'idle', 'notStarted', 'asksInSession', 'needsLead', 'waits', 'toJudge', 'failed', 'machineSilent', 'squadPaused', 'agentLimit', 'workerBusy',
   'dependsOn', 'lockHeld', 'stopping', 'silent', 'checkRuns', 'settlesCheck', 'waitsAcceptance', 'correctionLimit', 'agents', 'declined', 'proof', 'joining',
 ] as const;
 
@@ -27,8 +27,11 @@ interface Told {
 }
 
 export interface BoardItem extends Told {
+  result?: { conclusion?: string; summary: string; remaining?: string | undefined } | undefined;
+  wake?: string;
+  machineId?: string | undefined;
   id: string;
-  kind: 'task' | 'session' | 'run';
+  kind: 'task' | 'session' | 'run' | 'squad';
   title: string;
   outcome: string;
   state: ItemState;
@@ -64,6 +67,7 @@ export interface Spend {
 }
 
 export interface Board {
+  squadWakes?: string[];
   at: number;
   complete: boolean;
   items: BoardItem[];

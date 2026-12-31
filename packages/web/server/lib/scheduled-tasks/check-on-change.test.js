@@ -208,9 +208,18 @@ describe('checkOnChange', () => {
     expect(await server.fire(task.id)).toBe(SAME);
   });
 
-  it('without the option every finding sends the prompt', async () => {
+  it('skips unchanged findings by default', async () => {
     const server = await startServer();
     const task = await create(server, { checkOnChange: undefined });
+    expect(task.execution.checkOnChange).toBe(true);
+    found('95% full');
+    expect(await server.fire(task.id)).toBe('sent');
+    expect(await server.fire(task.id)).toBe(SAME);
+  });
+
+  it('sends every finding when checkOnChange is explicitly false', async () => {
+    const server = await startServer();
+    const task = await create(server, { checkOnChange: false });
     expect(task.execution).not.toHaveProperty('checkOnChange');
     found('95% full');
     expect(await server.fire(task.id)).toBe('sent');

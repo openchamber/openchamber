@@ -175,6 +175,15 @@ describe('settings helpers', () => {
     expect(section?.filter?.kinds).toEqual(['lead']);
   });
 
+  it('ignores legacy machine limits and preserves them on disk during unrelated saves', () => {
+    const helpers = createTestHelpers();
+    const changes = helpers.sanitizeSettingsUpdate({ nodeAgentSlots: 1, autoIncludesLocal: false });
+    expect(changes).not.toHaveProperty('nodeAgentSlots');
+    const saved = helpers.mergePersistedSettings({ nodeAgentSlots: 6 }, changes);
+    expect(saved).toMatchObject({ nodeAgentSlots: 6, autoIncludesLocal: false });
+    expect(helpers.formatSettingsResponse(saved)).not.toHaveProperty('nodeAgentSlots');
+  });
+
   it('round-trips section order and preserves it across unrelated writes', () => {
     const helpers = createTestHelpers();
     const changes = helpers.sanitizeSettingsUpdate({ workStatusSectionOrder: ['mcp', 'session', 'mcp', null, ''] });
@@ -1158,7 +1167,6 @@ describe('settings registry gate', () => {
   // stops accepting a key the registry still lists — that is the drift the
   // registry exists to end.
   const validValues = {
-    nodeAgentSlots: 4,
     nodeIcon: 'laptop',
     autoIncludesLocal: false,
     nodeProjectsRoot: '~/projects',

@@ -124,6 +124,8 @@ import { tooltipsChatI18n } from './tooltips-chat.i18n';
 
 export const dict: Record<I18nKey, string> = {
   'chat.activity.title': 'Atividade da sessão',
+  'chat.activity.titleMore': 'Atividade da sessão, mais {count}',
+  'chat.activity.status': 'Detalhes do status',
   'chat.activity.permission': 'Permissão',
   'chat.activity.question': 'Pergunta',
   'chat.activity.queue': '{count} na fila',
@@ -1991,6 +1993,9 @@ export const dict: Record<I18nKey, string> = {
   'chat.prWatch.status.failed': 'uma verificação falhou',
   'chat.prWatch.status.waking': 'acordando o agente',
   'chat.prWatch.actions.stop': 'Parar de acompanhar',
+  'chat.prWatch.status.open': 'sem resultados de verificações',
+  'chat.prWatch.status.unknown': 'aguardando o primeiro resultado',
+  'chat.prWatch.actions.stopOne': 'Parar de acompanhar {reference}',
   'chat.prWatch.actions.stopAll': 'Parar todos',
   'chat.prWatch.toast.stopFailed': 'Não foi possível contatar o servidor para parar de acompanhar. Tente novamente.',
   'chat.extensionWait.title': 'Aguardando {title}',
@@ -3575,6 +3580,7 @@ export const dict: Record<I18nKey, string> = {
   'chat.permissionCard.summary.grep': "Pesquisar no conteúdo dos arquivos",
   'chat.permissionCard.summary.webfetch': "Abrir uma página da web",
   'chat.permissionCard.summary.websearch': "Pesquisar na web",
+  'chat.tool.readSkill': 'Ler skill',
   'chat.permissionCard.summary.skill': "Carregar uma skill",
   'chat.permissionCard.summary.tool': "Usar {tool}",
   'chat.permissionCard.summary.inPath': "em {path}",

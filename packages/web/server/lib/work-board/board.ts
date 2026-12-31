@@ -5,14 +5,16 @@ import { boardInput, inputError, LISTS, type Board, type BoardItem } from './con
 import { runDetails, sessionDetails, taskDetails } from './details.js';
 import { applyMark, canJudge, createMarks } from './marks.js';
 import { boardText, itemText, listOf, listText } from './render.js';
+import { queueSummary } from './queue-summary.js';
 import { runItem, type Run } from './run-items.js';
 import { sessionItems, type Team } from './session-items.js';
-import { squadItems, type Squad } from './squad-items.js';
+import { squadDetail, squadItem, squadItems, type Squad } from './squad-items.js';
+import { activeBatches, showWakes, type Wakes } from './wakes.js';
 
 export interface BoardSources {
   readLastReply?: (sessionId: string, assignmentId: string) => Promise<string | null>;
   readTeam: (owner: string) => Promise<Team>;
-  readSquads: (owner: string, id?: string) => { squads: Squad[]; closedTasks: number; followUps: ReadonlySet<string> };
+  readSquads: (owner: string, id?: string) => { squads: Squad[]; closedTasks: number; followUps: ReadonlySet<string>; unread?: string[] };
   readRuns: (owner: string) => Promise<readonly Run[]>;
 }
 interface Options extends BoardSources {
@@ -54,13 +56,14 @@ export const createWorkBoard = ({ readTeam, readSquads, readRuns, readLastReply,
       Promise.resolve().then(() => readSquads(owner)).catch(failed('squads')),
       readRuns(owner).catch(failed('workflow runs')),
     ]);
+    for (const title of squads?.unread ?? []) unread.push(`squad "${title}"`);
     return { team, ...squads ?? NO_SQUADS, runs: runs ?? [], unread };
   };
 
-  const project = (owner: string, { team, squads, closedTasks, followUps, runs, unread }: Awaited<ReturnType<typeof gather>>): Board => {
+  const project = (owner: string, { team, squads, closedTasks, followUps, runs, unread }: Awaited<ReturnType<typeof gather>>, units = false): Board => {
     const at = now();
     const judged = marks.read(owner);
-    const found = [...squads.flatMap((squad) => squadItems(squad, at)), ...(team ? sessionItems(team) : []), ...runs.map(runItem)]
+    const found = [...squads.flatMap((squad) => units ? [squadItem(squad)] : squadItems(squad, at)), ...(team ? sessionItems(team) : []), ...runs.map(runItem)]
       .map((item): BoardItem => (item.state === 'submitted' && followUps.has(`${item.id}@${item.attempts}`) ? { ...item, state: 'landed', why: 'a follow-up task took it over', cause: undefined } : item));
     const items = found.map((item) => applyMark(item, judged.get(item.id)));
     return {
@@ -78,7 +81,9 @@ export const createWorkBoard = ({ readTeam, readSquads, readRuns, readLastReply,
         continue;
       }
       if (given === 'finished') {
-        const seen = listOf(items, given).filter((item) => canJudge(item) && now() - (item.resultAt ?? 0) > UNSEEN_MS);
+        const candidates = listOf(items, given).filter(canJudge);
+        const seen = candidates.filter(item => now() - (item.resultAt ?? 0) > UNSEEN_MS);
+        if (seen.length < candidates.length && seen.length) refused.push(`${candidates.length - seen.length} finished within the last 5 minutes`);
         for (const item of seen) accepted.set(item.id, item);
         if (!seen.length) refused.push('nothing finished more than 5 minutes ago is left to mark');
         continue;
@@ -103,14 +108,17 @@ export const createWorkBoard = ({ readTeam, readSquads, readRuns, readLastReply,
     ];
   };
 
-  const detail = async (owner: string, given: string) => {
+  const detail = async (owner: string, given: string, wakes?: Wakes) => {
     const sources = await gather(owner);
     const at = now();
     const closed = /^(?:squad|pool)_[^/]+/.exec(given)?.[0];
     if (closed && !sources.squads.some(({ pool }) => pool.poolId === storedId(closed))) {
       sources.squads = [...sources.squads, ...readSquads(owner, storedId(closed)).squads];
     }
+    const unit = sources.squads.find(({ pool }) => closed === given && storedId(given) === pool.poolId);
+    if (unit) return squadDetail(unit, at);
     const { items } = project(owner, sources);
+    if (wakes) showWakes(owner, items, wakes, sources.squads);
     const found = find(items, given);
     const [item] = found;
     if (!item) throw createError(`No item ${given} on your board. An id is squad_…/task-key, ses_… or wf_…; lead.board with no parameters shows them.`, 404);
@@ -130,20 +138,35 @@ export const createWorkBoard = ({ readTeam, readSquads, readRuns, readLastReply,
     return itemText(item, details, at);
   };
 
-  const execute = async (owner: string, input: Input) => {
+  const execute = async (owner: string, input: Input, wakes?: Wakes) => {
     const parsed = boardInput.safeParse({ item: input.item, judged: input.judged });
     if (!parsed.success) throw createError(inputError(parsed.error), 400);
     const { item, judged } = parsed.data;
     const list = LISTS.find((name) => name === item);
-    if (item && !list) return { item: await detail(owner, item) };
+    if (item && !list) return { item: await detail(owner, item, wakes) };
     const sources = await gather(owner);
-    const board = project(owner, sources);
+    const board = project(owner, sources, Boolean(wakes) || sources.squads.some(s => s.pool.requests));
+    if (wakes) board.squadWakes = showWakes(owner, board.items, wakes, sources.squads);
     if (list) return { board: listText(board, list) };
-    if (!judged) return { board: boardText(board) };
+    const { header, footer } = queueSummary(sources.squads);
+    const at = now();
+    const late = sources.squads.flatMap(({ pool }) => pool.messages.flatMap(({ at: sent, peer, text }) =>
+      peer?.incoming && !peer.seen && !peer.answered && at - sent > 600000 ? [{
+        sent, line: `Unanswered between squads: "${peer.title}" asked "${pool.title}" ${Math.floor((at - sent) / 60000)} min ago: ${Array.from(text.replace(/\s+/g, ' ')).slice(0, 80).join('')}`,
+      }] : []));
+    const end = [...late.sort((a, b) => a.sent - b.sent).slice(0, 3).map(m => m.line), footer].filter(Boolean).join('\n');
+    if (!judged) return { board: boardText(board, [], header, end) };
     const notes = judge(owner, board, judged);
-    return { board: boardText(project(owner, sources), notes) };
+    const updated = project(owner, sources, Boolean(wakes) || sources.squads.some(s => s.pool.requests));
+    if (wakes) updated.squadWakes = showWakes(owner, updated.items, wakes, sources.squads);
+    return { board: boardText(updated, notes, header, end) };
   };
 
-  return { execute, items: async (owner: string) => project(owner, await gather(owner)) };
+  return {
+    execute,
+    items: async (owner: string) => project(owner, await gather(owner)),
+    units: async (owner: string) => project(owner, await gather(owner), true),
+    batches: (owner: string) => activeBatches(readSquads(owner).squads),
+  };
 };
 export type WorkBoard = ReturnType<typeof createWorkBoard>;

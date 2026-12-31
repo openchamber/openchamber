@@ -123,6 +123,8 @@ import { tooltipsChatI18n } from './tooltips-chat.i18n';
 
 export const dict = {
   'chat.activity.title': 'Session activity',
+  'chat.activity.titleMore': 'Session activity, {count} more',
+  'chat.activity.status': 'Status details',
   'chat.activity.permission': 'Permission',
   'chat.activity.question': 'Question',
   'chat.activity.queue': '{count} queued',
@@ -1972,6 +1974,9 @@ export const dict = {
   'chat.prWatch.status.failed': 'a check failed',
   'chat.prWatch.status.waking': 'waking the agent',
   'chat.prWatch.actions.stop': 'Stop watching',
+  'chat.prWatch.status.open': 'no check results',
+  'chat.prWatch.status.unknown': 'waiting for the first result',
+  'chat.prWatch.actions.stopOne': 'Stop watching {reference}',
   'chat.prWatch.actions.stopAll': 'Stop all',
   'chat.prWatch.toast.stopFailed': 'Could not reach the server to stop watching. Try again.',
   'chat.extensionWait.title': 'Waiting on {title}',
@@ -3563,6 +3568,7 @@ export const dict = {
   'chat.permissionCard.summary.grep': "Search file contents",
   'chat.permissionCard.summary.webfetch': "Open a web page",
   'chat.permissionCard.summary.websearch': "Search the web",
+  'chat.tool.readSkill': 'Read Skill',
   'chat.permissionCard.summary.skill': "Load a skill",
   'chat.permissionCard.summary.tool': "Use {tool}",
   'chat.permissionCard.summary.inPath': "in {path}",

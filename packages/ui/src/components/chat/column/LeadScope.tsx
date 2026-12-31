@@ -6,18 +6,16 @@ import { Button } from '@/components/ui/button';
 import { ResizableSidebarColumn } from '@/components/ui/ResizableSidebarColumn';
 import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
 import { Spinner } from '@/components/ui/spinner';
-import { useElementSize } from '@/hooks/useElementSize';
 import { useTeamWork } from './useTeamWork';
 import { useSquadQueue } from '@/hooks/usePoolDetails';
 import { useWidthAtLeast } from '@/hooks/useWidthAtLeast';
 import { useLeadNavigation } from '@/hooks/useLeadNavigation';
-import { LeadPageValues, useLeadPages, usePageValue } from '@/hooks/useLeadPages';
+import { LeadPageValues, useLeadPages } from '@/hooks/useLeadPages';
 import { isVSCodeRuntime } from '@/lib/desktop';
 import { useI18n } from '@/lib/i18n';
 import { locationOf } from '@/lib/locations/location';
 import { useNodeMark } from '@/lib/locations/nodes-store';
 import { useSpaceNameOf } from '@/lib/spaces/space-mark';
-import { cn } from '@/lib/utils';
 import { useUIStore } from '@/stores/useUIStore';
 import { LeadBoard, LeadTotal } from './LeadBoard';
 import type { BoardNeeds } from './overviewWork';
@@ -30,7 +28,6 @@ import { LeadSidebar, type LeadPage } from './LeadSidebar';
 import { useLeadDate } from './useLeadDate';
 import type { OverviewState } from './useOverview';
 
-const CLAMP_PX = 104;
 const SIDEBAR_PX = 244;
 const clampSidebar = (value: number) => Math.max(200, Math.min(360, value));
 const NO_SQUADS: NonNullable<OverviewState['data']>['pools'] = [];
@@ -42,22 +39,6 @@ function PageLink({ icon, title, onClick, ...rest }: { icon: IconName; title: st
     <span className="font-medium">{title}</span>
     <Icon name="arrow-right-s" aria-hidden="true" className="ms-auto size-4 shrink-0 text-muted-foreground transition-colors group-hover/lead-link:text-foreground" />
   </button>;
-}
-
-function Clamped({ children }: { children: React.ReactNode }) {
-  const { t } = useI18n();
-  const [open, setOpen] = usePageValue('summary');
-  const [content, size] = useElementSize<HTMLDivElement>();
-  const long = (size?.height ?? 0) > CLAMP_PX * 1.25;
-  const folded = long && !open;
-  return <>
-    <div className={cn(folded && 'overflow-clip [mask-image:linear-gradient(to_bottom,#000_70%,transparent)]')} style={folded ? { maxHeight: CLAMP_PX } : undefined}>
-      <div ref={content}>{children}</div>
-    </div>
-    {long ? <Button variant="link" size="xs" aria-expanded={!folded} className="h-auto min-h-6 px-0 pointer-coarse:min-h-9" onClick={() => setOpen(open ? 0 : 1)}>
-      {t(folded ? 'inlineComment.actions.showMore' : 'inlineComment.actions.showLess')}
-    </Button> : null}
-  </>;
 }
 
 function SummarySettings({ directory }: { directory: string }) {
@@ -104,6 +85,7 @@ function LeadPages({ overview, sessionId, directory, onNavigate, needs, digestAt
   const squads = brief || overall || review ? undefined : selection;
   const entry = squads?.entry;
   const queue = useSquadQueue({ sessionId, directory, poolId: entry?.poolId, selectedKey: entry?.key,
+    peers: entry && pools.filter(p => p.running && p.poolId !== entry.poolId).map(p => `${p.poolId}:${p.revision}`).join(','),
     revision: pools.find(({ poolId }) => poolId === entry?.poolId)?.revision });
   const available = !isVSCodeRuntime();
   const showReview = available && Boolean(data?.strategy.enabled || data?.strategy.lastReviewAt != null);
@@ -124,7 +106,7 @@ function LeadPages({ overview, sessionId, directory, onNavigate, needs, digestAt
         {data.summaryOutdated ? `${t('walkthrough.stop.staleShort')} · ` : null}{date(data.summaryAt)}
       </time> : null}
     </h3>
-    {intro ? <Clamped><SimpleMarkdownRenderer content={intro} className="typography-meta text-foreground [&_p]:my-0 [&_p]:leading-relaxed" enableFileReferences={false} /></Clamped> : null}
+    {intro ? <SimpleMarkdownRenderer content={intro} className="typography-meta text-foreground [overflow-wrap:anywhere] [&_p]:my-0 [&_p]:leading-relaxed" enableFileReferences={false} /> : null}
     {error ? <div role="status" className="typography-meta text-muted-foreground">
       {intro ? t('chat.leadDigest.summary.updateFailed') : modelHint ?? t('chat.leadDigest.summary.failed')}
       {intro && modelHint ? ` ${modelHint}` : null}

@@ -10,6 +10,9 @@ import { createWatchServer } from './server.js';
 import { createModelSwitchOwnerNotice } from '../limit-failover/owner-notice.js';
 import { prepareWake } from './handoff.js';
 import { routeAssignments } from '../openchamber-control/assignment-routing.js';
+import { createLeadActions } from '../session-lead/actions.js';
+import { createWorkBoard } from '../work-board/board.js';
+import { batchResult, rememberEndings } from '../pools/task-ending.js';
 
 const owner = 'ses_parent';
 let directory;
@@ -214,14 +217,22 @@ describe('a lead that started no watch', () => {
     expect(sent).toEqual([]);
   });
 
-  it('queues a question, a missing result and an explicit answer behind the current publish turn', async () => {
-    live({ [owner]: { type: 'running' } });
+  it.each(['active', 'queued'])('combines alerts behind an %s turn', async state => {
+    const active = state === 'active' ? { [owner]: { type: 'running' } } : {};
+    const inbox = state === 'queued' ? [{ type: 'user' }] : [];
+    live(active, inbox);
     await accept('decision', 'needs-decision', 'ses_question');
     await runtime.reports.accept(owner, 'missing', report(undefined, 'Stopped', 'ses_missing'), true);
     prepareWake('session.send', { wakeOnDone: true }, owner, true, runtime).assigned({ sessionId: 'ses_one', promptDispatched: true });
     await accept('requested', 'done', 'ses_one');
     await drained();
-    expect(sent).toHaveLength(3);
+    expect(sent).toHaveLength(0);
+    delete active[owner];
+    inbox.length = 0;
+    runtime.processPayload({ type: 'session.idle', properties: { sessionID: owner } });
+    await drained();
+    expect(sent).toHaveLength(1);
+    expect(sent[0].text).toMatch(/decision[\s\S]*without a result[\s\S]*ses_one/);
     expect(sent.every(message => message.delivery === 'queue' && message.resume)).toBe(true);
   });
 
@@ -318,12 +329,12 @@ describe('a lead that started no watch', () => {
     expect(await runtime.reports.acceptNote(owner, note)).toBe(true);
     expect(await runtime.reports.acceptNote(owner, note)).toBe(true);
     await later(2);
-    expect(sent).toHaveLength(2);
+    expect(sent.reduce((n, m) => n + m.metadata.count, 0)).toBe(2);
     expect(sent.every(m => m.text.includes('stopped without a result'))).toBe(true);
     expect(sent.every(m => m.text.includes('Last assistant message') && !m.text.includes('Full report'))).toBe(true);
     expect(runtime.reports.pendingChildren(owner)).toEqual([]);
     await later(30);
-    expect(sent).toHaveLength(2);
+    expect(sent.reduce((n, m) => n + m.metadata.count, 0)).toBe(2);
   });
 
   it('leaves a regular owner’s squad alone and blocks batch and immediate report subscriptions for leads', async () => {
@@ -350,9 +361,68 @@ describe('a lead that started no watch', () => {
   }, execute);
   const send = (execute, sessionId, wakeOnDone) => dispatch(execute)('session.send', { sessionId, prompt: 'Build', wakeOnDone }, '/repo', { contextSessionId: owner });
 
+  it.each([true, false])('changes a running session from %s while retaining its report', async initial => {
+    const db = openOrchestrator(directory);
+    const member = { sessionId: 'ses_one', state: 'working', stateSince: now, subtree: {}, assignments: 1 };
+    const createError = message => new Error(message);
+    const board = createWorkBoard({
+      database: () => db, createError,
+      readTeam: async () => ({ complete: true, members: [member], totals: { lead: {} } }),
+      readRuns: async () => [], readSquads: () => ({ squads: [], closedTasks: 0, followUps: new Set() }),
+    });
+    const actions = createLeadActions({ board, createError, getSession: async id => ({ id, metadata: { openchamber: { lead: { at: 1 } } } }) });
+    const call = (name, input = {}) => actions.execute(name, input, owner, undefined, runtime.wakes);
+    try {
+      await send(async () => ({ sessionId: member.sessionId, promptDispatched: true, resultDelivery: { status: 'scheduled' } }), member.sessionId, initial ? undefined : false);
+      expect((await call('lead.board')).board).toContain(`finish wake: ${initial ? 'on' : 'off'}`);
+      await call('lead.wake', { item: member.sessionId, wakeOnDone: !initial });
+      await expect(call('lead.wake', { item: 'ses_stranger', wakeOnDone: true })).rejects.toThrow(/running session/);
+      await accept('built', 'done', member.sessionId, 'Built the app');
+      await drained();
+      expect(sent).toHaveLength(initial ? 0 : 1);
+      expect(runtime.read(owner, {}).events[0].text).toContain('Built the app');
+    } finally {
+      db.close();
+    }
+  });
+
+  it('can leave a continuation on the board even when its earlier prompt requested a wake', async () => {
+    const sentPrompt = async () => ({ sessionId: 'ses_one', promptDispatched: true, resultDelivery: { status: 'pending' } });
+    await send(sentPrompt, 'ses_one', true);
+    await accept('asks', 'needs-decision', 'ses_one');
+    await drained();
+    await send(sentPrompt, 'ses_one', false);
+    await accept('built', 'done', 'ses_one');
+    await drained();
+    expect(sent).toHaveLength(1);
+    expect(runtime.read(owner, {}).events.map(event => event.state)).toEqual(['needs-decision', 'done']);
+  });
+
+  it('accounts for a silent remote machine and cancellation, without waiting for rework or follow-ups', async () => {
+    const item = 'squad_abc#1';
+    const pool = { poolId: 'pool_abc', goal: 'Test build', tasks: [
+      { key: 'a', batch: 1, state: 'done', outcome: 'pass' },
+      { key: 'b', batch: 1, state: 'running', attempt: { placed: { name: 'Linux' }, progressAt: 1 } },
+      { key: 'c', batch: 1, state: 'cancelled', reason: 'withdrawn' },
+      { key: 'extra', state: 'running' },
+    ] };
+    runtime.started(owner, [{ item, choice: {} }]);
+    rememberEndings(pool);
+    expect(batchResult(pool, item)).toBeUndefined();
+    pool.tasks[0].state = 'queued';
+    pool.tasks[1].attempt.stallAt = 10;
+    rememberEndings(pool);
+    work.completed.push({ item, text: batchResult(pool, item) });
+    work.busy = false;
+    await drained();
+    expect(sent).toHaveLength(1);
+    expect(sent[0].text).toMatch(/2 of 3 finished[\s\S]*Linux silent[\s\S]*withdrawn/);
+  });
+
   it('releases a group slot if a member never starts and ignores subsequent unrelated results from it', async () => {
     const choice = { group: 'retry', total: 2, note: 'Compare targets' };
-    await send(async () => ({ sessionId: 'ses_one', promptDispatched: true }), 'ses_one', choice);
+    await expect(send(vi.fn(), 'ses_one', choice)).rejects.toThrow(/true, false/);
+    runtime.started(owner, [{ item: 'ses_one', choice }]);
     await accept('one', 'done', 'ses_one');
     await expect(send(async () => { throw new Error('No slot'); }, 'ses_rejected', choice)).rejects.toThrow('No slot');
     await send(async () => ({ sessionId: 'ses_failed', promptDispatched: false }), 'ses_failed', choice);
@@ -391,8 +461,7 @@ describe('a lead that started no watch', () => {
     expect(sent.map(s => s.text)).toEqual([expect.stringContaining('Compare packages')]);
   });
 
-  it.each(['failed', 'cancelled'])('finishes a group even when a %s member beats its dispatch receipt', async state => {
-    const choice = { group: 'fast', total: 2, note: 'Read both' };
+  it.each(['failed', 'cancelled'])('wakes by default even when a %s member beats its dispatch receipt', async state => {
     await send(async () => {
       if (state === 'failed') await accept('early', state, 'ses_fast');
       else {
@@ -401,27 +470,22 @@ describe('a lead that started no watch', () => {
         await runtime.reports.accept(owner, 'early', message, true);
       }
       return { sessionId: 'ses_fast', promptDispatched: true };
-    }, 'ses_fast', choice);
-    await send(async () => ({ sessionId: 'ses_last', promptDispatched: true }), 'ses_last', choice);
-    await accept('last', 'done', 'ses_last');
+    }, 'ses_fast');
     await drained();
-    expect(sent.filter(s => s.text.includes('Read both'))).toHaveLength(1);
+    expect(sent).toHaveLength(1);
+    expect(sent[0].text).toContain('ses_fast');
   });
 
   it('waits for a whole mixed group even when the first result beats registration of the second and the server restarts', async () => {
     const wakeOnDone = { group: 'release', total: 2, note: 'Compare both builds' };
-    const call = prepareWake('session.create', { ownWork: true, wakeOnDone }, owner, true, runtime);
-    expect(call.input.returnResult).toBe(true);
-    call.assigned({ sessionId: 'ses_one', promptDispatched: true });
+    runtime.started(owner, [{ item: 'ses_one', choice: wakeOnDone }]);
     expect(() => prepareWake('session.send', { wakeOnDone: { ...wakeOnDone, total: 3 } }, owner, true, runtime)).toThrow(/expects 2/);
     await accept('a', 'done', 'ses_one');
+    runtime.started(owner, [{ item: 'squad_1/build', choice: wakeOnDone }]);
     await drained();
     expect(sent).toEqual([]);
     runtime.stop();
     runtime = start();
-    const squad = prepareWake('squad.enqueue', { squad: { tasks: [{ key: 'build', wakeOnDone }] } }, owner, true, runtime);
-    expect(squad.input.squad.tasks).toEqual([{ key: 'build' }]);
-    squad.assigned({ squadId: 'squad_1' });
     work.completed.push({ item: 'squad_1/build', text: 'Linux passed' });
     await drained();
     await drained();

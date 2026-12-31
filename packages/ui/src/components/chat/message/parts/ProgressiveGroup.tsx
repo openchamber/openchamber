@@ -8,7 +8,7 @@ import { MinDurationShineText } from './MinDurationShineText';
 import { FileTypeIcon } from '@/components/icons/FileTypeIcon';
 import { Text } from '@/components/ui/text';
 import { getToolIcon } from './toolPresentation';
-import { getToolMetadata, isImageFile } from '@/lib/toolHelpers';
+import { isImageFile } from '@/lib/toolHelpers';
 import { Icon } from '@/components/icon/Icon';
 import { HoverTooltip } from '@/components/ui/row-tooltip';
 import { useI18n } from '@/lib/i18n';
@@ -25,7 +25,7 @@ import { areRenderRelevantPartsEqual } from '../renderCompare';
 import { LinkFavicon } from '../../markdown/LinkFavicon';
 import { getRelativeFilePath } from '@/lib/path-utils';
 import {
-    getToolFilePath, getToolReadOffset, getToolShortDescription, getToolSkillEntries,
+    getStaticToolTitle, getToolFilePath, getToolReadOffset, getToolShortDescription, getToolSkillEntries,
     isActivityRunning, openStaticToolFile, openStaticToolImage,
 } from './staticToolDetails';
 import { TOOL_ICON_ACTION_CLASS, TOOL_LINK_CLASS, TOOL_ROW_DESCRIPTION_CLASS, TOOL_ROW_TITLE_CLASS } from './toolRow/toolRowStyles';
@@ -118,7 +118,6 @@ const StaticToolRowInner: React.FC<{
     const transcriptDirectory = useChatTranscriptDirectory();
     const resolveAccent = useGuestToolAccents(transcriptDirectory ?? undefined);
     const accent = activities.length === 1 && firstPart?.type === 'tool' ? resolveAccent?.(firstPart) : undefined;
-    const displayName = presentation?.name ?? getToolMetadata(toolName).displayName;
     const normalizedToolName = normalizeToolName(toolName);
     const runtime = React.useContext(RuntimeAPIContext);
     const mobileActions = useMobileAppActions();
@@ -126,6 +125,7 @@ const StaticToolRowInner: React.FC<{
     const skills = useSkillsStore((state) => selectSkillsForDirectory(state, transcriptDirectory ?? currentDirectory));
     const hasRunningActivity = React.useMemo(() => activities.some((activity) => isActivityRunning(activity)), [activities]);
     const skillEntries = React.useMemo(() => getToolSkillEntries(toolName, activities, skills), [activities, skills, toolName]);
+    const displayName = presentation?.name ?? getStaticToolTitle(toolName, skillEntries, t);
     const isSkillGroup = skillEntries.length > 0 || isSkillTool(toolName);
     const isReadGroup = normalizedToolName === 'read' && !isSkillGroup;
     const icon = getToolIcon(isSkillGroup ? 'skill' : toolName, presentation);

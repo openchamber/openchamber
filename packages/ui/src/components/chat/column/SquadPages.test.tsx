@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, test } from 'bun:test';
+import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test';
 import { plugin } from 'bun';
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -65,9 +65,64 @@ const base = { sessionId: 'ses', poolId: 'pool', revision: 1 };
 const tasksOf = (...tasks: Partial<SquadRow>[]) => queueSchema.parse({ ...base, tasks: tasks.map((task) => ({ role: 'execute', waiting: [], ...task })) });
 const nothing = () => {};
 
+test('names the other squad on both sides of a coordinator exchange', async () => {
+  const peer = { title: 'Library', squadId: 'squad_peer' };
+  const request = spyOn(globalThis, 'fetch').mockImplementation(async input => Response.json(String(input).includes('openchamber/control') ? { ...base, messages: [
+    { id: 1, at: 1, from: 'coordinator', to: { agent: peer.squadId }, recipients: [peer.squadId], text: 'Need function', peer: { ...peer, incoming: false } },
+    { id: 2, at: 2, from: peer.squadId, to: { task: 'coordinator' }, recipients: ['coordinator'], text: 'Implemented', peer: { ...peer, incoming: true } },
+    { id: 3, at: 3, from: 'coordinator', to: { agent: 'lead' }, recipients: ['lead'], text: 'Need build', peer: { ...peer, incoming: false } },
+  ] } : {}));
+  try {
+    await render(<LeadPool sessionId="ses" directory="/repo" status={state => state} open={nothing} navigate={nothing} replace={nothing}
+      pools={[{ poolId: 'pool', revision: 1, goal: 'Consumer', state: 'running', total: 1, done: 0, running: 1, blocked: 0 }]}
+      page={{ squads: true, entry: { poolId: 'pool', view: 'messages' } }} queue={{ data: tasksOf(), failed: false, reload: nothing }} />);
+    expect(/Library.*Need function.*Library.*Implemented/s.test(host.textContent ?? '')).toBe(true);
+    expect(host.textContent).not.toContain(peer.squadId);
+    expect(host.querySelectorAll('article')[2]?.querySelector('header')?.textContent).toContain('Lead');
+  } finally {
+    request.mockRestore();
+  }
+});
+
+test('shows the squad conclusion and handoff before the task list', async () => {
+  const data = queueSchema.parse({ ...tasksOf({ key: 'build', state: 'done', title: 'Package' }),
+    result: { conclusion: 'partly', summary: 'Linux works', evidence: ['topic at abc123'], remaining: 'Windows untested', decision: 'Choose runner' } });
+  await render(<LeadPool sessionId="ses" directory="/repo" status={state => state} open={nothing} navigate={nothing} replace={nothing}
+    pools={[{ poolId: 'pool', revision: 1, goal: 'Audit', state: 'done', total: 1, done: 1, running: 0, blocked: 0 }]}
+    page={{ squads: true, entry: { poolId: 'pool', view: 'tasks' } }} queue={{ data, failed: false, reload: nothing }} />);
+  expect(/Goal partly met.*Linux works.*topic at abc123.*Windows untested.*Choose runner.*Package/s.test(host.textContent ?? '')).toBe(true);
+});
+
 const showList = (...tasks: Partial<SquadRow>[]) => render(<LeadPool sessionId="ses" directory="/repo" status={(state) => state} open={nothing} navigate={nothing} replace={nothing}
   pools={[{ poolId: 'pool', revision: 1, goal: 'Audit', state: 'running', total: 2, done: 1, running: 1, blocked: 0 }]}
   page={{ squads: true, entry: { poolId: 'pool', view: 'tasks' } }} queue={{ data: tasksOf(...tasks), failed: false, reload: nothing }} />);
+
+test('the squad tabs keep readable titles and use a neutral label for old servers', async () => {
+  const data = tasksOf(
+    { key: 'a', title: 'Transfer project files', state: 'running', startedAt: Date.now() - 10000 },
+    { key: 'b', title: 'Verify project history', state: 'queued', dependencies: ['a'], waiting: ['a'] },
+    { key: 'c', state: 'running', startedAt: Date.now() - 5000 },
+  );
+  for (const view of ['tasks', 'graph', 'time'] as const) {
+    await render(<LeadPool sessionId="ses" directory="/repo" status={state => state} open={nothing} navigate={nothing} replace={nothing}
+      pools={[{ poolId: 'pool', revision: 1, goal: 'Transfer projects', state: 'running', total: 3, done: 0, running: 2, blocked: 0 }]}
+      page={{ squads: true, entry: { poolId: 'pool', view } }} queue={{ data, failed: false, reload: nothing }} />);
+    expect(host.textContent).toContain('Transfer project files');
+    if (view !== 'time') expect(host.textContent).toContain('Verify project history');
+    expect(/Task \d/.test(host.textContent ?? '')).toBe(false);
+    expect(Array.from(host.querySelectorAll('*')).some(node => node.textContent === 'Task')).toBe(true);
+  }
+});
+
+test('queued rows explain the limit, a decision, a dependency and a busy machine', async () => {
+  await showList(...[
+    { code: 'agentLimit', count: 4, of: 4 }, { code: 'waits', name: 'Review checks' },
+    { code: 'dependsOn', name: 'Build server' }, { code: 'lockHeld', name: 'device · Check login (Mobile)' },
+  ].map((cause, i) => ({ key: `queued${i}`, title: `Queued ${i}`, state: 'queued' as const, reasons: [cause] })));
+  for (const expected of ['4/4', 'Decision: Review checks', 'Starts after: Build server', 'device · Check login (Mobile)']) {
+    expect(host.textContent).toContain(expected);
+  }
+});
 
 test('folded finished tasks come into view when the last open task finishes', async () => {
   await showList({ key: 'first', state: 'done' }, { key: 'second', state: 'running' });

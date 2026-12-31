@@ -7,6 +7,7 @@ import type { poolStatus } from './status.js';
 
 const readMore = 'Read full reports and evidence with squad.result and squad:{key,attempt?}. For pages use squad:{after:0,limit:5} and continue with the returned after while hasMore.';
 export const resultInput = z.strictObject({
+  all: z.literal(true).optional(),
   key: z.string().min(1).max(96).optional(), attempt: z.number().int().positive().optional(),
   after: z.number().int().nonnegative().optional(), limit: z.number().int().min(1).max(200).optional(),
 }).refine(q => !q.attempt || (q.key && q.after === undefined && q.limit === undefined), 'Use attempt with a task key and no pagination');
@@ -87,7 +88,7 @@ function page<T>(rows: T[], after = 0, limit = 200) {
 
 type TaskStatus = ReturnType<typeof poolStatus>['tasks'][number];
 function fullTask(item: Item, status: TaskStatus) {
-  const { attempt, machine: _machine, ...task } = item;
+  const { attempt, machine: _machine, resources: _resources, ...task } = item;
   return { ...task, ...status, brief: item.brief, acceptance: item.acceptance, summary: item.summary,
     question: item.question, progress: attempt?.updates?.at(-1), truncated: false };
 }

@@ -195,6 +195,18 @@ const createRuntime = async ({ dataDir, openCode = createOpenCode(), ...override
   return { runtime, openCode, dataDir: directory, emit, listeners, drain, replayAfterDelivery };
 };
 
+it('restores a failed registration from the dispatch receipt after restart', async () => {
+  const first = await createRuntime();
+  await first.runtime.deferRegistration({ parentSessionId: 'ses_parent', sessionId: 'ses_child', dispatchedAt: 10, afterIdleId: 'msg_i10', follow: true });
+  expect(first.runtime.pending()[0]).toMatchObject({ deliveryProblem: true });
+  first.runtime.stop();
+  const second = await createRuntime({ dataDir: first.dataDir, quietMs: 60_000 });
+  second.runtime.start();
+  await vi.waitFor(() => expect(second.runtime.pending()).toMatchObject([{ sessionId: 'ses_child', afterIdleId: 'msg_i10', follow: true }]));
+  expect(second.runtime.pending()[0].deliveryProblem).toBeUndefined();
+  await vi.waitFor(async () => expect(await fs.readdir(path.join(first.dataDir, 'dispatch-receipts'))).toEqual([]));
+});
+
 /** A data directory whose follower of ses_child already ended two turns without a status, so it is held the way a session without the report tool is. */
 const seedUnreported = async (entry = {}) => {
   const dataDir = await makeDataDir();
@@ -324,6 +336,159 @@ describe('a lead that chooses when to read reports', () => {
     const reported = (count) => vi.waitFor(() => expect(watch.read('ses_parent', {}).events).toHaveLength(count));
     return { ...run, openCode, sent, watch, child, end, reported };
   };
+
+  it('keeps the partial reply in the report when the owner stops a session', async () => {
+    const { openCode, child, emit, reported, watch } = await start();
+    await child('ses_one', null);
+    openCode.state.records.ses_one.push(assistant('First file checked', 20), idle('interrupted', 21));
+    emit({ type: 'session.status', properties: { sessionID: 'ses_one', status: { type: 'idle' } } });
+    await reported(1);
+    expect(JSON.stringify(watch.read('ses_parent', {}).events)).toContain('First file checked');
+  });
+
+  it.each(['success', 'failure'])('keeps provider interruptions out of Watch until real %s', async ending => {
+    let time = 10;
+    let state;
+    const calls = [];
+    const client = {
+      session: {
+        active: async () => state.active,
+        get: async ({ sessionID }) => ({ ...state.sessions[sessionID], location: { directory: '/repo' } }),
+        interrupt: async ({ sessionID }) => {
+          delete state.active[sessionID];
+          state.records[sessionID].push(idle('interrupted', ++time));
+          calls.push(['stop', sessionID]);
+          return { interrupted: true };
+        },
+        prompt: async ({ sessionID, text, id }) => {
+          calls.push(['prompt', sessionID, text]);
+          state.records[sessionID].push({ ...user(++time), id }, { type: 'assistant', content: [], time: { created: time } });
+          state.active[sessionID] = { type: 'running' };
+        },
+      },
+      message: { list: async ({ sessionID }) => ({ data: [...state.records[sessionID]].reverse() }) },
+      shell: { list: async () => ({ data: [] }) }, experimental: { job: { list: async () => [] } },
+    };
+    const { runtime, openCode, watch, sent, emit } = await start({ now: () => time, providerClient: () => client });
+    state = openCode.state;
+    const owner = 'ses_parent';
+    const initial = 'ses_child';
+    const fresh = 'ses_fresh';
+    const handoff = { text: 'Build on branch A', directory: '/repo', authority: 'Compile only' };
+    const prepare = id => {
+      state.sessions[id] = { id, metadata: { openchamber: { kind: 'operator-child', parentID: owner } } };
+      state.unreported.add(id);
+      state.records[id] = [];
+    };
+    prepare(initial);
+    runtime.setProviderReplacement(async (parent, assignment) => {
+      expect(parent).toBe(owner);
+      expect(assignment).toMatchObject({ ...handoff, text: expect.stringContaining(handoff.text) });
+      prepare(fresh);
+      return fresh;
+    });
+    watch.started(owner, [{ item: initial, choice: {} }]);
+    await client.session.prompt({ sessionID: initial, text: handoff.text, id: 'msg_initial' });
+    state.records[initial].at(-1).content.push(
+      { type: 'tool', name: 'shell', state: { status: 'completed', input: { command: 'gh issue create' }, content: [{ type: 'text', text: 'issue/246' }] } },
+      { type: 'text', text: 'Created tracking issue' },
+    );
+    await runtime.register({ parentSessionId: owner, sessionId: initial, dispatchedAt: time, follow: true, handoff });
+    const check = id => emit({ type: 'session.status', properties: { sessionID: id, status: { type: 'idle' } } });
+    for (const [i, id] of [initial, initial, fresh].entries()) {
+      time += 610000;
+      if (i === 2 && ending === 'success') {
+        delete state.active[id];
+        state.records[id].push(idle('succeeded', time));
+        state.sessions[id].metadata.openchamber.report = { state: 'done', at: time, summary: 'Built successfully' };
+        check(id);
+        break;
+      }
+      check(id);
+      await vi.waitFor(() => expect(calls.filter(c => c[0] === 'stop')).toHaveLength(i + 1));
+      check(id);
+      if (i === 2) break;
+      await vi.waitFor(() => expect(calls.at(-1)).toEqual(['prompt', i ? fresh : initial, expect.any(String)]));
+      const continuation = calls.at(-1)[2];
+      if (i) {
+        for (const part of [handoff.text, initial, 'gh issue create', 'issue/246', 'Created tracking issue', 'Verify', 'Never repeat']) {
+          expect(continuation).toContain(part);
+        }
+      } else {
+        expect(continuation).toContain('interrupted');
+        expect(continuation).not.toContain(handoff.text);
+        await runtime.noteParentMessage({
+          parentSessionId: owner, sessionId: initial, dispatchedAt: time, prompt: { id: 'msg_clarify2' },
+          handoff: { text: 'Use the existing issue', directory: '/repo' },
+        });
+        expect(runtime.pending()[0].provider).toMatchObject({ attempt: 1, handoff: {
+          text: expect.stringContaining('Use the existing issue'), authority: handoff.authority,
+        } });
+      }
+      await watch.reconcile();
+      expect(sent).toEqual([]);
+      expect(watch.read(owner, {}).events).toEqual([]);
+    }
+    await vi.waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0].text).toContain(ending === 'success' ? 'Built successfully' : 'model provider did not answer');
+    expect(watch.read(owner, {}).events).toHaveLength(1);
+    if (ending === 'success') {
+      const later = { ...handoff, text: 'Check branch B' };
+      await runtime.noteParentMessage({
+        parentSessionId: owner, sessionId: fresh, dispatchedAt: ++time, prompt: { id: 'msg_newtask1' }, handoff: later,
+      });
+      expect(runtime.pending()[0].provider).toMatchObject({ attempt: 0, handoff: later });
+    }
+  });
+
+  it.each(['plain', 'scheduled retry', 'original'])('checks an owner step after %s, restores the interrupted turn and resumes once', async mode => {
+    let time = 100;
+    const openCode = createOpenCode();
+    const { state } = openCode;
+    const id = 'ses_child';
+    state.sessions[id].metadata = { openchamber: { kind: 'operator-child', parentID: 'ses_parent' } };
+    state.unreported.add(id);
+    state.active[id] = { type: 'running' };
+    state.records[id] = [{ type: 'assistant', id: 'step', time: { created: time }, content: [] }];
+    const interrupt = vi.fn(async () => ({ interrupted: true }));
+    const prompt = vi.fn(async () => { state.active[id] = { type: 'running' }; });
+    const providerClient = () => ({
+      session: { active: async () => state.active, get: async () => ({ location: { directory: '/repo' } }), interrupt, prompt },
+      message: { list: async () => ({ data: [...state.records[id]].reverse() }) },
+      shell: { list: async () => ({ data: [] }) }, experimental: { job: { list: async () => [] } },
+    });
+    const first = await createRuntime({ openCode, providerClient, now: () => time });
+    await first.runtime.register({ parentSessionId: 'ses_parent', sessionId: id, dispatchedAt: time,
+      handoff: { text: 'Compile', directory: '/repo' } });
+    first.emit({ type: 'session.status', properties: { sessionID: id, status: { type: 'busy' } } });
+    if (mode === 'plain') {
+      await first.runtime.noteParentMessage({ parentSessionId: 'ses_parent', sessionId: id, dispatchedAt: time, prompt: { id: 'msg_clarify1' } });
+    }
+    if (mode === 'scheduled retry') {
+      Object.assign(state.records[id][0], { retry: { at: time + 720000, attempt: 1, error: { message: 'rate limited' } }, error: { message: 'rate limited' } });
+      time += 720000;
+      await vi.advanceTimersByTimeAsync(720000);
+      await first.drain();
+      expect(first.runtime.pending()[0].provider.stall).toBeUndefined();
+      expect(interrupt).not.toHaveBeenCalled();
+      time += 599999;
+      await vi.advanceTimersByTimeAsync(599999);
+      await first.drain();
+      expect(interrupt).not.toHaveBeenCalled();
+    }
+    const elapsed = mode === 'scheduled retry' ? 2 : 600001;
+    time += elapsed;
+    await vi.advanceTimersByTimeAsync(elapsed);
+    await vi.waitFor(() => expect(interrupt).toHaveBeenCalledOnce());
+    first.runtime.stop();
+    await first.runtime.flush();
+    delete state.active[id];
+    state.records[id].push(idle('interrupted', ++time));
+    const next = await createRuntime({ dataDir: first.dataDir, openCode, providerClient, now: () => time });
+    next.runtime.start();
+    await vi.waitFor(() => expect(prompt).toHaveBeenCalledOnce());
+    expect(state.synthetic).toEqual([]);
+  });
 
   it.each([
     [49, 2, false, ' · 2 compactions', 0],

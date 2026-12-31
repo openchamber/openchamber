@@ -1,5 +1,4 @@
 import { createSessionLeadServer } from './server.js';
-import { startAgentCompaction } from '../agent-context/compaction.js';
 import { createSubagentContextCallback } from '../dispatch-results/subagent-context.js';
 import { createManagedSessionKnowledgeRuntime } from '../session-knowledge/managed-runtime.js';
 import { createTeamRules } from '../session-knowledge/team-rules.js';
@@ -108,7 +107,6 @@ export const createSessionContext = ({
   sessionWarmingRuntime.start();
   const observeTeam = (hub: GlobalMessageStreamHub, parent: (nodeId: string, id: string) => string | null, ...delegations: Parameters<typeof sessionLead.observeDelegations>) => {
     sessionLead.observeDelegations(...delegations);
-    startAgentCompaction({ events: hub, indexed: (id) => index().index.get(id), quiet: lead.quiet, readSettings: lead.readInstanceSettings, client: (directory) => context.openCodeSessionClient(directory) });
     index().index.onUsage(sessionLead.usageChanged);
     index().subscribe((change) => {
       sessionLead.inventoryChanged(change);

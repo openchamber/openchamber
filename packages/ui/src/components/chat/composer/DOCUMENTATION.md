@@ -40,16 +40,39 @@ Rows register in layout effects, so for that moment the new chat has none:
 the panel then draws the old segments and no card, and matching segments
 reconcile before the next paint. Only rows with something to show register;
 without a panel around them they draw inline.
-`hooks/useActivityPillLayout.ts` measures and fits the pill,
+`hooks/useActivityPillLayout.ts` measures and draws the pill,
 `hooks/useActivityCard.ts` scrolls the revealed section into view and
-closes the card on Escape or an outside click.
+closes the card on Escape or an outside click. *How the row above the input
+shares its width* covers the pill beside the status.
 
 Single entries show their own row without a duplicate heading. Lists with
 multiple entries and requests keep collapsible sections. Expanded lists
 put group actions such as Stop all beside the heading, outside the toggle
-button. Collapsing a list also hides its group action. When Looks done
+button. A heading that falls back to the entry's label carries no count of
+its own, since that label already does. Collapsing a list also hides its
+group action. When Looks done
 is the only entry and Mark done fits, the pill has no disclosure. Narrow
 columns can still reach Mark done in the card.
+Rows in the card grow with their text and show it whole; only queued
+messages, commands and watched pull requests stay on one line. On touch screens
+up to 1024px wide, where `mobile.css` gives the rows outside the card one fixed
+height, an action stays beside a text that fits on one line with it, otherwise
+it goes below, at the end. Elsewhere actions stay beside the text while it keeps
+8rem. In the card a wait hides "Waiting on" from view and keeps it for screen
+readers.
+On the same screens the card sets the meta text size itself, because
+`mobile.css` lets the typography classes inherit there. Text and number fields
+and selects in the card stay at 16px, since iOS zooms in on smaller ones.
+A watched pull request takes one line: an icon whose shape and color are its
+state, the number and the title cut at its end. In a row at least 32rem wide the
+state follows in words. A narrower closed row keeps them for screen readers. A
+press on the text opens the row in place, with the full title and the state in
+words. The pressed line keeps its place on screen, unless the open row would
+end below the card's edge. Then the card scrolls just far enough to show it.
+With a mouse an x at the end of the line stops watching. Stopping has no undo
+and the rows are close together, so on touch the open row offers "Stop watching"
+in words instead and the line ends in a chevron. A watch without a title shows
+its state in words and doesn't open, so it keeps the x everywhere.
 Each segment reveals its row or section and scrolls it into view without
 closing the others. Clicking the current segment again, clicking outside, pressing
 Escape or using the arrow closes the card. The open sections and draft
@@ -67,11 +90,6 @@ it applies before paint and still holds while the card closes. With less room
 than the card's own insets and borders the card is hidden.
 Showing the pill, expanding sections and closing
 the card leave the transcript's scroll position and bottom spacing unchanged.
-The working indicator and return button share the pill's baseline and can
-use all the space up to the half-rem gap before its measured edge. They sit
-in a sibling layer, so the pill publishes its width as it animates and the
-rail itself is never resized for them.
-On narrow columns the lower-priority text gives way to icons and counts.
 Quick actions remain in their sections when they no longer fit. Full-screen
 editors, history search, message selection and BTW keep their
 inline rows and separate docks. Files, upload progress, video choices,
@@ -82,6 +100,62 @@ Tab switches the agent. The touch composer, on phones and tablets, has no such
 entry: its model line names the agent whenever the next message would go to
 another one, collapsed or open, so the entry would repeat it. With Auto
 selected the line names Auto, which decides the agent of each message.
+
+### How the row above the input shares its width
+
+The status (or the return button with the same words) starts the row and the
+pill ends it. `ComposerSlot` holds one `ActivityRow` (`state/activityRow.ts`,
+read through `hooks/useActivityRow.ts`) for both, and
+`planActivityRow` (`state/activityRowPlan.ts`) decides from measured widths:
+
+1. While the pill with its words fits beside the status naming the model, with
+   12em for the phrase, both show whole. A status without a model reserves
+   20em and the "Move to background" button instead, so a long phrase fits
+   beside the words too.
+2. Outside the phone layout the model goes next: the pill keeps all its words
+   while 10.5em and the "Move to background" button fit beside it. After that
+   its entries turn to icons from the last to the second, and the quick actions
+   leave. So a wide chat keeps words from before a turn until after it.
+3. Otherwise, and on phones right after step 1, every entry is an icon, requests
+   and blockers included, with its count from 2 up, and quick actions stay in
+   the card.
+4. Entries fold from the end of the order into "+N" on the arrow until the same
+   10.5em and button fit beside the pill. One entry stays. The arrow's
+   accessible name says how many are folded.
+5. The status names the model wherever it fits with the 12em beside that pill,
+   on phones too. A longer phrase that is cut takes the model out until the
+   status gets more room, as when a phone turns, or has been gone for a second.
+   A wait for a permission or an answer hides the status too.
+6. Only then does the phrase end in an ellipsis.
+
+The phone layout (`hooks/usePhoneLayout.ts`) is the mobile interface on a screen
+under 600px on its short side. The iPad app has the mobile interface with the room of a
+desktop chat, so it follows the wider rules. The same check decides a retry's
+text (`hooks/useRetryText.ts`): a phone shows one clause, wider layouts the
+attempt, the countdown and the limit's reset together.
+
+The current phrase is no input, since it changes every second or two and must
+not move the pill. `StatusRuler` in the riders lays out the two widths the
+status needs, so a change of model, language or font reaches the plan through
+the same `ResizeObserver` as the column's width. While the agent works the pill
+is measured on a copy that is gone before the next paint: hiding a label in
+the live pill and showing it again would replay its entrance. Beside a status
+the pill changes its width without a transition, because the status takes the
+room it leaves at once.
+
+A compaction reports no model, since another one can do it; the ruler keeps the
+last width then, so the pill stays as it is.
+
+The plan keeps the status for a second after it leaves, so the words do not
+flash between steps or queued turns. Another session takes its own state at
+once. While the chat idles the pill shortens its lower-priority entries first
+and leaves room for the return arrow only while that shows.
+
+The status opens the card while there is one and is no button with nothing
+pending. When it leaves or hides while it has the focus, the focus goes to the
+pill's arrow, or to the composer slot itself without one: Tab goes on from there
+and no on-screen keyboard opens. A composer kept mounted behind the
+read-only banner draws no pill or card, since the banner's rows own the row.
 
 ### Request panels
 
@@ -572,7 +646,9 @@ group), so no icon moves across the swap with 32px buttons or on the 36px
 touch floor. In both rows Send and Queue extend the hit area into the 4px
 gap and 12px of the end padding. It starts at the top of the 48px row and
 ends 3px before its bottom, where the agent picker starts. Stop keeps its
-own bounds. The disc is drawn by `.oc-action-disc` in `design-system.css`: the
+own bounds. When the open footer runs out of width, the goal counter wraps out
+of its clipped slot; then the end buttons shrink to the 36px touch floor and,
+in the narrowest footer, the gaps close up. Nothing is measured while typing. The disc is drawn by `.oc-action-disc` in `design-system.css`: the
 composer's text colour with the glyph cut out in the composer's own fill
 (`--oc-composer-foreground` over `--oc-composer-background`), flat, no ring
 or shadow. Disabled, it is a quiet tone step of the text colour with the
@@ -590,7 +666,11 @@ glyph in the muted text. Which glyph it shows:
   Steer, shell input, BTW, a waiting page and local or extension commands keep
   the send arrow because the action does not queue there.
   The alternate shortcut uses the opposite behavior for one draft:
-  Ctrl/Cmd+Enter when Enter sends, Ctrl/Cmd+Shift+Enter when Enter inserts a newline;
+  Ctrl/Cmd+Enter when Enter sends, Ctrl/Cmd+Shift+Enter when Enter inserts a newline.
+  On touch a send empties the box, which puts Stop under the finger. So for
+  400ms after a tap on Send, `lib/swallowRepeatTap.ts` drops clicks within 36px
+  of it. The listener is on the window because the open box can close into the
+  pill in between;
 - a confirmed outage: the action is disabled. Send keeps the arrow and is
   labelled "Reconnect to send", and Stop is labelled "Reconnect to stop". The
   clock is not shown, because nothing can queue while the server is
@@ -672,6 +752,8 @@ send then switches to the model shown (`shownModelFallback` in
 the one recorded on the session without a pick. Auto picks an agent per message,
 so there only a pick counts. A ready reply sends from the collapsed composer with
 one tap, so an agent or model that nobody used yet has to be in view there.
+The line sets the meta text size on its container for the same reason as the
+activity card, so its labels match the pill above.
 
 ### Why the collapsed composer hides the model line
 
@@ -2098,11 +2180,19 @@ command can leave the queue untouched and delivery can take only part of it.
   two seconds. The branch list's 30-second window has no timer of its own, so
   without these triggers a branch changed outside the app stayed on screen
   until the project changed.
-- Auto previews with the displayed model. A pending answer belongs to the
-  draft and target selection that asked for it. A later manual choice replaces
-  that selection. The pick holds no slot, so two drafts sent at once can both
-  land on a machine's last slot (known residual); agent-started Auto sessions
-  reserve theirs on the machine.
+- Visible drafts with a machine picker read machine activity and the Auto
+  preview independently on mount and every five seconds. Drafts share one
+  activity read and one preview per project and displayed model. Reopening
+  shows the last result while refreshing, even after 30 seconds. A runtime
+  switch discards both. A skeleton means the first read is pending. Unknown
+  means the reading failed, is unavailable or is older than 30 seconds on
+  the hub. A new list invalidates a missing or offline Auto destination.
+  Auto confirms the displayed destination on click and names the machine
+  actually chosen in the row and toast. Send checks that machine again and
+  never switches to another. A draft does not count as a pending start.
+  No usable remote or a known policy prohibition disables these reads.
+  A policy refusal pauses both reads until the policy changes or the draft
+  reopens.
 - In a project draft, the project name in the heading opens the picker.
   The branch trigger sits below the heading. `input/ComposerDraftTitle.tsx`
   keeps both controls with the composer and portals them into the same
@@ -2858,7 +2948,13 @@ and the composer sits under the keyboard for a few frames. The transcript rides 
 morph announces `oc:composer-morph` (`hold` with how far the transcript's end
 moves, `glide` and `release` when it runs without a keyboard), the glide holds every
 automatic end write while a transition runs, lets the geometry land in one
-step, and drives scrollTop on the same curve. Mobile browsers, Android and
+step, and drives scrollTop on the same curve. A glide in either direction
+follows the end while the content grows under it: a sent message mounts and
+gains its reply rows while the keyboard closes, and a downward glide aimed
+only once left it behind the composer until the settled event snapped it up.
+The announced distance includes the working reserve (`workingTailInset`), or
+closing the keyboard during a turn dropped the transcript once more after the
+glide. Mobile browsers, Android and
 reduced motion keep the instant swap.
 
 ### WebKit rules for the keyboard choreography

@@ -107,7 +107,7 @@ type MetadataStore = ReturnType<typeof createSessionMetadataStore>;
 type FeatureRoutesRuntime = ReturnType<typeof createFeatureRoutesRuntime>;
 type BootstrapStore = ReturnType<typeof createWorktreeBootstrapStore>;
 
-export interface SessionServiceDependencies {
+export interface SessionServiceDependencies extends Pick<CreateSessionOptions, 'indexCreated'> {
   getSessionDirectoryCanonicalizer?: SessionDirectoryCanonicalizer | null;
   chatsScope?: ReturnType<typeof createChatsScope> | null;
   readSettingsFromDiskMigrated: () => Promise<SessionSettings | null>;
@@ -1131,7 +1131,7 @@ export const createOpenChamberSessionService = (dependencies: SessionServiceDepe
       createInput.variant = selection.variant ?? null;
     }
     if (title) createInput.title = title;
-    const sessionID = await createSession(createInput);
+    const sessionID = await createSession({ ...createInput, indexCreated: dependencies.indexCreated });
     onCreated();
 
     const dispatch = await dispatchInitialPrompt(selection, beforePrompt && (() => beforePrompt(sessionID)),

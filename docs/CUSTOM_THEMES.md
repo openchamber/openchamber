@@ -235,11 +235,11 @@ A theme can bring up to two font files: put WOFF2, WOFF, TTF or OTF files of at 
 
 ### Share a theme as one file
 
-A `.octheme` file is a zip archive with one theme JSON at its top level and the picture and font files that JSON names next to it. Other files in the archive are ignored. In **Settings → Appearance**, the download button beside a custom theme saves its `.octheme` file. To install one, drop it on the theme list or choose it with **Browse themes → Choose theme file**; OpenChamber switches to the theme. Installing a theme whose ID is already installed asks before replacing it.
+A `.octheme` file is a zip archive with one theme JSON at its top level and the picture and font files that JSON names next to it. Other files in the archive are ignored. In **Settings → Appearance**, the download button beside a custom theme saves its `.octheme` file. The saved picture has no GPS, camera details or comments; its color profile stays. To install one, drop it on the theme list or choose it with **Browse themes → Choose theme file**; OpenChamber switches to the theme. Installing a theme whose ID is already installed asks before replacing it.
 
 The installed files take names owned by the theme: `<id>.json` and `<id>-background|ui|code-<hash>.<ext>`, where the hash comes from the file's contents. Deleting the theme in Settings deletes those files too, unless another theme names one of them. A file is at most 48 MB, the picture at most 16 MB and each font at most 8 MB.
 
-A web page can offer an install button for the desktop app: `openchamber://themes/install?url=<encoded https URL of the .octheme file>`. OpenChamber asks before installing, and downloads theme files by link only from `openchamber.dev` and its subdomains.
+A web page can offer an install button for the desktop app: `openchamber://themes/install?url=<encoded https URL of the .octheme file>`. OpenChamber asks before installing, and downloads theme files by link only from `openchamber.dev` and published themes in its gallery.
 
 ### Make a theme with an agent
 

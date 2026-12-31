@@ -123,6 +123,8 @@ import { tooltipsChatI18n } from './tooltips-chat.i18n';
 
 export const dict = {
   'chat.activity.title': 'פעילות בשיחה',
+  'chat.activity.titleMore': 'פעילות בשיחה, עוד {count}',
+  'chat.activity.status': 'פרטי הסטטוס',
   'chat.activity.permission': 'הרשאה',
   'chat.activity.question': 'שאלה',
   'chat.activity.queue': 'בתור: {count}',
@@ -1823,6 +1825,9 @@ export const dict = {
   'chat.prWatch.status.failed': 'בדיקה נכשלה',
   'chat.prWatch.status.waking': 'מעיר את הסוכן',
   'chat.prWatch.actions.stop': 'הפסקת מעקב',
+  'chat.prWatch.status.open': 'אין תוצאות בדיקה',
+  'chat.prWatch.status.unknown': 'ממתין לתוצאה הראשונה',
+  'chat.prWatch.actions.stopOne': 'הפסקת מעקב אחר {reference}',
   'chat.prWatch.actions.stopAll': 'עצור הכול',
   'chat.prWatch.toast.stopFailed': 'לא ניתן להגיע לשרת כדי להפסיק את המעקב. נסה שוב.',
   'chat.extensionWait.title': 'ממתין: {title}',
@@ -3413,6 +3418,7 @@ export const dict = {
   'chat.permissionCard.summary.grep': 'חיפוש בתוכן קבצים',
   'chat.permissionCard.summary.webfetch': 'פתיחת דף אינטרנט',
   'chat.permissionCard.summary.websearch': 'חיפוש באינטרנט',
+  'chat.tool.readSkill': 'קריאת מיומנות',
   'chat.permissionCard.summary.skill': 'טעינת מיומנות',
   'chat.permissionCard.summary.tool': 'שימוש ב-{tool}',
   'chat.permissionCard.summary.inPath': 'ב-{path}',

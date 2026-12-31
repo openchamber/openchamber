@@ -265,9 +265,6 @@
     "autoDeleteAfterDays": {
       "scope": "instance"
     },
-    "nodeAgentSlots": {
-      "scope": "instance"
-    },
     "nodeIcon": {
       "scope": "instance"
     },

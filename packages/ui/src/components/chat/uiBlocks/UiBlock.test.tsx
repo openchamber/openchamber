@@ -131,6 +131,15 @@ test('a small change on top of a large total keeps its sign and magnitude', asyn
   expect(host.textContent).toContain('100 000 000 000 001');
 });
 
+test('a completed reply displays the full Chinese callout and step title', async () => {
+  await loadMarkdownRendererModule();
+  await draw('root = Stack([Callout("整条线上只有"包裹真名"带平台信息, ...")])');
+  expect(host.textContent).toContain('整条线上只有"包裹真名"带平台信息, ...');
+  await draw('root = Stack([Steps([{"title:"创建 ConnectedPlayer",markdown:"检查连接归属"}])])');
+  expect(host.textContent).toContain('创建 ConnectedPlayer');
+  expect(host.textContent).toContain('检查连接归属');
+});
+
 test('finished chat replies draw recovered charts and the full step title', async () => {
   await loadMarkdownRendererModule();
   await draw('root = BarChart(series: Series("Sales",[6,3]), labels: ["Jan","Feb"])');

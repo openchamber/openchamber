@@ -41,6 +41,7 @@ const spent = ({ tokens, cost }: Pick<BoardItem, 'tokens' | 'cost'>) => [
 ];
 
 const facts = (item: BoardItem, now: number) => [
+  ...(item.wake ? [item.wake] : []),
   ...(item.since === null ? [] : [age(item.since, now)]),
   ...(item.worker || item.machine ? [[item.worker, item.machine && `on ${item.machine}`].filter(Boolean).join(' ')] : []),
   ...(item.attempts > 1 ? [`attempt ${item.attempts}`] : []),
@@ -71,8 +72,17 @@ const section = (title: string, items: BoardItem[], now: number, room: number, {
 
 const gaps = ({ complete, unread }: Board) => [
   ...(complete ? [] : ['The server is still reading sessions, so some states may be missing. Read the board again in a minute.']),
-  ...unread.map((what) => `Could not read ${what}. They are missing here, not finished.`),
+  ...unread.map((what) => `Could not read ${what}: missing here, not finished.`),
 ];
+
+const wakeLines = (lines: string[] = []) => {
+  let room = SECTION_ROOM * 2 - MORE_ROOM;
+  for (const [index, line] of lines.entries()) {
+    room -= line.length + 1;
+    if (room < 0) return [...lines.slice(0, index), `and ${lines.length - index} more squad batches`];
+  }
+  return lines;
+};
 
 const closing = (board: Board) => {
   const { tokens, cost, missing, own } = board.spend;
@@ -81,6 +91,7 @@ const closing = (board: Board) => {
   const waiting = oldestFirst(inState(board, 'ready'));
   const first = waiting[0];
   return [
+    ...wakeLines(board.squadWakes),
     `Counts: ${count('planned')} planned, ${count('ready')} ready, ${count('landed') + board.closedTasks} landed, ${count('dropped')} dropped.`,
     ...(first?.since ? [`Ready the longest: ${first.id}, ${age(first.since, board.at)}: ${oneLine(first.why ?? '', 160)}.`] : []),
     `Spent: ${total.length ? total.join(', ') : 'unknown'}${missing ? ` (${missing} sessions report no usage)` : ''}${own === null ? '' : `, and ${number(own)} tokens by you`}.`,
@@ -88,17 +99,18 @@ const closing = (board: Board) => {
   ].join('\n');
 };
 
-export const boardText = (board: Board, notes: readonly string[] = []) => {
+export const boardText = (board: Board, notes: readonly string[] = [], queue = '', footer = '') => {
   const { decisions, judge, finished, stopped, working } = groups(board);
   const sections: [string, BoardItem[], { most?: number; rest?: string }?][] = [
     ['Need a decision', decisions],
-    ['To judge, something is still open (mark what you judged with judged:["id"]; a squad id marks its tasks that need no other call)', judge, { rest: ', all of them: item:"unfinished"' }],
+    ['To judge, something is still open (mark what you judged with judged:["id"])', judge, { rest: ', all of them: item:"unfinished"' }],
     ['Stopped or stuck', stopped], ['Working', working],
     ['Finished, nothing reported open (mark them all with judged:["finished"])', finished, { most: FINISHED_SHOWN, rest: ', all of them: item:"finished"' }],
   ];
   const filled = sections.filter(([, items]) => items.length > 0);
   const top = [...notes.map((note) => oneLine(note, 600)), ...(filled.length ? [] : [board.items.length ? 'Nothing needs you and nothing runs.' : 'The board is empty: this session runs no ownWork sessions, squads or workflows.'])];
-  const end = closing(board);
+  if (queue) top.unshift(queue);
+  const end = [closing(board), footer].filter(Boolean).join('\n');
   let room = BOARD_LIMIT - [...top, end].join('\n\n').length - 2;
   const shown = filled.map(([title, items, options], index) => {
     const text = section(title, items, board.at, room - (filled.length - index - 1) * SECTION_ROOM - 2, options);
@@ -131,6 +143,7 @@ const quote = (text: string) => JSON.stringify(lastReplyExcerpt(text)).replace(/
 
 export const itemText = (item: BoardItem, { attempts, reports, next, lastReply }: ItemDetails, now: number) => [
   `${item.id} "${item.title}"`,
+  ...(item.wake ? [item.wake] : []),
   `State: ${item.state}${item.stuck ? ', stuck' : ''}${item.since === null ? '' : ` for ${age(item.since, now)}`}${item.why ? `. ${item.why}` : ''}`,
   `Outcome: ${item.outcome}`,
   `Worker: ${[item.worker ?? 'none yet', item.machine && `on ${item.machine}`].filter(Boolean).join(' ')}. Attempts: ${item.attempts}. Spent: ${spent(item).join(', ') || 'unknown'}.`,

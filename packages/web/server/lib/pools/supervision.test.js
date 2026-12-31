@@ -98,7 +98,8 @@ it('keeps a silent reservation and alerts once across restart while another work
     expect((await status(id)).tasks[1].progressAt).toBe(Date.now());
     await restart();
     await tick(3);
-    expect(sent).toMatchObject([{ owner: 'owner', resume: true, metadata: { kind: 'stall' }, text: expect.stringContaining('checkout') }]);
+    expect(sent).toMatchObject([{ owner: 'owner', resume: true, metadata: { kind: 'stall' } }]);
+    expect(sent[0].text).not.toMatch(/reserved resources|checkout/i);
     expect(sent[0].text).toContain('silent');
     expect(await status(id)).toMatchObject({ running: 2, queued: 1 });
     await restart();

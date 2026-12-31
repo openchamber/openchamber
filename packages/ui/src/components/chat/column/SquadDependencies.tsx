@@ -28,7 +28,7 @@ export function SquadDependencies({ tasks, select, status }: {
   tasks: SquadRow[]; select: (key: string) => void; status: StatusLabel;
 }) {
   const { t } = useI18n();
-  const nodes = new Map(tasks.map(task => [task.key, { task, title: squadTaskTitle(task, tasks, t) }]));
+  const nodes = new Map(tasks.map(task => [task.key, { task, title: squadTaskTitle(task, t) }]));
   const label = (key: string) => nodes.get(key)?.title ?? key;
   const { parents, flows } = squadGraph(tasks);
   if (!tasks.length) return <p className="px-2 text-muted-foreground">{t('lead.squad.noTasks')}</p>;

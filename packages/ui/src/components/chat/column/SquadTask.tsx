@@ -211,7 +211,7 @@ function useRelated({ details, tasks, pools, select }: Pick<Props, 'details' | '
     const task = target === poolId ? tasks.find((candidate) => candidate.key === id) : undefined;
     const source = pools.find((pool) => pool.poolId === target);
     return { id: `${label}:${target}:${id}`, label, task, open: () => select(id, target),
-      title: task ? squadTaskTitle(task, tasks, t) : source ? squadTitle(source, pools, t) : t('lead.poolUnavailable') };
+      title: task ? squadTaskTitle(task, t) : source ? squadTitle(source, t) : t('lead.poolUnavailable') };
   };
   const finding = (source: SquadRow['followUp']) => {
     const attempt = history?.find((entry) => entry.attempt === source?.attempt);
@@ -224,7 +224,7 @@ function useRelated({ details, tasks, pools, select }: Pick<Props, 'details' | '
     ...tasks.filter((task) => task.verifies === key).map((task) => link(t('lead.squad.verification'), task.key)),
     ...tasks.filter((task) => here(task.followUp)).map((task) => ({ ...link(t('lead.squad.followups'), task.key), note: finding(task.followUp), followUp: task.key })),
     ...pools.filter((pool) => pool.poolId !== poolId).flatMap((pool) => (pool.followUps ?? []).filter((item) => here(item.followUp))
-      .map((item) => ({ ...link(t('lead.squad.followups'), item.key, pool.poolId), title: item.title || squadTitle(pool, pools, t), note: finding(item.followUp), followUp: item.key }))),
+      .map((item) => ({ ...link(t('lead.squad.followups'), item.key, pool.poolId), title: item.title || squadTitle(pool, t), note: finding(item.followUp), followUp: item.key }))),
     ...dependsOn.filter((id) => id !== verifies).map((id) => link(t('lead.squad.dependencies'), id)),
   ];
 }
@@ -251,7 +251,7 @@ function RelatedTasks({ items, status }: { items: Related[]; status: Props['stat
   </section>;
 }
 
-function Header({ task, details, tasks, attempts, open, status }: Pick<Props, 'task' | 'details' | 'tasks' | 'open' | 'status'> & { attempts: Entry[] }) {
+function Header({ task, details, attempts, open, status }: Pick<Props, 'task' | 'details' | 'open' | 'status'> & { attempts: Entry[] }) {
   const { t } = useI18n();
   const date = useLeadDate();
   const metrics = useMetrics();
@@ -262,7 +262,7 @@ function Header({ task, details, tasks, attempts, open, status }: Pick<Props, 't
   const facts = [...total, model, at === undefined ? '' : date(at)].filter(Boolean).join(' · ');
   const session = last?.sessionId ? last : task;
   return <header className="space-y-1.5">
-    <h3 dir="auto" className="oc-ui-start-align typography-ui-label font-semibold">{squadTaskTitle(task, tasks, t)}</h3>
+    <h3 dir="auto" className="oc-ui-start-align typography-ui-label font-semibold">{squadTaskTitle(task, t)}</h3>
     <div className="flex flex-wrap items-start gap-x-3 gap-y-2">
       <div className="min-w-0 flex-1 basis-56">
         <p className="flex items-center gap-1.5"><SquadStatusIcon task={task} className="size-4" />{squadStatusText(task, t, status)}</p>
@@ -336,7 +336,7 @@ export function SquadTask({ task, details, tasks, pools, open, select, directory
   const scope = { details, directory };
   return <div key={JSON.stringify([directory, details.sessionId, poolId, key])}
     className="min-w-0 space-y-4 px-2 typography-meta text-foreground [overflow-wrap:anywhere]">
-    <Header task={task} details={details} tasks={tasks} attempts={attempts} open={open} status={status} />
+    <Header task={task} details={details} attempts={attempts} open={open} status={status} />
     {asked ? <section className="oc-tile space-y-2 rounded-[0.65rem] px-3 py-2.5">
       <Prose lead>{asked}</Prose>
       {answer ? <><h4 className={caption}>{t('lead.squad.answer')}</h4><Prose>{answer}</Prose></> : null}

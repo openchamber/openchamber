@@ -10,7 +10,8 @@ test('the status has no timer and stops shimmering during a permission wait', as
     const { useSessionDisplayStore } = await import('@/stores/useSessionDisplayStore');
     const { useSessionActivityTimingStore } = await import('@/sync/session-activity-timing');
     const { ChatColumnSessionContext } = await import('./chatColumnSession');
-    const { StatusRow } = await import('./StatusRow');
+    const { withActivityRow } = await import('@/test/withActivityRow');
+    const StatusRow = withActivityRow((await import('./StatusRow')).StatusRow);
     const animatedBefore = useSessionDisplayStore.getState().animatedActivityIndicators;
     const timingBefore = useSessionActivityTimingStore.getState();
     jest.useFakeTimers();

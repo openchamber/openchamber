@@ -1,11 +1,18 @@
 type Signature = (component: string) => readonly string[] | undefined;
 const charts = new Set(['LineChart', 'BarChart', 'Heatmap', 'Waterfall', 'Gantt']);
 const identifier = /^[a-z_]\w*$/;
+const unterminatedTitleKey = '"title';
 
 function tokensOf(source: string): string[] | null {
   const token = /\s+|#[^\n]*|\/\/[^\n]*|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[A-Za-z_]\w*|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?|[()[\]{},:=]/y;
   const tokens: string[] = [];
   while (token.lastIndex < source.length) {
+    if (source.startsWith('"title:', token.lastIndex) && ['{', ','].includes(tokens.at(-1) ?? '')
+      && /^"title:\s*"(?:\\.|[^"\\])*"\s*[,}]/.test(source.slice(token.lastIndex))) {
+      tokens.push(unterminatedTitleKey);
+      token.lastIndex += unterminatedTitleKey.length;
+      continue;
+    }
     const text = token.exec(source)?.[0];
     if (!text) return null;
     if (!/^(?:\s|#|\/\/)/.test(text)) tokens.push(text);
@@ -43,10 +50,10 @@ export function recoverReply(source: string, signature: Signature): string | nul
   }
   const componentAt = () => tokens[at + 1] === '(' ? tokens[at] : definitions.get(tokens[at]);
 
-  function value(depth: number): string | null {
+  function value(depth: number, stepItems = false): string | null {
     if (depth > 64) return null;
     const first = tokens[at++];
-    if (!first) return null;
+    if (!first || first === unterminatedTitleKey) return null;
     const object = first === '{';
     const array = first === '[';
     const call = !array && !object && take('(');
@@ -63,7 +70,13 @@ export function recoverReply(source: string, signature: Signature): string | nul
       let position = parts.length;
       let prefix = '';
       if (object || (keys && tokens[at + 1] === ':')) {
-        const key = tokens[at++];
+        let key = tokens[at++];
+        if (object && stepItems && key === unterminatedTitleKey) {
+          key = 'title';
+          changed = true;
+        } else if (object && /^"[a-z_]\w*"$/.test(key)) {
+          key = key.slice(1, -1);
+        }
         if (!key || !identifier.test(key) || !take(':') || fields.has(key)) return null;
         fields.add(key);
         if (keys) {
@@ -76,7 +89,7 @@ export function recoverReply(source: string, signature: Signature): string | nul
 
       const slot = keys?.[position];
       const component = componentAt();
-      let item = value(depth + 1);
+      let item = value(depth + 1, (first === 'Steps' && slot === 'items') || (array && stepItems));
       if (item === null) return null;
       if (component && (slot === 'series' || slot === 'children' || slot === 'tabs')) {
         if (slot === 'series' && component !== 'Series') return null;

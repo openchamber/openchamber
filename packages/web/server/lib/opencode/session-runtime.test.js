@@ -14,7 +14,7 @@ describe('session runtime', () => {
     runtimes.length = 0;
   });
 
-  it('keeps a downstream busy session out of this machine’s slot admission', async () => {
+  it('keeps a downstream busy session out of this machine’s load', async () => {
     const runtime = createSessionRuntime({
       writeSseEvent() {},
       getNotificationClients: () => new Set(),
@@ -22,9 +22,8 @@ describe('session runtime', () => {
     });
     runtimes.push(runtime);
     runtime.processOpenCodeSsePayload({ type: 'session.status', properties: { sessionID: 'ses_remote', status: { type: 'busy' } } }, { spaceId: 'machine' });
-    const slots = createNodeStatusReader({
+    const status = createNodeStatusReader({
       readServerId: async () => 'hub', readName: () => 'Hub', version: '1', platform: 'linux',
-      readSlotSetting: async () => 1, machine: () => ({ cores: 2, totalMemoryBytes: 1 }),
       readSessionStates: () => runtime.getSessionStateSnapshot(true),
       readSessionParent: async (id) => { if (id === 'ses_remote') throw new Error('not here'); return null; },
       readModels: async () => [],
@@ -36,11 +35,11 @@ describe('session runtime', () => {
     expect(runtime.getSessionStateSnapshot().ses_remote.lastUpdateAt).toBe(confirmedAt);
     expect(runtime.confirmRemoteStatus('machine', 'ses_remote', 'idle', confirmedAt - 1)).toBe(true);
     expect(runtime.confirmRemoteStatus('machine', 'ses_remote', 'idle', confirmedAt + 1)).toBe(false);
-    const reserved = await slots.reserveSlot();
+    const reserved = await status.trackStart();
     reserved.bind('ses_local');
     runtime.processOpenCodeSsePayload({ type: 'session.status', properties: { sessionID: 'ses_local', status: { type: 'busy' } } });
     expect(runtime.hasRunnableSession()).toBe(true);
-    expect(await slots.readSlots()).toEqual({ total: 1, busy: 1, free: 0 });
+    expect(await status.readLoad()).toEqual({ running: 1, load: 1 });
   });
 
   it('keeps pending permission requests and forms until they are answered', () => {

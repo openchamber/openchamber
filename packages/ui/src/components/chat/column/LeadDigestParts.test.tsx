@@ -110,7 +110,7 @@ test('team messages share the open queue and stay in place through both stages o
   });
   const queue = (title: string) => ({ tasks: [{ key: 'worker', title, state: 'running', role: 'audit', waiting: [] }] });
   const messages = (text: string) => ({ messages: [{ id: 1, at: 1, from: 'worker', to: { role: 'lead' }, recipients: [], text }] });
-  type ResponseBody = (ReturnType<typeof queue> & { messageCount?: number }) | ReturnType<typeof messages>;
+  type ResponseBody = (ReturnType<typeof queue> & { messageCount?: number; messageRevision?: number }) | ReturnType<typeof messages>;
   const answer = async (revision: number, body: ResponseBody) => {
     const resolve = reads.shift();
     if (!resolve) throw new Error('Missing squad request');
@@ -151,6 +151,10 @@ test('team messages share the open queue and stay in place through both stages o
   await answer(4, { ...queue('Publish'), messageCount: 2 });
   await answer(4, { messages: [...messages('Updated').messages, { ...messages('Ready').messages[0], id: 2 }] });
   expect(host.querySelectorAll('article')).toHaveLength(2);
+  await show(5);
+  await answer(5, { ...queue('Publish'), messageCount: 2, messageRevision: 5 });
+  await answer(5, { messages: [...messages('Rerouted').messages, { ...messages('Ready').messages[0], id: 2 }] });
+  expect(first?.textContent).toContain('Rerouted');
   await click(host.querySelector('[role="tab"]') ?? undefined);
   expect(host.querySelector('[data-pool-task]')?.textContent).toContain('Publish');
   expect(reads).toHaveLength(0);
@@ -161,12 +165,12 @@ const question: LeadQuestion = {
   options: [{ label: 'Drop', effect: 'Old phones stop syncing' }, { label: 'Keep' }], recommended: 'Keep', sessionId: 'ses_child', at: 1,
 };
 
-const Card: React.FC<{ picks: string[]; answered: string[] }> = ({ picks, answered }) => {
+const Card: React.FC<{ picks: string[]; answered: string[]; item?: LeadQuestion }> = ({ picks, answered, item = question }) => {
   const [draft, setDraft] = React.useState<QuestionDraft | undefined>(undefined);
   return (
     <ul>
       <LeadQuestionCard
-        item={question}
+        item={item}
         origin="Relay cleanup"
         age="5min ago"
         draft={draft}
@@ -182,6 +186,11 @@ const Card: React.FC<{ picks: string[]; answered: string[] }> = ({ picks, answer
     </ul>
   );
 };
+
+test('a fact question opens a text field without choices', async () => {
+  await render(<Card picks={[]} answered={[]} item={{ ...question, question: 'Which account?', options: [], recommended: undefined }} />);
+  expect(host.querySelector('textarea')).not.toBeNull();
+});
 
 test('a question card leads with the recommended option, keeps its background folded, and takes a pick and a note together', async () => {
   const picks: string[] = [];
@@ -258,7 +267,7 @@ test('the panel reads from the summary through what needs attention to squads, a
     finished: section([row('Audit', { state: 'submitted', cause: { code: 'toJudge' } }), row('Old idea', { state: 'dropped' })], 40),
   };
   await showBoard(boardState(board({ sections, stuckTasks: { pool_b: 1 } }), { more: (name) => asked.push(name) }), {
-    opened, sidebar: true, squads: [squad('pool_a', { updatedAt: 5 }), squad('pool_b', { title: 'Search' }), squad('pool_old', { state: 'done', running: 0, done: 7, closedAt: 1 })],
+    opened, sidebar: true, squads: [squad('pool_a', { updatedAt: 5, queued: 3 }), squad('pool_b', { title: 'Search' }), squad('pool_old', { state: 'done', running: 0, done: 7, closedAt: 1 })],
   });
   const text = host.textContent ?? '';
   const order = ['All is well', 'Your turn', 'Relay', 'In progress', 'Workflow', 'Goal of pool_a', 'Docs', '1 squad · 7 of 7 tasks · 40 agents'].map((part) => text.indexOf(part));
@@ -270,6 +279,7 @@ test('the panel reads from the summary through what needs attention to squads, a
   expect(Array.from(host.querySelectorAll('nav li button'), el => el.getAttribute('data-lead-nav'))).toEqual(['pool_b', 'pool_a']);
   expect(squads.map((item) => item.getAttribute('data-lead-pool'))).toEqual(['pool_b', 'pool_a']);
   expect(squads[0].textContent).toContain('1 stuck');
+  expect(squads[1].textContent).toContain('1 working · 3 queued');
   await click(squads[1].querySelector('button') ?? undefined);
   await click(list('stuck')?.querySelector('button') ?? undefined);
   expect(opened).toEqual(['pool_a', 'pool_b/relay']);
@@ -349,14 +359,14 @@ test('a session of the lead that waits for a permission or an answer is one row 
 
 const asksIn = (sessionId: string): SessionAsk => ({ sessionId, nodeId: null, ask: { kind: 'permission', request: { id: 'per_1', sessionID: sessionId, action: 'bash', resources: [], save: [] } } });
 
-test('a held worker counts once on its squad; issue counts put older affected squads above clean ones', async () => {
+test('keeps the server working count when another member needs an answer and sorts affected squads first', async () => {
   const finished = { state: 'done', done: 7, running: 0 };
   await showBoard(boardState(board({ waitingTasks: [{ poolId: 'active', sessionId: 'worker', running: true }] })), {
     asks: [asksIn('worker')], sidebar: true, squads: [squad('active'), squad('clean', { ...finished, closedAt: 9 }),
       squad('issues', { ...finished, closedAt: 1, issues: 3 })],
   });
   expect(list('progress')?.textContent).toContain('1 waits for your answer');
-  expect(list('progress')?.textContent).not.toContain('1 working');
+  expect(list('progress')?.textContent).toContain('1 working');
   expect(list('stuck')).toBeNull();
   expect(list('finished')?.textContent).toContain('2 squads · 14 of 14 tasks');
   await click(buttonNamed('Done'));
@@ -532,6 +542,14 @@ test('a remote summary names its own machine and never links to the host setting
     await act(async () => useNodesStore.setState(previous));
   }
 });
+test('Overview wraps the entire lead summary including the last blocker', async () => {
+  const text = `${'Stable/Canary works. '.repeat(30)}Signing is blocked.`;
+  await showSummary({ needed: false }, text);
+  const intro = host.querySelector('[data-lead-intro]');
+  expect(intro?.textContent).toContain(text);
+  expect(intro?.querySelector('[aria-expanded]')).toBeNull();
+});
+
 test('a failed join cannot turn a running generation into a summary failure', async () => {
   await showSummary({ running: true, error: 'failed' }, 'Previous result', false, '/repo', true);
   expect(host.querySelector('[data-lead-intro]')?.textContent).toContain('Previous result');

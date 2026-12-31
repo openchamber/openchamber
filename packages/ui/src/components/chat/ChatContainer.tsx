@@ -10,7 +10,6 @@ import { isCachedTranscriptRecord } from '@/sync/transcript-cache';
 import ChatEmptyState from './ChatEmptyState';
 import { type MessageListHandle } from './MessageList';
 import { PauseClock } from '@/components/ui/pause-clock';
-import { useScrollShadow } from '@/components/ui/useScrollShadow';
 import { useMobileCommentComposerOwner } from './composer/comment/MobileCommentComposerContext';
 import { ChatQuoteHighlightLayer } from './message/ChatQuoteHighlightLayer';
 import { useChatSurfaceMode } from './useChatSurfaceMode';
@@ -105,7 +104,6 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({
     const mobileCommentComposer = useMobileCommentComposerOwner();
 
     const isExpandedInput = useUIStore((state) => (pinned ? false : state.isExpandedInput));
-    const stickyUserHeader = useUIStore((state) => state.stickyUserHeader);
     const questionsInChat = useUIStore((state) => state.questionsInChat);
     const chatFontSize = useUIStore((state) => state.chatFontSize);
     const chatLineHeight = useUIStore((state) => state.chatLineHeight);
@@ -347,12 +345,6 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({
         useCompactDraftLayout,
         clearMaterializedDraftSession,
         working: sessionIsWorking && !projection?.background,
-    });
-    const scrollNodeRef = React.useMemo(() => ({ current: scrollNode }), [scrollNode]);
-    useScrollShadow(scrollNodeRef, {
-        observeMutations: false,
-        hideTopShadow: isMobile && stickyUserHeader,
-        hideBottomShadow: floatingComposer,
     });
 
     if (!currentSessionId && !draftOpen) {

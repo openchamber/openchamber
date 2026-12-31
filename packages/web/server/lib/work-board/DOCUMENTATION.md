@@ -7,14 +7,24 @@ projection over what other modules store. The only thing it owns is the
 
 ## Invariants
 
-- An item is a squad task (`<squadId>/<key>`), an `ownWork` session (its
+- When members queue, the first lines show working and queued counts for the
+  team and each squad, plus the most common blocker and its known holder.
+  Overview uses the same member counts and excludes coordinators and replies.
+- The lead sees one row per squad. `item:"squad_…"` opens the result,
+  obstacles, decisions and spend. A coordinated result appears once in
+  To judge. `judged` marks that result through its timestamp and leaves
+  task acceptance unchanged. Bulk judgment reports recent results it spared.
+  The panel and individual reads still use the underlying tasks.
+- An item is a squad (`<squadId>`), a task (`<squadId>/<key>`), an `ownWork` session (its
   session ID) or a workflow run (its run ID). IDs are stable, agents keep them
   between calls.
-- States: `planned` (a dependency is unmet), `ready` (waits only for a slot, a
+- States: `planned` (a dependency is unmet), `ready` (waits only for the concurrency limit, a
   lock or a pause), `working` (also while it waits on its own build or timer),
   `submitted`, `needs decision`, `stopped` (ended without a result or failed),
-  `landed`, `dropped`. A stuck item is `working` with `stuck: true`, listed
-  with the stopped ones. A session waiting on live work stays `working`
+  `landed`, `dropped`. Ordinary silence leaves a claim `working` with
+  `stuck: true`. A confirmed provider stall appears as `stopped` with
+  `stuck: true` and `stalled-on-provider` during recovery, including on
+  the coordinator's squad row. A session waiting on live work stays `working`
   regardless of its estimate. The lead chooses when to check a long wait
   through `wait.start` with `source:"alarm"`. Child and squad worker rows
   reserve space for the wait start and latest command output time when

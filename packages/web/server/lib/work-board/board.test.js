@@ -10,6 +10,7 @@ import { createAlarmCheck, prepareAlarm } from '../extension-waits/alarm.js';
 import { nodeKeyOf } from '../nodes/paths.js';
 import { observedTeam } from './observe.js';
 import { createWorkBoard } from './board.js';
+import { BOARD_LIMIT } from './render.js';
 import { followUpsOf } from './squad-items.js';
 
 const owner = 'ses_owner';
@@ -55,6 +56,36 @@ const board = ({ pools = [], runs = [], ...extra } = {}) => createWorkBoard({
   readRuns: async () => runs, ...extra,
 });
 const sections = (text) => Object.fromEntries(text.split('\n\n').map((part) => [part.split(/[:(,]/)[0].trim(), part]));
+
+it('ends the board with the stopped squads outside the working count', async () => {
+  const pool = squad([{ key: 'old' }], { title: 'Old build' });
+  pool.state = 'stopped';
+  const { board: text } = await board({ pools: [pool] }).execute(owner, {});
+  expect(text.split('\n').at(-1)).toBe('1 tasks in 1 stopped squads: Old build');
+});
+
+it('shows six squads behind a single holder at the top of one board', async () => {
+  const pools = Array.from({ length: 6 }, (_, i) => squad([{ key: 'part', title: i ? `Part ${i}` : 'Build CLI', resources: ['dist'] }], { title: `Group ${i}` }));
+  claim(pools[0], new Map()).attempt.admitted = true;
+  const plans = [{ id: pools[0].poolId, owner, title: pools[0].title, workers: [{ key: 'part', title: 'Build CLI', resources: ['dist'] }] }];
+  const work = board({ readSquads: () => ({ squads: pools.map(pool => ({ pool, status: poolStatus(pool, plans, () => null, NOW) })), closedTasks: 0, followUps: new Set() }) });
+  const { board: text } = await work.execute(owner, {}, { read: () => ({ requests: [] }) });
+  expect(text.split('\n')[0]).toContain('1 working, 5 waiting · 5 wait for "dist", held by "Build CLI" in "Group 0"');
+  for (let i = 1; i < 6; i++) expect(text).toContain(`Group ${i}: 0 working, 1 waiting · 1 waits for "dist"`);
+});
+
+it('keeps a working session visible alongside sixty active squad batches', async () => {
+  const pool = squad(Array.from({ length: 60 }, (_, i) => ({ key: `job${i}` })));
+  pool.title = 'Long title '.repeat(7);
+  pool.tasks.forEach((task, i) => { task.batch = i + 1; });
+  const member = { sessionId: 'ses_work', state: 'working', stateSince: NOW, subtree: {}, assignments: 1 };
+  const work = board({ pools: [pool], readTeam: async () => ({ complete: true, members: [member], totals: { lead: {} } }) });
+  const { board: text } = await work.execute(owner, {}, { read: () => ({ requests: [] }) });
+  expect(text.length).toBeLessThanOrEqual(BOARD_LIMIT);
+  expect(text).toContain('ses_work');
+  expect(text).toContain('#1 finish wake: off');
+  expect(text).not.toContain('#60 finish wake');
+});
 
 it('sorts squad tasks and runs by what the owner has to do with them', async () => {
   const pool = squad([
@@ -388,4 +419,12 @@ it('keeps a live wait working, preserves both dates after a long label and shows
   expect(working).toContain(`last output ${new Date(NOW - MINUTE).toISOString()}`);
   const { item } = await work.execute(owner, { item: 'ses_build' });
   expect(item).toContain(`sh_1: Build, last output ${new Date(NOW - MINUTE).toISOString()}\n- sh_2: Tests`);
+});
+
+it('names a squad whose record cannot be read and still shows the others', async () => {
+  const pool = squad([{ key: 'pack', title: 'Pack the installer' }], { title: 'Installer' });
+  const work = board({ readSquads: () => ({ squads: [{ pool, status: poolStatus(pool, [], () => null, Date.now()) }], unread: ['Settings'], closedTasks: 0, followUps: new Set() }) });
+  const text = (await work.execute(owner, {})).board;
+  expect(text).toContain('Could not read squad "Settings": missing here, not finished.');
+  expect(text).toContain('Installer');
 });

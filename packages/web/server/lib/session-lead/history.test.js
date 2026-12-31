@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createLeadJournal } from './journal.js';
 import { measureAssignment } from '../dispatch-results/assignment.js';
 import { createLeadOverview } from './overview.js';
-import { summaryFacts } from './summary.js';
+import { summaryChanges, summaryFacts, summaryLeak, summaryPrompt, userLanguage } from './summary.js';
 import { createDirections } from './directions.js';
 import { createStrategy } from './strategy.js';
 import { createLeadTeam } from './team.js';
@@ -59,10 +59,11 @@ const localeSources = {
   listLeads: async () => [{ id: owner, directory: dataDir }], pendingRequests: () => ({}),
   readInstanceSettings: async () => ({ leadsAutoCompact: false }),
 };
-const startOverview = async (server, replies = {}) => {
+const startOverview = async (server, replies = {}, users = []) => {
   vi.stubGlobal('fetch', async input => {
     const url = new URL(input instanceof Request ? input.url : input);
     const id = url.pathname.split('/').pop();
+    if (url.searchParams.get('type') === 'user') return Response.json({ data: users });
     if (Object.hasOwn(replies, id)) return Response.json({ data: replies[id] });
     return Response.json({ data: url.pathname.endsWith('/active') ? {} : [] });
   });
@@ -88,6 +89,7 @@ describe('lead history', () => {
     const readSessionMetadata = async id => id === owner ? { openchamber: { lead: { at: 1 } } } : {};
     const server = createSessionLeadServer({
       ...localeSources, ...sources, dataDir, readSessionMetadata, createError, broadcast, onTeamRulesChanged,
+      indexed: () => null,
       resolveSessionDirectory: async () => dataDir, readOverviewLocale: async () => 'en',
       syncBriefEntry: (...args) => knowledge.syncLeadBrief(...args),
     });
@@ -803,7 +805,8 @@ describe('lead history', () => {
     overview.recordReport(owner, 'locale-report', message);
     await overview.refreshOverview(owner, '/repo', facts('Build'), 'zh-CN');
     const { system } = generate.mock.calls[0][0];
-    expect(system).toContain('plain sentences in Simplified Chinese');
+    expect(system).toContain('two or three short sentences in Simplified Chinese');
+    expect(system).toContain('If nothing changed for the user since the previous summary, one sentence is the whole answer: what still holds.');
     expect(system).not.toContain('stop a task manually');
     expect(system).not.toContain("the user's language");
   });
@@ -864,7 +867,7 @@ describe('lead history', () => {
     const generateOverview = vi.fn().mockResolvedValueOnce({ text: 'Offline support' })
       .mockRejectedValueOnce(new Error('Offline')).mockResolvedValue({ text: 'New settings' });
     const server = createSessionLeadServer({
-      ...localeSources, ...sources, dataDir, createError, generateOverview, readOverviewLocale: async () => 'uk',
+      ...localeSources, ...sources, dataDir, createError, generateOverview, readOverviewLocale: async () => 'en',
       updateMetadata: async (id, decide) => {
         expect(id).toBe(owner);
         const patch = decide(metadata);
@@ -877,7 +880,12 @@ describe('lead history', () => {
     });
     const call = action => server.actions.execute(action, { sessionId: owner }, null);
     try {
-      await startOverview(server, { first: reply('first', 'Public reply one'), second: reply('second', 'Public reply two') });
+      await startOverview(server, { first: reply('first', 'Public reply one'), second: reply('second', 'Public reply two') }, [
+        { type: 'user', text: '<background-result>New release shipped.</background-result>' },
+        { type: 'user', metadata: { openchamber: { promptedBy: { sessionID: 'ses_worker' } } }, text: 'English report' },
+        { type: 'user', text: 'Як там справи з випуском?' },
+        { type: 'user', text: 'Please start the release.' },
+      ]);
       expect((await call('lead.overview')).refresh.needed).toBe(true);
       expect(generateOverview).not.toHaveBeenCalled();
       expect((await call('lead.refreshOverview')).summary).toBe('Offline support');
@@ -904,7 +912,8 @@ describe('lead history', () => {
         expect(prompt).toContain('Public reply two');
         expect(prompt).toContain('Choose theme revision 2');
         expect(prompt).toContain('Keep the switch');
-        expect(prompt).not.toMatch(/Public reply one|Choose theme revision 1|Choose icons|Support offline reading/);
+        expect(prompt).toContain('Choose icons');
+        expect(prompt).not.toMatch(/Public reply one|Choose theme revision 1|Support offline reading/);
       }
       expect((await call('lead.overview')).refresh.needed).toBe(false);
       metadata.openchamber.lead.answered.push('theme@2');
@@ -936,7 +945,105 @@ describe('lead history', () => {
     expect(generate).toHaveBeenCalledTimes(1);
   });
 
-  it('bounds the entire model input on a large board and leaves incomplete boards pending', async () => {
+  it.each(['ses_x', 'sh_one', 'task_7', 'squad_a', 'wf_123', 'msg_x', 'pool_12', '["ready"]', '{"ok":true}', '{key:value}', '/tmp', '~/projects',
+    'lead.board', 'squad.status', 'wait.start', 'wakeOnDone', 'waitFor', 'C:\\Users\\Test.txt', './build',
+    'See src/main.ts.', 'See packages/web/server.ts.', '`Linux`', 'item:"finished"', 'judged:["finished"]', 'dispatch{',
+    '247 tasks have landed; 8 are working, 6 planned, 8 ready, and 91 dropped. judged: ["squad_11f971f8-…"]',
+  ])('rejects leaked machinery in %s', text => {
+    expect(summaryLeak(text)).toBeTruthy();
+    const told = facts('Linux');
+    const { prompt } = summaryPrompt('en', told, summaryChanges(told, 0, 'en'), [], [{ text, at: 1 }], '');
+    expect(summaryLeak(prompt)).toBeNull();
+  });
+
+  it.each([
+    'The team judged the result ready.', 'Node.js works.', 'Login [including mobile] works.', 'Linux + Windows work 24/7.',
+    'The install/native checks passed.', 'Choose email and/or SMS.', 'Stable/Canary/Stable works.', 'See packages/web/server.',
+    'The build (including Windows) passed.', 'Next.js is ready.', 'Use the new sign-in screen.', 'Run the preview later.',
+    'The item is ready.', 'The name is main.ts.', 'The prefix is ses_.', 'OpenChamber starts.', 'Status: [ready] for testing.',
+    'Вхід [з телефона також] працює.', 'Збірка (включно з Linux) готова.', 'Працює Node.js.', 'Версія для iOS готова.',
+    'Перевірка пакетів/вебу пройшла.', 'Перемикання Stable/Canary/Stable працює.', 'Запуск триває.', 'Можна вибрати та/або додати.',
+    'Доступ є 24/7.', 'Оцінку завершено.', 'Проєкт уже відкривається.', 'Виклик завершено.', 'Сайт на Next.js працює.',
+    'Тестування [перший етап] завершено.', 'Збірка готова: лишився підпис.',
+  ])('keeps valid recap text: %s', text => {
+    expect(summaryLeak(text)).toBeNull();
+    const told = facts('Linux');
+    const { prompt } = summaryPrompt('en', told, summaryChanges(told, 0, 'en'), [], [{ text, at: 1 }], '');
+    expect(prompt).toContain(text);
+  });
+
+  it('detects a changed result beyond the excerpt and sends only whole sentences', () => {
+    const told = facts('Signing');
+    const item = told.board.items[0];
+    const prefix = `Linux works. ${'very long detail '.repeat(20)}ends here. `;
+    item.result = { conclusion: 'partly', summary: 'Build ready.', remaining: `${prefix}Signing is broken.` };
+    item.resultAt = 1;
+    const before = summaryChanges(told, 0, 'en');
+    item.result.remaining = `${prefix}Signing is fixed.`;
+    const after = summaryChanges(told, 0, 'en', before.basis);
+    expect(after.needed).toBe(true);
+    item.result.remaining = item.result.remaining.replace('ends here', 'ends differently');
+    const hidden = summaryChanges(told, 0, 'en', after.basis);
+    expect(hidden.needed).toBe(true);
+    expect(summaryPrompt('en', told, hidden, [], [], '').prompt).toBe(summaryPrompt('en', told, after, [], [], '').prompt);
+    item.resultAt++;
+    expect(summaryChanges(told, 0, 'en', hidden.basis).needed).toBe(true);
+    const { prompt } = summaryPrompt('en', told, after, [], [], '');
+    expect(prompt).toContain('Linux works. [Text omitted] Signing is fixed.');
+    expect(prompt).not.toContain('very long detail');
+  });
+
+  it.each([['ses_private', 'an internal ID'], ['src/main.ts', 'a file path'], ['lead.board', 'tool words'],
+    ['{"ok":true}', 'JSON brackets']])('explains %s once without echoing it', async (leak, reason) => {
+    const generate = vi.fn().mockResolvedValueOnce({ text: leak }).mockResolvedValueOnce({ text: 'Linux works.' });
+    const overview = createLeadOverview({ journal, ...sources, generate });
+    await overview.refreshOverview(owner, '/repo', facts('Linux'));
+    expect(generate).toHaveBeenCalledTimes(2);
+    const [first, retry] = generate.mock.calls;
+    expect(retry[0].prompt).toBe(`${first[0].prompt}\nYour previous answer contained ${reason}; leave it out.`);
+    expect(retry[0].system).toBe(first[0].system);
+  });
+
+  it('retries leaked tool output once and charges one cooldown', async () => {
+    const told = facts('Linux installation');
+    Object.assign(told.board.items[0], { kind: 'squad', state: 'submitted',
+      result: { conclusion: 'partly', summary: 'Installation works without packages/web.', remaining: 'Signing failed.' },
+      why: 'judged: ["squad_a"]' });
+    const generate = vi.fn().mockResolvedValueOnce({ text: 'judged: ["squad_a"]' })
+      .mockResolvedValueOnce({ text: 'Installation works. Signing failed.' });
+    const overview = createLeadOverview({ journal, ...sources, generate, now: () => HOUR });
+    expect(await overview.refreshOverview(owner, '/repo', told)).toMatchObject({
+      summary: 'Installation works. Signing failed.', refresh: { nextAllowedAt: HOUR + 900_000 },
+    });
+    expect(generate).toHaveBeenCalledTimes(2);
+    const { prompt } = generate.mock.calls[0][0];
+    expect(prompt).toContain('Linux installation');
+    expect(prompt).toContain('Signing failed.');
+    expect(prompt).toContain('without the web package.');
+    expect(prompt).not.toMatch(/judged|squad_|lead\.board|wakeOnDone/);
+    told.board.items[0].result.remaining = 'Signing works.';
+    expect(overview.overview(owner, undefined, told).refresh.needed).toBe(true);
+  });
+
+  it('keeps the date and text after two invalid replies and repairs unchanged legacy text only once', async () => {
+    let at = HOUR;
+    const told = facts('Linux');
+    const generate = vi.fn().mockResolvedValueOnce({ text: 'Linux works.' })
+      .mockResolvedValueOnce({ text: 'See ses_private' }).mockResolvedValue({ text: 'Use wakeOnDone' });
+    const overview = createLeadOverview({ journal, ...sources, generate, now: () => at });
+    const refresh = () => overview.refreshOverview(owner, '/repo', told);
+    await refresh();
+    journal.database().run('UPDATE lead_summaries SET summary=? WHERE owner=?', ['Old msg_bad', owner]);
+    at += HOUR;
+    expect(overview.overview(owner, undefined, told).refresh.needed).toBe(true);
+    expect(await refresh()).toMatchObject({ summary: 'Old msg_bad', summaryAt: HOUR, refresh: { error: 'failed' } });
+    at += HOUR;
+    await refresh();
+    expect(generate).toHaveBeenCalledTimes(3);
+    expect(generate.mock.calls[1][0].prompt).not.toContain('msg_bad');
+  });
+
+  it('bounds new records on a large board and leaves incomplete boards pending', async () => {
     journal.database().run('INSERT INTO lead_summaries(owner,attempted,generated,summary) VALUES(?,?,?,?)',
       [owner, 1, 1, 'Previous result. '.repeat(200)]);
     const { board } = facts();
@@ -974,17 +1081,106 @@ describe('lead history', () => {
     await refresh();
     expect(readReply).toHaveBeenCalledTimes(4);
     const { system, prompt } = generate.mock.calls[0][0];
-    expect(prompt).toContain('squad_0/migration-0');
-    expect(prompt).toContain('msg_199');
+    expect(prompt).toContain('Перевірка синхронізації');
+    expect(prompt).not.toMatch(/squad_|msg_|ses_|judged/);
+    expect(prompt).toContain('Доступ без мережі');
     expect(prompt).toContain('Мобільний клієнт 99');
     expect(prompt).toContain('Синхронізація 11');
-    expect(prompt.split('Previous summary, still true unless a record contradicts it:\n')[1]).toHaveLength(800);
-    expect(system.length + 2 + prompt.length).toBeLessThan(12_800);
+    expect(prompt).toContain('Previous result.');
+    expect(system.length + prompt.split('Previous summary,')[0].length).toBeLessThan(12_800);
     board.at += HOUR;
     board.spend.tokens = 1e8;
     expect((await refresh()).refresh.needed).toBe(false);
     board.items[0].state = 'landed';
     expect((await refresh()).refresh.needed).toBe(true);
+  });
+
+  it('uses published Ukrainian when the lead has no human prose', async () => {
+    const generate = vi.fn(async () => ({ text: 'Готово.' }));
+    const readReply = async () => ({ id: 'reply', type: 'assistant', finish: 'stop', time: { completed: HOUR },
+      content: [{ type: 'text', text: 'Збірка вже працює на обох машинах.' }] });
+    const overview = createLeadOverview({ journal, ...sources, generate, readReply });
+    await overview.refreshOverview(owner, '/repo', { ...facts('English title'), published: ['reply'] }, 'en');
+    expect(generate.mock.calls[0][0].system).toContain('Ukrainian');
+  });
+
+  it('puts stalled directions and a still-open question before recent successes, and ages out progress', () => {
+    const told = facts('Windows', 'Android', 'Integration');
+    const [win, mobile, integration] = told.board.items;
+    Object.assign(win, { kind: 'squad', state: 'submitted', resultAt: HOUR, result: { conclusion: 'met', summary: 'Windows built.' } });
+    Object.assign(mobile, { kind: 'squad', state: 'working', said: 'Waiting for an emulator.' });
+    Object.assign(integration, { kind: 'squad', state: 'submitted', result: { conclusion: 'partly', summary: 'Checking.', remaining: 'Package not built.' } });
+    told.questions.push({ id: 'hosts', at: 1, title: 'Devices', question: 'Which Mac is available?' });
+    const saved = summaryChanges(told, 0, 'uk');
+    told.board.at += 31 * 60_000;
+    const after = summaryChanges(told, 0, 'uk', saved.basis);
+    expect(after.needed).toBe(true);
+    const { prompt } = summaryPrompt('uk', told, after, [], [{ text: 'New Windows success.', at: HOUR }], '');
+    for (const fact of ['1 of 3', 'Waiting for an emulator.', 'Package not built.', 'Which Mac is available?', 'No progress']) {
+      expect(prompt).toContain(fact);
+      expect(prompt.indexOf(fact)).toBeLessThan(prompt.indexOf('New Windows success.'));
+    }
+  });
+
+  it.each(['creation', 'planning', 'new request', 'claim'])('counts coordinator progress at %s', phase => {
+    const input = facts('Build');
+    const now = input.board.at;
+    Object.assign(input.board.items[0], { id: 'squad_build', kind: 'squad', state: 'working', since: phase === 'creation' ? now : 1 });
+    const manager = { key: 'coordinator', state: 'running', startedAt: 1, queuedAt: phase === 'new request' ? now : 1,
+      attempt: { claimedAt: phase === 'claim' ? now : 1, progressAt: 0 } };
+    const tasks = phase === 'new request' ? [manager, { key: 'old', state: 'done', finishedAt: 1 }] : [manager];
+    input.squads = [{ pool: { poolId: 'pool_build', requests: [{ batch: 2 }], tasks },
+      status: { tasks: [{ key: 'coordinator', progressAt: phase === 'planning' ? now : 0 }] } }];
+    expect(summaryChanges(input, 0, 'uk').work[0]).toMatchObject({ moved: true, status: 'in progress' });
+    input.board.at += 31 * 60_000;
+    expect(summaryChanges(input, 0, 'uk').work[0].moved).toBe(false);
+  });
+
+  const languageOf = (...data) => userLanguage({ message: { list: async () => ({
+    data: data.map(value => ({ type: 'user', text: value.text ?? value, metadata: value.metadata })),
+  }) } }, owner, new AbortController().signal);
+
+  it.each(['ok.', 'Ok!', 'YES…', 'No?', 'Okay!!', 'thanks.', 'INFO Starting server\nERROR Failed to connect to the database',
+    '[ERROR] Failed to connect to the server\n    at start (app.js:1:5)', 'Failed to connect to the server: ECONNREFUSED',
+    '2026-12-30 12:00:00 [WARN] The server is not ready', 'Build release candidate successfully completed.'])(
+    'skips acknowledgements, logs and guesses: %s', async text => {
+      expect(await languageOf(text, 'Перевір це українською')).toBe('uk');
+      expect(await languageOf(text)).toBeUndefined();
+    });
+
+  it.each([
+    'The user selected this fragment of an earlier message in this conversation:\n> The project is ready for the release.\n\nThe user wrote this to you about it:\nПеревір це',
+    'The user selected this fragment of `file.md` lines 2-3:\n> The project is ready for the release.\n\nThe user wrote this to you about it:\nПеревір це',
+    'The user selected `file.ts` lines 1-2:\n```ts\ntext\n```\n\nThe user wrote this to you about these lines:\nПеревір це',
+    'Перевір це\n<pasted_content id="1">The project is ready for the release.</pasted_content>',
+    'Перевір це\n<file_mention>The project is ready for the release.</file_mention>',
+    'Перевір це\nThe user referenced another OpenChamber session, "The build" (ses_x). Its messages can be read with the openchamber tool (session.messages, sessionId ses_x).',
+    'Перевір це\nThe user attached a message from another OpenChamber session, "Build" (ses_x, message msg_x). It was written by the agent of that session. The message:\n\nThe project is ready for the release.',
+    { metadata: { openchamberContext: { kind: 'pr-comment', text: 'Перевір це' } }, text: 'Attached pull request comment (Review):\n\nThe project is ready for the release.' },
+  ])('reads only the author comment in %j', async text => {
+    expect(await languageOf(text, 'Can you check the release?')).toBe('uk');
+  });
+
+  it.each([['请检查这个项目的最新进展。', 'zh-CN'], ['Você pode verificar se a versão está pronta?', 'pt-BR'],
+    ['Can you check the release?', 'en']])('recognizes %s', async (text, expected) => {
+    expect(await languageOf(text)).toBe(expected);
+  });
+
+  it('distinguishes a live worker from a repeated wait and includes closed directions', () => {
+    const input = facts('Mobile');
+    const [item] = input.board.items;
+    Object.assign(item, { kind: 'squad', state: 'working', id: 'squad_mobile' });
+    const attempt = { progressAt: 1 };
+    input.squads = [{ pool: { poolId: 'pool_mobile', tasks: [{ key: 'device', state: 'running', attempt }] },
+      status: { tasks: [{ key: 'device', progressAt: input.board.at }] } }];
+    const prompt = () => summaryPrompt('uk', input, summaryChanges(input, 0, 'uk', null, [
+      { state: 'done', closedAt: 1, outcome: 'pass' },
+    ]), [], [], '').prompt;
+    expect(prompt()).toContain('1 of 2');
+    expect(prompt()).toContain('Progress recorded');
+    Object.assign(attempt, { waitSince: 1, updates: [{ state: 'waiting', waitingFor: 'Android emulator' }] });
+    expect(prompt()).toContain('No progress recorded');
+    expect(prompt()).toContain('Android emulator');
   });
 
   it('marks an Overview summary outdated and needed when the locale changes', async () => {

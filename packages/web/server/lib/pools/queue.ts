@@ -1,70 +1,30 @@
 import { randomUUID } from 'node:crypto';
-import { isDeepStrictEqual } from 'node:util';
+import { planChanges, validateAssignments } from './plan-changes.js';
+import { parked } from './member-wait.js';
 import { z } from 'zod';
+import { providerFailure } from '../watch/provider.js';
+import { parkCoordinator, resumeStopped, stopSquad } from './resume.js';
+import { acceptText, holdText, validateReport } from './reports.js';
+import { canAnalyze, dependenciesFor, dependencyMet, verifierOf } from './dependencies.js';
+import { resumeStep } from '../watch/continuation.js';
+import { coordinatorTitle, deriveTitle, squadTitle, taskTitle, titleInstruction } from './titles.js';
 import type { JsonValue } from '../shared/json-values.js';
 import { createMessageId } from '../dispatch-results/message.js';
 import { lastReplyExcerpt } from '../dispatch-results/result-text.js';
-import { answerInput, changes, createInput, decisionInput, enqueueInput, helpPrefix, readReport, resolutionInput, taskDefinition, type Attempt, type Item, type Pool, type Profile, type Task, type Usage, type Report } from './contracts.js';
+import { answerInput, changes, createInput, decisionInput, enqueueInput, helpPrefix, readReport, resolutionInput, type Attempt, type Item, type Pool, type Profile, type Task, type Usage, type Report } from './contracts.js';
 import type { latest } from './knowledge.js';
 import { parseSquadInput } from './input.js';
 import { shownId } from './names.js';
 import { artifactPrompt } from './artifacts.js';
-import { messagePrompt, readdressPending } from './messaging.js';
+import { messagePrompt, readdressPending, sendMessage } from './messaging.js';
 import { taskInputs, completionNote, resultLabel } from './results.js';
 import { closeAttempt, workerFor, resumeWorker } from './workers.js';
+import { rememberEnding } from './task-ending.js';
+import { alertLead, beginPass, coordinator, coordinatorPrompt, coordinatorTask, currentRequest, memberInstructions, members, reservedForLead } from './coordinator.js';
 
-export function taskTotals({ tasks }: Pool) {
-  return {
-    startedAt: tasks.reduce<number | undefined>((at, task) => task.startedAt == null ? at : Math.min(at ?? task.startedAt, task.startedAt), undefined),
-    tokens: tasks.reduce((sum, task) => sum + (task.spent?.tokens ?? 0), 0),
-    issues: tasks.filter(task => task.state === 'done' && task.outcome === 'fail').length,
-    updatedAt: tasks.reduce((at, task) => Math.max(at, task.queuedAt ?? 0, task.startedAt ?? 0, task.finishedAt ?? 0,
-      task.attempt?.progressAt ?? 0, task.decisions?.at(-1)?.at ?? 0), 0),
-  };
-}
+export { projection, taskTotals } from './projection.js';
 
-export function projection(pool: Pool) {
-  const { poolId, goal, state, revision, tasks } = pool;
-  const count = (value: Item['state']) => tasks.filter(t => t.state === value).length;
-  const issue = tasks.find(t => t.outcome === 'fail') ?? tasks.find(t => t.state === 'blocked') ?? tasks.find(t => t.outcome === 'partial');
-  const outcome = issue?.outcome ?? (state === 'done' && tasks.every(t => t.outcome === 'pass') ? 'pass' : undefined);
-  const last = issue ?? tasks.filter(t => t.summary).sort((a, b) => (b.finishedAt ?? 0) - (a.finishedAt ?? 0))[0];
-  return { poolId, goal, state, revision, title: pool.title, closedAt: pool.closedAt, outcome, summary: (last?.question ?? last?.summary)?.slice(0, 240),
-    followUps: tasks.flatMap(({ key, title, followUp }) => followUp ? [{ key, title, followUp }] : []),
-    ...taskTotals(pool), accepted: tasks.filter(t => t.accepted).length, total: tasks.length, done: count('done'), running: count('running'),
-    blocked: count('blocked'), questions: tasks.flatMap(t => t.question ? [{ key: t.key, question: t.question }] : []) };
-}
-
-const verifierOf = (pool: Pool, key: string) => pool.tasks.find(t => t.verifies === key && t.state !== 'cancelled');
-
-export function dependenciesFor(pool: Pool, item: Item) {
-  const keys = new Set(item.dependsOn);
-  if (item.verifies) keys.add(item.verifies);
-  for (const verifier of pool.tasks) {
-    if (verifier.state === 'cancelled') continue;
-    if (verifier.verifies && keys.has(verifier.key)) keys.add(verifier.verifies);
-    if (verifier.verifies && verifier.verifies !== item.verifies && keys.has(verifier.verifies)
-      && !pool.tasks.find(t => t.key === verifier.verifies)?.closed) keys.add(verifier.key);
-  }
-  return [...keys];
-}
-
-function canAnalyze(pool: Pool, task: Item) {
-  return !task.requireAcceptance && !task.verifies && !verifierOf(pool, task.key)
-    && task.history?.at(-1)?.report?.state !== 'failed';
-}
-
-export function dependencyMet(pool: Pool, item: Item, key: string) {
-  const task = pool.tasks.find(t => t.key === key);
-  if (task?.state !== 'done') return false;
-  const condition = item.dependencyConditions?.[key] ?? 'accepted';
-  if (task.closed) return condition !== 'pass';
-  if (item.verifies === key) return !task.outcome || task.outcome === 'pass';
-  if (condition === 'result' && canAnalyze(pool, task)) {
-    return task.outcome !== 'blocked' && task.outcome !== 'ready';
-  }
-  return task.accepted !== false && (task.outcome === 'pass' || (!task.outcome && condition === 'accepted'));
-}
+export { dependenciesFor, dependencyMet };
 
 export function resourcesFor(item: Item) {
   return [...new Set([...item.resources, ...(item.phases?.[item.phaseIndex ?? 0]?.resources ?? [])])];
@@ -80,49 +40,46 @@ function validate(pool: Pool) {
     if (!task) throw new Error(`Unknown dependency: ${id}`);
     if (visiting.has(id)) {
       const path = [...visiting];
-      throw new Error(`Circular dependency: ${[...path.slice(path.indexOf(id)), id].join(' -> ')}. Each task waits for the next one, and a check also waits for the work it verifies.`);
+      throw new Error(`Circular dependency: ${[...path.slice(path.indexOf(id)), id].join(' -> ')}. Remove the backward dependsOn edge. To insert a step before an unstarted check, send the step with dependsOn:["author"] and re-send the check under its original key with verifies:"author", dependsOn:["step"]. The step must not depend on the check.`);
     }
     visiting.add(id);
     for (const dep of dependenciesFor(pool, task)) visit(dep);
     visiting.delete(id);
     complete.add(id);
   }
-  if (pool.tasks.length > 200 || pool.roles.length > 32) throw new Error(`A squad holds 200 tasks in all, finished ones included, and 32 roles; this would make ${pool.tasks.length} and ${pool.roles.length}. Put new work in a new squad with squad.create.`);
-  for (const role of pool.roles) {
-    if (!pool.approvedModels.includes(role.model)) throw new Error(`Model not approved: ${role.model}`);
-  }
-  for (const item of pool.tasks) {
-    if (!pool.roles.some(r => r.name === item.role)) throw new Error(`Unknown role: ${item.role}. Roles here: ${pool.roles.map(r => r.name).join(', ')}. Add one with squad.configure roles:[{name,model}].`);
-    for (const key of Object.keys(item.dependencyConditions ?? {})) {
-      if (!item.dependsOn.includes(key)) throw new Error(`List ${key} in dependsOn before setting its condition`);
-    }
-    if (item.verifies && item.state !== 'cancelled' && pool.tasks.some(t => t !== item && t.state !== 'cancelled' && t.verifies === item.verifies)) throw new Error(`Use one verifier for ${item.verifies}`);
-    if (item.verifies && byKey.get(item.verifies)?.verifies) throw new Error('Verify the original work directly');
-    if (item.phases && new Set(item.phases.map(p => p.name)).size !== item.phases.length) throw new Error('Phase names must be unique');
-    visit(item.key);
-  }
+  validateAssignments(pool, byKey);
+  for (const item of pool.tasks) visit(item.key);
+}
+
+function recordProgress(pool: Pool) {
+  const request = currentRequest(pool);
+  if (!request) return;
+  delete request.passPending;
+  delete request.instruction;
+  request.emptyPasses = 0;
 }
 
 export function enqueue(pool: Pool, tasks: Task[], source?: string) {
-  for (const input of tasks) {
-    const prior = pool.tasks.find(t => t.key === input.key);
-    if (prior) {
-      if (!isDeepStrictEqual(taskDefinition.parse(prior), input)) {
-        throw new Error(`Conflicting task key: ${input.key}`);
-      }
-      continue;
-    }
+  let changed = false;
+  for (const { prior, input, fields } of planChanges(pool, tasks, source)) {
     const target = input.verifies;
     if (pool.tasks.some(t => t.state === 'cancelled' && (target === t.key || input.dependsOn.includes(t.key)))) {
       throw new Error('A cancelled task cannot supply a dependency');
     }
-    if (target && pool.tasks.some(t => t.dependsOn.includes(target) && t.state !== 'queued')) {
-      throw new Error('Add verification before dependent work begins');
+    const started = target && pool.tasks.find(t => t.dependsOn.includes(target) && t.state !== 'queued' && t.state !== 'cancelled');
+    if (started) {
+      throw new Error(`"${started.title}" (${started.key}) already started after ${target}. Repeat ${pool.requests ? 'openchamber_report' : 'squad.enqueue'} with dependsOn:["${started.key}"] and no verifies on "${input.title}" (${input.key}).`);
     }
-    pool.tasks.push({ ...input, source, state: 'queued', attempts: 0, queuedAt: Date.now() });
+    if (prior) {
+      Object.assign(prior, fields);
+      if (prior.state === 'blocked') requeue(prior);
+      pool.outbox = pool.outbox.filter(note => note.key !== prior.key);
+    } else pool.tasks.push({ ...input, source, batch: currentRequest(pool)?.batch, state: 'queued', attempts: 0, queuedAt: Date.now() });
+    changed = true;
   }
   validate(pool);
-  if (!tasks.length) return;
+  if (!changed) return;
+  recordProgress(pool);
   for (const queued of pool.tasks) {
     if (queued.state !== 'queued') continue;
     for (const key of dependenciesFor(pool, queued)) {
@@ -135,6 +92,8 @@ export function enqueue(pool: Pool, tasks: Task[], source?: string) {
 }
 
 function requeue(task: Item) {
+  rememberEnding(task);
+  delete task.awaitingVerdict;
   task.state = 'queued';
   task.queuedAt = Date.now();
   task.accepted = false;
@@ -156,9 +115,20 @@ export function create(owner: string, directory: string, raw: z.input<typeof cre
   const pool: Pool = { ...input, version: 1, poolId: `pool_${randomUUID()}`, owner, directory, revision: 0, pid: process.pid,
     tasks: [], roles: [], state: 'running', explicitVerification: true, knowledge: [], outbox: [], messages: [] };
   const [model] = input.approvedModels;
+  pool.title = squadTitle(pool);
   if (!model) throw new Error('Approve a model before starting a squad');
-  setRoles(pool, ['discover', 'execute', 'verify', 'integrate'].map(name => ({ name, model })));
+  const managed = input.authority && !input.tasks.length;
+  const defaults = ['discover', 'execute', 'verify', 'integrate', ...managed ? [coordinator] : []];
+  pool.inheritedRoles = defaults.filter(name => !input.roles.some(r => r.name === name));
+  setRoles(pool, defaults.map(name => ({ name, model })));
   setRoles(pool, input.roles);
+  if (managed && input.authority) {
+    pool.requests = [{ batch: 1, outcome: input.goal, authority: input.authority }];
+    pool.tasks.push({ key: coordinator, title: coordinatorTitle, role: coordinator, worker: coordinator, brief: input.goal,
+      state: 'queued', queuedAt: Date.now(), attempts: 0, dependsOn: [], resources: [] });
+    validate(pool);
+    return pool;
+  }
   enqueue(pool, input.tasks.length ? input.tasks : [{
     key: 'discovery', role: 'discover', brief: 'Plan only the tasks the goal needs. Return tasks for other workers. For synthesis use dependsOn and dependencyConditions:{audit:"result"} to read a completed audit even when its verdict is negative. Use verifies only for an independent check the goal requires.',
     dependsOn: [], resources: [],
@@ -174,7 +144,7 @@ export function remember(pool: Pool, values: string[], task?: Item) {
   }
 }
 
-export function mutate(pool: Pool, action: string, raw: JsonValue | undefined) {
+export function mutate(pool: Pool, action: string, raw: JsonValue | undefined, extraCorrection = false) {
   if (pool.closedAt !== undefined) throw new Error('This squad is permanently closed');
   if (action === 'squad.close') {
     if (pool.state !== 'done') throw new Error('Finish the squad before closing it, or use squad.stop to cancel running work');
@@ -183,7 +153,7 @@ export function mutate(pool: Pool, action: string, raw: JsonValue | undefined) {
       delete task.escalated;
     }
     pool.closedAt = Date.now();
-    pool.outbox = [];
+    pool.outbox = pool.outbox.filter(note => note.kind === 'question' && !note.key);
     delete pool.bindings;
     return;
   }
@@ -202,6 +172,9 @@ export function mutate(pool: Pool, action: string, raw: JsonValue | undefined) {
     const { key, reason } = resolution ?? parseSquadInput(action, decisionInput, raw);
     const item = pool.tasks.find(t => t.key === key);
     if (!item) throw new Error(`No task ${key} in this squad`);
+    if (item === coordinatorTask(pool) && (!item.attempt || !resolution || resolution.decision === 'cancel')) {
+      throw new Error('Answer the coordinator, retry its active attempt or stop the squad.');
+    }
     if (pool.state === 'stopping' || pool.state === 'stopped') throw new Error('This squad is stopping or stopped');
     if (resolution?.decision === 'close') {
       closeResult(pool, item, resolution);
@@ -213,6 +186,11 @@ export function mutate(pool: Pool, action: string, raw: JsonValue | undefined) {
     }
     if (resolution?.decision === 'cancel' && (item.state === 'queued' || item.state === 'blocked')) {
       dropWaiting(pool, item, reason);
+      return;
+    }
+    if (action === 'squad.accept' && item.state === 'blocked' && item.awaitingVerdict) {
+      acceptText(item);
+      completeResult(pool, item);
       return;
     }
     if (item.state !== 'done') throw new Error(`Choose a completed task. ${wayOut(item)}`);
@@ -229,6 +207,7 @@ export function mutate(pool: Pool, action: string, raw: JsonValue | undefined) {
           ? `${key} still waits for its checks: ${checks.join(', ')}. Accept a check that passed, or cancel one you no longer need with squad.resolve.`
           : `${key} ended as ${item.outcome ?? 'no outcome'}, and only a pass can be accepted. Close it as it is with squad.resolve squad:{key:"${key}",decision:"close",reason}, return it with squad.rework, or let dependents take it as it is with squad.configure tasks:[{key:"<dependent>",dependencyConditions:{"${key}":"result"}}].`);
       }
+      if (!item.accepted) recordProgress(pool);
       item.accepted = true;
       delete item.escalated;
       const author = item.verifies && pool.tasks.find(t => t.key === item.verifies);
@@ -246,7 +225,8 @@ export function mutate(pool: Pool, action: string, raw: JsonValue | undefined) {
           ((t.dependsOn.includes(author.key) && t.dependencyConditions?.[author.key] !== 'result') || (verifier && t.dependsOn.includes(verifier.key))))) {
         throw new Error('Create a follow-up when downstream work has started');
       }
-      if (!rework(author, verifier, reason, Boolean(resolution))) throw new Error('Rework limit reached. Resolve the escalation or plan a separate follow-up');
+      if (!rework(author, verifier, reason, Boolean(resolution) || extraCorrection)) throw new Error('Rework limit reached. Resolve the escalation or plan a separate follow-up');
+      recordProgress(pool);
       if (pool.state === 'done') pool.state = 'running';
       pool.outbox = pool.outbox.filter(n => n.kind !== 'result' && n.key !== author.key && n.key !== verifier?.key);
     }
@@ -254,27 +234,68 @@ export function mutate(pool: Pool, action: string, raw: JsonValue | undefined) {
     pool.outbox = pool.outbox.filter(n => n.key !== key);
     return;
   }
+  if (action === 'squad.resume' && pool.state === 'stopped') {
+    const manager = coordinatorTask(pool);
+    const plan = manager?.state === 'cancelled' && manager.history?.at(-1)?.report;
+    resumeStopped(pool);
+    for (const task of members(pool)) {
+      if (!task.question || !reservedForLead(pool, task)) continue;
+      if (task.state === 'done') requestCorrection(pool, task, task.outcome === 'pass');
+      else askBlocked(pool, task, task.question);
+    }
+    if (plan && plan.state === 'done') enqueue(pool, plan.tasks.filter(t => !pool.tasks.some(old => old.key === t.key)), coordinator);
+    return;
+  }
   if (pool.state !== 'running' && pool.state !== 'paused') throw new Error('This squad is closing or finished');
   switch (action) {
     case 'squad.configure': {
       const input = parseSquadInput(action, changes, raw);
       if (input.expectedRevision !== undefined && pool.revision !== input.expectedRevision) throw new Error('Squad changed. Read squad.status again');
-      if (input.approvedModels) pool.approvedModels = input.approvedModels;
-      if (input.title) pool.title = input.title;
-      if (input.roles) setRoles(pool, input.roles);
+      const request = currentRequest(pool);
+      if (input.outcome) {
+        pool.goal = input.outcome;
+        if (request) request.outcome = input.outcome;
+      }
+      if (input.authority) {
+        pool.authority = input.authority;
+        if (request) request.authority = input.authority;
+      }
+      if (request && (input.outcome || input.authority)) {
+        request.instruction = input.outcome ?? input.authority;
+        if (!coordinatorTask(pool)?.attempt || coordinatorTask(pool)?.attempt?.report) pool.changedInstructions = true;
+      }
+      if (input.outcome || input.authority) {
+        const active = pool.tasks.filter(t => t.attempt && !t.attempt.report && !t.attempt.delivered).map(t => t.key);
+        if (active.length) {
+          const instruction = [`Updated squad assignment (revision ${pool.revision + 1})`, `Outcome: ${pool.goal}`, pool.authority && `Authority: ${pool.authority}`].filter(Boolean).join('\n');
+          for (let offset = 0; offset < instruction.length; offset += 4000) {
+            sendMessage(pool, { to: { tasks: active }, text: instruction.slice(offset, offset + 4000) });
+          }
+        }
+      }
+      if (input.approvedModels) {
+        const inherited = pool.inheritedRoles ?? pool.roles.filter(r => ['discover', 'execute', 'verify', 'integrate'].includes(r.name)
+          && r.model === pool.approvedModels[0] && Object.keys(r).length === 2).map(r => r.name);
+        for (const role of pool.roles) if (inherited.includes(role.name)) role.model = input.approvedModels[0] ?? role.model;
+        pool.approvedModels = input.approvedModels;
+        pool.inheritedRoles = inherited;
+      }
+      if (input.title !== undefined) pool.title = squadTitle({ ...pool, title: input.title });
+      if (input.roles) {
+        pool.inheritedRoles = pool.inheritedRoles?.filter(name => !input.roles?.some(r => r.name === name));
+        setRoles(pool, input.roles);
+      }
       if (input.removeRoles) pool.roles = pool.roles.filter(role => !input.removeRoles?.includes(role.name));
       for (const replacement of input.tasks ?? []) {
         const task = pool.tasks.find(t => t.key === replacement.key);
         if (!task || (task.state !== 'queued' && task.state !== 'blocked')) throw new Error(`Only queued or blocked tasks can change: ${replacement.key}`);
-        if (task.attempts && task.verifies !== replacement.verifies) throw new Error('Keep the original verification target');
-        const index = pool.tasks.indexOf(task);
-        if (replacement.brief === undefined) {
-          pool.tasks[index] = { ...task, ...givenFields(replacement, raw) };
-          continue;
-        }
-        pool.tasks[index] = { ...task, worker: undefined, title: undefined, phases: undefined, phaseIndex: undefined,
-          verifies: undefined, followUp: undefined, linkedFinding: undefined, maxRework: undefined, requireAcceptance: undefined,
-          dependencyConditions: undefined, acceptance: undefined, authority: undefined, ...replacement };
+        if (task === coordinatorTask(pool)) throw new Error('Set outcome and authority on the squad.');
+        if (task.attempts && replacement.verifies !== undefined && task.verifies !== replacement.verifies) throw new Error('Keep the original verification target');
+        const derived = task.title === deriveTitle(task.brief, task.key);
+        Object.assign(task, givenFields(replacement, raw));
+        if (derived && replacement.brief && replacement.title === undefined) delete task.title;
+        task.title = taskTitle(task);
+        task.dependsOn = [...new Set([...task.dependsOn, ...Object.keys(task.dependencyConditions ?? {})])];
       }
       if (input.limit) pool.limit = input.limit;
       validate(pool);
@@ -291,18 +312,27 @@ export function mutate(pool: Pool, action: string, raw: JsonValue | undefined) {
     }
     case 'squad.answer': {
       const input = parseSquadInput(action, answerInput, raw);
-      const task = pool.tasks.find(t => t.key === input.key && t.state === 'blocked');
+      const task = pool.tasks.find(t => t.key === input.key && (t.state === 'blocked' || (t.question && (t === coordinatorTask(pool) || t.attempt?.report?.state === 'needs-decision'))));
       if (!task) {
         const named = pool.tasks.find(t => t.key === input.key);
         throw new Error(named ? `${named.key} has no pending question: it is ${named.state}. To tell its worker something use squad.message with squad:{to:{task:"${named.key}"},text:"..."}.` : `Unknown task: ${input.key}`);
       }
-      const help = task.continueAfterQuestion && task.history?.at(-1)?.requestedHelp;
+      const help = task.continueAfterQuestion && (task.attempt ? task.attempt.requestedHelp : task.history?.at(-1)?.requestedHelp);
+      const request = currentRequest(pool);
+      if (request && task === coordinatorTask(pool) && pool.result?.source === 'records') {
+        request.rejected = 0;
+        delete pool.result;
+      }
       if ('answer' in input) {
         if (help) throw new Error('Answer a help request with attempt, decision and reason');
         task.answer = input.answer;
       } else {
-        if (!help || task.attempts !== input.attempt) throw new Error('No pending help request for this attempt');
-        const helper = input.decision === 'approve' && input.helper;
+        if (!help || (input.attempt !== undefined && task.attempts !== input.attempt)) throw new Error('No pending help request for this attempt');
+        const request = task.attempt?.report ?? task.history?.at(-1)?.report;
+        const helper = input.decision === 'approve' && (input.helper ?? {
+          key: `help-${randomUUID()}`, title: input.title ?? request?.requestedTitle, brief: request?.requestedTask ?? request?.question ?? task.brief,
+          role: 'execute', resources: task.resources, authority: task.authority,
+        });
         if (helper) {
           if (pool.tasks.some(t => t.key === helper.key)) throw new Error('Choose a new helper key');
           task.dependsOn.push(helper.key);
@@ -311,24 +341,35 @@ export function mutate(pool: Pool, action: string, raw: JsonValue | undefined) {
         }
         const verdict = input.decision === 'approve' ? 'approved' : 'declined';
         task.answer = `Help ${verdict}${helper ? ` (see ${helper.key} in Inputs)` : ''}: ${input.reason}`;
-        (task.decisions ??= []).push({ action: input.decision, by: pool.owner, at: Date.now(), attempt: input.attempt, reason: input.reason });
+        (task.decisions ??= []).push({ action: input.decision, by: pool.owner, at: Date.now(), attempt: task.attempts, reason: input.reason });
       }
-      requeue(task);
+      if (!task.replyTo) recordProgress(pool);
+      if (task === coordinatorTask(pool)) delete pool.peerQuestion;
+      if (task === coordinatorTask(pool) && task.attempt && 'answer' in input) {
+        delete task.question;
+        if (task.attempt.report?.state === 'needs-decision') task.attempt.questionAnswered = true;
+        else if (task.attempt.report || task.attempt.delivered) pool.changedInstructions = true;
+        else {
+          for (let offset = 0; offset < input.answer.length; offset += 4000) {
+            sendMessage(pool, { to: { task: task.key }, text: input.answer.slice(offset, offset + 4000) });
+          }
+          delete task.answer;
+        }
+      } else if (task.attempt) {
+        task.attempt.questionAnswered = true;
+        delete task.question;
+      } else requeue(task);
       pool.outbox = pool.outbox.filter(n => n.key !== task.key);
       break;
     }
     case 'squad.pause': pool.state = 'paused'; break;
     case 'squad.resume': pool.state = 'running'; break;
     case 'squad.stop':
-      pool.state = 'stopping';
-      pool.outbox = [];
-      for (const task of pool.tasks) {
-        if (!task.attempt && task.state !== 'done') {
-          task.state = 'cancelled';
-          task.finishedAt ??= Date.now();
-        }
-        delete task.question;
+      for (const item of pool.tasks) {
+        const resolution = item.attempt?.resolution;
+        if (resolution?.decision === 'cancel') cancelAfter(pool, item, resolution.reason);
       }
+      stopSquad(pool);
       finish(pool);
       break;
     default: throw new Error('Unknown squad action');
@@ -386,9 +427,11 @@ function closeResult(pool: Pool, item: Item, { attempt, reason, dependents }: z.
     item.outcome = outcome ?? (report?.outcome === 'partial' ? 'partial' : report?.state === 'failed' || report?.outcome === 'fail' ? 'fail' : 'blocked');
     item.finishedAt ??= Date.now();
     delete item.continueAfterQuestion;
+    delete item.awaitingVerdict;
     readdressPending(pool, item);
   }
   item.closed = reason;
+  recordProgress(pool);
   item.accepted = true;
   delete item.question;
   delete item.escalated;
@@ -426,6 +469,7 @@ function cancelAfter(pool: Pool, item: Item, reason: string) {
 }
 
 function cancelBranch(pool: Pool, item: Item, reason: string) {
+  if (!item.replyTo) recordProgress(pool);
   cancelAfter(pool, item, reason);
   delete item.escalated;
   delete item.question;
@@ -449,6 +493,7 @@ function rework(author: Item, verifier: Item | undefined, reason: string, author
 }
 
 function finish(pool: Pool) {
+  if (currentRequest(pool) && pool.state !== 'stopping') return;
   if (pool.state === 'stopping' && !pool.tasks.some(t => t.attempt)) pool.state = 'stopped';
   else if (pool.tasks.every(t => t.state === 'done' || t.state === 'cancelled')) pool.state = 'done';
   else return;
@@ -464,30 +509,34 @@ function reviewLine(pool: Pool, item: Item) {
   return 'If finished changes count only after the owner acts, such as arranging a review, ask for it with state needs-decision and question. Do not report them as partial.';
 }
 
-function prompt(pool: Pool, item: Item, profile: Profile, recent: ReturnType<typeof latest>, fence: string) {
+function prompt(pool: Pool, item: Item, profile: Profile, recent: ReturnType<typeof latest>, fence: string, resumed: boolean) {
+  if (item.providerRetry === 'resume' && resumed) return [resumeStep, messagePrompt(pool, item), artifactPrompt(fence)].filter(Boolean).join('\n');
+  if (item === coordinatorTask(pool)) {
+    delete pool.changedInstructions;
+    return [coordinatorPrompt(pool, item, resumed), profile.instructions, messagePrompt(pool, item), item.continuation].filter(Boolean).join('\n');
+  }
   const phase = item.phases?.[item.phaseIndex ?? 0];
   const more = (item.phaseIndex ?? 0) + 1 < (item.phases?.length ?? 0);
   return [
-    'You are a squad worker, and this assignment is yours to finish. Decide what it leaves open the way its outcome points, and name each choice that matters in your report. Keep a question for a real fork: a choice the owner would judge differently from you, or one the assignment says is not yours; it goes to the owner, never the user. Do not launch subagents, sessions, leads, squads or workflows. Tell the owner in your report when repository rules require a review. The owner arranges that review once.',
-    'Submit openchamber_report. While a background job runs, report state waiting with a summary of what you wait for. You may name the jobs in waitingOn; left out, the wait is bound to everything you run. An estimate in minutes is optional and nothing depends on it. A progress report takes only state, summary and optional evidence.',
-    'After all jobs end, use state done for completed work: done is about the whole assignment, not a finished step. Give a short summary and evidence. Findings are observations [{id,title,detail}]. A study can succeed with findings. For a verdict use outcome pass, fail or partial. A negative audit is done with outcome fail. Use state failed without a verdict for a technical failure. For a decision send state needs-decision and question. Plain text never submits a report.',
-    `To request another worker, finish your jobs and send openchamber_report with state:"needs-decision". If the tool lists help, include summary and help:{task:"specific subtask and expected result",reason:"why another worker is needed"}. Otherwise use question:"${helpPrefix} specific subtask and expected result" and summary:"why another worker is needed". End the turn. Only the owner assigns help. Continue from Owner answer and Inputs when resumed.`,
-    item.replyTo ? 'This is a read-only reply. Answer from the prior result. Ask only the owner for any additional work. Do not assign tasks or target another role.'
-      : 'In the final report add knowledge as facts and put what landed, status, unchecked work and commit messages in summary or evidence. Add planned tasks as [{key,title,brief,role,dependsOn,resources,acceptance}]. Use unique keys. For synthesis set dependsOn:["audit"] and dependencyConditions:{audit:"result"} to include negative conclusions. Missing conditions require acceptance. Reserve target for a planned role question. Neither tasks nor target belongs in a help request.',
+    pool.requests ? memberInstructions : 'You are a squad worker, and this assignment is yours to finish. Decide what it leaves open the way its outcome points, and name each choice that matters in your report. Keep a question for a real fork: a choice the owner would judge differently from you, or one the assignment says is not yours; it goes to the owner, never the user. Do not launch subagents, sessions, leads, squads or workflows. Tell the owner in your report when repository rules require a review. The owner arranges that review once.',
+    pool.authority && `Squad authority: ${pool.authority}`, ...(pool.requests ? [] : pool.instructions ?? []),
+    `Call openchamber_report directly with summary. When the work is finished: done with evidence and outcome pass, fail (negative finding) or partial. A command you leave running on purpose (a server or an emulator others will use) is named in the summary. Technical failure: failed without outcome. For decisions use needs-decision and question or help:{task,title,reason}. ${titleInstruction} On older machines use question:"${helpPrefix} task" and summary for the reason.`,
+    'If you cannot go on until someone gives you something (a build from a teammate, a path, a decision that is not yours), report state:"waiting" with a summary of exactly what you need and from whom, and end your turn. You are resumed when a message for you arrives or the task you named in waitingOn finishes. Do not start watchers or poll files to wait.',
+    pool.requests ? '' : item.replyTo ? 'This is a read-only reply. Answer from the prior result. Ask only the owner for any additional work. Do not assign tasks or target another role.'
+      : `In the final report add knowledge as facts and put what landed, status, unchecked work and commit messages in summary or evidence. Add planned tasks as [{key,title,brief,role,dependsOn,acceptance}]. ${titleInstruction} Use unique keys. For synthesis set dependsOn:["audit"] and dependencyConditions:{audit:"result"} to include negative conclusions. Missing conditions require acceptance. Use target only for a planned role question. Neither tasks nor target belongs in a help request.`,
     reviewLine(pool, item),
     item.verifies ? `Independently verify ${item.verifies}. Require direct evidence for pass. Give reproducible findings for fail.` : '',
     phase ? `Only perform phase ${phase.name}: ${phase.brief}. ${more ? 'Report outcome ready with evidence when this phase ends. The scheduler starts the next phase.' : 'This is the final phase.'}` : '',
-    `Resources reserved only during this turn: ${resourcesFor(item).join(', ') || 'none'}.`,
     item.reason ? `Reason for this attempt: ${item.reason}` : '',
     item.followUp ? `Finding to address: ${JSON.stringify({ ...item.followUp, finding: item.linkedFinding })}` : '',
     messagePrompt(pool, item), artifactPrompt(fence),
     `Goal: ${pool.goal}`, `Role: ${profile.name}. ${profile.instructions ?? ''}`,
-    `Available roles: ${pool.roles.map(r => r.name).join(', ')}. Existing keys: ${pool.tasks.map(t => t.key).join(', ')}`,
+    !pool.requests && `Available roles: ${pool.roles.map(r => r.name).join(', ')}. Existing keys: ${pool.tasks.map(t => t.key).join(', ')}`,
     `Task ${item.key}: ${item.brief}`, item.authority ? `You decide: ${item.authority}` : '',
-    `Acceptance: ${item.acceptance ?? 'Report evidence of your result.'}`,
-    `Owner answer: ${item.answer ?? ''}`, taskInputs(pool, item),
-    `Shared facts: ${JSON.stringify(recent)}`,
-    `During this task use openchamber squad.knowledge with squadId "${shownId(pool.poolId)}" and squad:{knowledge?:["fact"],query?,after?,limit?}. Read omitted facts from after:0 or updates from after:${recent.facts.at(-1)?.id ?? 0}. When hasMore use the returned after. Active workers receive batched updates. Write a fact only if it is a rule, path or measured number another task needs. Query for it first and skip it if someone already wrote it. An empty knowledge list is fine.`,
+    item.acceptance && `Acceptance: ${item.acceptance}`,
+    item.answer && `Owner answer: ${item.answer}`, (item.dependsOn.length || item.verifies || item.replyTo) && taskInputs(pool, item),
+    recent.facts.length && `Shared facts: ${JSON.stringify(recent)}`,
+    item.continuation,
   ].filter(Boolean).join('\n');
 }
 
@@ -511,11 +560,15 @@ export function blockers(pool: Pool, item: Item, held: Held): Blocker[] {
   const found: Blocker[] = [];
   const running = pool.tasks.filter(t => t.attempt);
   if (pool.state !== 'running') found.push({ reason: 'paused' });
-  if (running.length >= pool.limit) found.push({ reason: 'squad-limit', running: running.length, limit: pool.limit });
   const profile = pool.roles.find(r => r.name === item.role);
-  const limit = profile ? profile.limit ?? pool.limit : 0;
-  const inRole = running.filter(t => t.role === item.role).length;
-  if (inRole >= limit) found.push({ reason: 'role-limit', role: item.role, running: inRole, limit });
+  const manager = coordinatorTask(pool);
+  if (!item.replyTo && item !== manager) {
+    const active = running.filter(t => !t.replyTo && t !== manager && !parked(t.attempt));
+    if (active.length >= pool.limit) found.push({ reason: 'squad-limit', running: active.length, limit: pool.limit });
+    const limit = profile ? profile.limit ?? pool.limit : 0;
+    const inRole = active.filter(t => t.role === item.role).length;
+    if (inRole >= limit) found.push({ reason: 'role-limit', role: item.role, running: inRole, limit });
+  }
   const worker = profile && workerFor(item, profile);
   const source = item.replyTo ?? item.key;
   const occupied = running.find(t => (worker && t.attempt?.worker === worker) || (t.replyTo ?? t.key) === source);
@@ -543,8 +596,12 @@ export function claim(pool: Pool, held: Held, recent: () => ReturnType<typeof la
   for (const { item, profile } of eligibleTasks(pool, held, candidate)) {
     const facts = recent();
     const fence = randomUUID();
-    item.attempt = { fence, profile, ...resumeWorker(pool, item, profile), knowledgeAfter: facts.newest,
-      prompt: prompt(pool, item, profile, facts, fence), admitted: false, claimedAt: Date.now() };
+    const binding = resumeWorker(pool, item, profile);
+    const request = currentRequest(pool);
+    if (request && item === coordinatorTask(pool)) beginPass(pool, item);
+    else if (!item.replyTo) recordProgress(pool);
+    item.attempt = { fence, profile, ...binding, knowledgeAfter: facts.newest,
+      prompt: prompt(pool, item, profile, facts, fence, Boolean(binding.sessionId)), admitted: false, claimedAt: Date.now() };
     if (item.history?.at(-1)?.requestedHelp) delete item.answer;
     delete item.continueAfterQuestion;
     item.state = 'running';
@@ -557,9 +614,17 @@ export function claim(pool: Pool, held: Held, recent: () => ReturnType<typeof la
 
 function ask(pool: Pool, item: Item, question: string, instruction: string) {
   item.question = question.slice(0, 8000);
+  if (item === coordinatorTask(pool)) return alertLead(pool, item.question);
   const context = item.history?.at(-1)?.context;
   pool.outbox.push({ id: createMessageId(Date.now()), kind: 'question', key: item.key,
     text: `Squad ${shownId(pool.poolId)}, task ${item.key}: ${item.question}\n${context ? `${context}\n` : ''}${instruction}` });
+}
+
+function askBlocked(pool: Pool, item: Item, question: string) {
+  const help = item.continueAfterQuestion && item.history?.at(-1)?.requestedHelp;
+  ask(pool, item, question, help
+    ? `Use squad.answer with squadId and squad:{key:"${item.key}",attempt:${item.attempts},decision:"approve" or "decline",reason}. Approval starts the requested helper. The worker resumes with its result.`
+    : 'Use squad.answer with squadId and squad:{key,answer}.');
 }
 
 function requestAcceptance(pool: Pool, item: Item) {
@@ -590,25 +655,6 @@ function requestCorrection(pool: Pool, item: Item, acceptance = false) {
   ask(pool, item, `${resultLabel(item)}: ${item.summary ?? 'Work requires review.'}`, advice + instruction + closing);
 }
 
-export function validateReport(item: Item, result: Report) {
-  if (item.replyTo && (result.tasks.length || (result.question && result.target && result.target !== 'owner'))) {
-    throw new Error('A read-only reply cannot assign tasks or request another role. Ask the owner instead.');
-  }
-  if (result.state === 'progress' || result.state === 'waiting') return;
-  if (result.state === 'needs-decision' && !result.question) throw new Error('Include the question for the owner');
-  if (result.question || result.state === 'failed' || result.outcome === 'blocked') return;
-  const more = (item.phaseIndex ?? 0) + 1 < (item.phases?.length ?? 0);
-  if (result.outcome === 'ready' && !more) throw new Error('This is the final phase. Report pass, fail or partial');
-  if (more && (!result.outcome || result.outcome === 'pass')) throw new Error('Report ready when this phase is complete');
-  if ((item.verifies || (item.legacyVerify && item.attempt?.reportRequired)) && !result.outcome) throw new Error('Verification needs an explicit outcome');
-  if ((item.verifies || item.legacyVerify) && result.outcome === 'pass' && result.findings?.length) throw new Error('Report open verification findings as fail or partial');
-  if (item.attempt?.reportRequired && !result.tasks.length && !result.evidence.length && !result.artifacts?.length &&
-    !result.findings?.length && result.outcome !== 'fail' && result.outcome !== 'partial') {
-    throw new Error('Provide evidence for completed work');
-  }
-  if ((item.verifies || item.requireAcceptance || item.legacyVerify) && result.outcome === 'pass' && !result.evidence.length && !result.artifacts?.length) throw new Error('Verification needs evidence');
-}
-
 export function settle(pool: Pool, item: Item, text: string, failure?: string, usage?: Usage | null, idleId?: string, context?: string) {
   const resolution = pool.state === 'stopping' ? undefined : item.attempt?.resolution;
   if (resolution && resolution.decision !== 'finish') {
@@ -630,6 +676,28 @@ export function settle(pool: Pool, item: Item, text: string, failure?: string, u
     return;
   }
   let result = item.attempt?.report;
+  if (parkCoordinator(pool, item, result, failure, usage, idleId, context)) {
+    const last = item.history?.at(-1);
+    if (last && text) last.lastReply = lastReplyExcerpt(text);
+    return;
+  }
+  const stall = item.attempt?.providerStall;
+  if (stall && !result && pool.state !== 'stopping') {
+    failure = providerFailure(stall);
+    const resume = !item.providerRetry && idleId;
+    const fresh = item.providerRetry !== 'fresh' && (item.reworks ?? 0) < (item.maxRework ?? 2);
+    if (resume || fresh) {
+      item.continuation = stall.continuation;
+      closeAttempt(pool, item, undefined, failure, usage, resume ? idleId : undefined, context);
+      item.providerRetry = resume ? 'resume' : 'fresh';
+      if (!resume) item.reworks = (item.reworks ?? 0) + 1;
+      requeue(item);
+      return;
+    }
+  }
+  delete item.providerRetry;
+  delete item.continuation;
+  if (!result && !failure && text && holdText(pool, item, text, usage, idleId, context)) return;
   if (!result && item.attempt?.reportRequired) failure ??= 'The worker ended without submitting a final report. What should it retry?';
   if (!failure && pool.state !== 'stopping') {
     if (!result) {
@@ -644,7 +712,7 @@ export function settle(pool: Pool, item: Item, text: string, failure?: string, u
     if (!failure && item.key === 'discovery' && item.role === 'discover' && pool.tasks.length === 1 && !result.tasks.length) {
       failure = 'Discovery returned no work. What should the squad investigate?';
     }
-    if (!failure && !result.evidence.length && !result.tasks.length && !result.artifacts?.length && !result.findings?.length
+    if (!failure && !result.evidence.length && !result.tasks.length && !result.decisions?.length && !result.artifacts?.length && !result.findings?.length
       && result.state !== 'failed' && result.outcome !== 'fail' && result.outcome !== 'partial') {
       failure = 'The worker returned no evidence. What proof should it provide?';
     }
@@ -652,6 +720,8 @@ export function settle(pool: Pool, item: Item, text: string, failure?: string, u
   item.outcome = failure ? undefined : result?.outcome ?? 'pass';
   item.accepted = false;
   if (pool.state === 'stopping') delete item.outcome;
+  const answered = item.attempt?.questionAnswered;
+  if (result?.knowledge.length) remember(pool, result.knowledge, item);
   closeAttempt(pool, item, result, failure, usage, idleId, context);
   const closed = item.history?.at(-1);
   if (closed && !result && text) closed.lastReply = lastReplyExcerpt(text);
@@ -666,8 +736,8 @@ export function settle(pool: Pool, item: Item, text: string, failure?: string, u
     item.findings = result.findings;
     item.artifacts = result.artifacts;
     if (!failure || result.question === failure) {
-      remember(pool, result.knowledge, item);
-      enqueue(pool, result.tasks, item.key);
+      if (!pool.requests) enqueue(pool, result.tasks, item.key);
+      else if (item === coordinatorTask(pool) && result.tasks.length) enqueue(pool, result.tasks.filter(t => !pool.tasks.some(old => old.key === t.key)), item.key);
     }
     if (result.question && failure === result.question) item.continueAfterQuestion = true;
     if (result.question && result.target && result.target !== 'owner' && failure === result.question) {
@@ -679,13 +749,16 @@ export function settle(pool: Pool, item: Item, text: string, failure?: string, u
     }
   }
   if (failure) {
+    if (answered) return requeue(item);
     item.state = 'blocked';
-    const help = item.continueAfterQuestion && item.history?.at(-1)?.requestedHelp;
-    ask(pool, item, failure, help
-      ? `Decide whether the extra work is justified within the agreed scope and models. Use squad.answer with squadId and squad:{key:"${item.key}",attempt:${item.attempts},decision:"approve" or "decline",reason}. To assign it, include helper:{key,outcome,authority,role?,resources?,acceptance?} on approval with a new key. The worker resumes with its result. Otherwise include the result or next steps in reason.`
-      : 'Use squad.answer with squadId and squad:{key,answer}.');
+    if (item.question && item.question === result?.question) return;
+    askBlocked(pool, item, failure);
     return;
   }
+  completeResult(pool, item, result);
+}
+
+function completeResult(pool: Pool, item: Item, result?: Report) {
   if (item.outcome === 'ready') {
     item.phaseIndex = (item.phaseIndex ?? 0) + 1;
     requeue(item);
@@ -701,7 +774,13 @@ export function settle(pool: Pool, item: Item, text: string, failure?: string, u
       if (rework(author, item, reason)) return;
     }
   }
-  if (item.outcome !== 'pass' && (author || pool.tasks.some(t => dependenciesFor(pool, t).includes(item.key) && !dependencyMet(pool, t, item.key)))) {
+  const member = pool.requests && !item.replyTo && item !== coordinatorTask(pool);
+  const request = member && currentRequest(pool);
+  if (request) request.memberEvent = true;
+  const review = member && (item.outcome !== 'pass' || item.findings?.length || result?.tasks.length);
+  if (review && !reservedForLead(pool, item)) pool.changedInstructions = true;
+  else if (member) recordProgress(pool);
+  if (item.outcome !== 'pass' && (author || (member && reservedForLead(pool, item)) || pool.tasks.some(t => dependenciesFor(pool, t).includes(item.key) && !dependencyMet(pool, t, item.key)))) {
     requestCorrection(pool, item);
   } else if (item.requireAcceptance && item.outcome === 'pass' && !verifierOf(pool, item.key)) {
     requestAcceptance(pool, item);
