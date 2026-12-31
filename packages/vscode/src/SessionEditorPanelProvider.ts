@@ -22,10 +22,12 @@ import { SessionEditorTabs } from './SessionEditorTabs';
 import { ActiveEditorFileBroadcast } from './activeEditorFileBroadcast';
 import { clearSettingsShortcutFocus, handleSettingsShortcutFocus } from './settingsShortcutFocus';
 import {
+  allowedVSCodeCommandSchema,
   commandEnvelopeSchema,
   settingsReadyCommandSchema,
   updateSessionEditorTitleCommandSchema,
 } from './bridge-vscode-policy';
+import { refreshSessionTabIcon, setPanelIcon, watchSessionTabIcons } from './sessionTabIcon';
 
 const t = vscode.l10n.t;
 
@@ -53,6 +55,7 @@ type SessionPanelState = {
   pendingCommands: PanelCommand[];
   pendingNavigation?: { sessionId: string; target: TabNavigation };
   selectedSessionId?: string;
+  shownSessionId?: string | null;
   webviewReady?: boolean;
 };
 
@@ -118,6 +121,8 @@ export class SessionEditorPanelProvider {
       },
     );
     this._context.subscriptions.push(this._activeEditorFile);
+
+    this._context.subscriptions.push(watchSessionTabIcons(this._extensionUri, () => this._panels.values()));
   }
 
   public async createOrShowNewSession(directory?: string, draft?: VSCodeSessionDraft): Promise<void> {
@@ -182,7 +187,7 @@ export class SessionEditorPanelProvider {
   public registerSessionTabs(): vscode.Disposable {
     return this._tabs.register((uri, target, panel) => {
       panel.webview.options = this._webviewOptions();
-      this._setPanelIcon(panel);
+      setPanelIcon(this._extensionUri, panel);
       if (target.kind === 'draft') {
         panel.title = target.composer === 'parallel' ? t('Run on several models') : t('New Session');
       }
@@ -259,7 +264,7 @@ export class SessionEditorPanelProvider {
       column,
       { ...this._webviewOptions(), retainContextWhenHidden: true },
     );
-    this._setPanelIcon(panel);
+    setPanelIcon(this._extensionUri, panel);
     return panel;
   }
 
@@ -267,13 +272,6 @@ export class SessionEditorPanelProvider {
     return {
       enableScripts: true,
       localResourceRoots: [this._extensionUri, vscode.Uri.joinPath(this._extensionUri, 'dist')],
-    };
-  }
-
-  private _setPanelIcon(panel: vscode.WebviewPanel): void {
-    panel.iconPath = {
-      light: vscode.Uri.joinPath(this._extensionUri, 'assets', 'icon.svg'),
-      dark: vscode.Uri.joinPath(this._extensionUri, 'assets', 'icon-titlebar.svg'),
     };
   }
 
@@ -299,6 +297,7 @@ export class SessionEditorPanelProvider {
     if (panel.active) this._lastActivePanelId = panelId;
 
     this._bindPanel(state);
+    refreshSessionTabIcon(this._extensionUri, state);
     panel.webview.html = this._getHtmlForWebview(
       panel.webview,
       state.sessionId,
@@ -371,7 +370,11 @@ export class SessionEditorPanelProvider {
         }
         state.sseStreams.clear();
         if (state.kind === 'settings') state.ready = false;
-        if (state.kind === 'session') state.selectedSessionId = undefined;
+        if (state.kind === 'session') {
+          state.selectedSessionId = undefined;
+          state.shownSessionId = undefined;
+          refreshSessionTabIcon(this._extensionUri, state);
+        }
         this._sendCachedStateToPanel(state);
       }
 
@@ -405,6 +408,11 @@ export class SessionEditorPanelProvider {
       }
 
       if (state.kind === 'session' && message.type === 'vscode:command') {
+        const shown = allowedVSCodeCommandSchema.safeParse(message.payload);
+        if (shown.success && shown.data.command === 'openchamber.setActiveSession' && this._panels.get(state.id) === state) {
+          state.shownSessionId = shown.data.args[0] ?? null;
+          refreshSessionTabIcon(this._extensionUri, state);
+        }
         const envelope = commandEnvelopeSchema.safeParse(message.payload);
         if (envelope.success && envelope.data.command === 'openchamber.updateSessionEditorTitle') {
           if (this._panels.get(state.id) !== state) return;

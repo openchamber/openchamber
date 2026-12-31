@@ -23,6 +23,19 @@ let globalEventWatcherAbortController: AbortController | null = null;
 let chatViewProvider: { postMessage: (message: unknown) => void } | null = null;
 let globalEventWatcherRetryTimer: NodeJS.Timeout | null = null;
 let globalEventWatcherStartToken = 0;
+const sessionBusyListeners = new Set<(sessionId: string) => void>();
+
+export const isSessionBusy = (sessionId: string): boolean =>
+  sessionActivityPhases.get(sessionId)?.phase === 'busy';
+
+export const onSessionBusyChange = (listener: (sessionId: string) => void) => {
+  sessionBusyListeners.add(listener);
+  return { dispose: () => { sessionBusyListeners.delete(listener); } };
+};
+
+const notifySessionBusyListeners = (sessionId: string): void => {
+  for (const listener of sessionBusyListeners) listener(sessionId);
+};
 
 const clearGlobalEventWatcherRetry = (): void => {
   if (!globalEventWatcherRetryTimer) {
@@ -37,8 +50,9 @@ const createActivityClient = (manager: OpenCodeManager, baseUrl: string): OpenCo
   headers: manager.getOpenCodeAuthHeaders(),
 });
 
-const reconcileSessionActivityFromStatus = async (client: OpenCodeClient): Promise<void> => {
+const reconcileSessionActivityFromStatus = async (client: OpenCodeClient, stopped: AbortSignal): Promise<void> => {
   const active = await client.session.active({ signal: AbortSignal.timeout(8_000) });
+  if (stopped.aborted) return;
   const activeSessionIds = new Set(Object.keys(active || {}));
 
   for (const sessionId of activeSessionIds) {
@@ -73,6 +87,7 @@ const setSessionActivityPhase = (sessionId: string, phase: ActivityPhase, starte
     phase,
     startedAt: phase === 'busy' ? startedAt : undefined,
   });
+  notifySessionBusyListeners(sessionId);
 
   chatViewProvider?.postMessage({
     type: 'openchamber:session-activity',
@@ -194,15 +209,6 @@ export const startGlobalEventWatcher = async (
         }
 
         const client = createActivityClient(manager, baseUrl);
-        try {
-          await reconcileSessionActivityFromStatus(client);
-        } catch (error) {
-          console.warn(
-            '[VSCode:Activity] active session reconcile failed',
-            error instanceof Error ? error.message : error,
-          );
-        }
-
         let connected = false;
 
         for await (const event of client.event.subscribe({ signal })) {
@@ -211,6 +217,14 @@ export const startGlobalEventWatcher = async (
             attempt = 0;
             console.log('[VSCode:Activity] connected');
             openCodeTrust.followLocations(true);
+            try {
+              await reconcileSessionActivityFromStatus(client, signal);
+            } catch (error) {
+              console.warn(
+                '[VSCode:Activity] active session reconcile failed',
+                error instanceof Error ? error.message : error,
+              );
+            }
           }
 
           if (event.type === 'location.shutdown' && event.location?.directory) {
@@ -255,5 +269,7 @@ export const stopGlobalEventWatcher = (): void => {
     clearTimeout(timer);
   }
   sessionActivityCooldowns.clear();
+  const knownSessionIds = Array.from(sessionActivityPhases.keys());
   sessionActivityPhases.clear();
+  for (const sessionId of knownSessionIds) notifySessionBusyListeners(sessionId);
 };
