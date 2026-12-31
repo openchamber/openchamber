@@ -151,3 +151,22 @@ export const buildRepositoryTree = (
   visit(null, 0);
   return rows;
 };
+
+export type RepositoryTreeGuide = { level: number; end: boolean };
+
+export const computeRepositoryTreeGuides = (depths: readonly number[]): (readonly RepositoryTreeGuide[] | null)[] => {
+  const result: (readonly RepositoryTreeGuide[] | null)[] = new Array(depths.length).fill(null);
+  let siblingBelow: boolean[] = [];
+  for (let index = depths.length - 1; index >= 0; index -= 1) {
+    const level = depths[index];
+    const guides: RepositoryTreeGuide[] = [];
+    for (let line = 1; line < level; line += 1) {
+      if (siblingBelow[line]) guides.push({ level: line, end: false });
+    }
+    if (level > 0) guides.push({ level, end: !siblingBelow[level] });
+    if (guides.length > 0) result[index] = Object.freeze(guides);
+    siblingBelow = siblingBelow.slice(0, level);
+    siblingBelow[level] = true;
+  }
+  return result;
+};

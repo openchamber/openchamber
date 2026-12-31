@@ -11,8 +11,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import { useI18n } from '@/lib/i18n';
 
 import type { GitDirectoriesEntry } from '@/lib/gitDirectories';
-import { buildRepositoryTree, repositoryKindOf, repositoryLabel } from '@/lib/nestedRepositories';
-import { cn } from '@/lib/utils';
+import { buildRepositoryTree, computeRepositoryTreeGuides, repositoryKindOf, repositoryLabel } from '@/lib/nestedRepositories';
 
 type NestedRepoPickerProps = {
   repositories: string[];
@@ -30,6 +29,7 @@ const KIND_ICON = {
 } as const;
 
 const DEPTH_STEP_PX = 14;
+const GUIDE_INSET_PX = 7;
 
 export const NestedRepoPicker: React.FC<NestedRepoPickerProps> = ({
   repositories,
@@ -42,6 +42,10 @@ export const NestedRepoPicker: React.FC<NestedRepoPickerProps> = ({
   const rows = React.useMemo(
     () => buildRepositoryTree(repositories, repositoryRoot, repositoryEntries),
     [repositories, repositoryRoot, repositoryEntries],
+  );
+  const guides = React.useMemo(
+    () => computeRepositoryTreeGuides(rows.map((row) => row.depth)),
+    [rows],
   );
 
   const relativePath = (repository: string): string => repositoryLabel(repository, repositoryRoot ?? repository);
@@ -75,14 +79,34 @@ export const NestedRepoPicker: React.FC<NestedRepoPickerProps> = ({
         </TooltipTrigger>
         <TooltipContent side="bottom" sideOffset={6}>{t('contextTooltips.git.switchRepository')}</TooltipContent>
       </Tooltip>
-      <SelectContent align="start">
-        {rows.map((row) => (
+      <SelectContent align="start" className="max-w-[min(28rem,calc(100vw-16px))]">
+        {rows.map((row, rowIndex) => (
           <SelectItem key={row.path} value={row.path}>
             <span
-              className="flex min-w-0 items-center gap-1.5"
+              className="relative -my-1 flex min-h-7 min-w-0 items-center gap-1.5"
               style={row.depth > 0 ? { paddingInlineStart: `${row.depth * DEPTH_STEP_PX}px` } : undefined}
             >
-              <Icon name={KIND_ICON[row.kind]} className={cn('size-3.5 shrink-0 text-muted-foreground')} />
+              {(guides[rowIndex] ?? []).map((guide) => {
+                const insetInlineStart = `${(guide.level - 1) * DEPTH_STEP_PX + GUIDE_INSET_PX}px`;
+                return guide.end ? (
+                  <span
+                    key={guide.level}
+                    aria-hidden
+                    data-repository-guide="end"
+                    className="pointer-events-none absolute top-0 h-1/2 rounded-es-[3px] border-s border-b border-muted-foreground/25"
+                    style={{ insetInlineStart, width: `${DEPTH_STEP_PX - GUIDE_INSET_PX}px` }}
+                  />
+                ) : (
+                  <span
+                    key={guide.level}
+                    aria-hidden
+                    data-repository-guide="line"
+                    className="pointer-events-none absolute inset-y-0 w-px bg-muted-foreground/25"
+                    style={{ insetInlineStart }}
+                  />
+                );
+              })}
+              <Icon name={KIND_ICON[row.kind]} className="size-3.5 shrink-0 text-muted-foreground" />
               <span className="truncate">{relativePath(row.path)}</span>
             </span>
           </SelectItem>

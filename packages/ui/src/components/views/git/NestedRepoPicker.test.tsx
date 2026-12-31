@@ -64,6 +64,8 @@ test('the repository picker nests repositories under their holder, marks each ki
     expect(icons).toEqual(['#oc-folder-3', '#oc-git-branch', '#oc-git-branch', '#oc-node-tree']);
     const paddings = options.map((option) => option.querySelector<HTMLElement>('[style*="padding-inline-start"]')?.style.paddingInlineStart ?? '');
     expect(paddings).toEqual(['', '14px', '14px', '28px']);
+    const guideInsets = options.map((option) => [...option.querySelectorAll<HTMLElement>('[data-repository-guide]')].map((guide) => guide.style.insetInlineStart));
+    expect(guideInsets).toEqual([[], ['7px'], ['7px'], ['21px']]);
     await act(async () => {
       options[1]?.click();
     });

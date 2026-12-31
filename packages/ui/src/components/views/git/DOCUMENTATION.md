@@ -418,6 +418,7 @@ operation contracts belong to the runtime APIs and source-control modules.
   changes view. The picker nests repositories under the repository that holds
   them (`buildRepositoryTree` in `packages/ui/src/lib/nestedRepositories.ts`),
   marks the project root, nested repository and submodule with distinct icons,
+  draws one vertical guide line per ancestor level beside each indented row,
   and orders siblings by most recent activity before name.
 - The question before a file is discarded names its repository when several
   are listed (`revertFileQuestion`); two repositories can hold the same path.

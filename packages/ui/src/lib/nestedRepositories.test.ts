@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 
-import { awaitsAutoNestedRepo, buildRepositoryTree, chooseAutoNestedRepo, discoversNestedRepos, findFileRepository, repositoryKindOf, repositoryLabel } from './nestedRepositories';
+import { awaitsAutoNestedRepo, buildRepositoryTree, chooseAutoNestedRepo, computeRepositoryTreeGuides, discoversNestedRepos, findFileRepository, repositoryKindOf, repositoryLabel } from './nestedRepositories';
 import type { GitDirectoriesEntry } from './gitDirectories';
 
 describe('the repository a file belongs to', () => {
@@ -130,5 +130,14 @@ describe('repository tree', () => {
       ['/repo', 'root', 0],
       ['/repo/sub', 'submodule', 1],
     ]);
+  });
+
+  test('draws one guide per ancestor level and closes a branch at its last child', () => {
+    const draw = (depths: readonly number[]) => computeRepositoryTreeGuides(depths).map((guides) => (
+      (guides ?? []).map(({ level, end }) => `${level}${end ? '└' : '│'}`).join(' ')
+    ));
+    expect(draw([0, 1, 2, 1])).toEqual(['', '1│', '1│ 2└', '1└']);
+    expect(draw([0, 1, 2, 3])).toEqual(['', '1└', '2└', '3└']);
+    expect(draw([0, 1, 1, 2])).toEqual(['', '1│', '1└', '2└']);
   });
 });
