@@ -1,6 +1,6 @@
 import React from 'react';
 
-const STRIPS_ABOVE_TRANSCRIPT = '[data-lead-digest], [data-pinned-row]';
+const STRIPS_ABOVE_TRANSCRIPT = '[data-lead-digest], [data-pinned-row], [data-parent-row]';
 
 const ACTIVITY_CARD_INSETS_AND_BORDERS_PX = 2 * 5 + 2 * 1;
 

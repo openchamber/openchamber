@@ -125,7 +125,8 @@ read through `hooks/useActivityRow.ts`) for both, and
 5. The status names the model wherever it fits with the 12em beside that pill,
    on phones too. A longer phrase that is cut takes the model out until the
    status gets more room, as when a phone turns, or has been gone for a second.
-   A wait for a permission or an answer hides the status too.
+   A wait for a permission or an answer hides the status too. In a phone's
+   read-only chat the line at the bottom names the model, so the status doesn't.
 6. Only then does the phrase end in an ellipsis.
 
 The phone layout (`hooks/usePhoneLayout.ts`) is the mobile interface on a screen
@@ -404,6 +405,12 @@ nobody writes into a session another agent runs until they take it over. A
 folder the banner already names (outside the project, or gone) hides the trust
 pause row, as the composer's folder-missing row does.
 
+On a phone the read-only banner is `ReadOnlyPhoneNotice`. It takes the same rows
+without the metadata row: its names and the window they open show those facts,
+from the same hooks (`useSessionNames`, `useReadOnlySessionMeta`), and they name
+the agent and model of a chat without a parent too. The parent is in the row
+under the header. See the column's DOCUMENTATION.md.
+
 ### Why child session metadata lives in `ReadOnlyPromptBanner` and not the header or tab strip
 
 When Session Tabs are enabled on desktop, `Header.tsx` hands its center space to
@@ -411,7 +418,7 @@ the fixed-width `SessionTabsStrip` and hides the centered session title and
 context, and Work Status may be closed. Putting `ReadOnlySessionMetaRow` inside
 `ReadOnlyPromptBanner` (rather than adding another strip to `Header.tsx` or
 crowding `w-44` tabs) keeps agent, model, effort, git branch, and lead
-navigation visible on desktop, mobile, and VS Code inside the banner that
+navigation visible on desktop, tablets, and VS Code inside the banner that
 already measures transient composer height via `data-composer-transient`. It
 shares `resolveSessionIdentity` with `useSubagentRows` so reasoning effort
 follows the same catalog rules, except that only this row names an explicit

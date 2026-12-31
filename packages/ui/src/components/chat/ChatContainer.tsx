@@ -457,6 +457,7 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({
                     <ReturnToParentButton
                         sessionId={currentSessionId}
                         directory={effectiveSessionDirectory}
+                        pinned={pinned}
                         hidden={hideReturnToParent}
                         openSession={columnActions.openSession}
                         registerParentSessionBack={registerParentSessionBack}

@@ -22,6 +22,7 @@ export interface ActivityRowView {
     namesModel: boolean;
     statusRoomPx: number;
     card: ActivityCard | null;
+    modelNamedBelowOf: string | null;
 }
 
 interface ActivityPill {
@@ -30,8 +31,15 @@ interface ActivityPill {
     draw: (plan: ActivityRowPlan, roomPx: number) => { widthPx: number };
 }
 
+export const focusComposerSlot = (slot: HTMLElement | null | undefined) => {
+    if (!slot) return;
+    slot.tabIndex = -1;
+    slot.addEventListener('blur', () => slot.removeAttribute('tabindex'), { once: true });
+    slot.focus({ preventScroll: true });
+};
+
 export const createActivityRow = () => {
-    const view = createStore<ActivityRowView>(() => ({ status: null, namesModel: true, statusRoomPx: 0, card: null }));
+    const view = createStore<ActivityRowView>(() => ({ status: null, namesModel: true, statusRoomPx: 0, card: null, modelNamedBelowOf: null }));
     const retries = new Map<string | null, { attempt: number | undefined; next: number; deadline: number }>();
     let ruler: HTMLElement | null = null;
     let pill: ActivityPill | null = null;
@@ -60,11 +68,7 @@ export const createActivityRow = () => {
         const arrow = pill?.node.querySelector<HTMLElement>('[data-activity-arrow]:not([hidden])');
         arrow?.focus({ preventScroll: true });
         if (arrow && document.activeElement === arrow) return;
-        const slot = (ruler ?? pill?.node)?.closest<HTMLElement>('[data-composer-slot]');
-        if (!slot) return;
-        slot.tabIndex = -1;
-        slot.addEventListener('blur', () => slot.removeAttribute('tabindex'), { once: true });
-        slot.focus({ preventScroll: true });
+        focusComposerSlot((ruler ?? pill?.node)?.closest<HTMLElement>('[data-composer-slot]'));
     };
 
     const observer = globalThis.ResizeObserver && new ResizeObserver(fit);
@@ -136,6 +140,10 @@ export const createActivityRow = () => {
                 pill = null;
                 fit();
             };
+        },
+        nameModelBelowOf: (session: string | null) => {
+            view.setState({ modelNamedBelowOf: session });
+            return () => view.setState({ modelNamedBelowOf: null });
         },
         attachCard: (card: ActivityCard) => {
             view.setState({ card });

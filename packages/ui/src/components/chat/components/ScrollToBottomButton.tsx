@@ -9,10 +9,11 @@ import { useAgentStatusLabel } from '@/hooks/useAgentStatusLabel';
 import { useAssistantStatus } from '@/hooks/useAssistantStatus';
 import { useBackgroundSessionWork } from '@/hooks/useBackgroundSessionWork';
 import { useStatusModelName } from '@/hooks/useStatusModelName';
+import { useChatSessionSelection } from '../chatColumnSession';
 import { BackgroundWorkButton } from './BackgroundWorkButton';
 import { registerFloatingPanelClearanceReader } from '@/components/chat/composer/state/composerInsetReaders';
 import { selectNamesModel } from '@/components/chat/composer/state/activityRow';
-import { useActivityRowView, useDropModelWhenCut, useReportReturnShown } from '@/hooks/useActivityRow';
+import { useActivityRowView, useDropModelWhenCut, useModelNamedBelow, useReportReturnShown } from '@/hooks/useActivityRow';
 import { useRetryText } from '@/hooks/useRetryText';
 
 const ScrollAction: React.FC<{ onClick: () => void; children?: React.ReactNode }> = ({ onClick, children }) => {
@@ -43,7 +44,8 @@ const WorkingPillBody: React.FC<{ onClick: () => void }> = ({ onClick }) => {
     const backgroundWork = useBackgroundSessionWork();
     const modelName = useStatusModelName(activeModel);
     const namesModel = useActivityRowView(selectNamesModel);
-    const shownModel = namesModel ? modelName : null;
+    const namedBelow = useModelNamedBelow(useChatSessionSelection().sessionId);
+    const shownModel = namesModel && !namedBelow ? modelName : null;
     const statusLabel = useAgentStatusLabel(working.isWorking ? working.status : null, shownModel);
     const retry = useRetryText(working.retryInfo);
     const labelRef = React.useRef<HTMLSpanElement>(null);

@@ -1,6 +1,7 @@
 /** Subagents: the work-status rows' live line and the Subagents context panel. Merged into each locale's main dictionary. */
 export const subagentsI18n = {
   en: {
+    'chat.sessionDetails.started': 'Started {time}',
     'chat.workStatus.subagent.activity.thinking': 'Thinking',
     'chat.workStatus.subagent.activity.writing': 'Writing',
     'chat.workStatus.subagent.activity.silent': 'Silent for {time}',
@@ -16,6 +17,7 @@ export const subagentsI18n = {
     'subagents.panel.summary': '{done}/{total} finished',
   },
   de: {
+    'chat.sessionDetails.started': 'Gestartet: {time}',
     'chat.workStatus.subagent.activity.thinking': 'Denkt nach',
     'chat.workStatus.subagent.activity.writing': 'Schreibt',
     'chat.workStatus.subagent.activity.silent': 'Seit {time} still',
@@ -31,6 +33,7 @@ export const subagentsI18n = {
     'subagents.panel.summary': '{done}/{total} fertig',
   },
   fr: {
+    'chat.sessionDetails.started': 'Démarrage : {time}',
     'chat.workStatus.subagent.activity.thinking': 'Réfléchit',
     'chat.workStatus.subagent.activity.writing': 'Rédige',
     'chat.workStatus.subagent.activity.silent': 'Silencieux depuis {time}',
@@ -46,6 +49,7 @@ export const subagentsI18n = {
     'subagents.panel.summary': '{done}/{total} terminés',
   },
   nl: {
+    'chat.sessionDetails.started': 'Gestart: {time}',
     'chat.workStatus.subagent.activity.thinking': 'Denkt na',
     'chat.workStatus.subagent.activity.writing': 'Schrijft',
     'chat.workStatus.subagent.activity.silent': 'Al {time} stil',
@@ -61,6 +65,7 @@ export const subagentsI18n = {
     'subagents.panel.summary': '{done}/{total} klaar',
   },
   es: {
+    'chat.sessionDetails.started': 'Inicio: {time}',
     'chat.workStatus.subagent.activity.thinking': 'Pensando',
     'chat.workStatus.subagent.activity.writing': 'Escribiendo',
     'chat.workStatus.subagent.activity.silent': 'En silencio desde hace {time}',
@@ -76,6 +81,7 @@ export const subagentsI18n = {
     'subagents.panel.summary': '{done}/{total} terminados',
   },
   'pt-BR': {
+    'chat.sessionDetails.started': 'Início: {time}',
     'chat.workStatus.subagent.activity.thinking': 'Pensando',
     'chat.workStatus.subagent.activity.writing': 'Escrevendo',
     'chat.workStatus.subagent.activity.silent': 'Em silêncio há {time}',
@@ -91,6 +97,7 @@ export const subagentsI18n = {
     'subagents.panel.summary': '{done}/{total} concluídos',
   },
   ja: {
+    'chat.sessionDetails.started': '開始: {time}',
     'chat.workStatus.subagent.activity.thinking': '思考中',
     'chat.workStatus.subagent.activity.writing': '執筆中',
     'chat.workStatus.subagent.activity.silent': '{time}応答なし',
@@ -106,6 +113,7 @@ export const subagentsI18n = {
     'subagents.panel.summary': '{done}/{total} 完了',
   },
   ko: {
+    'chat.sessionDetails.started': '시작: {time}',
     'chat.workStatus.subagent.activity.thinking': '생각 중',
     'chat.workStatus.subagent.activity.writing': '작성 중',
     'chat.workStatus.subagent.activity.silent': '{time}째 응답 없음',
@@ -121,6 +129,7 @@ export const subagentsI18n = {
     'subagents.panel.summary': '{done}/{total} 완료',
   },
   pl: {
+    'chat.sessionDetails.started': 'Początek: {time}',
     'chat.workStatus.subagent.activity.thinking': 'Myśli',
     'chat.workStatus.subagent.activity.writing': 'Pisze',
     'chat.workStatus.subagent.activity.silent': 'Cisza od {time}',
@@ -136,6 +145,7 @@ export const subagentsI18n = {
     'subagents.panel.summary': 'Ukończono {done}/{total}',
   },
   uk: {
+    'chat.sessionDetails.started': 'Початок: {time}',
     'chat.workStatus.subagent.activity.thinking': 'Думає',
     'chat.workStatus.subagent.activity.writing': 'Пише',
     'chat.workStatus.subagent.activity.silent': 'Тиша {time}',
@@ -151,6 +161,7 @@ export const subagentsI18n = {
     'subagents.panel.summary': 'Готово {done}/{total}',
   },
   'zh-CN': {
+    'chat.sessionDetails.started': '开始于 {time}',
     'chat.workStatus.subagent.activity.thinking': '思考中',
     'chat.workStatus.subagent.activity.writing': '撰写中',
     'chat.workStatus.subagent.activity.silent': '已静默 {time}',
@@ -166,6 +177,7 @@ export const subagentsI18n = {
     'subagents.panel.summary': '已完成 {done}/{total}',
   },
   'zh-TW': {
+    'chat.sessionDetails.started': '開始於 {time}',
     'chat.workStatus.subagent.activity.thinking': '思考中',
     'chat.workStatus.subagent.activity.writing': '撰寫中',
     'chat.workStatus.subagent.activity.silent': '已靜默 {time}',
@@ -181,6 +193,7 @@ export const subagentsI18n = {
     'subagents.panel.summary': '已完成 {done}/{total}',
   },
   tr: {
+    'chat.sessionDetails.started': 'Başlangıç: {time}',
     'chat.workStatus.subagent.activity.thinking': 'Düşünüyor',
     'chat.workStatus.subagent.activity.writing': 'Yazıyor',
     'chat.workStatus.subagent.activity.silent': '{time} sessiz',
@@ -196,6 +209,7 @@ export const subagentsI18n = {
     'subagents.panel.summary': '{done}/{total} bitti',
   },
   ar: {
+    'chat.sessionDetails.started': 'البدء: {time}',
     'chat.workStatus.subagent.activity.thinking': 'يفكر',
     'chat.workStatus.subagent.activity.writing': 'يكتب',
     'chat.workStatus.subagent.activity.silent': 'صامت منذ {time}',
@@ -211,6 +225,7 @@ export const subagentsI18n = {
     'subagents.panel.summary': 'اكتمل {done}/{total}',
   },
   he: {
+    'chat.sessionDetails.started': 'התחלה: {time}',
     'chat.workStatus.subagent.activity.thinking': 'חושב',
     'chat.workStatus.subagent.activity.writing': 'כותב',
     'chat.workStatus.subagent.activity.silent': 'שקט כבר {time}',
@@ -226,6 +241,7 @@ export const subagentsI18n = {
     'subagents.panel.summary': 'הושלמו {done}/{total}',
   },
   it: {
+    'chat.sessionDetails.started': 'Inizio: {time}',
     'chat.workStatus.subagent.activity.thinking': "Sta pensando",
     'chat.workStatus.subagent.activity.writing': "Sta scrivendo",
     'chat.workStatus.subagent.activity.silent': "Silenzioso da {time}",
@@ -241,6 +257,7 @@ export const subagentsI18n = {
     'subagents.panel.summary': "{done}/{total} completati",
   },
   gl: {
+    'chat.sessionDetails.started': 'Inicio: {time}',
     "chat.workStatus.subagent.activity.thinking": "Pensando",
     "chat.workStatus.subagent.activity.writing": "Escribindo",
     "chat.workStatus.subagent.activity.silent": "En silencio dende hai {time}",
