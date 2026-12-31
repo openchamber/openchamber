@@ -62,7 +62,8 @@ export const MobileTwoLineLayout: React.FC<{
   firstLine: React.ReactNode;
   secondLine: React.ReactNode;
   secondLineEnd?: React.ReactNode;
-}> = ({ indent, onSelect, ariaLabel, chevron, firstLine, secondLine, secondLineEnd }) => {
+  editor?: React.ReactNode;
+}> = ({ indent, onSelect, ariaLabel, chevron, firstLine, secondLine, secondLineEnd, editor }) => {
   const lines = <>
     <span className="flex h-5 min-w-0 items-center gap-2">{firstLine}</span>
     {secondLine || chevron ? <span className="flex h-4 min-w-0 items-center gap-1.5 text-muted-foreground">
@@ -71,6 +72,14 @@ export const MobileTwoLineLayout: React.FC<{
     </span> : null}
   </>;
   const layoutClass = 'flex min-h-9 min-w-0 flex-1 flex-col gap-1 pt-1.5 pb-2 pe-3 text-start';
+  if (editor) {
+    return (
+      <div className="grid min-w-0 flex-1 grid-cols-1">
+        <div className={cn(layoutClass, 'invisible col-start-1 row-start-1')} style={{ paddingInlineStart: indent }}>{lines}</div>
+        <div className="col-start-1 row-start-1 flex min-w-0 items-center" style={{ paddingInlineStart: indent }}>{editor}</div>
+      </div>
+    );
+  }
   return (
     <div className="relative flex min-w-0 flex-1">
       {onSelect ? (
