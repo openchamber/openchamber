@@ -2486,7 +2486,6 @@ export const dict = {
   'chat.chatInput.documentAttach.save': 'Olduğu gibi ekle',
   'chat.chatInput.documentAttach.convert': 'Metne dönüştür',
   'chat.chatInput.toast.addedFileMentions': '{count} dosya bahsi eklendi',
-  'chat.chatInput.toast.attachFileFailed': 'Dosya eklenemedi',
   'chat.chatInput.mentionChip.editHint': 'Metin olarak düzenlemek için çift tıklayın',
   'chat.chatInput.toast.attachNamedFailed': '{name} eklenemedi',
   'chat.chatInput.toast.unsupportedAttachmentModalities': "{model}, {files} içindeki {modalities} girdisini okuyamıyor. Gönderdiğinizde aracıya kaydedilen dosyaların yolları iletilecek.",

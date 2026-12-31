@@ -7,6 +7,7 @@ import { toast } from '@/components/ui';
 import { opencodeClient } from '@/lib/opencode/client';
 import { readTempFileSource } from '@/lib/opencode/temp-files';
 import { useInputStore, type AddAttachedFileOptions } from '@/sync/input-store';
+import { AttachmentLimitError } from '@/sync/document-archive-limits';
 import { useUIStore } from '@/stores/useUIStore';
 import { getRuntimeKey } from '@/lib/runtime-switch';
 import { fileCommentKey, fileCommentStore } from '@/lib/unfinishedComments';
@@ -41,6 +42,7 @@ describe('useComposerFileIntake', () => {
     let errorToasts: unknown[][];
     let infoToasts: unknown[];
     let pathReferences: Map<string, string>;
+    let failures: Map<string, Error | false>;
     let reservedNames: Set<string>;
     let sharedCalls: Array<{ name: string; target?: ChatDraftIdentity | null; options?: AddAttachedFileOptions }>;
     let gate: Promise<void> | null;
@@ -85,7 +87,7 @@ describe('useComposerFileIntake', () => {
                 newSessionDraftOpen: newDraftId !== null,
                 newSessionDraft: { draftId: newDraftId },
                 attachedFiles: [],
-                addAttachedFile: async (file: File, target?: ChatDraftIdentity | null, onAttached?: (files: ReadonlyArray<{ filename: string; agentPath?: string }>) => void, options?: AddAttachedFileOptions) => {
+                addAttachedFile: async (file: File, target?: ChatDraftIdentity | null, onAttached?: (files: ReadonlyArray<{ filename: string; serverPath?: string }>) => void, options?: AddAttachedFileOptions) => {
                     if (file.type.startsWith('video/')) {
                         if (gate) await gate;
                         return useInputStore.getState().addAttachedFile(file, target, (files) => {
@@ -99,8 +101,11 @@ describe('useComposerFileIntake', () => {
                         const landed: AttachedFile = { id: file.name, file, dataUrl: '', mimeType: file.type, filename: file.name, size: file.size, source: 'local' };
                         useInputStore.getState().restoreAttachedFiles([landed], target ?? null);
                     }
+                    const failure = failures.get(file.name);
+                    if (failure instanceof Error) throw failure;
+                    if (failure === false) return false;
                     attached.push(file.name);
-                    onAttached?.([{ filename: file.name, agentPath: pathReferences.get(file.name) }]);
+                    onAttached?.([{ filename: file.name, serverPath: pathReferences.get(file.name) }]);
                     return true;
                 },
             } as never,
@@ -140,6 +145,7 @@ describe('useComposerFileIntake', () => {
         errorToasts = [];
         infoToasts = [];
         pathReferences = new Map();
+        failures = new Map();
         reservedNames = new Set();
         sharedCalls = [];
         gate = null;
@@ -610,6 +616,22 @@ describe('useComposerFileIntake', () => {
         expect(infoToasts).toEqual(['chat.fileAttachment.toast.documentAttachedAsPath{"name":"huge.docx"}']);
     });
 
+    test('every failed file in a mixed batch is reported by name, and the rest attach', async () => {
+        failures.set('bad.txt', new Error('Failed to attach bad.txt: unreadable'));
+        failures.set('gone.txt', false);
+        failures.set('shot.png', false);
+        const image = new File([new Uint8Array([0x89])], 'shot.png', { type: 'image/png' });
+        await act(async () => { await intake?.attachFilesWithCitation([image, text('bad.txt'), text('gone.txt'), text('good.txt')], 'look'); });
+        expect(attached).toEqual(['good.txt']);
+        expect(errorToasts).toEqual([
+            ['chat.chatInput.toast.attachNamedFailed{"name":"shot.png"}'],
+            ['Failed to attach bad.txt: unreadable'],
+            ['chat.chatInput.toast.attachNamedFailed{"name":"gone.txt"}'],
+        ]);
+        // A failed image takes its citation with it.
+        expect(draft).toBe('look [good.txt]');
+    });
+
     describe('with "Only pasted images" selected', () => {
         const png = () => new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], 'image.png', { type: 'image/png' });
         const paste = async () => {
@@ -677,6 +699,14 @@ describe('useComposerFileIntake', () => {
             expect(draft).toBe('Look at this [notes.txt]');
             expect(away).toEqual([]);
             expect([...reservedNames]).toEqual([]);
+        });
+
+        test('a refused file keeps the reason it failed for', async () => {
+            failures.set('huge.txt', new Error('refused', { cause: new AttachmentLimitError('too many entries') }));
+            failures.set('bad.txt', new Error('refused'));
+            let refused: unknown;
+            await act(async () => { refused = await share([text('huge.txt'), text('bad.txt')]); });
+            expect(refused).toEqual([{ name: 'huge.txt', reason: 'too-large' }, { name: 'bad.txt', reason: 'unreadable' }]);
         });
 
         test('left mid-read, its text and citations go to its own draft, never the one on screen', async () => {

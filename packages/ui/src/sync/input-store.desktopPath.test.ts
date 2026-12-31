@@ -23,8 +23,8 @@ class ImmediateFileReader {
   onerror: (() => void) | null = null;
   onabort: (() => void) | null = null;
   error: DOMException | null = null;
-  readAsDataURL() {
-    queueMicrotask(() => { this.onload?.(); });
+  readAsDataURL(blob: Blob) {
+    queueMicrotask(() => { if (blob.type === 'audio/mpeg') this.onerror?.(); else this.onload?.(); });
   }
 }
 
@@ -123,6 +123,38 @@ test('a desktop file of a type the prompt cannot carry goes as a note naming its
   const [file] = useInputStore.getState().attachedFiles;
   expect(file?.agentPath).toBe('/Users/me/Documents/book.epub');
   expect(await file?.file?.text()).toContain('/Users/me/Documents/book.epub');
+});
+
+test('a desktop document that cannot be prepared goes as a note naming its path', async () => {
+  const { useInputStore } = await import('./input-store');
+  const store = useInputStore.getState();
+  store.clearAttachedFiles();
+
+  expect(await store.addAttachedFile(new File(['not a zip'], 'broken.docx'))).toBe(true);
+
+  const [file] = useInputStore.getState().attachedFiles;
+  expect(file?.serverPath).toBe('/Users/me/Documents/broken.docx');
+  expect(await file?.file?.text()).toContain('/Users/me/Documents/broken.docx');
+});
+
+test('a desktop file that can no longer be read goes as a note naming its path', async () => {
+  const { useInputStore } = await import('./input-store');
+  const store = useInputStore.getState();
+  store.clearAttachedFiles();
+
+  expect(await store.addAttachedFile(new File([new Uint8Array([0, 1, 2])], 'gone.mp3', { type: 'audio/mpeg' }))).toBe(true);
+
+  expect(useInputStore.getState().attachedFiles[0]?.serverPath).toBe('/Users/me/Documents/gone.mp3');
+});
+
+test('a path note for something with no size, such as a folder, has no empty parentheses', async () => {
+  const { useInputStore } = await import('./input-store');
+  const store = useInputStore.getState();
+  store.clearAttachedFiles();
+
+  expect(await store.addAttachedFile(new File([], 'folder.docx'))).toBe(true);
+
+  expect(await useInputStore.getState().attachedFiles[0]?.file?.text()).toContain('/Users/me/Documents/folder.docx. Its content');
 });
 
 test('a desktop reference is dropped when the draft is cleared while it is prepared', async () => {

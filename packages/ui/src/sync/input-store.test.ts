@@ -760,8 +760,8 @@ describe("input-store attachments", () => {
     expect(pendingReaders).toHaveLength(1)
 
     rejectReader(pendingReaders[0])
-    await addPromise
 
+    await expect(addPromise).rejects.toThrow("Failed to attach hello.txt: unreadable")
     expect(useInputStore.getState().attachedFiles).toEqual([])
   })
 
@@ -830,13 +830,21 @@ describe("input-store attachments", () => {
     }
   })
 
+  test("a document that cannot be prepared names the file and the reason", async () => {
+    const add = (file: File) => useInputStore.getState().addAttachedFile(file)
+
+    await expect(add(new File(["not a zip"], "broken.docx"))).rejects.toThrow("Failed to attach broken.docx: unreadable")
+    const crowded = zipSync(Object.fromEntries(Array.from({ length: 5001 }, (_, index) => [`${index}.xml`, strToU8("")])))
+    await expect(add(new File([crowded], "crowded.docx"))).rejects.toThrow("Failed to attach crowded.docx: too large")
+    expect(useInputStore.getState().attachedFiles).toEqual([])
+  })
+
   test("a malformed HAR is still rejected instead of sharing unsanitized content", async () => {
     const write = spyOn(opencodeClient, "writeOpenCodeTempFiles")
     try {
-      const attached = await useInputStore.getState().addAttachedFile(
+      await expect(useInputStore.getState().addAttachedFile(
         new File([new Uint8Array([1, 2, 3, 65])], "secret.har", { type: "application/octet-stream" }),
-      )
-      expect(attached).toBe(false)
+      )).rejects.toThrow("Failed to attach secret.har: unreadable")
       expect(write).not.toHaveBeenCalled()
       expect(pendingReaders).toHaveLength(0)
     } finally {

@@ -2506,7 +2506,6 @@ export const dict: Record<I18nKey, string> = {
   'chat.chatInput.documentAttach.save': 'إرفاق كما هو',
   'chat.chatInput.documentAttach.convert': 'تحويل إلى نص',
   'chat.chatInput.toast.addedFileMentions': 'تمت إضافة إشارات إلى {count} ملف',
-  'chat.chatInput.toast.attachFileFailed': 'تعذّر إرفاق الملف',
   'chat.chatInput.mentionChip.editHint': 'انقر نقرًا مزدوجًا للتعديل كنص',
   'chat.chatInput.toast.attachNamedFailed': 'تعذّر إرفاق {name}',
   'chat.chatInput.toast.unsupportedAttachmentModalities': "لا يستطيع {model} قراءة إدخال {modalities} في {files}. عند الإرسال، سيتلقى الوكيل مسارات الملفات المحفوظة.",

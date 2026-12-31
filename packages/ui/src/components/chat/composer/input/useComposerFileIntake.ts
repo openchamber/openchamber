@@ -15,7 +15,7 @@ import { captureRuntimeInstance, subscribeRuntimeEndpointWillChange } from '@/li
 import { canDownscaleVideo, downscaleVideo } from '@/lib/video/downscale';
 import { DownscaleError, downscaleTarget, type DownscaleTarget } from '@/lib/video/downscalePolicy';
 import { isDirectVideoModel, MAX_DIRECT_VIDEO_BYTES } from '@/sync/model-attachment-paths';
-import { MAX_SAVED_ATTACHMENT_BYTES, MAX_INLINE_ATTACHMENT_BYTES, useInputStore, type AddAttachedFileOptions } from '@/sync/input-store';
+import { MAX_SAVED_ATTACHMENT_BYTES, useInputStore, type AddAttachedFileOptions } from '@/sync/input-store';
 import { getChatDraftIdentityKey, isNewSessionDraftIdentity, workDraftIdOfComposerKey, type ChatDraftIdentity } from '@/lib/chatDraftPersistence';
 import { resolveOpenWorkDraftIdentity } from './composerDraftIdentity';
 import { toast } from '@/components/ui';
@@ -24,6 +24,7 @@ import { assignFileAttachmentFilenames, attachmentsCitedIn } from '@/lib/attachm
 import { buildImagePasteInsertion, withInlineInsertionBoundaries } from '../../composer/text';
 import { getFileMentionInputSourceForInsertedText } from './composerMentionTokens';
 import { inspectTextContent, isDocumentAttachmentFilename } from '@/sync/attachment-files';
+import { AttachmentLimitError } from '@/sync/document-archive-limits';
 import { isCapacitorApp } from '@/lib/platform';
 import { heldCommentImageNames } from '@/lib/unfinishedComments';
 import { beginLargeTextPasteOffer, resolveLargeTextPasteOffer } from '../../composer/largeTextPasteOffer';
@@ -96,6 +97,10 @@ export function useComposerVideoOffer(composerRef: ComposerRef, draftKey: string
     }, [composerRef, draftKey]);
     return React.useSyncExternalStore(subscribe, () => pendingVideoOffer(composerRef, draftKey));
 }
+
+const sharedFailureReason = (file: File, error: Error | null): RejectedSharedFile['reason'] => (
+    file.size > MAX_SAVED_ATTACHMENT_BYTES || error?.cause instanceof AttachmentLimitError ? 'too-large' : 'unreadable'
+);
 
 const withNativePath = (original: File, renamed: File, options?: AddAttachedFileOptions): AddAttachedFileOptions | undefined => {
     const nativePath = renamed === original ? null : pathForDroppedFile(original);
@@ -209,6 +214,23 @@ export function useComposerFileIntake({
         if (start >= 0) editor.replaceRange(start, start + citation.length, `[${to}]`);
     }, [composerRef]);
 
+    const reportAttachFailure = React.useCallback((filename: string, error?: Error) => {
+        if (error) console.error('File attach failed', error);
+        toast.error(error ? error.message : t('chat.chatInput.toast.attachNamedFailed', { name: filename }));
+    }, [t]);
+
+    const dropCitation = React.useCallback((filename: string) => {
+        const editor = composerRef.current;
+        if (!editor) return;
+        const citation = `[${filename}]`;
+        const text = editor.getValue();
+        const start = text.lastIndexOf(citation);
+        if (start < 0) return;
+        const end = start + citation.length;
+        if (text[end] === ' ') editor.replaceRange(start, end + 1, '');
+        else editor.replaceRange(text[start - 1] === ' ' ? start - 1 : start, end, '');
+    }, [composerRef]);
+
     const attachFilesWithCitationNow = React.useCallback(async (
         files: File[],
         leadingText: string = '',
@@ -240,7 +262,6 @@ export function useComposerFileIntake({
             ...heldCommentImageNames(),
         ];
 
-        let attached = false;
         const imageOptions: AddAttachedFileOptions | undefined = imageSaveMode === 'attach'
             ? undefined
             : { saveOnSend: imageSaveMode === 'instead' ? 'reference' : 'copy' };
@@ -251,24 +272,27 @@ export function useComposerFileIntake({
         for (let index = 0; index < imageFiles.length; index += 1) {
             const filename = assignedImageNames[index];
             const file = renameFileForAttachmentCitation(imageFiles[index], filename);
+            let landedImage = false;
+            let failure: Error | undefined;
             try {
-                attached = (await addAttachedFile(file, undefined, ([landed]) => {
+                landedImage = await addAttachedFile(file, undefined, ([landed]) => {
                     if (landed && landed.filename.toLowerCase() !== filename.toLowerCase()) renameCitation(filename, landed.filename);
-                }, withNativePath(imageFiles[index], file, imageOptions))) || attached;
+                }, withNativePath(imageFiles[index], file, imageOptions));
             } catch (error) {
-                console.error('Clipboard image attach failed', error);
-                toast.error(error instanceof Error ? error.message : t('chat.chatInput.toast.clipboardAttachFailed'));
+                if (error instanceof Error) failure = error;
             } finally {
                 pendingPastedAttachmentFilenamesRef.current.delete(filename);
             }
-            if (useInputStore.getState().attachmentDraftKey !== attachmentDraftKey) {
+            const left = useInputStore.getState().attachmentDraftKey !== attachmentDraftKey;
+            if (!landedImage && (failure || !left)) reportAttachFailure(filename, failure);
+            if (!landedImage && !left) dropCitation(filename);
+            if (left) {
                 for (const rest of assignedImageNames.slice(index + 1)) pendingPastedAttachmentFilenamesRef.current.delete(rest);
                 return;
             }
         }
 
         const attachedOtherNames: string[] = [];
-        let reported = false;
         const otherNames = assignFileAttachmentFilenames(otherFiles, usedNames());
         for (let index = 0; index < otherFiles.length; index += 1) {
             const file = otherNames[index] === otherFiles[index].name
@@ -281,28 +305,21 @@ export function useComposerFileIntake({
                 if (await addAttachedFile(file, videoSignal ? chatDraftIdentity : undefined, ([landed]) => {
                     if (!landed) return;
                     landedName = landed.filename;
-                    landedAsPath = Boolean(landed.agentPath);
+                    landedAsPath = Boolean(landed.serverPath);
                 }, withNativePath(otherFiles[index], file, videoSignal ? { shared: true, signal: videoSignal } : asIs ? { saveOnSend: 'reference' } : undefined))) {
-                    attached = true;
                     if (videoSignal) useInputStore.getState().moveAttachedFiles(chatDraftIdentity, shownIdentityRef.current);
                     attachedOtherNames.push(landedName);
                     if (landedAsPath && !asIs && isDocumentAttachmentFilename(file.name)) toast.info(t('chat.fileAttachment.toast.documentAttachedAsPath', { name: file.name }));
+                } else if (videoSignal ? !videoSignal.aborted : useInputStore.getState().attachmentDraftKey === attachmentDraftKey) {
+                    reportAttachFailure(file.name);
                 }
             } catch (error) {
-                console.error('File attach failed', error);
-                if (error instanceof Error) {
-                    toast.error(error.message);
-                    reported = true;
-                }
+                if (!videoSignal?.aborted) reportAttachFailure(file.name, error instanceof Error ? error : undefined);
             }
             if (videoSignal ? videoSignal.aborted : useInputStore.getState().attachmentDraftKey !== attachmentDraftKey) return;
         }
         insertCitation(attachedOtherNames, '');
-
-        if (files.length > 0 && !attached && !reported) {
-            toast.error(t('chat.chatInput.toast.attachFileFailed'));
-        }
-    }, [addAttachedFile, chatDraftIdentity, imageSaveMode, insertCitationAtSelection, renameCitation, t, composerText, composerRef, pendingPastedAttachmentFilenamesRef]);
+    }, [addAttachedFile, chatDraftIdentity, imageSaveMode, insertCitationAtSelection, renameCitation, dropCitation, reportAttachFailure, t, composerText, composerRef, pendingPastedAttachmentFilenamesRef]);
 
     const attachNowRef = React.useRef(attachFilesWithCitationNow);
     attachNowRef.current = attachFilesWithCitationNow;
@@ -381,8 +398,8 @@ export function useComposerFileIntake({
                 }, { shared: true });
                 followDraft(used);
                 if (!attached) rejected.push({ name: file.name, reason: 'unsupported-type' });
-            } catch {
-                rejected.push({ name: file.name, reason: file.size > MAX_INLINE_ATTACHMENT_BYTES ? 'too-large' : 'unreadable' });
+            } catch (error) {
+                rejected.push({ name: file.name, reason: sharedFailureReason(file, error instanceof Error ? error : null) });
             } finally {
                 reserved.delete(file.name);
             }
@@ -394,8 +411,8 @@ export function useComposerFileIntake({
                     landedNames.push(...landed.map((entry) => entry.filename));
                 }, { shared: true, saveOnSend: 'reference' });
                 followDraft(used);
-            } catch {
-                rejected.push({ name: file.name, reason: file.size > MAX_SAVED_ATTACHMENT_BYTES ? 'too-large' : 'unreadable' });
+            } catch (error) {
+                rejected.push({ name: file.name, reason: sharedFailureReason(file, error instanceof Error ? error : null) });
             } finally {
                 reserved.delete(file.name);
             }

@@ -1,10 +1,10 @@
 import { unzip, unzipSync, type UnzipFileInfo, type Unzipped } from "fflate"
+import { AttachmentLimitError, createArchiveEntryValidator, isControlCharacter, normalizeArchivePath, validateExtractedArchive, type ArchiveLimits } from "./document-archive-limits"
 
 const MAX_ARCHIVE_BYTES = 20 * 1024 * 1024
 const MAX_UNCOMPRESSED_BYTES = 100 * 1024 * 1024
 const MAX_ENTRY_BYTES = 25 * 1024 * 1024
 const MAX_XML_ENTRY_BYTES = 8 * 1024 * 1024
-const MAX_ARCHIVE_ENTRIES = 5_000
 const MAX_EMBEDDED_IMAGES = 50
 const MAX_EMBEDDED_IMAGE_BYTES = 20 * 1024 * 1024
 const MAX_EMBEDDED_IMAGES_BYTES = 40 * 1024 * 1024
@@ -41,20 +41,6 @@ const basenameWithoutExtension = (name: string): string => {
   const basename = name.replace(/\\/g, "/").split("/").pop() || "document"
   const index = basename.lastIndexOf(".")
   return (index > 0 ? basename.slice(0, index) : basename).replace(/[^a-zA-Z0-9._-]+/g, "-") || "document"
-}
-
-const normalizeArchivePath = (path: string): string | undefined => {
-  const segments: string[] = []
-  for (const segment of path.replace(/\\/g, "/").split("/")) {
-    if (!segment || segment === ".") continue
-    if (segment === "..") {
-      if (segments.length === 0) return
-      segments.pop()
-      continue
-    }
-    segments.push(segment)
-  }
-  return segments.join("/")
 }
 
 const resolveArchivePath = (sourcePath: string, target: string): string | undefined => {
@@ -118,13 +104,6 @@ export const parseRelationships = (archive: Unzipped, sourcePath: string): Relat
   }
   return result
 }
-
-const isControlCharacter = (character: string): boolean => {
-  const code = character.charCodeAt(0)
-  return code <= 0x1F || code === 0x7F
-}
-
-const hasControlCharacters = (value: string): boolean => Array.from(value).some(isControlCharacter)
 
 const embeddedImageLabel = (path: string): string => {
   const basename = path.replace(/\\/g, "/").split("/").pop() || "embedded image"
@@ -675,39 +654,11 @@ const extractOds = (archive: Unzipped, images: EmbeddedImages): string | undefin
   return `${sections.join("\n\n")}\n`
 }
 
-type ArchiveLimits = { archive: number; uncompressed: number; entry: number; xmlEntry: number }
 const ATTACHMENT_LIMITS: ArchiveLimits = {
   archive: MAX_ARCHIVE_BYTES,
   uncompressed: MAX_UNCOMPRESSED_BYTES,
   entry: MAX_ENTRY_BYTES,
   xmlEntry: MAX_XML_ENTRY_BYTES,
-}
-
-const createArchiveEntryValidator = (limits: ArchiveLimits) => {
-  let entries = 0
-  let uncompressedBytes = 0
-
-  return (info: UnzipFileInfo): void => {
-    entries += 1
-    uncompressedBytes += info.originalSize
-    if (entries > MAX_ARCHIVE_ENTRIES) throw new Error("Document contains too many files")
-    if (info.originalSize > limits.entry) throw new Error("Document contains an oversized file")
-    if (/\.(?:xml|rels)$/i.test(info.name) && info.originalSize > limits.xmlEntry) {
-      throw new Error("Document contains XML that is too large to process safely")
-    }
-    if (uncompressedBytes > limits.uncompressed) throw new Error("Document expands beyond its safety limit")
-    const normalized = normalizeArchivePath(info.name)
-    const canonicalName = info.name.endsWith("/") ? info.name.slice(0, -1) : info.name
-    if (
-      !normalized
-      || normalized !== canonicalName
-      || info.name.includes("\\")
-      || /^[a-z]:/i.test(info.name)
-      || hasControlCharacters(info.name)
-    ) {
-      throw new Error("Document contains an unsafe file path")
-    }
-  }
 }
 
 const shouldExtractArchiveEntry = (info: UnzipFileInfo): boolean => {
@@ -736,18 +687,6 @@ const validateArchiveMetadata = async (data: Uint8Array, limits: ArchiveLimits):
   })
 }
 
-const validateExtractedArchive = (archive: Unzipped, limits: ArchiveLimits): void => {
-  let uncompressedBytes = 0
-  for (const [path, bytes] of Object.entries(archive)) {
-    uncompressedBytes += bytes.byteLength
-    if (bytes.byteLength > limits.entry) throw new Error("Document contains an oversized file")
-    if (/\.(?:xml|rels)$/i.test(path) && bytes.byteLength > limits.xmlEntry) {
-      throw new Error("Document contains XML that is too large to process safely")
-    }
-    if (uncompressedBytes > limits.uncompressed) throw new Error("Document expands beyond its safety limit")
-  }
-}
-
 const unzipBytes = async (
   data: Uint8Array,
   limits: ArchiveLimits,
@@ -768,7 +707,7 @@ const unzipBytes = async (
 }
 
 const unzipDocument = async (file: File): Promise<Unzipped> => {
-  if (file.size > MAX_ARCHIVE_BYTES) throw new Error("Document exceeds the 20 MB attachment limit")
+  if (file.size > MAX_ARCHIVE_BYTES) throw new AttachmentLimitError("Document exceeds the 20 MB attachment limit")
   return unzipBytes(new Uint8Array(await file.arrayBuffer()), ATTACHMENT_LIMITS, shouldExtractArchiveEntry)
 }
 

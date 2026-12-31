@@ -379,8 +379,8 @@ const attachForPanel = async (message: Extract<ContextWindowMessage, { kind: 'at
     await useInputStore.getState().addAttachedFile(file, message.target, (files) => {
       landed = { ...landed, files: [...files] };
     }, message.options);
-  } catch {
-    landed = { ...landed, files: null };
+  } catch (error) {
+    landed = { ...landed, files: null, error: error instanceof Error ? error.message : undefined };
   }
   if (!post(landed)) post({ ...landed, files: null });
 };

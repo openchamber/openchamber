@@ -359,6 +359,10 @@ Attachment drafts stay in memory for the page's lifetime, including composer rem
 
 OpenCode cannot pass arbitrary binary formats such as archives to the model, and a web or hosted-mobile picker has no path on OpenCode's filesystem. Saving the bytes at attach time would upload files the user may still remove, to whichever instance was open then. So such a file stays a local attachment, and at Send `model-attachment-paths.ts` saves it in OpenCode's temp folder and sends a path note, whatever the model's metadata says. On the desktop it has its own path and attaches as a note at once, as before. Office and OpenDocument files keep their `documentAttachBehavior` choice; "convert" that yields no text keeps refusing the file.
 
+### Why a failed preparation throws a named error
+
+A preparation that fails (a damaged document, an archive over its limits, a file that can no longer be read) attaches as a path note on the desktop. Without a path (which includes a folder dropped outside the desktop), and for a malformed HAR or a document with no text, `addAttachedFile` throws the sentence the toast shows: the file name and `too large` (`AttachmentLimitError`) or `unreadable`, in the UI language. `false` is for a result with no known reason, such as a read abandoned by a draft switch; the composer then names the file alone. Returning `false` for failures was the alternative, and it left a mixed batch silent.
+
 ### Why a large desktop file goes as a note and not as a `file://` URL
 
 OpenCode reads every `file://` attachment whole, detects its type from the bytes, and hands all of it to the model: a 15 MB PDF becomes a 21 MB request, a 15 MB log overflows the context, and a type it has no use for, such as EPUB or a ZIP, is stored and left out of the request with no error. Over 20 MB it refuses the send.

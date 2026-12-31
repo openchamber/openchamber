@@ -2505,7 +2505,6 @@ export const dict = {
   'chat.chatInput.documentAttach.save': 'צירוף כמו שהוא',
   'chat.chatInput.documentAttach.convert': 'המרה לטקסט',
   'chat.chatInput.toast.addedFileMentions': 'נוספו {count} אזכורי קבצים',
-  'chat.chatInput.toast.attachFileFailed': 'לא ניתן היה לצרף את הקובץ',
   'chat.chatInput.mentionChip.editHint': 'לחיצה כפולה לעריכה כטקסט',
   'chat.chatInput.toast.attachNamedFailed': 'לא ניתן היה לצרף את {name}',
   'chat.chatInput.toast.unsupportedAttachmentModalities': "{model} לא יכול לקרוא קלט מסוג {modalities} בקבצים {files}. בשליחה, הסוכן יקבל נתיבים לקבצים השמורים.",

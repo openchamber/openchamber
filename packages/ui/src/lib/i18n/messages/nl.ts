@@ -2654,7 +2654,6 @@ export const dict: LocaleDictionary = {
   'chat.chatInput.documentAttach.save': 'Ongewijzigd bijvoegen',
   'chat.chatInput.documentAttach.convert': 'Omzetten naar tekst',
   'chat.chatInput.toast.addedFileMentions': '{count} bestandsvermelding(en) toegevoegd',
-  'chat.chatInput.toast.attachFileFailed': 'Kan het bestand niet toevoegen',
   'chat.chatInput.mentionChip.editHint': 'Dubbelklik om als tekst te bewerken',
   'chat.chatInput.toast.attachNamedFailed': 'Kan {name} niet toevoegen',
   'chat.chatInput.toast.unsupportedAttachmentModalities': "{model} kan de {modalities}-invoer in {files} niet lezen. Bij verzenden krijgt de agent de paden naar de opgeslagen bestanden.",

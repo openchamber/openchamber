@@ -2644,7 +2644,6 @@ export const dict: Record<I18nKey, string> = {
   "chat.chatInput.documentAttach.save": "Adjuntar tal cual",
   "chat.chatInput.documentAttach.convert": "Convertir a texto",
   "chat.chatInput.toast.addedFileMentions": "Se añadieron {count} mención(es) de archivo",
-  "chat.chatInput.toast.attachFileFailed": "No se pudo adjuntar el archivo",
   "chat.chatInput.mentionChip.editHint": "Haz doble clic para editar como texto",
   "chat.chatInput.toast.attachNamedFailed": "No se pudo adjuntar {name}",
   "chat.chatInput.toast.unsupportedAttachmentModalities": "{model} no puede leer la entrada {modalities} de {files}. Al enviar, el agente recibirá las rutas de los archivos guardados.",

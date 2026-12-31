@@ -2371,7 +2371,6 @@ export const dict = {
   'chat.chatInput.documentAttach.save': "Allega così com'è",
   'chat.chatInput.documentAttach.convert': "Converti in testo",
   'chat.chatInput.toast.addedFileMentions': "Aggiunte {count} menzioni di file",
-  'chat.chatInput.toast.attachFileFailed': "Impossibile allegare il file",
   'chat.chatInput.mentionChip.editHint': "Doppio clic per modificare come testo",
   'chat.chatInput.toast.attachNamedFailed': "Impossibile allegare {name}",
   'chat.chatInput.toast.someFilesSkipped': "Alcuni file sono stati ignorati:\n{summary}",

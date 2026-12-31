@@ -57,12 +57,16 @@ const runRoutedAction = (action: RoutedContextAction, args: readonly unknown[]):
 };
 
 const forwardAttachments = (ownerId: string, channel: BroadcastChannel) => {
-  const waiting = new Map<string, (files: AttachedFile[] | null) => void>();
+  const waiting = new Map<string, (files: AttachedFile[] | null, error?: string) => void>();
   const addAttachedFile: InputState['addAttachedFile'] = async (file, target, onAttached, options) => {
     const requestId = generateUuid();
     let cancelTimeout = () => {};
+    let failure: string | undefined;
     const answer = new Promise<AttachedFile[] | null>((resolve) => {
-      waiting.set(requestId, resolve);
+      waiting.set(requestId, (files, error) => {
+        failure = error;
+        resolve(files);
+      });
       cancelTimeout = afterDelay(ATTACH_TIMEOUT_MS, () => resolve(null));
     });
     try {
@@ -73,13 +77,14 @@ const forwardAttachments = (ownerId: string, channel: BroadcastChannel) => {
     const landed = await answer;
     cancelTimeout();
     waiting.delete(requestId);
+    if (failure) throw new Error(failure);
     if (!landed) return false;
     onAttached?.(landed);
     return true;
   };
   return {
     addAttachedFile,
-    settle: (requestId: string, files: AttachedFile[] | null) => waiting.get(requestId)?.(files),
+    settle: (requestId: string, files: AttachedFile[] | null, error?: string) => waiting.get(requestId)?.(files, error),
   };
 };
 

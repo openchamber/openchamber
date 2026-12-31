@@ -2653,7 +2653,6 @@ export const dict = {
   'chat.chatInput.documentAttach.save': 'Attach as is',
   'chat.chatInput.documentAttach.convert': 'Convert to text',
   'chat.chatInput.toast.addedFileMentions': 'Added {count} file mention(s)',
-  'chat.chatInput.toast.attachFileFailed': 'Failed to attach file',
   'chat.chatInput.mentionChip.editHint': 'Double-click to edit as text',
   'chat.chatInput.toast.attachNamedFailed': 'Failed to attach {name}',
   'chat.chatInput.toast.unsupportedAttachmentModalities': "{model} can't read {modalities} input in {files}. When you send, the agent will receive paths to the saved files.",
