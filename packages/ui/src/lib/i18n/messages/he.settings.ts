@@ -65,6 +65,8 @@ export const settingsDict = {
   "settings.machines.autoInfo": "הבחירה האוטומטית יכולה לבחור במחשב הזה להפעלה חדשה לפי המשאבים הזמינים.",
   "settings.machines.agents": "סוכנים יכולים להשתמש במכונה הזו",
   "settings.machines.agentsInfo": "סוכנים ב-OpenChamber הזה יכולים להפעיל שם סשנים וסוכנים של תהליכי עבודה.",
+  "settings.machines.showInSidebar": "הצג בסרגל הצד",
+  "settings.machines.showInSidebarInfo": "הצג את הסשנים והפרויקטים של המכונה הזו בסרגל הצד.",
   'settings.machines.retry': "ניסיון חוזר",
   'settings.machines.open': "פתיחה בחלון נפרד",
   'settings.machines.remove': "הסרה",

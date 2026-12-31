@@ -2316,6 +2316,12 @@ The display menu offers "Show other machines" when a machine is paired, even
 if it is offline or the list is empty. `sidebarShowOtherMachines` defaults to
 on for each surface. Turning it off hides other machines throughout the sidebar,
 including search, drafts and pins or folder entries reported by account sync.
+Each machine also has its own "Show in sidebar" checkbox in its row menu under
+Settings → Machines (`showInSidebar`, on by default). Turning it off keeps that
+machine out of this window's sidebar projects, sessions, search, drafts and
+pins while the other machines stay, and the machine remains paired and usable.
+`list/sidebarMachineVisibility.ts` applies both choices everywhere the sidebar
+filters machines.
 The saved choice paints from local storage before settings sync. Connecting to
 the same saved server on launch keeps it; switching to a different server
 resets it until that server's preference arrives.

@@ -287,6 +287,7 @@ export function createNodeSessions({ host, hubName, readHubProjects, hubHolds, c
         id: node.id,
         name: node.name,
         serverId: node.serverId,
+        showInSidebar: node.showInSidebar !== false,
         ...(icon && { icon }),
         state: list?.state ?? 'unknown',
         conflicts: list?.conflicts ?? 0,

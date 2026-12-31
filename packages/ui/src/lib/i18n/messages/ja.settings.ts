@@ -65,6 +65,8 @@ export const settingsDict = {
   "settings.machines.autoInfo": "新規セッションの自動選択では、空きリソースに応じてこのコンピューターが選ばれます。",
   "settings.machines.agents": "エージェントがこのマシンを使用できる",
   "settings.machines.agentsInfo": "この OpenChamber のエージェントが、そこでセッションやワークフローのエージェントを開始できます。",
+  "settings.machines.showInSidebar": "サイドバーに表示",
+  "settings.machines.showInSidebarInfo": "このマシンのセッションとプロジェクトをサイドバーに表示します。",
   'settings.machines.retry': "再試行",
   'settings.machines.open': "別のウィンドウで開く",
   'settings.machines.remove': "削除",

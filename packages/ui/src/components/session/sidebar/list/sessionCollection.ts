@@ -11,6 +11,7 @@ import {
 import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
 import { useSessionPinnedStore } from '@/stores/useSessionPinnedStore';
 import { useClearHiddenMachineSelections } from '@/hooks/useMachines';
+import { isSidebarMachineDirectoryShown, NO_HIDDEN_MACHINE_IDS } from './sidebarMachineVisibility';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import { getChatOnlyChildIds, subscribeChatOnlyChildren } from '@/sync/session-children-demand';
 import { getChildLinkVersion, getIndexedParentId, isChildPlacementPending, subscribeChildLinks } from '@/sync/session-children-window';
@@ -19,7 +20,7 @@ import { resolveGlobalSessionDirectory } from '@/stores/useGlobalSessionsStore';
 import { normalizePath } from '../utils';
 import { getChatsRootsVersion, isChatDirectoryPath, subscribeChatsRoot } from '@/lib/chatDirectories';
 import { isVSCodeWithoutWorkspace } from '@/lib/vscodeBootstrap';
-import { nodeIdOfLocation, upstreamKeyOf } from '@/lib/locations/location';
+import { upstreamKeyOf } from '@/lib/locations/location';
 import { useCheckedFolders, useFolderPresenceStore } from '@/lib/locations/folderPresence';
 import { useNodesStore } from '@/lib/locations/nodes-store';
 import { useGoneFolderArchivedIds, useGoneFolderProbe, useSameFolderList } from './goneFolderArchive';
@@ -335,6 +336,7 @@ type UseSessionProjectCollectionArgs = {
   knownDirectories: Set<string>;
   isVSCode: boolean;
   showOtherMachines: boolean;
+  hiddenMachineIds?: ReadonlySet<string>;
   isVisible: boolean;
   searchActive: boolean;
   projectSortOrder: ProjectSortOrder;
@@ -443,17 +445,16 @@ const useKnownOrGoneDirectories = (knownDirectories: Set<string>, active: readon
   }, [candidates, gone, knownDirectories]);
 };
 
-const useVisibleSessions = (sessions: Session[], showOtherMachines: boolean) => {
+const useVisibleSessions = (sessions: Session[], showOtherMachines: boolean, hiddenMachineIds: ReadonlySet<string>) => {
   const available = useWithoutPendingRemovals(sessions);
-  return React.useMemo(() => showOtherMachines ? available : available.filter(
-    (session) => nodeIdOfLocation(resolveGlobalSessionDirectory(session)) === null,
-  ), [available, showOtherMachines]);
+  return React.useMemo(() => available.filter((session) => isSidebarMachineDirectoryShown(resolveGlobalSessionDirectory(session), showOtherMachines, hiddenMachineIds)), [available, showOtherMachines, hiddenMachineIds]);
 };
 
 export const useSessionProjectCollection = ({
   knownDirectories: registeredDirectories,
   isVSCode,
   showOtherMachines,
+  hiddenMachineIds = NO_HIDDEN_MACHINE_IDS,
   isVisible,
   searchActive,
   projectSortOrder,
@@ -471,10 +472,10 @@ export const useSessionProjectCollection = ({
   });
   const { activeSessions: heldActiveSessions, archivedSessions: heldArchivedSessions } = stored;
   const storedActiveSessions = useStructurallyStableSessions(useWithoutChatOnlyChildren(heldActiveSessions, chatOnlyChildIds), readsActivityTime || machineFiltersByActivity);
-  const globalActiveSessions = useVisibleSessions(storedActiveSessions, showOtherMachines);
+  const globalActiveSessions = useVisibleSessions(storedActiveSessions, showOtherMachines, hiddenMachineIds);
   const globalStructure = useStableHierarchy(useHierarchyWithoutChatOnlyChildren(stored.structure, chatOnlyChildIds));
   const storedArchivedSessions = useStableSessionList(useWithoutChatOnlyChildren(heldArchivedSessions, chatOnlyChildIds));
-  const rawArchivedSessions = useVisibleSessions(storedArchivedSessions, showOtherMachines);
+  const rawArchivedSessions = useVisibleSessions(storedArchivedSessions, showOtherMachines, hiddenMachineIds);
   const knownDirectories = useKnownOrGoneDirectories(registeredDirectories, globalActiveSessions, rawArchivedSessions, isVSCode);
   const goneArchivedIds = useGoneFolderArchivedIds(globalActiveSessions, useGoneFolderProbe(globalActiveSessions));
   const goneDirectories = useFolderPresenceStore((state) => state.missing);
@@ -492,7 +493,7 @@ export const useSessionProjectCollection = ({
     [heldActiveSessions, heldArchivedSessions],
   );
   const storedLiveGapSessions = useLiveSessionsExcluding(globalSessionIds);
-  const liveGapSessions = useVisibleSessions(storedLiveGapSessions, showOtherMachines);
+  const liveGapSessions = useVisibleSessions(storedLiveGapSessions, showOtherMachines, hiddenMachineIds);
   const structure = React.useMemo(() => buildSidebarSessionStructure({
     globalActiveSessions,
     globalStructure,
@@ -518,7 +519,8 @@ export const useSessionProjectCollection = ({
   const sessionById = React.useMemo(() => new Map(
     [...structure.sessions, ...archivedSessions].map((session) => [session.id, session]),
   ), [archivedSessions, structure.sessions]);
-  useClearHiddenMachineSelections(!isVSCode && !showOtherMachines, sessionById);
+  const hidingMachines = !isVSCode && (!showOtherMachines || hiddenMachineIds.size > 0);
+  useClearHiddenMachineSelections(hidingMachines, sessionById);
   const childrenMap = React.useMemo(
     () => withArchivedChildren(activeChildrenMap, archivedSessions),
     [activeChildrenMap, archivedSessions],

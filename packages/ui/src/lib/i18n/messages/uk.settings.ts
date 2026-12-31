@@ -65,6 +65,8 @@ export const settingsDict = {
   "settings.machines.autoInfo": "Для нової сесії Auto може вибрати цей компʼютер за обсягом вільних ресурсів.",
   "settings.machines.agents": "Агенти можуть користуватися цією машиною",
   "settings.machines.agentsInfo": "Агенти в цьому OpenChamber зможуть запускати там сесії та агентів воркфлоу.",
+  "settings.machines.showInSidebar": "Показувати на бічній панелі",
+  "settings.machines.showInSidebarInfo": "Показувати сесії та проєкти цієї машини на бічній панелі.",
   'settings.machines.retry': "Повторити спробу",
   'settings.machines.open': "Відкрити в окремому вікні",
   'settings.machines.remove': "Видалити",

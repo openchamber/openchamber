@@ -6,10 +6,12 @@ import { normalizePath } from '@/lib/pathNormalization';
 import { useSidebarSpaces, useSpacesStore, type SpaceMark } from '@/lib/spaces/spaces-store';
 import { isSplitByComputer, useSessionDisplayStore } from '@/stores/useSessionDisplayStore';
 import { machineSidebarsOf, machineWorksOf, type MachineSidebar } from './machineProjects';
+import { hiddenSidebarMachineIds } from './sidebarMachineVisibility';
 import { useMachinesAllowed, useMergedHubRoots } from './useMachineProjects';
 
 const NO_MACHINES: ReadonlyMap<string, NodeMark> = new Map();
 const NO_SIDEBARS: readonly MachineSidebar[] = [];
+
 
 type SidebarProject = { path: string };
 
@@ -34,12 +36,13 @@ export const useSidebarRemoteWorks = (projects: readonly SidebarProject[], isVSC
   const allowed = useMachinesAllowed();
   const showOtherMachines = useSessionDisplayStore((state) => !isVSCode && state.showOtherMachines);
   const nodes = useNodesStore((state) => (isVSCode || !allowed ? NO_MACHINES : state.nodes));
-  const machineNodes = showOtherMachines ? nodes : NO_MACHINES;
+  const hiddenMachineIds = React.useMemo(() => hiddenSidebarMachineIds(nodes), [nodes]);
+  const machineNodes = React.useMemo(() => (showOtherMachines ? new Map(Array.from(nodes).filter(([id]) => !hiddenMachineIds.has(id))) : NO_MACHINES), [nodes, showOtherMachines, hiddenMachineIds]);
   const hubProjectRoots = useMergedHubRoots(projects);
   const split = useSessionDisplayStore(isSplitByComputer);
   const machineSidebars = React.useMemo(() => (split && machineNodes.size > 0 ? machineSidebarsOf(machineNodes) : NO_SIDEBARS), [machineNodes, split]);
-  const machineWorks = React.useMemo(() => machineWorksOf(nodes, hubProjectRoots, showOtherMachines), [hubProjectRoots, nodes, showOtherMachines]);
+  const machineWorks = React.useMemo(() => machineWorksOf(nodes, hubProjectRoots, showOtherMachines, hiddenMachineIds), [hubProjectRoots, nodes, showOtherMachines, hiddenMachineIds]);
   const machineNames = React.useMemo(() => new Map(Array.from(machineNodes.values(), (node) => [node.id, node.name])), [machineNodes]);
   const machineEvidence = useMachineSessionEvidence(machineNodes.size > 0);
-  return { spaceList, spaceLabelById, liveSpaceIds, spacesByProject, machineWorks, machineNames, machineNodes, machineEvidence, machineSidebars };
+  return { spaceList, spaceLabelById, liveSpaceIds, spacesByProject, machineWorks, machineNames, machineNodes, machineEvidence, machineSidebars, hiddenMachineIds };
 };

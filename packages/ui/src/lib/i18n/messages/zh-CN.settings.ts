@@ -65,6 +65,8 @@ export const settingsDict = {
   "settings.machines.autoInfo": "新建会话时，自动选择可根据可用资源选用此电脑。",
   "settings.machines.agents": "允许智能体使用这台机器",
   "settings.machines.agentsInfo": "此 OpenChamber 中的智能体可以在那里启动会话和工作流智能体。",
+  "settings.machines.showInSidebar": "在侧边栏显示",
+  "settings.machines.showInSidebarInfo": "在侧边栏显示这台机器的会话和项目。",
   'settings.machines.retry': "重试",
   'settings.machines.open': "在独立窗口中打开",
   'settings.machines.remove': "移除",

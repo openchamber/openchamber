@@ -22,6 +22,7 @@ import { useMachineActionUnavailable } from '../works/useMachineActionUnavailabl
 import { movedToOf } from '@/lib/locations/machine-work-api';
 import { useIsGitRepo } from '@/stores/useGitStore';
 import { useNodesStore } from '@/lib/locations/nodes-store';
+import { useHiddenSidebarMachineIds, isSidebarMachineDirectoryShown } from '../list/sidebarMachineVisibility';
 import { useHasPairedMachines } from '@/hooks/useMachines';
 import { getMultiRunIdentity } from '@/lib/multirun/identity';
 import { useMultiRunMemberIds } from '@/lib/multirun/useMultiRuns';
@@ -142,6 +143,7 @@ export function SessionActionsMenuItems({
   const archiveShortcut = formatShortcutForDisplay(getEffectiveShortcutCombo('archive_current_session', shortcutOverrides), '');
   const isStreaming = useSessionTurnActivity(session.id) !== null;
   const hasMachines = useHasPairedMachines();
+  const hiddenMachineIds = useHiddenSidebarMachineIds();
   const directoryIsRepo = useIsGitRepo(directory || null);
   const isMovingToWorktree = useIsSessionWorktreeMovePending(session.id);
   const inLiveRun = useMultiRunMemberIds(session.id).length > 0;
@@ -370,7 +372,7 @@ export function SessionActionsMenuItems({
     else if (projectRoot) {
       pushScope(projectRoot);
       if (!display.showOtherMachines || !isSplitByComputer(display)) {
-        machineScopes = machineCheckoutScopesOfNodes(useNodesStore.getState().nodes, useProjectsStore.getState().projects.map((entry) => entry.path), projectRoot);
+        machineScopes = machineCheckoutScopesOfNodes(useNodesStore.getState().nodes, useProjectsStore.getState().projects.map((entry) => entry.path), projectRoot, hiddenMachineIds);
         if (display.showOtherMachines) machineScopes.forEach(pushScope);
       }
     } else {
@@ -390,7 +392,7 @@ export function SessionActionsMenuItems({
     const currentEntry = allEntries.find(({ scope, folder }) =>
       getSessionFolderId(scope, session.id) === folder.id) ?? null;
     const folderEntries = allEntries.filter((entry) => offeredScopes.includes(entry.scope)
-      || (entry === currentEntry && (display.showOtherMachines || nodeIdOfLocation(entry.scope) === null)));
+      || (entry === currentEntry && isSidebarMachineDirectoryShown(entry.scope, display.showOtherMachines, hiddenMachineIds)));
     const defaultScope = offeredScopes[0] ?? sessionDirectory;
     const fileInNewFolder = (folderId: string): void => {
       for (const scope of scopes) {

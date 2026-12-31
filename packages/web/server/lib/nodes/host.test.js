@@ -434,7 +434,7 @@ it('notices at once that a machine revoked the hub, without waiting for the next
   }
 });
 
-it('invalidates cached known machines immediately when setAgents, setAuto, or rename runs', async () => {
+it('invalidates cached known machines immediately when setAgents, setAuto, setShowInSidebar, or rename runs', async () => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'openchamber-known-cache-'));
   const registry = createNodeRegistry({ directory });
   const { node } = await registry.add({ name: 'studio', serverId: 'srv-studio', source: 'pairing', routes: [{ kind: 'direct', url: 'http://127.0.0.1:9999' }], clientId: 'hub', token: 'oc_client_hub', last: null });
@@ -450,8 +450,30 @@ it('invalidates cached known machines immediately when setAgents, setAuto, or re
     await host.setAuto(node.id, false);
     expect((await host.known()).find((entry) => entry.id === node.id)?.auto).toBe(false);
 
+    await host.setShowInSidebar(node.id, false);
+    expect((await host.known()).find((entry) => entry.id === node.id)?.showInSidebar).toBe(false);
+
     await host.rename(node.id, 'studio-renamed');
     expect((await host.known()).find((entry) => entry.id === node.id)?.name).toBe('studio-renamed');
+  } finally {
+    host.close();
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+it('changes whether a machine shows in the sidebar through the nodes route', async () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'openchamber-show-in-sidebar-'));
+  const registry = createNodeRegistry({ directory });
+  const { node } = await registry.add({ name: 'studio', serverId: 'srv-studio', source: 'pairing', routes: [{ kind: 'direct', url: 'http://127.0.0.1:9999' }], clientId: 'hub', token: 'oc_client_hub', last: null });
+  const host = createNodesHost({ registry, hubIdentity: async () => ({ serverId: 'hub', label: 'hub', version: '1' }), controlDirectory: null, installSpec: () => '', relayClient: { appVersion: '1', platform: 'test' }, relay: fakeRelay, isBlocked: () => false });
+  const app = express();
+  registerNodesRoutes(app, { express, getHost: () => host });
+  try {
+    expect((await host.list())[0]?.showInSidebar).toBe(true);
+    await request(app).patch(`/api/openchamber/nodes/${node.id}`).send({ showInSidebar: false }).expect(200);
+    expect((await host.list())[0]?.showInSidebar).toBe(false);
+    await request(app).patch(`/api/openchamber/nodes/${node.id}`).send({ showInSidebar: true }).expect(200);
+    expect((await host.list())[0]?.showInSidebar).toBe(true);
   } finally {
     host.close();
     fs.rmSync(directory, { recursive: true, force: true });

@@ -11,6 +11,7 @@ import { useEnterprisePolicyStore } from '@/stores/useEnterprisePolicyStore';
 import { isSplitByComputer, useSessionDisplayStore } from '@/stores/useSessionDisplayStore';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import { unmatchedMachineProjects, type MachineProjectEntry } from './machineProjects';
+import { useHiddenSidebarMachineIds } from './sidebarMachineVisibility';
 
 const NO_ROOTS: ReadonlySet<string> = new Set();
 
@@ -39,7 +40,8 @@ export const useMachineProjects = (registered: ReadonlyArray<{ path: string }>) 
   const hubRoots = useMergedHubRoots(registered);
   const allowed = useMachinesAllowed();
   const showOtherMachines = useSessionDisplayStore((state) => state.showOtherMachines);
-  const machineProjects = useNodesStore((state) => (allowed && showOtherMachines ? JSON.stringify(unmatchedMachineProjects(state.nodes, hubRoots)) : '[]'));
+  const hiddenMachineIds = useHiddenSidebarMachineIds();
+  const machineProjects = useNodesStore((state) => (allowed && showOtherMachines ? JSON.stringify(unmatchedMachineProjects(state.nodes, hubRoots, hiddenMachineIds)) : '[]'));
   return React.useMemo(() => {
     const entries: MachineProjectEntry[] = JSON.parse(machineProjects);
     return entries.map(({ icon, color, machineIcon, ...entry }) => ({ ...entry, normalizedPath: entry.path, ...(split ? { icon, color } : { icon: machineGlyphs[machineIcon ?? 'server'] }) }));

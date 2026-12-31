@@ -65,6 +65,8 @@ export const settingsDict = {
   "settings.machines.autoInfo": "La sélection automatique peut choisir cette machine pour une nouvelle session selon ses ressources disponibles.",
   "settings.machines.agents": "Les agents peuvent utiliser cette machine",
   "settings.machines.agentsInfo": "Les agents de cet OpenChamber peuvent y démarrer des sessions et des agents de workflow.",
+  "settings.machines.showInSidebar": "Afficher dans la barre latérale",
+  "settings.machines.showInSidebarInfo": "Afficher les sessions et projets de cette machine dans la barre latérale.",
   'settings.machines.retry': "Réessayer",
   'settings.machines.open': "Ouvrir dans sa propre fenêtre",
   'settings.machines.remove': "Retirer",

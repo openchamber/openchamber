@@ -188,13 +188,13 @@ const VisibleSessionProjects: React.FC<SessionProjectCollectionProps> = ({ topol
   const projectView = view.projectView;
   const { toggleGroup, toggleWork, toggleProject, setCollapsedActivities } = projectViewActions;
   const { draft: sectionDraft, draftIsNew: sectionDraftIsNew, focus: focusSection, focusPending } = useSidebarSectionsView();
-  const { spaceList, spaceLabelById, liveSpaceIds, spacesByProject, machineWorks, machineNames, machineNodes, machineEvidence, machineSidebars } = useSidebarRemoteWorks(topology.projects, topology.isVSCode);
+  const { spaceList, spaceLabelById, liveSpaceIds, spacesByProject, machineWorks, machineNames, machineNodes, machineEvidence, machineSidebars, hiddenMachineIds } = useSidebarRemoteWorks(topology.projects, topology.isVSCode);
   const machineFiltersByActivity = view.isVisible && !focusSection && machineSidebars.some((machine) => (
     machine.sections.some((section) => section.kind === 'custom' && section.grouping === 'time'
       && !machine.hiddenSections.includes(section.id) && sidebarSectionReadsActivity(section.filter))
   ));
   const latest = useSessionProjectCollection({
-    knownDirectories: topology.knownDirectories, isVSCode: topology.isVSCode, showOtherMachines, isVisible: true,
+    knownDirectories: topology.knownDirectories, isVSCode: topology.isVSCode, showOtherMachines, hiddenMachineIds, isVisible: true,
     searchActive: view.isVisible && view.hasSessionSearchQuery, projectSortOrder: view.projectSortOrder, machineFiltersByActivity,
   });
   const authoritativeProjects = useGlobalSyncStore((state) => state.projects);
@@ -218,8 +218,8 @@ const VisibleSessionProjects: React.FC<SessionProjectCollectionProps> = ({ topol
   }, [allSearchSessions, latest.knownDirectories, knownChatsRoot, topology.isVSCode, topology.knownDirectories]);
   const searchScope = React.useMemo(() => resolveSidebarSearchScope({
     projects: topology.projects, worktrees: topology.availableWorktreesByProject, knownDirectories: searchKnownDirectories, isVSCode: topology.isVSCode,
-    nestedSessionOwners: latest.nestedSessionOwners, machineCheckouts: machineWorks.ownership, showOtherMachines,
-  }), [topology.projects, topology.availableWorktreesByProject, searchKnownDirectories, topology.isVSCode, latest.nestedSessionOwners, machineWorks.ownership, showOtherMachines]);
+    nestedSessionOwners: latest.nestedSessionOwners, machineCheckouts: machineWorks.ownership, showOtherMachines, hiddenMachineIds,
+  }), [topology.projects, topology.availableWorktreesByProject, searchKnownDirectories, topology.isVSCode, latest.nestedSessionOwners, machineWorks.ownership, showOtherMachines, hiddenMachineIds]);
   const searchMetadata = React.useMemo(() => searchActive ? sidebarSearchMetadata({ sessions: allSearchSessions,
     isAdmitted: searchScope.isSessionAdmitted, owners: latestOwnership.bySessionId, projects: topology.projects, worktrees: topology.availableWorktreesByProject, goneArchivedIds: latest.goneArchivedIds,
   }) : [], [searchActive, allSearchSessions, searchScope, latestOwnership.bySessionId, topology.projects, topology.availableWorktreesByProject, latest.goneArchivedIds]);
@@ -500,8 +500,8 @@ const VisibleSessionProjects: React.FC<SessionProjectCollectionProps> = ({ topol
   const orderedDrafts = useDraftsInSidebarOrder();
   const { openDraftDirectory, openNestedSessionId, openDraftSpaceId } = useOpenSidebarTargets(picked.collection.nestedSessionIds);
   const latestDraftPlacement = React.useMemo(
-    () => placeDrafts(topology.isVSCode ? [] : orderedDrafts, picked.projectSections, showOtherMachines),
-    [orderedDrafts, picked.projectSections, showOtherMachines, topology.isVSCode],
+    () => placeDrafts(topology.isVSCode ? [] : orderedDrafts, picked.projectSections, showOtherMachines, hiddenMachineIds),
+    [orderedDrafts, picked.projectSections, showOtherMachines, hiddenMachineIds, topology.isVSCode],
   );
   const removingWorktreePaths = useRemovingWorktreePaths();
   const lastWorkKeysRef = React.useRef<readonly string[]>([]);

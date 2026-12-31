@@ -1,21 +1,21 @@
 import type { Session } from '@/lib/opencode/model';
-import { nodeIdOfLocation } from '@/lib/locations/location';
 import type { SessionDraft } from '@/stores/useSessionDraftsStore';
 import type { ProjectSection } from '../projects/sessionProjectRender';
 import { isPathWithinProject, normalizePath } from '../utils';
 import { isGroupWork, type SidebarWorkRef } from '../works/sidebarWorks';
+import { isSidebarMachineDirectoryShown, NO_HIDDEN_MACHINE_IDS } from './sidebarMachineVisibility';
 
 type ZoneWorks = { pinned: readonly Session[]; pinnedWorktrees: readonly SidebarWorkRef[]; work: readonly SidebarWorkRef[] };
 
 const EMPTY_ZONE_WORKS: ZoneWorks = { pinned: [], pinnedWorktrees: [], work: [] };
 const EMPTY_IDS: ReadonlySet<string> = new Set();
 
-export const placeDrafts = (drafts: readonly SessionDraft[], sections: readonly ProjectSection[], showOtherMachines: boolean) => {
+export const placeDrafts = (drafts: readonly SessionDraft[], sections: readonly ProjectSection[], showOtherMachines: boolean, hiddenMachineIds: ReadonlySet<string> = NO_HIDDEN_MACHINE_IDS) => {
   const byGroupKey = new Map<string, SessionDraft[]>();
   const rootDrafts: Array<{ draft: SessionDraft; projectId: string }> = [];
   for (const draft of drafts) {
     const directory = normalizePath(draft.directory);
-    if (!directory || (!showOtherMachines && nodeIdOfLocation(directory))) continue;
+    if (!directory || !isSidebarMachineDirectoryShown(directory, showOtherMachines, hiddenMachineIds)) continue;
     const section = sections.find((entry) => entry.project.id === draft.projectId)
       ?? sections
         .filter((entry) => isPathWithinProject(directory, entry.project.normalizedPath))

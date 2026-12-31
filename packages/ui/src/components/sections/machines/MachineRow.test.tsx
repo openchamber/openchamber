@@ -6,7 +6,7 @@ import type { Machine } from '@/lib/locations/nodes-api';
 
 const machine = (overrides: Partial<Machine>): Machine => ({
   id: '0123456789ab', linked: true, removal: null, name: 'Workshop', serverId: 'server-test', source: 'pairing',
-  routes: [{ kind: 'ssh', label: 'workshop → 127.0.0.1:3000', url: null }], auto: true, agents: true, addedAt: '', lastSeenAt: null, last: { version: '2.9.0', platform: 'linux', capabilities: [] },
+  routes: [{ kind: 'ssh', label: 'workshop → 127.0.0.1:3000', url: null }], auto: true, agents: true, showInSidebar: true, addedAt: '', lastSeenAt: null, last: { version: '2.9.0', platform: 'linux', capabilities: [] },
   reach: 'online', route: 'ssh', error: null, errorCode: null, slots: { total: 4, busy: 0, free: 4 }, projects: [], satellite: [], checkedAt: null,
   ...overrides,
 });
@@ -103,6 +103,8 @@ test('shows one row per project, the offline and revoked states with their actio
     await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Actions for Workshop"]')?.click());
     expect(document.body.textContent).toContain('In your account · Can read your synced data');
     expect([...document.querySelectorAll('[role="menuitem"]')].some((item) => item.textContent === 'Remove from your account…')).toBe(true);
+    expect(document.body.textContent).toContain('Show in sidebar');
+    expect(document.querySelector<HTMLElement>('[role="menuitemcheckbox"]')?.getAttribute('aria-checked')).toBe('true');
     await act(async () => browser.document.dispatchEvent(new browser.KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
 
     await render(machine({ linked: false, reach: 'unreachable', errorCode: 'account_access_revoked', error: 'Account access was revoked on this computer' }));

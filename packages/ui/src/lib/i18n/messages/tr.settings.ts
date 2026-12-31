@@ -65,6 +65,8 @@ export const settingsDict = {
   "settings.machines.autoInfo": "Otomatik seçim, yeni oturum için kullanılabilir kaynaklara göre bu bilgisayarı seçebilir.",
   "settings.machines.agents": "Ajanlar bu makineyi kullanabilir",
   "settings.machines.agentsInfo": "Bu OpenChamber’daki ajanlar orada oturumlar ve workflow ajanları başlatabilir.",
+  "settings.machines.showInSidebar": "Kenar çubuğunda göster",
+  "settings.machines.showInSidebarInfo": "Bu makinenin oturumlarını ve projelerini kenar çubuğunda göster.",
   'settings.machines.retry': "Yeniden dene",
   'settings.machines.open': "Kendi penceresinde aç",
   'settings.machines.remove': "Kaldır",
