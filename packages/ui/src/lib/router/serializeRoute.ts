@@ -1,3 +1,4 @@
+import { SURFACE_PARAM, readSurfaceUrlOverride } from '@/lib/runtimeSurface';
 import { isVSCodeBootstrapPresent } from '@/lib/vscodeBootstrap';
 import { pushRouteEntry } from './backGuard';
 import { ROUTE_PARAMS } from './types';
@@ -10,6 +11,11 @@ export interface AppRouteState {
 
 function serializeRoute(state: AppRouteState): URLSearchParams {
   const params = new URLSearchParams();
+
+  const surface = readSurfaceUrlOverride();
+  if (surface) {
+    params.set(SURFACE_PARAM, surface);
+  }
 
   if (state.sessionId && state.sessionId.trim().length > 0) {
     params.set(ROUTE_PARAMS.SESSION, state.sessionId);
