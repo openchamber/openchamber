@@ -639,6 +639,46 @@ describe('useDictation stream errors', () => {
         expect(latest?.error).toBe('Dictation STT not configured');
     });
 
+    test('a stream error after the start ack is handled while the microphone is still opening', async () => {
+        const tracks: string[] = [];
+        let grant: (() => void) | undefined;
+        Object.defineProperty(globalThis.navigator, 'mediaDevices', {
+            configurable: true,
+            value: {
+                getUserMedia: () => new Promise((resolve) => {
+                    grant = () => {
+                        const track = { stop: () => { tracks.push('track'); } };
+                        resolve({ getTracks: () => [track], getAudioTracks: () => [track] });
+                    };
+                }),
+            },
+        });
+        await mount();
+        let started: Promise<void> | undefined;
+        await act(async () => {
+            started = latest?.startDictation();
+            for (let i = 0; i < 5; i += 1) await Promise.resolve();
+        });
+        expect(latest?.status).toBe('starting');
+        const dictationId = String(socket.sent.find((message) => message.type === 'start')?.dictationId);
+        expect(dictationId).not.toBe('undefined');
+
+        await act(async () => {
+            socket.emit({ type: 'error', dictationId, error: 'Local speech model failed', retryable: true });
+        });
+
+        expect(latest?.status).toBe('idle');
+        expect(latest?.error).toBe('Local speech model failed');
+        expect(errors.map((error) => error.message)).toEqual(['Local speech model failed']);
+        expect(socket.sent.some((message) => message.type === 'cancel' && message.dictationId === dictationId)).toBe(true);
+
+        await act(async () => {
+            grant?.();
+            await started;
+        });
+        expect(tracks).toEqual(['track']);
+    });
+
     test('a missing model is reported but does not end the recording', async () => {
         await mount();
         await act(async () => {

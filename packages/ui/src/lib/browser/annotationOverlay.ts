@@ -26,7 +26,7 @@ export type BrowserAnnotationVoice = {
   readonly labels: {
     readonly start: string;
     readonly cancel: string;
-    readonly insert: string;
+    readonly insert: string; readonly starting: string;
     readonly listening: string;
     readonly processing: string;
   };
@@ -36,7 +36,7 @@ export type BrowserAnnotationVoice = {
 export type AnnotationOverlayMessage = { type: 'voice'; action: 'start' | 'finish' | 'cancel' };
 
 export type AnnotationAppMessage =
-  | { type: 'voice'; phase: 'idle' | 'recording' | 'processing'; note?: string; failed?: boolean }
+  | { type: 'voice'; phase: 'idle' | 'starting' | 'recording' | 'processing'; note?: string; failed?: boolean }
   | { type: 'insert'; text: string; ends?: boolean }
   | { type: 'level'; level: number };
 
@@ -437,7 +437,7 @@ ${ANNOTATION_EDITOR_SETUP}
     wave.hidden = Boolean(voiceNote);
     micButton.hidden = voicePhase !== 'idle';
     voiceStatus.hidden = voicePhase !== 'recording';
-    voiceBusy.hidden = voicePhase !== 'processing';
+    voiceBusy.hidden = voicePhase !== 'processing' && voicePhase !== 'starting'; voiceBusy.setAttribute('aria-label', voiceBusy.title = voicePhase === 'starting' ? VOICE.labels.starting : VOICE.labels.processing);
     voiceCancel.hidden = voicePhase === 'idle';
     voiceFinish.hidden = voicePhase !== 'recording';
     renderVoiceTime();
@@ -464,7 +464,7 @@ ${ANNOTATION_EDITOR_SETUP}
 
   var applyVoice = function (message) {
     var was = voicePhase;
-    voicePhase = message.phase === 'recording' || message.phase === 'processing' ? message.phase : 'idle';
+    voicePhase = message.phase === 'starting' || message.phase === 'recording' || message.phase === 'processing' ? message.phase : 'idle';
     voiceNote = typeof message.note === 'string' ? message.note : '';
     if (voicePhase === 'recording' && was !== 'recording') {
       voiceStartedAt = Date.now();
@@ -476,12 +476,12 @@ ${ANNOTATION_EDITOR_SETUP}
       clearInterval(voiceTimer);
       voiceTimer = null;
     }
-    if (voicePhase === 'processing' && !voiceBusyTimer) {
+    if ((voicePhase === 'processing' || voicePhase === 'starting') && !voiceBusyTimer) {
       voiceBusyStep = -1;
       stepVoiceBusy();
       voiceBusyTimer = setInterval(stepVoiceBusy, 250);
     }
-    if (voicePhase !== 'processing' && voiceBusyTimer) {
+    if (voicePhase !== 'processing' && voicePhase !== 'starting' && voiceBusyTimer) {
       clearInterval(voiceBusyTimer);
       voiceBusyTimer = null;
     }

@@ -39,6 +39,7 @@ export const useAnnotationVoice = (): BrowserAnnotationVoice | null => {
         start: t('chat.dictation.start'),
         cancel: t('chat.dictation.cancel'),
         insert: t('chat.dictation.insert'),
+        starting: t('voice.chat.starting'),
         listening: t('chat.dictation.listening'),
         processing: t('chat.dictation.processing'),
       },

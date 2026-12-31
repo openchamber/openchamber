@@ -5,6 +5,7 @@ import { createRoot, type Root } from 'react-dom/client';
 
 import { AnnotationDictation } from '@/components/browser/AnnotationDictation';
 import type { AnnotationVoiceChannel } from '@/components/browser/useAnnotationVoiceRun';
+import type { AnnotationAppMessage } from '@/lib/browser/annotationOverlay';
 import { I18nProvider } from '@/lib/i18n';
 import { DictationClient, type DictationClientMessage } from '@/lib/dictation/dictation-client';
 import { setWindowClosePending, startFieldDictation, useFieldDictationStore, useFieldPanelOpen } from '@/lib/dictation/fieldDictation';
@@ -193,6 +194,43 @@ for (const { name, closing, submitting, attached, kept } of [
         expect(saved).toEqual(kept);
     });
 }
+
+test('annotation voice reports starting while microphone access is pending', async () => {
+    const messages: AnnotationAppMessage[] = [];
+    let listen: Parameters<AnnotationVoiceChannel['subscribe']>[0] = () => {};
+    let grant: (() => void) | undefined;
+    Object.defineProperty(globalThis.navigator, 'mediaDevices', {
+        configurable: true,
+        value: {
+            getUserMedia: () => new Promise((resolve) => {
+                grant = () => {
+                    const track = { stop: () => {} };
+                    resolve({ getTracks: () => [track], getAudioTracks: () => [track] });
+                };
+            }),
+        },
+    });
+    const channel: AnnotationVoiceChannel = {
+        fieldKey: 'annotation', panelKey: 'panel',
+        send: async (message) => { messages.push(message); return { delivered: true, submitting: false }; },
+        attached: Promise.resolve(false),
+        subscribe: (listener) => { listen = listener; return () => {}; },
+        keep: () => true,
+        dropAttach: () => {},
+    };
+    await act(async () => root.render(
+        <I18nProvider><FieldDictationHost client={client} /><Panel open /><AnnotationDictation channel={channel} /></I18nProvider>,
+    ));
+    await act(async () => listen({ type: 'voice', action: 'start' }));
+    await settle();
+    expect(messages.some((message) => message.type === 'voice' && message.phase === 'starting')).toBe(true);
+
+    await act(async () => {
+        grant?.();
+        await settle();
+    });
+    expect(messages.some((message) => message.type === 'voice' && message.phase === 'recording')).toBe(true);
+});
 
 test('a recovered transcript and the one that follows reach the chat once when the window closes', async () => {
     const saved: string[] = [];

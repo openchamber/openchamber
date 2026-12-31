@@ -109,6 +109,7 @@ export function useDictation(options: UseDictationOptions = {}, client: Dictatio
 
     const sentModelRef = useRef<string | undefined>(undefined);
     const senderRef = useRef<DictationStreamSender | null>(null);
+    const startingStreamRef = useRef(false);
     if (!senderRef.current) {
         senderRef.current = new DictationStreamSender({
             client,
@@ -201,11 +202,9 @@ export function useDictation(options: UseDictationOptions = {}, client: Dictatio
     const handleFailure = useCallback(
         (failure: unknown) => {
             senderRef.current?.cancel();
-            if (senderRef.current?.hasSegments()) {
-                setStatus('failed');
-            } else {
-                setStatus('idle');
-            }
+            const nextStatus = senderRef.current?.hasSegments() ? 'failed' : 'idle';
+            setStatus(nextStatus);
+            statusRef.current = nextStatus;
             reportError(failure);
         },
         [reportError],
@@ -244,7 +243,7 @@ export function useDictation(options: UseDictationOptions = {}, client: Dictatio
                 return;
             }
             const gate = actionGateRef.current;
-            if (gate.starting) {
+            if (startingStreamRef.current) {
                 return;
             }
             if (streamError.reasonCode === 'model_download_in_progress') {
@@ -259,7 +258,7 @@ export function useDictation(options: UseDictationOptions = {}, client: Dictatio
                 senderRef.current?.stopWaitingForDrain();
                 return;
             }
-            if (statusRef.current !== 'recording' && statusRef.current !== 'uploading') {
+            if (statusRef.current !== 'starting' && statusRef.current !== 'recording' && statusRef.current !== 'uploading') {
                 return;
             }
             client.abandonDictationStream(dictationId);
@@ -289,9 +288,13 @@ export function useDictation(options: UseDictationOptions = {}, client: Dictatio
         statusRef.current = 'starting';
         clearStreamingState();
 
+        startingStreamRef.current = true;
         const streamStart = senderRef.current?.restartStream().catch((err) => {
             reportError(err);
+        }).finally(() => {
+            startingStreamRef.current = false;
         });
+        if (!streamStart) startingStreamRef.current = false;
         try {
             if (!(await audio.start())) {
                 if (statusRef.current === 'starting') {
