@@ -38,7 +38,7 @@ export type SharedAttachOptions = {
 
 type Dependencies = {
     editorState: Pick<ReturnType<typeof useComposerEditorState>, 'composerRef'>;
-    draftText: Pick<ReturnType<typeof useComposerDraftText>, 'composerText'>;
+    draftText: Pick<ReturnType<typeof useComposerDraftText>, 'composerText' | 'setMessage'>;
     i18n: Pick<ReturnType<typeof useI18n>, 't'>;
     attachmentWork: Pick<ReturnType<typeof useComposerAttachmentWork>, 'pendingPastedAttachmentFilenamesRef' | 'pendingAttachWorkRef'>;
     editorActions: Pick<ReturnType<typeof useComposerEditorActions>, 'insertTextAtSelection'>;
@@ -155,7 +155,7 @@ export function useComposerFileIntake({
     editorState, draftText, i18n, attachmentWork, editorActions, selection, sessionScope, largePasteState, mobileShell: mobileShellState,
 }: Dependencies) {
     const { composerRef } = editorState;
-    const { composerText } = draftText;
+    const { composerText, setMessage } = draftText;
     const { t } = i18n;
     const { pendingPastedAttachmentFilenamesRef, pendingAttachWorkRef } = attachmentWork;
     const { insertTextAtSelection } = editorActions;
@@ -202,12 +202,13 @@ export function useComposerFileIntake({
 
     const renameCitation = React.useCallback((from: string, to: string) => {
         const editor = composerRef.current;
-        if (!editor) return;
         const citation = `[${from}]`;
-        const text = editor.getValue();
+        const text = editor?.getValue() ?? composerText.get();
         const start = text.lastIndexOf(citation);
-        if (start >= 0) editor.replaceRange(start, start + citation.length, `[${to}]`);
-    }, [composerRef]);
+        if (start < 0) return;
+        if (editor) editor.replaceRange(start, start + citation.length, `[${to}]`);
+        else setMessage(`${text.slice(0, start)}[${to}]${text.slice(start + citation.length)}`);
+    }, [composerRef, composerText, setMessage]);
 
     const attachFilesWithCitationNow = React.useCallback(async (
         files: File[],
