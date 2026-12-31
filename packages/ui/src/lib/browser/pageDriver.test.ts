@@ -9,7 +9,12 @@ import { createPageDriver, type JsonObject, type PageDialog } from './pageDriver
 /** Gives an element a box and opacity, which happy-dom does not lay out. */
 const drawn = (element: { setAttribute: (name: string, value: string) => void }, box = { x: 10, y: 20, width: 100, height: 40 }): void => {
   element.setAttribute('style', 'opacity: 1');
+  redraw(element, box);
+};
+
+const redraw = (element: { setAttribute: (name: string, value: string) => void }, box: { x: number; y: number; width: number; height: number }): void => {
   Object.defineProperty(element, 'getBoundingClientRect', {
+    configurable: true,
     value: () => ({ ...box, top: box.y, left: box.x, right: box.x + box.width, bottom: box.y + box.height }),
   });
 };
@@ -25,6 +30,8 @@ type Fake = {
   dialog: PageDialog | null;
   /** A dialog the next input opens. */
   opensDialog: PageDialog | null;
+  /** What the page does when the mouse reaches it. */
+  onMove?: () => void;
 };
 
 const windows: Window[] = [];
@@ -58,7 +65,15 @@ const fakeStep = async (fake: Fake, op: string, args: JsonObject) => {
         return { value: await run(frame!.win, String(args.expression)) };
       case 'frameOrigin':
         return frame!.origin;
-      case 'click':
+      case 'click': {
+        if (fake.opensDialog) {
+          fake.dialog = fake.opensDialog;
+          return { dialog: fake.opensDialog };
+        }
+        fake.onMove?.();
+        const { lands } = z.object({ lands: z.boolean() }).parse(await run(frame!.win, String(args.landing)));
+        return lands ? {} : { value: { missed: true } };
+      }
       case 'press':
       case 'insertText':
       case 'hover':
@@ -115,7 +130,26 @@ describe('page driver', () => {
     await driver.snapshot({});
 
     expect(await driver.click({ ref: 'e2' })).toMatchObject({ clicked: true, ref: 'e2', label: 'Pay now' });
-    expect(fake.steps.find((step) => step.op === 'click')?.args).toEqual({ frameId: 'pay', x: 15, y: 11 });
+    expect(fake.steps.find((step) => step.op === 'click')?.args).toMatchObject({ frameId: 'pay', x: 15, y: 11 });
+  });
+
+  test('a click aims again when moving the mouse shifted the element', async () => {
+    const fake = twoFrames();
+    const save = fake.frames[0].win.document.querySelector('#save')!;
+    fake.onMove = () => redraw(save, { x: 10, y: 200, width: 100, height: 40 });
+
+    expect(await fakeDriver(fake).click({ selector: '#save' })).toMatchObject({ clicked: true, label: 'Save' });
+    expect(fake.steps.filter((step) => step.op === 'click').map((step) => step.args.y)).toEqual([40, 220]);
+  });
+
+  test('a click on an element that keeps moving away fails and does not claim a click', async () => {
+    const fake = twoFrames();
+    const save = fake.frames[0].win.document.querySelector('#save')!;
+    let y = 20;
+    fake.onMove = () => redraw(save, { x: 10, y: y += 100, width: 100, height: 40 });
+
+    await expect(fakeDriver(fake).click({ selector: '#save' })).rejects.toThrow('nothing was clicked');
+    expect(fake.steps.filter((step) => step.op === 'click')).toHaveLength(2);
   });
 
   test('a click by label finds an exact match in a later frame before a partial one', async () => {
@@ -124,7 +158,7 @@ describe('page driver', () => {
     drawn(fake.frames[0].win.document.querySelector('#later')!);
 
     await fakeDriver(fake).click({ text: 'pay now' });
-    expect(fake.steps.find((step) => step.op === 'click')?.args).toEqual({ frameId: 'pay', x: 15, y: 11 });
+    expect(fake.steps.find((step) => step.op === 'click')?.args).toMatchObject({ frameId: 'pay', x: 15, y: 11 });
   });
 
   test('a ref from before the last snapshot, or never listed, asks for a new snapshot', async () => {

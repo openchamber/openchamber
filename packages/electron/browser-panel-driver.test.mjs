@@ -424,6 +424,47 @@ test('a click approaches the target then holds the press', async () => {
   assert.equal(mouse.at(-1).params.force, 0);
 });
 
+for (const lands of [true, false]) {
+  test(`a click ${lands ? 'presses a target still under the mouse' : 'presses nothing once the target moved from under the mouse'}`, async () => {
+    const commands = [];
+    const debuggerSession = new EventEmitter();
+    debuggerSession.isAttached = () => true;
+    debuggerSession.sendCommand = async (method, params) => {
+      commands.push(method === 'Input.dispatchMouseEvent' ? params.type : method);
+      if (method === 'Page.getFrameTree') return { frameTree: { frame: { id: 'top' } } };
+      if (method === 'Page.createIsolatedWorld') return { executionContextId: 1 };
+      if (method === 'Runtime.evaluate') return { result: { value: { ok: true, lands } } };
+      return {};
+    };
+    const outcome = await createBrowserPanelDriver().run({ debugger: debuggerSession }, 'click', { x: 40, y: 20, frameId: 'top', landing: 'check' });
+    assert.ok(commands.indexOf('Runtime.evaluate') > commands.lastIndexOf('mouseMoved'));
+    assert.equal(commands.includes('mousePressed'), lands);
+    assert.deepEqual(outcome, { value: lands ? undefined : { missed: true } });
+  });
+}
+
+test('a click presses nothing once the frame of its target moved', async () => {
+  const commands = [];
+  let frameTop = 100;
+  const debuggerSession = new EventEmitter();
+  debuggerSession.isAttached = () => true;
+  debuggerSession.sendCommand = async (method, params) => {
+    commands.push(method === 'Input.dispatchMouseEvent' ? params.type : method);
+    if (method === 'Input.dispatchMouseEvent') frameTop = 60;
+    if (method === 'Page.getFrameTree') return { frameTree: { frame: { id: 'top' }, childFrames: [{ frame: { id: 'inner' } }] } };
+    if (method === 'DOM.getFrameOwner') return { backendNodeId: 1 };
+    if (method === 'DOM.resolveNode') return { object: { objectId: 'frame' } };
+    if (method === 'Runtime.callFunctionOn') return { result: { value: { x: 0, y: frameTop } } };
+    if (method === 'Page.createIsolatedWorld') return { executionContextId: 1 };
+    if (method === 'Runtime.evaluate') return { result: { value: { ok: true, lands: true } } };
+    return {};
+  };
+  const outcome = await createBrowserPanelDriver().run({ debugger: debuggerSession }, 'click', { x: 40, y: 20, frameId: 'inner', landing: 'check' });
+  assert.ok(commands.includes('mouseMoved'));
+  assert.equal(commands.includes('mousePressed'), false);
+  assert.deepEqual(outcome, { value: { missed: true } });
+});
+
 test('full viewport capture selects CDP and returns the measured JPEG dimensions', async () => {
   const fullImage = Buffer.from('full-viewport').toString('base64');
   const debuggerSession = new EventEmitter();

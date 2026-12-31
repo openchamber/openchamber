@@ -230,7 +230,13 @@ itself; it can only ask and wait.
   opacity inside the window, under the app's content (`revealStage` in
   `BrowserPane`), and an action that gets no answer in 12 s fails. An element
   with something drawn over its centre is refused with what covers it, since a
-  real click would land on the cover. `browser.type` selects the field's
+  real click would land on the cover. Moving the mouse can shift the page, as
+  when it leaves an open hover menu, so a click checks once more that its point
+  is on the element just before the press, and that the element's frame has not
+  moved on the page. If not, it aims once more, and after a second miss fails
+  without a press; a dialog the move opened answers the click, and nothing is
+  pressed after it. Two attempts, because in a background tab each one takes
+  about 3 s of the 12 s an action has. `browser.type` selects the field's
   content and replaces it, then reads the value back. The desktop driver sends
   keyboard events for US printable characters; other text and input over 512
   UTF-16 code units use direct insertion. An HTML drag (the source or an ancestor `draggable`, as links and
