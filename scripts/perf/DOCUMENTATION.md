@@ -1284,6 +1284,21 @@ OPENCHAMBER_TEST_CHROME=/path/to/chrome node --test scripts/perf/activity-row.br
 
 It skips without Chrome and fails on an explicit invalid Chrome path.
 
+## Child chat on a phone regression
+
+`phone-child-chat.browser.test.mjs` renders the real rows above a child chat's transcript and the real bottom of one that takes no prompts in the phone layout (touch, 320, 360, 375 and 390 px, interface size 100, 125 and 150%, English, German and Arabic) with the app's own stores; every request but the read of a pinned message stays pending. It draws in Liberation Sans from `pdfjs-dist`, stays on loopback and stops what it started.
+
+- The row that names the parent is the first one and fills the screen's width; the pinned row, a lead strip and the transcript follow it without a gap or an overlap. Its arrow and title start under the icon and the chat's title of the app's own header. A long title stays on one line at 14 px times the interface size and is in the row's accessible name, and a tap at either end goes to the parent. It stands before the parent's record arrives, and nothing moves then.
+- At the bottom the line fills the width, the names and the sentence start at one edge beside the lock, Stop stands where the closed message box has it, no text runs under an action, and a sentence beside an action takes two lines at most. Every reason a chat takes no prompts has its sentence and actions, offline and during a dictation too.
+- The window the names open stays between the parent's row and the line, scrolls what does not fit, keeps the names and long project and branch names clear of the cross, and names the start, the turn's time, an earlier day, a 24-hour clock and another machine. The cross, a second tap, a tap elsewhere in the bottom or outside it, Escape, Android Back, the activity card and another chat close it, and the focus goes back to the names. A turn that waits on a subagent of its own counts as open, and one that ended before the app opened takes its time from the messages. With motion on, a card the window replaces never shows through it. The status and the button back to the end leave out the model the bottom names. The focus goes to the composer slot when Stop leaves.
+
+```bash
+node --test scripts/perf/phone-child-chat.browser.test.mjs
+OPENCHAMBER_TEST_CHROME=/path/to/chrome node --test scripts/perf/phone-child-chat.browser.test.mjs
+```
+
+It skips without Chrome and fails on an explicit invalid Chrome path.
+
 ## Background commands strip regression
 
 `background-shells-strip.browser.test.mjs` renders the real `BackgroundShellsStrip` above a stand-in composer with the UI stylesheet in an isolated Vite fixture; only the shell output read is stubbed. It opens an output longer than its viewport and checks that it starts at the newest line, follows appended lines, keeps its place after a wheel scroll up and follows again from the end. At 900×420 and 390×520 (with the phone stylesheet) it opens five rows with 60-line commands and checks that the composer stays on screen and that every row and Stop can be scrolled to and hit. It also checks that a command without room beside its description leaves the row whole, and that the open row shows the description without covering the command. It stays on loopback and stops what it started.

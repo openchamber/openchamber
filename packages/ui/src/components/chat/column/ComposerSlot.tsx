@@ -26,6 +26,9 @@ import { ShownSessionProvider } from './ShownSessionProvider';
 import { composerRadius } from '../composer/input/useComposerPreferences';
 import { MessageSelectionBar } from '../messageSelection/MessageSelectionBar';
 import { useChatColumnActions } from '../chatColumnSession';
+import { usePhoneLayout } from '@/hooks/usePhoneLayout';
+import { useUIStore } from '@/stores/useUIStore';
+import { ReadOnlyPhoneNotice } from './ReadOnlyPhoneNotice';
 import { ReadOnlyPromptBanner } from './ReadOnlyPromptBanner';
 import { ReadOnlySessionRows } from './ReadOnlySessionRows';
 import { FolderGoneMoveButton } from '../SessionFolderMissingRow';
@@ -94,7 +97,8 @@ const ReadOnlyComposer: React.FC<{
     hideReturnToParent: boolean;
     sessionStatusType: string;
     recordingSlot: string;
-}> = ({ sessionId, directory, spaceArchiveName, hideReturnToParent, sessionStatusType, recordingSlot }) => {
+    phone: boolean;
+}> = ({ sessionId, directory, spaceArchiveName, hideReturnToParent, sessionStatusType, recordingSlot, phone }) => {
     const { t } = useI18n();
     const recording = useSlotComposerRecording(recordingSlot);
     const { pinned } = useChatColumnActions();
@@ -115,30 +119,60 @@ const ReadOnlyComposer: React.FC<{
         : isOperatorChildSession(session)
             ? t('chat.container.readOnlyOperatorChildPromptBanner')
             : t('chat.container.readOnlySubagentPromptBanner');
+    const text = spaceArchiveName !== null ? t('spaces.archive.readOnlyBanner', { name: spaceArchiveName }) : sessionText;
+    const onStop = spaceArchiveName === null && sessionId && sessionStatusType !== 'idle'
+        ? () => void abortCurrentOperation(phone ? sessionId : readShownSessionId(sessionId, pinned) ?? sessionId)
+        : undefined;
+    const goneFolder = spaceArchiveName === null && outsideFolder && folderMissing ? outsideFolder : null;
+    const scope = { sessionId, directory, folderInBanner: outsideFolder !== null, archivedSpace: spaceArchiveName !== null };
+    const recordingControls = recording ? (
+        <DictationStatusControls
+            view={recording.view}
+            actions={recording.actions}
+            buttonClassName={buttonVariants({ variant: 'ghost', size: 'icon', className: cn('text-muted-foreground hover:text-foreground', !phone && '-my-1.5') })}
+        />
+    ) : null;
     return (
         <>
             <SessionDocks directory={directory} hidden={false} />
-            <ReadOnlyPromptBanner
-                text={spaceArchiveName !== null
-                    ? t('spaces.archive.readOnlyBanner', { name: spaceArchiveName })
-                    : sessionText}
-                onStop={spaceArchiveName === null && sessionId && sessionStatusType !== 'idle'
-                    ? () => void abortCurrentOperation(readShownSessionId(sessionId, pinned) ?? sessionId)
-                    : undefined}
-                stopLabel={t('chat.chatInput.actions.stopGeneratingAria')}
-                action={spaceArchiveName === null && outsideFolder && folderMissing
-                    ? <FolderGoneMoveButton sessionId={sessionId} directory={outsideFolder} busy={sessionStatusType !== 'idle'} />
-                    : null}
-                topRows={<ReadOnlySessionRows sessionId={sessionId} directory={directory} folderInBanner={outsideFolder !== null} archivedSpace={spaceArchiveName !== null} hideReturnToParent={hideReturnToParent} />}
-                leading={recording ? (
-                    <DictationStatusControls
-                        view={recording.view}
-                        actions={recording.actions}
-                        buttonClassName={buttonVariants({ variant: 'ghost', size: 'icon', className: '-my-1.5 text-muted-foreground hover:text-foreground' })}
+            {phone ? (
+                <>
+                    <ReadOnlySessionRows {...scope} showMeta={false} />
+                    <ReadOnlyPhoneNotice
+                        {...scope}
+                        text={text}
+                        onStop={onStop}
+                        action={goneFolder
+                            ? <FolderGoneMoveButton sessionId={sessionId} directory={goneFolder} busy={sessionStatusType !== 'idle'} className="my-0 h-auto min-h-9 max-w-full shrink py-1 text-end text-[length:var(--text-ui-label)]! whitespace-normal" />
+                            : null}
+                        recording={recordingControls}
                     />
-                ) : null}
-            />
+                </>
+            ) : (
+                <ReadOnlyPromptBanner
+                    text={text}
+                    onStop={onStop}
+                    stopLabel={t('chat.chatInput.actions.stopGeneratingAria')}
+                    action={goneFolder ? <FolderGoneMoveButton sessionId={sessionId} directory={goneFolder} busy={sessionStatusType !== 'idle'} /> : null}
+                    topRows={<ReadOnlySessionRows {...scope} hideReturnToParent={hideReturnToParent} />}
+                    leading={recordingControls}
+                />
+            )}
         </>
+    );
+};
+
+const ReadOnlySlot: React.FC<Omit<React.ComponentProps<typeof ReadOnlyComposer>, 'phone'>> = (props) => {
+    const { pinned } = useChatColumnActions();
+    const phone = usePhoneLayout() && !pinned;
+    const inputBarOffset = useUIStore((state) => (phone ? state.inputBarOffset : 0));
+    return (
+        <div className={phone ? 'w-full border-t border-edge bg-background pb-4 bottom-safe-area oc-mobile-composer' : 'contents'}>
+            <SessionActivity enabled>
+                <ReadOnlyComposer {...props} phone={phone} />
+            </SessionActivity>
+            {inputBarOffset > 0 ? <div style={{ height: inputBarOffset }} /> : null}
+        </div>
     );
 };
 
@@ -248,8 +282,7 @@ export const ComposerSlot: React.FC<{
                     </ComposerRecordingSlotContext.Provider>
                 </div>
             ) : promptReadOnly ? (
-                <SessionActivity enabled>
-                <ReadOnlyComposer
+                <ReadOnlySlot
                     sessionId={currentSessionId}
                     directory={directory}
                     spaceArchiveName={spaceArchiveName}
@@ -257,7 +290,6 @@ export const ComposerSlot: React.FC<{
                     sessionStatusType={sessionStatusType}
                     recordingSlot={recordingSlot}
                 />
-                </SessionActivity>
             ) : null}
             {present && (!promptReadOnly || keepComposerMounted) ? (
                 <ComposerRecordingSlotContext.Provider value={recordingSlot}>

@@ -1674,8 +1674,8 @@
     {
       "id": "subagent",
       "name": "A subagent's session",
-      "sources": ["packages/ui/src/components/chat/ChatContainer.tsx", "packages/ui/src/components/chat/column/ChatViewport.tsx", "packages/ui/src/components/chat/MessageList.tsx", "packages/ui/src/components/chat/ChatMessage.tsx", "packages/ui/src/components/chat/message/MessageBody.tsx", "packages/ui/src/components/chat/timeline/", "packages/ui/src/components/views/ChatView.tsx", "packages/ui/src/components/chat/message/parts/toolRow/OpenSubtaskButton.tsx", "packages/ui/src/components/chat/column/ComposerSlot.tsx", "packages/ui/src/components/chat/column/ReadOnlyPromptBanner.tsx", "packages/ui/src/components/chat/column/useColumnPromptReadOnly.ts", "packages/ui/src/components/chat/chatPromptReadOnly.ts", "packages/ui/src/components/chat/column/ReturnToParentButton.tsx", "packages/ui/src/components/chat/PermissionDock.tsx", "packages/ui/src/components/chat/PermissionCard.tsx", "packages/ui/src/components/chat/usePermissionResponse.ts"],
-      "what": "A subagent the agent started has its own session. It takes no prompts: a banner stands in the composer's place, with Stop while the subagent works, and a permission the subagent asks for is answered there. Opened from its row it shows in the context panel; on the phone it replaces the chat and Parent leads back.",
+      "sources": ["packages/ui/src/components/chat/ChatContainer.tsx", "packages/ui/src/components/chat/column/ChatViewport.tsx", "packages/ui/src/components/chat/MessageList.tsx", "packages/ui/src/components/chat/ChatMessage.tsx", "packages/ui/src/components/chat/message/MessageBody.tsx", "packages/ui/src/components/chat/timeline/", "packages/ui/src/components/views/ChatView.tsx", "packages/ui/src/components/chat/message/parts/toolRow/OpenSubtaskButton.tsx", "packages/ui/src/components/chat/column/ComposerSlot.tsx", "packages/ui/src/components/chat/column/ReadOnlyPromptBanner.tsx", "packages/ui/src/components/chat/column/ReadOnlyPhoneNotice.tsx", "packages/ui/src/components/chat/column/SessionDetails.tsx", "packages/ui/src/components/chat/column/useReadOnlySessionMeta.ts", "packages/ui/src/components/chat/column/useColumnPromptReadOnly.ts", "packages/ui/src/components/chat/chatPromptReadOnly.ts", "packages/ui/src/components/chat/column/ReturnToParentButton.tsx", "packages/ui/src/components/chat/PermissionDock.tsx", "packages/ui/src/components/chat/PermissionCard.tsx", "packages/ui/src/components/chat/usePermissionResponse.ts"],
+      "what": "A subagent the agent started has its own session. It takes no prompts: a banner stands in the composer's place, with Stop while the subagent works, and a permission the subagent asks for is answered there. Opened from its row it shows in the context panel; on the phone it replaces the chat, a row under the header leads back to the parent, and the bottom names the agent and model, which open a window with the effort, the project, the branch and the start time.",
       "reach": "Send a prompt the agent hands to a subagent, then click the arrow on the subagent's row in the chat.",
       "proof": "The banner says Subagent sessions cannot be prompted; Stop on it ends the subagent's turn; a permission it asks for takes Allow once in the panel; on the phone Parent returns to the parent's chat.",
       "scenarios": [
@@ -1726,9 +1726,76 @@
             {"do": "see", "on": "chat.userBubble", "text": "Hand the parser review to a subagent."},
             {"do": "click", "on": "chat.openSubtask"},
             {"do": "see", "on": "chat.readOnlyBanner", "text": "Subagent sessions cannot be prompted."},
-            {"do": "click", "on": "chat.parent", "dismissToasts": true},
+            {"do": "see", "on": "chat.parentRow", "text": "Chat subagent phone"},
+            {"do": "click", "on": "chat.sessionDetailsToggle", "dismissToasts": true},
+            {"do": "see", "on": "chat.sessionDetails", "text": "main"},
+            {"do": "see", "on": "chat.sessionDetails", "text": "Started"},
+            {"do": "click", "on": "chat.sessionDetailsClose"},
+            {"do": "gone", "on": "chat.sessionDetails"},
+            {"do": "see", "on": "chat.sessionDetailsToggleFocused"},
+            {"do": "click", "on": "chat.sessionDetailsToggle"},
+            {"do": "see", "on": "chat.sessionDetails"},
+            {"do": "click", "on": "chat.userBubble"},
+            {"do": "gone", "on": "chat.sessionDetails"},
+            {"do": "click", "on": "chat.parent"},
             {"do": "see", "on": "chat.userBubble", "text": "Hand the parser review to a subagent."},
             {"do": "gone", "on": "chat.readOnlyBanner"},
+            {"do": "see", "on": "chat.parent", "count": 0, "timeout": 1}
+          ]
+        },
+        {
+          "id": "phone-nested",
+          "kind": "path",
+          "title": "On the phone Parent in a nested subagent's chat goes up one chat at a time",
+          "steps": [
+            {"do": "session.create", "as": "p", "title": "Chat nested top"},
+            {"do": "session.create", "as": "c", "title": "Chat nested middle", "parent": "p"},
+            {"do": "session.create", "as": "n", "title": "Chat nested bottom", "parent": "c"},
+            {"do": "open", "session": "n", "phone": true, "subsession": true},
+            {"do": "see", "on": "chat.parentRow", "text": "Chat nested middle"},
+            {"do": "click", "on": "chat.parent", "dismissToasts": true},
+            {"do": "see", "on": "phone.switcherToggle", "text": "Chat nested middle"},
+            {"do": "see", "on": "chat.parentRow", "text": "Chat nested top"},
+            {"do": "click", "on": "chat.parent"},
+            {"do": "see", "on": "phone.switcherToggle", "text": "Chat nested top"},
+            {"do": "gone", "on": "chat.readOnlyBanner"}
+          ]
+        },
+        {
+          "id": "phone-offline",
+          "kind": "break",
+          "title": "On the phone a running subagent's Stop is off while the server is away and says why",
+          "steps": [
+            {"do": "session.create", "as": "p", "title": "Chat subagent offline"},
+            {"do": "session.send", "session": "p", "prompt": "Hand the parser review to a subagent."},
+            {"do": "open", "session": "p", "phone": true},
+            {"do": "click", "on": "chat.openSubtask"},
+            {"do": "see", "on": "chat.readOnlyStop", "disabled": false},
+            {"do": "server.stop"},
+            {"do": "see", "on": "chat.readOnlyStop", "disabled": true, "timeout": 60},
+            {"do": "see", "on": "chat.readOnlyBanner", "text": "Reconnect to stop"},
+            {"do": "see", "on": "chat.readOnlyBanner", "text": "Subagent sessions cannot be prompted."},
+            {"do": "screenshot", "name": "offline"},
+            {"do": "server.start"},
+            {"do": "gone", "on": "chat.readOnlyBanner", "text": "Reconnect to stop", "timeout": 60}
+          ]
+        },
+        {
+          "id": "phone-parent-row",
+          "kind": "path",
+          "title": "On the phone a subagent's writable chat names its parent in a row above the transcript, which leads back",
+          "steps": [
+            {"do": "settings", "values": {"allowPromptingSubagentSessions": true}},
+            {"do": "session.create", "as": "p", "title": "Chat subagent phone row"},
+            {"do": "session.send", "session": "p", "prompt": "Hand the parser review to a subagent."},
+            {"do": "open", "session": "p", "phone": true},
+            {"do": "click", "on": "chat.openSubtask"},
+            {"do": "see", "on": "phone.composerBox"},
+            {"do": "see", "on": "chat.parentRow", "text": "Chat subagent phone row"},
+            {"do": "see", "on": "chat.parent", "count": 1},
+            {"do": "gone", "on": "chat.readOnlyBanner"},
+            {"do": "click", "on": "chat.parentRow", "dismissToasts": true},
+            {"do": "see", "on": "chat.userBubble", "text": "Hand the parser review to a subagent."},
             {"do": "see", "on": "chat.parent", "count": 0, "timeout": 1}
           ]
         }

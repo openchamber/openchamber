@@ -6,10 +6,10 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import { useI18n } from '@/lib/i18n';
 import { nodeIdOfLocation } from '@/lib/locations/location';
 import { useNodeMark } from '@/lib/locations/nodes-store';
-import { formatDirectoryName } from '@/lib/utils';
+import { cn, formatDirectoryName } from '@/lib/utils';
 import { useFolderGoneMove } from './useFolderGoneMove';
 
-export const FolderGoneMoveButton: React.FC<{ sessionId: string | null; directory: string; busy: boolean }> = ({ sessionId, directory, busy }) => {
+export const FolderGoneMoveButton: React.FC<{ sessionId: string | null; directory: string; busy: boolean; className?: string }> = ({ sessionId, directory, busy, className }) => {
     const { t } = useI18n();
     const move = useFolderGoneMove(sessionId, directory);
     if (!move.run) return null;
@@ -26,7 +26,7 @@ export const FolderGoneMoveButton: React.FC<{ sessionId: string | null; director
                             aria-busy={move.moving}
                             onClick={move.run}
                             onMouseDown={(event) => event.preventDefault()}
-                            className="typography-meta -my-1.5 shrink-0 text-[var(--primary-text)]"
+                            className={cn('typography-meta -my-1.5 shrink-0 text-[var(--primary-text)]', className)}
                         >
                             <ButtonFeedback state={move.moving ? 'pending' : null}>{move.label}</ButtonFeedback>
                         </Button>

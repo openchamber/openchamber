@@ -1,0 +1,23 @@
+/* The sentence asks for half its width plus the room a broken line wastes, which
+   is what two lines need. Where that does not fit beside the actions, the flex
+   line wraps and the actions go below. Nothing else asks for width, so only
+   this copy at half size counts. */
+.oc-readonly-words > :not([data-beside-actions]),
+.oc-readonly-words > [data-beside-actions] > * {
+  width: 0;
+  min-width: 100% !important; /* mobile.css gives every button a minimum width */
+}
+.oc-readonly-words > [data-beside-actions]::before {
+  content: attr(data-beside-actions);
+  display: block;
+  height: 0;
+  overflow: hidden;
+  visibility: hidden;
+  white-space: nowrap;
+  font-size: .5em;
+  padding-inline-end: 6em;
+}
+/* The window opens in the same place, so a card that faded out would show through it. */
+[data-composer-slot]:has([data-session-details]) .oc-activity-card[inert] {
+  transition: none;
+}

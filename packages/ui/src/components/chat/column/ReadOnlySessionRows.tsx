@@ -24,7 +24,8 @@ export const ReadOnlySessionRows: React.FC<{
     folderInBanner: boolean;
     archivedSpace?: boolean;
     hideReturnToParent?: boolean;
-}> = ({ sessionId: columnSessionId, directory: columnDirectory, folderInBanner: columnFolderInBanner, archivedSpace = false, hideReturnToParent = false }) => {
+    showMeta?: boolean;
+}> = ({ sessionId: columnSessionId, directory: columnDirectory, folderInBanner: columnFolderInBanner, archivedSpace = false, hideReturnToParent = false, showMeta = true }) => {
     const { t } = useI18n();
     const { session, early } = useShownSession();
     const sessionId = early ? session.sessionId : columnSessionId;
@@ -42,13 +43,13 @@ export const ReadOnlySessionRows: React.FC<{
     );
     return (
         <>
-            <ReadOnlySessionMetaRow
+            {showMeta ? <ReadOnlySessionMetaRow
                 sessionId={sessionId}
                 directory={transcriptDirectory}
                 folderInBanner={folderInBanner}
                 archivedSpace={archivedSpace}
                 hideReturnToParent={hideReturnToParent}
-            />
+            /> : null}
             {trustPaused && directory ? (
                 <ActivityItem kind="trust" icon="alert" label={t('chat.trustPaused.action')} color="var(--status-warning)" attention={directory}>
                     <SessionTrustPausedRow directory={directory} />

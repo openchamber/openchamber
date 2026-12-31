@@ -57,6 +57,22 @@ export const useReportActivityCard = ({ id, present, open, toggle }: {
     React.useLayoutEffect(() => (present ? row.attachCard({ id, open, toggle }) : undefined), [row, id, present, open, toggle]);
 };
 
+export const useGiveWayToActivityCard = (close: () => void) => {
+    const cardOpen = useActivityRowView((view) => view.card?.open ?? false);
+    React.useLayoutEffect(() => {
+        if (cardOpen) close();
+    }, [cardOpen, close]);
+};
+
+export const useReportModelNamedBelow = (session: string | null) => {
+    const row = useActivityRow();
+    React.useLayoutEffect(() => row.nameModelBelowOf(session), [row, session]);
+};
+
+export const useModelNamedBelow = (session: string | null): boolean => (
+    useActivityRowView((view) => session !== null && view.modelNamedBelowOf === session)
+);
+
 export const useDropModelWhenCut = (text: React.RefObject<HTMLElement | null>, labelWithModel: string | null) => {
     const row = useActivityRow();
     const statusRoomPx = useActivityRowView((view) => view.statusRoomPx);

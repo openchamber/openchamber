@@ -1,6 +1,6 @@
 import React from 'react';
 
-import { useActivityRowView, useReportActivityStatus } from '@/hooks/useActivityRow';
+import { useActivityRowView, useModelNamedBelow, useReportActivityStatus } from '@/hooks/useActivityRow';
 import { useAssistantStatus } from '@/hooks/useAssistantStatus';
 import { useBackgroundSessionWork } from '@/hooks/useBackgroundSessionWork';
 import { useKeybind } from '@/hooks/useKeybind';
@@ -23,7 +23,9 @@ export const StatusRowContainer: React.FC = React.memo(() => {
         backgroundWork();
     });
 
-    const modelName = useStatusModelName(activeModel);
+    const statusModelName = useStatusModelName(activeModel);
+    const namedBelow = useModelNamedBelow(sessionId);
+    const modelName = namedBelow ? '' : statusModelName;
     useReportActivityStatus({
         session: sessionId,
         working: working.isWorking,

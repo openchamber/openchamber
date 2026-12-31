@@ -26,7 +26,7 @@ const STUBBED = [
   /^@\/lib\/source-control\/repositoryUrlMatcher$/,
   /^@\/sync\/(?:session-.*|pr-watch-sync|extension-waits-sync)$/,
   /^(?:\.\.?\/)+(?:column\/useShownSession|chatColumnSession)$/,
-  /^\.\/(?:BackgroundConversation|SessionDocks|ShownSessionProvider|ReadOnlyPromptBanner|ReadOnlySessionRows|useColumnPromptReadOnly)$/,
+  /^\.\/(?:BackgroundConversation|SessionDocks|ShownSessionProvider|ReadOnlyPromptBanner|ReadOnlyPhoneNotice|ReadOnlySessionRows|useColumnPromptReadOnly)$/,
   /^\.\.\/(?:composer\/input\/useComposerPreferences|messageSelection\/MessageSelectionBar|SessionFolderMissingRow)$/,
 ];
 
@@ -76,7 +76,7 @@ async function createActivityRowFixture() {
     export const ConversationContext = React.createContext({ detached: false, instance: null });
     export const ComposerPromptReadOnlyContext = React.createContext(false);
     export const ComposerRecordingSlotContext = React.createContext(null);
-    export { nothing as ConnectionNoticeHost, nothing as BackgroundConversation, nothing as VoiceDestination, nothing as SessionDocks, nothing as MessageSelectionBar, nothing as ReadOnlyPromptBanner, nothing as ReadOnlySessionRows, nothing as FolderGoneMoveButton, nothing as DictationStatusControls };
+    export { nothing as ConnectionNoticeHost, nothing as BackgroundConversation, nothing as VoiceDestination, nothing as SessionDocks, nothing as MessageSelectionBar, nothing as ReadOnlyPromptBanner, nothing as ReadOnlyPhoneNotice, nothing as ReadOnlySessionRows, nothing as FolderGoneMoveButton, nothing as DictationStatusControls };
     export { nothing as abortCurrentOperation, nothing as readShownSessionId, nothing as useSelectedNestedSessionFolder, nothing as nodeIdOfLocation, nothing as useNodeMark, nothing as usePromptSession, nothing as useSlotComposerRecording, nothing as composerRadius, nothing as stopPrWatch, nothing as stopExtensionWaits };
     export { no as useChatActionUnavailable, no as isOperatorChildSession, no as useProjectFolderMissing, no as isSessionDirectoryAdmitted, no as useFolderGone, no as useSessionAwaitsDelete, no as useSlotHasComposerRecording };
   `);
