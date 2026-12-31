@@ -23,6 +23,7 @@ import { setCapabilityGrants, writeExtensionStore } from './persist.js';
 import { listInstalledGuests, noteGuestPackageChanged } from './catalog.js';
 import { SERVICE_TOKEN_ENV, recordGuestService } from './service-registry.js';
 import { createGuestMarks } from './marks.js';
+import { guestDataDir, removeGuestData } from './storage.js';
 
 const writeFixture = async () => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'oc-service-'));
@@ -344,6 +345,49 @@ describe('guest service proxy', () => {
       })).rejects.toMatchObject({ code: 'BAD_PATH' });
     } finally {
       await fs.rm(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('a program a service leaves running', () => {
+  test('holds neither the package folder an update replaces nor the data an uninstall deletes', async () => {
+    const { dir, persistPath, packageRoot } = await writeFixture();
+    const leftoverFile = path.join(dir, 'leftover.json');
+    await fs.appendFile(path.join(packageRoot, 'service', 'main.js'), `
+import { spawn } from 'node:child_process';
+import { mkdirSync, writeFileSync } from 'node:fs';
+mkdirSync('work');
+const leave = (cwd) => {
+  const leftover = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 30000)'], { cwd, detached: true, stdio: 'ignore', windowsHide: true });
+  leftover.unref();
+  return leftover.pid;
+};
+writeFileSync(${JSON.stringify(leftoverFile)}, JSON.stringify({ pids: [leave('.'), leave('work')], cwd: process.cwd() }));
+`);
+    let pids = [];
+    try {
+      await setCapabilityGrants('docker', persistPath, ['service']);
+      const answer = await proxyGuestServiceRequest({
+        guestId: 'docker', packageRoot, service: { entry: 'service/main.js' }, granted: ['service'], persistPath, method: 'GET', path: '/ping',
+      });
+      expect(answer.status).toBe(200);
+      const leftover = JSON.parse(await fs.readFile(leftoverFile, 'utf8'));
+      pids = leftover.pids;
+      const dataDir = guestDataDir(persistPath, 'docker');
+      expect(leftover.cwd).toBe(await fs.realpath(dataDir));
+      const kept = [path.join(dataDir, 'state.json'), path.join(dataDir, 'work', 'state.json')];
+      for (const file of kept) await fs.writeFile(file, '{}');
+
+      await stopGuestService('docker');
+      for (const pid of pids) expect(process.kill(pid, 0)).toBe(true);
+      // Windows refuses to rename a folder some process has as its working directory.
+      await fs.rename(packageRoot, `${packageRoot}-replaced`);
+      await removeGuestData(persistPath, 'docker');
+      for (const file of kept) await expect(fs.access(file)).rejects.toThrow();
+    } finally {
+      await stopGuestService('docker');
+      for (const pid of pids) process.kill(pid, 'SIGKILL');
+      await fs.rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
     }
   });
 });

@@ -18,7 +18,21 @@ export const guestDataDir = (persistPath: string, id: string) => {
   return path.join(path.dirname(persistPath), 'guest-data', id);
 };
 
-export const removeGuestData = (persistPath: string, id: string) => fs.rm(guestDataDir(persistPath, id), { recursive: true, force: true });
+const removeTreeExceptHeldFolders = async (dir: string): Promise<void> => {
+  try {
+    await fs.rm(dir, { recursive: true, force: true });
+  } catch (error) {
+    if (!hasErrorCode(error) || error.code !== 'EBUSY') throw error;
+    // external: #9861 Windows deletes nothing in a folder that a program the service left running works in.
+    for (const entry of await fs.readdir(dir, { withFileTypes: true })) {
+      const target = path.join(dir, entry.name);
+      if (entry.isDirectory()) await removeTreeExceptHeldFolders(target);
+      else await fs.rm(target, { force: true });
+    }
+  }
+};
+
+export const removeGuestData = (persistPath: string, id: string) => removeTreeExceptHeldFolders(guestDataDir(persistPath, id));
 
 const withStorageLock = async <T>(file: string, operation: () => Promise<T>) => {
   const previous = stores.get(file) ?? Promise.resolve();

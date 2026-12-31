@@ -503,7 +503,7 @@ const startGuestService = async ({
     throw stoppedError();
   }
   const child = spawn(titledExecutable(PROCESS_TITLES.extension), [...processTitleArgs(`${PROCESS_TITLES.extension} ${guestId}`), absoluteEntry], {
-    cwd: packageRoot,
+    cwd: dataDir,
     env,
     stdio: ['ignore', 'pipe', 'pipe'],
     windowsHide: true,
