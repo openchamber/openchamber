@@ -269,7 +269,7 @@ which is fixed until OpenCode restarts. The plugin is still rewritten there, so
 a toggle applies the same way (checked live on OpenCode 2.3.2). What waits for
 the restart is what only the config lists: whether the plugin folder is loaded
 at all, so the first tool turned on after a start with none and the last one
-turned off, and whether OpenCode's own image and automation tools are off.
+turned off, and whether OpenCode's own automation tools are off.
 Each tool carries only its own actions and
 only the parameters those actions use, so turning one off removes its inputs
 from the schema rather than leaving them visible. The plugin is injected only

@@ -1874,10 +1874,9 @@ under a running child.
   follows: OpenCode 2.4.3's `agent()` and `llm()` in Code Mode (behind its
   `codemode_agents` flag) start agents from a script, a second way to fan work
   out beside `openchamber_workflow` that OpenChamber does not show or approve.
-  An OpenCode without that plugin ignores the entry. While `openchamber_image` is on,
-  `-opencode.tool.image-generate` follows it: OpenCode's own opt-in image tool
-  would give the agent a second image tool on a model the user did not pick
-  in Settings. While `openchamber_schedule` or the `openchamber` tool is on,
+  An OpenCode without that plugin ignores the entry. `-opencode.tool.image-generate`
+  always follows too: OpenCode's own image tool spends provider credits on a model
+  the user did not pick in Settings, also while the agent image tool is off. While `openchamber_schedule` or the `openchamber` tool is on,
   `-opencode.tool.automation` is in the list too: OpenCode's opt-in automations
   (2.3.1) would be a second scheduler that OpenChamber's Scheduled tasks do not
   show, and a second way for an agent to wake its own session that skips
