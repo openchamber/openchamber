@@ -14,6 +14,8 @@ const upgradeStatusResponse = z.object({
   upgrade: z.object({ supported: z.boolean().nullable().optional() }).nullable().optional(),
 });
 
+const versionResponse = z.object({ version: z.string().trim().min(1) });
+
 const upgradeResponse = z.object({
   success: z.boolean().optional(),
   version: z.string().optional(),
@@ -41,6 +43,14 @@ export async function fetchOpenCodeUpgradeStatus(): Promise<OpenCodeUpgradeStatu
     latestVersionLookupFailed: isOpenCodeLatestVersionLookupFailed(status),
     supported: isOpenCodeUpgradeSupported(status),
   };
+}
+
+export async function fetchOpenCodeVersion(): Promise<string> {
+  const response = await runtimeFetch('/api/opencode/version', { headers: { Accept: 'application/json' } });
+  if (!response.ok) throw new Error(response.statusText || 'OpenCode version read failed');
+  const parsed = versionResponse.safeParse(await response.json().catch(() => null));
+  if (!parsed.success) throw new Error('OpenCode version read failed');
+  return parsed.data.version;
 }
 
 export async function runOpenCodeUpgrade(fallbackError: string): Promise<string | null> {

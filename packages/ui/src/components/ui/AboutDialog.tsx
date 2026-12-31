@@ -10,12 +10,10 @@ import { Button } from '@/components/ui/button';
 import { StableLabel } from './StableLabel';
 import { useTransientFlag } from '@/hooks/useTransientFlag';
 import { Icon } from "@/components/icon/Icon";
-import { Spinner } from '@/components/ui/spinner';
+import { VersionLine } from '@/components/ui/VersionLine';
 import { useI18n } from '@/lib/i18n';
 import { getDesktopAppVersion } from '@/lib/desktopNative';
 import { runtimeFetch } from '@/lib/runtime-fetch';
-
-const VERSION_SLOT = '\u0000';
 
 interface AboutDialogProps {
   open: boolean;
@@ -138,20 +136,6 @@ export const AboutDialog: React.FC<AboutDialogProps> = ({
     };
   }, [open, showDiagnostics]);
 
-  const renderVersionRow = (labelKey: 'aboutDialog.openChamberVersionLabel' | 'aboutDialog.openCodeVersionLabel', value: string | null | undefined) => {
-    if (value !== undefined) {
-      return <p>{t(labelKey, { version: value ?? t('settings.openchamber.about.state.unknown') })}</p>;
-    }
-    const [before, after = ''] = t(labelKey, { version: VERSION_SLOT }).split(VERSION_SLOT);
-    return (
-      <p className="flex items-center justify-center">
-        <span className="whitespace-pre">{before}</span>
-        <Spinner className="size-3.5" />
-        <span className="whitespace-pre">{after}</span>
-      </p>
-    );
-  };
-
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-w-xs p-6">
@@ -161,8 +145,8 @@ export const AboutDialog: React.FC<AboutDialogProps> = ({
           <div className="space-y-1">
             <h2 className="text-lg font-semibold">OpenChamber</h2>
             <div className="space-y-0.5 typography-meta text-muted-foreground">
-              {renderVersionRow('aboutDialog.openChamberVersionLabel', version)}
-              {renderVersionRow('aboutDialog.openCodeVersionLabel', openCodeVersion)}
+              <VersionLine labelKey="aboutDialog.openChamberVersionLabel" version={version} />
+              <VersionLine labelKey="aboutDialog.openCodeVersionLabel" version={openCodeVersion} />
             </div>
           </div>
 
