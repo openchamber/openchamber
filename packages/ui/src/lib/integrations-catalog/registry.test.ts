@@ -19,6 +19,15 @@ describe('integrations catalog registry', () => {
     }
   });
 
+  test('Atomic Mail connects over hosted OAuth without a token field or local process', () => {
+    const entry = getCatalogEntry('atomic-mail');
+    if (!entry) throw new Error('Atomic Mail entry missing');
+    expect(catalogEntryHasAllInputs(entry, {})).toBe(true);
+    expect(entry.components).toEqual([
+      { kind: 'mcp', auth: 'oauth', remote: { url: 'https://mcp.atomicmail.ai/mcp' } },
+    ]);
+  });
+
   test('every entry bundles at least one component', () => {
     for (const entry of CATALOG_ENTRIES) {
       expect(entry.components.length).toBeGreaterThan(0);

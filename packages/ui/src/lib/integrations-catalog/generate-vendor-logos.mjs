@@ -8,6 +8,7 @@ const SIZE = 128;
 const LOGOS = {
   amplitude: 'https://amplitude.com/nextjs-public/favicon/apple-touch-icon.png',
   ashby: 'https://www.ashbyhq.com/icon.png',
+  'atomic-mail': 'https://docs.atomicmail.ai/apple-touch-icon.png',
   attio: 'https://github.com/attio.png?size=256',
   aws: 'https://a0.awsstatic.com/libra-css/images/site/touch-icon-iphone-114-smile.png',
   axiom: 'https://axiom.co/apple-touch-icon.png',
