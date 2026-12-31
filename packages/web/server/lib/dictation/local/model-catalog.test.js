@@ -32,13 +32,20 @@ describe('local STT catalog', () => {
     nemo_transducer: ['encoder', 'decoder', 'joiner', 'tokens'],
     whisper: ['encoder', 'decoder', 'tokens'],
     qwen3_asr: ['convFrontend', 'encoder', 'decoder', 'tokenizer'],
+    tinyasr: ['asr', 'vad', 'lid', 'wasm'],
   };
 
   it('every entry has the files its model type loads', () => {
     for (const [id, spec] of Object.entries(LOCAL_STT_MODEL_CATALOG)) {
       expect(Object.keys(spec.files).sort(), id).toEqual([...filesByType[spec.type]].sort());
       if ('filesUrl' in spec) {
-        expect(spec.filesUrl).toMatch(/^https:\/\/huggingface\.co\/byte24\/parakeet-tdt-0\.6b-v3-uk-int8-sherpa\/resolve\/[a-f0-9]{40}\/$/);
+        if (spec.type === 'tinyasr') {
+          expect(spec.filesUrl, id).toMatch(/^https:\/\/huggingface\.co\/TelegramMessenger\/TinyASR\/resolve\/[a-f0-9]{40}\/models\/$/);
+          expect(spec.languages?.length, id).toBeGreaterThan(0);
+          expect(spec.description, id).toContain('TinyASR');
+        } else {
+          expect(spec.filesUrl).toMatch(/^https:\/\/huggingface\.co\/byte24\/parakeet-tdt-0\.6b-v3-uk-int8-sherpa\/resolve\/[a-f0-9]{40}\/$/);
+        }
         expect(Object.keys(spec.downloads).sort()).toEqual(Object.values(spec.files).sort());
         for (const file of Object.values(spec.downloads)) {
           expect(file.sha256).toMatch(/^[a-f0-9]{64}$/);
@@ -47,6 +54,17 @@ describe('local STT catalog', () => {
         continue;
       }
       expect(spec.archiveUrl, id).toMatch(/^https:\/\/github\.com\/(k2-fsa\/sherpa-onnx|openchamber\/openchamber)\/releases\/download\/asr-models\//);
+    }
+  });
+
+  it('pins the TinyASR runtime and model revision per language pack', () => {
+    const packs = Object.entries(LOCAL_STT_MODEL_CATALOG).filter(([, spec]) => spec.type === 'tinyasr');
+    expect(packs.length).toBeGreaterThan(0);
+    for (const [id, spec] of packs) {
+      expect(id).toMatch(/^tinyasr-/);
+      expect(spec.files.asr, id).toMatch(/\.tzf\.gz$/);
+      expect(spec.downloads['tinyasr.wasm'].url, id).toMatch(/^https:\/\/raw\.githubusercontent\.com\/dkaraush\/tinyasr\/[a-f0-9]{40}\/web\/tinyasr\.wasm$/);
+      expect('url' in spec.downloads[spec.files.asr], id).toBe(false);
     }
   });
 

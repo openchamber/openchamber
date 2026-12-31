@@ -4,6 +4,7 @@ import {
   SherpaOfflineRecognizerEngine,
   SherpaSegmentTranscriptionSession,
 } from './sherpa-recognizer.js';
+import { TinyAsrOfflineRecognizerEngine } from './tinyasr-recognizer.js';
 import { SherpaTtsEngine } from './sherpa-tts.js';
 import { pronounceEnglish } from './holos-english.js';
 import type { SherpaTtsConfig } from './sherpa-tts.js';
@@ -18,7 +19,9 @@ process.title = 'OpenChamber Dictation';
 
 const ENGINE_THREADS = resolveEngineThreads();
 
-const engines = new Map<string, SherpaOfflineRecognizerEngine>();
+type SpeechRecognizerEngine = SherpaOfflineRecognizerEngine | TinyAsrOfflineRecognizerEngine;
+
+const engines = new Map<string, SpeechRecognizerEngine>();
 const ttsEngines = new Map<string, SherpaTtsEngine<string>>();
 const sessions = new Map<string, SherpaSegmentTranscriptionSession>();
 let ipcClosing = false;
@@ -52,7 +55,10 @@ function sendOk(requestId: string, result?: WorkerResult) {
 
 function getEngine(modelDir: string, modelId: string, language: string | undefined, contextual: boolean) {
   const spec = getLocalSttModelSpec(modelId);
-  const key = `${modelId}:${modelDir}:${resolveModelLanguage(modelId, spec.type, language)}:${contextual}`;
+  const resolvedLanguage = spec.type === 'tinyasr'
+    ? String(language ?? '').trim().toLowerCase()
+    : resolveModelLanguage(modelId, spec.type, language);
+  const key = `${modelId}:${modelDir}:${resolvedLanguage}:${contextual}`;
   const existing = engines.get(key);
   if (existing) {
     return existing;
@@ -64,15 +70,21 @@ function getEngine(modelDir: string, modelId: string, language: string | undefin
       engines.delete(otherKey);
     }
   }
-  const created = new SherpaOfflineRecognizerEngine({
-    modelId,
-    type: spec.type,
-    modelDir,
-    files: spec.files,
-    language,
-    numThreads: ENGINE_THREADS,
-    contextual,
-  });
+  const created: SpeechRecognizerEngine = spec.type === 'tinyasr'
+    ? new TinyAsrOfflineRecognizerEngine({
+        modelDir,
+        files: spec.files,
+        language: resolvedLanguage,
+      })
+    : new SherpaOfflineRecognizerEngine({
+        modelId,
+        type: spec.type,
+        modelDir,
+        files: spec.files,
+        language,
+        numThreads: ENGINE_THREADS,
+        contextual,
+      });
   engines.set(key, created);
   return created;
 }

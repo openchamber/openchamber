@@ -88,21 +88,48 @@ export function LocalSttFields({ catalog, languageField, compact = false }: {
     const { t } = useI18n();
     const saved = useConfigStore(state => state.sttLocalModel);
     const select = useConfigStore(state => state.setSttLocalModel);
-    const selected = LOCAL_STT_MODELS.find(m => m.id === saved)
-        ?? LOCAL_STT_MODELS.find(m => m.id === catalog.activeModel) ?? LOCAL_STT_MODELS[1];
-    const models = LOCAL_STT_MODELS.map(entry => {
+    const staticModels = LOCAL_STT_MODELS.map(entry => {
         const status = catalog.recognition.find(m => m.id === entry.id);
         return {
-            ...entry, installed: false, downloading: false, downloadError: null, downloadProgress: null, ...status,
-            description: t(entry.labelKey), languages: recognitionLanguages(entry.id),
+            ...entry,
+            installed: status?.installed ?? false,
+            downloading: status?.downloading ?? false,
+            downloadProgress: status?.downloadProgress ?? null,
+            downloadError: status?.downloadError ?? null,
+            downloadBytes: status?.downloadBytes,
+            description: t(entry.labelKey),
+            languages: recognitionLanguages(entry.id),
             recommendation: entry.badgeKey ? t(entry.badgeKey) : undefined,
         };
     });
+    const staticIds = new Set<string>(LOCAL_STT_MODELS.map(entry => entry.id));
+    const dynamicModels = catalog.recognition.filter(model => !staticIds.has(model.id)).map(model => ({
+        ...model,
+        description: model.description ?? model.id,
+        languages: model.languages ?? [],
+        languageHint: true,
+    }));
+    const savedPlaceholder = saved.startsWith('tinyasr-') && !staticIds.has(saved) && !dynamicModels.some(model => model.id === saved)
+        ? [{
+            id: saved,
+            description: 'TinyASR',
+            installed: false,
+            downloading: false,
+            downloadProgress: null,
+            downloadError: null,
+            languages: [],
+            languageHint: true,
+        }]
+        : [];
+    const models = [...staticModels, ...dynamicModels, ...savedPlaceholder];
+    const selected = models.find(m => m.id === saved)
+        ?? models.find(m => m.id === catalog.activeModel)
+        ?? staticModels[1];
     if (compact) return (
         <div className="min-w-0">
             <Select value={selected.id} onValueChange={id => { if (id) select(id); }}>
                 <SelectTrigger className="h-7 w-fit min-w-0 max-w-full" aria-label={t('settings.voice.page.recognition')}>
-                    <SelectValue>{t(selected.labelKey)}</SelectValue>
+                    <SelectValue>{selected.description}</SelectValue>
                 </SelectTrigger>
                 <SelectContent>
                     {models.filter(m => m.installed || m.id === selected.id).map(m =>
