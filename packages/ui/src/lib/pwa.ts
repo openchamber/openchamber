@@ -17,6 +17,14 @@ const matchesDisplayMode = (mode: Exclude<PWADisplayMode, 'browser' | 'twa'>): b
   return window.matchMedia(`(display-mode: ${mode})`).matches;
 };
 
+/**
+ * Whether the app was opened from an iPhone or iPad Home Screen. Installed Android
+ * apps match `display-mode` but never set this flag.
+ */
+export const isHomeScreenApp = (): boolean => (
+  typeof window !== 'undefined' && (window.navigator as Navigator & { standalone?: boolean }).standalone === true
+);
+
 export const getPWADisplayMode = (): PWADisplayMode => {
   if (typeof window === 'undefined') {
     return 'browser';
@@ -26,8 +34,7 @@ export const getPWADisplayMode = (): PWADisplayMode => {
     return 'twa';
   }
 
-  const navigatorStandalone = Boolean((window.navigator as Navigator & { standalone?: boolean }).standalone);
-  if (navigatorStandalone) {
+  if (isHomeScreenApp()) {
     return 'standalone';
   }
 
