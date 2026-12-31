@@ -25,6 +25,9 @@ export function queueReason(pool: Pool, blocker: Blocker): Reason {
       if (other?.question || other?.state === 'blocked') {
         return { code: 'waits', name, text: `Waiting for a decision on "${name}"` };
       }
+      if (blocker.reason === 'dependency' && blocker.needs) {
+        return { code: 'dependsOn', name, text: `Waiting for ${blocker.needs === 'pass' ? 'a pass on' : 'acceptance of'} "${name}"` };
+      }
       return { code: blocker.reason === 'worker' ? 'workerBusy' : 'dependsOn', name, text: `Waiting for "${name}" to finish` };
     }
     case 'resource': return { code: 'lockHeld', name: blocker.name, text: `Waiting for "${blocker.name}"` };

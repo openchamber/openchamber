@@ -5,7 +5,7 @@ import { z } from 'zod';
 import { providerFailure } from '../watch/provider.js';
 import { parkCoordinator, resumeStopped, stopSquad } from './resume.js';
 import { acceptText, holdText, validateReport } from './reports.js';
-import { canAnalyze, dependenciesFor, dependencyMet, verifierOf } from './dependencies.js';
+import { canAnalyze, dependenciesFor, dependencyMet, passGate, verifierOf } from './dependencies.js';
 import { resumeStep } from '../watch/continuation.js';
 import { coordinatorTitle, deriveTitle, squadTitle, taskTitle, titleInstruction } from './titles.js';
 import type { JsonValue } from '../shared/json-values.js';
@@ -553,7 +553,7 @@ export type Blocker =
   | { reason: 'squad-limit'; running: number; limit: number }
   | { reason: 'role-limit'; role: string; running: number; limit: number }
   | { reason: 'worker'; worker: string; key: string }
-  | { reason: 'dependency'; key: string; state: Item['state'] | 'missing' }
+  | { reason: 'dependency'; key: string; state: Item['state'] | 'missing'; needs?: 'pass' | 'acceptance'; question?: string | undefined }
   | { reason: 'resource'; name: string; squadId: string; key?: string | undefined };
 
 export function blockers(pool: Pool, item: Item, held: Held): Blocker[] {
@@ -574,8 +574,14 @@ export function blockers(pool: Pool, item: Item, held: Held): Blocker[] {
   const occupied = running.find(t => (worker && t.attempt?.worker === worker) || (t.replyTo ?? t.key) === source);
   if (occupied) found.push({ reason: 'worker', worker: worker ?? source, key: occupied.key });
   for (const key of dependenciesFor(pool, item)) {
-    const state = pool.tasks.find(t => t.key === key)?.state ?? 'missing';
-    if (!dependencyMet(pool, item, key)) found.push({ reason: 'dependency', key, state });
+    if (dependencyMet(pool, item, key)) continue;
+    const task = pool.tasks.find(t => t.key === key);
+    if (task?.state !== 'done') found.push({ reason: 'dependency', key, state: task?.state ?? 'missing' });
+    else {
+      const needsPass = task.outcome !== 'pass' && (passGate(pool, item, key) || item.dependencyConditions?.[key] === 'pass');
+      found.push({ reason: 'dependency', key, state: 'done', needs: needsPass ? 'pass' : 'acceptance',
+        question: [task, verifierOf(pool, key)].find(t => t?.question)?.key });
+    }
   }
   for (const name of resourcesFor(item)) {
     const holder = held.get(name);

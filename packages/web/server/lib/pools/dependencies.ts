@@ -19,12 +19,15 @@ export function canAnalyze(pool: Pool, task: Item) {
     && task.history?.at(-1)?.report?.state !== 'failed';
 }
 
+export const passGate = (pool: Pool, item: Item, key: string) =>
+  item.verifies === key || Boolean(verifierOf(pool, key)?.dependsOn.includes(item.key));
+
 export function dependencyMet(pool: Pool, item: Item, key: string) {
   const task = pool.tasks.find(t => t.key === key);
   if (task?.state !== 'done') return false;
   const condition = item.dependencyConditions?.[key] ?? 'accepted';
   if (task.closed) return condition !== 'pass';
-  if (item.verifies === key || verifierOf(pool, key)?.dependsOn.includes(item.key)) return !task.outcome || task.outcome === 'pass';
+  if (passGate(pool, item, key)) return !task.outcome || task.outcome === 'pass';
   if (condition === 'result' && canAnalyze(pool, task)) {
     return task.outcome !== 'blocked' && task.outcome !== 'ready';
   }
