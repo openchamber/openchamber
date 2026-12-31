@@ -25,6 +25,27 @@ export const DictationStatusControls: React.FC<DictationStatusControlsProps> = (
   const { status, error, errorReason, duration, partialTranscript } = view;
   const recordingBlink = useWaitingBlink(status === 'recording');
 
+  if (status === 'starting') {
+    return (
+      <>
+        <span role="status" className="inline-flex min-w-0 items-center gap-1.5 typography-meta text-muted-foreground">
+          <Spinner className="h-4 w-4" aria-hidden />
+          <span className="truncate">{t('voice.chat.starting')}</span>
+        </span>
+        <ButtonTooltip label={t('chat.dictation.cancel')} className="shrink-0">
+          <button
+            type="button"
+            onClick={() => actions?.cancel()}
+            className={buttonClassName}
+            aria-label={t('chat.dictation.cancel')}
+          >
+            <Icon name="close" className="h-4 w-4" />
+          </button>
+        </ButtonTooltip>
+      </>
+    );
+  }
+
   if (status === 'uploading') {
     return (
       <span role="status" className="inline-flex min-w-0 items-center gap-1.5 typography-meta text-muted-foreground">

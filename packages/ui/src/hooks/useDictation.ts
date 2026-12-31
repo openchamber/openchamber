@@ -11,7 +11,7 @@ import { openCodeVoiceFailure } from '@/lib/voice/openCodeVoiceFailure';
 import { useConfigStore } from '@/stores/useConfigStore';
 import { readTranscriptionPrompt } from '@/stores/useTranscriptionPromptStore';
 
-export type DictationStatus = 'idle' | 'recording' | 'uploading' | 'failed';
+export type DictationStatus = 'idle' | 'starting' | 'recording' | 'uploading' | 'failed';
 
 export interface UseDictationOptions {
     onTranscript?: (text: string) => void;
@@ -109,6 +109,7 @@ export function useDictation(options: UseDictationOptions = {}, client: Dictatio
 
     const sentModelRef = useRef<string | undefined>(undefined);
     const senderRef = useRef<DictationStreamSender | null>(null);
+    const startingStreamRef = useRef(false);
     if (!senderRef.current) {
         senderRef.current = new DictationStreamSender({
             client,
@@ -201,11 +202,9 @@ export function useDictation(options: UseDictationOptions = {}, client: Dictatio
     const handleFailure = useCallback(
         (failure: unknown) => {
             senderRef.current?.cancel();
-            if (senderRef.current?.hasSegments()) {
-                setStatus('failed');
-            } else {
-                setStatus('idle');
-            }
+            const nextStatus = senderRef.current?.hasSegments() ? 'failed' : 'idle';
+            setStatus(nextStatus);
+            statusRef.current = nextStatus;
             reportError(failure);
         },
         [reportError],
@@ -244,14 +243,14 @@ export function useDictation(options: UseDictationOptions = {}, client: Dictatio
                 return;
             }
             const gate = actionGateRef.current;
-            if (gate.starting) {
+            if (startingStreamRef.current) {
                 return;
             }
             if (streamError.reasonCode === 'model_download_in_progress') {
                 reportError(streamError);
                 return;
             }
-            if (streamError.reasonCode === 'stream_released' && (gate.confirming || statusRef.current === 'recording')) {
+            if (streamError.reasonCode === 'stream_released' && (gate.confirming || statusRef.current === 'recording' || statusRef.current === 'starting')) {
                 senderRef.current?.markReleased();
                 return;
             }
@@ -259,7 +258,7 @@ export function useDictation(options: UseDictationOptions = {}, client: Dictatio
                 senderRef.current?.stopWaitingForDrain();
                 return;
             }
-            if (statusRef.current !== 'recording' && statusRef.current !== 'uploading') {
+            if (statusRef.current !== 'starting' && statusRef.current !== 'recording' && statusRef.current !== 'uploading') {
                 return;
             }
             client.abandonDictationStream(dictationId);
@@ -285,23 +284,44 @@ export function useDictation(options: UseDictationOptions = {}, client: Dictatio
         clearError();
         setPartialTranscript('');
         setDuration(0);
-        setStatus('recording');
-        statusRef.current = 'recording';
+        setStatus('starting');
+        statusRef.current = 'starting';
         clearStreamingState();
 
+        startingStreamRef.current = true;
+        const streamStart = senderRef.current?.restartStream().catch((err) => {
+            reportError(err);
+        }).finally(() => {
+            startingStreamRef.current = false;
+        });
+        if (!streamStart) startingStreamRef.current = false;
         try {
             if (!(await audio.start())) {
+                if (statusRef.current === 'starting') {
+                    setStatus('idle');
+                    statusRef.current = 'idle';
+                    clearStreamingState();
+                }
                 return;
             }
+            if (statusRef.current !== 'starting') {
+                void audio.stop().catch(() => undefined);
+                clearStreamingState();
+                return;
+            }
+            setStatus('recording');
+            statusRef.current = 'recording';
             startDurationTracking();
-            await senderRef.current?.restartStream().catch((err) => {
-                reportError(err);
-            });
+            await streamStart;
         } catch (err) {
             await audio.stop().catch(() => undefined);
             stopDurationTracking();
+            if (statusRef.current !== 'starting') {
+                return;
+            }
             setStatus('idle');
             statusRef.current = 'idle';
+            clearStreamingState();
             reportError(err);
         } finally {
             gate.starting = false;
@@ -313,7 +333,7 @@ export function useDictation(options: UseDictationOptions = {}, client: Dictatio
         if (gate.cancelling) {
             return;
         }
-        if (statusRef.current !== 'recording' && statusRef.current !== 'uploading') {
+        if (statusRef.current !== 'starting' && statusRef.current !== 'recording' && statusRef.current !== 'uploading') {
             return;
         }
         gate.cancelling = true;
@@ -338,6 +358,10 @@ export function useDictation(options: UseDictationOptions = {}, client: Dictatio
     const confirmDictation = useCallback(async (onAccepted?: () => void): Promise<string | null> => {
         const gate = actionGateRef.current;
         if (gate.confirming) {
+            return null;
+        }
+        if (statusRef.current === 'starting') {
+            await cancelDictation();
             return null;
         }
         if (statusRef.current !== 'recording') {
@@ -369,7 +393,7 @@ export function useDictation(options: UseDictationOptions = {}, client: Dictatio
         } finally {
             gate.confirming = false;
         }
-    }, [audio, clearError, handleFailure, handleSuccess, stopDurationTracking]);
+    }, [audio, cancelDictation, clearError, handleFailure, handleSuccess, stopDurationTracking]);
 
     const retryFailedDictation = useCallback(async (): Promise<string | null> => {
         const gate = actionGateRef.current;

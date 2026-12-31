@@ -243,14 +243,14 @@ export const ComposerDictation: React.FC<ComposerDictationProps> = ({
     }, [shown]);
 
     React.useEffect(() => {
-        if (status !== 'recording' || selectingMessages) {
+        if ((status !== 'recording' && status !== 'starting') || selectingMessages) {
             return;
         }
         const onKeyDown = (event: KeyboardEvent) => {
             if (event.isComposing || !composerMarkerRef.current || recordingOwner !== composerMarkerRef.current) {
                 return;
             }
-            if (event.key === 'Enter' && !event.shiftKey && !event.metaKey && !event.ctrlKey && !event.altKey) {
+            if (status === 'recording' && event.key === 'Enter' && !event.shiftKey && !event.metaKey && !event.ctrlKey && !event.altKey) {
                 event.preventDefault();
                 event.stopImmediatePropagation();
                 confirmWith(keyConfirmAction);
@@ -366,6 +366,9 @@ export const ComposerDictation: React.FC<ComposerDictationProps> = ({
     const placeholderText = (() => {
         if (status === 'failed') {
             return '';
+        }
+        if (status === 'starting') {
+            return t('voice.chat.starting');
         }
         if (status === 'uploading') {
             return t('chat.dictation.processing');
@@ -502,7 +505,7 @@ export const ComposerDictation: React.FC<ComposerDictationProps> = ({
                                     {formatDuration(duration)}
                                 </span>
                             </>
-                        ) : status === 'uploading' ? (
+                        ) : status === 'uploading' || status === 'starting' ? (
                             <Spinner className="ms-1 text-muted-foreground" aria-hidden />
                         ) : null}
                         <div className={cn('ms-auto flex flex-shrink-0 items-center', isMobile ? 'gap-x-1' : 'gap-x-1.5 md:gap-x-3')}>
@@ -564,7 +567,7 @@ export const ComposerDictation: React.FC<ComposerDictationProps> = ({
                                         <Icon name="send-plane-2" className={sendIconSizeClass} />
                                     </button>
                                 </>
-                            ) : status === 'uploading' ? (
+                            ) : status === 'uploading' || status === 'starting' ? (
                                 <button
                                     type="button"
                                     {...keepKeyboardFocusProps}

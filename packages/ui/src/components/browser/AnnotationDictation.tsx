@@ -80,7 +80,7 @@ export const AnnotationDictation: React.FC<{ channel: AnnotationVoiceChannel }> 
   const status = recording?.view.status ?? 'idle';
   const failed = status === 'failed';
   const note = status === 'recording' && recording?.view.errorReason === 'model_download_in_progress' ? t('chat.dictation.downloadingModel') : '';
-  const phase = status === 'recording' ? 'recording' : status === 'uploading' ? 'processing' : 'idle';
+  const phase = status === 'starting' ? 'starting' : status === 'recording' ? 'recording' : status === 'uploading' ? 'processing' : 'idle';
   const postedRef = React.useRef({ phase: 'idle', note: '' });
   React.useEffect(() => {
     const last = postedRef.current;

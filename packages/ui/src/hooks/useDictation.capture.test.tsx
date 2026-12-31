@@ -99,15 +99,28 @@ const startWhilePromptOpen = () => {
         started = dictation.startDictation();
     });
     expect(prompts).toHaveLength(1);
-    expect(dictation.status).toBe('recording');
+    expect(dictation.status).toBe('starting');
     return started;
 };
+
+test('starts the dictation stream while the microphone prompt is still open', async () => {
+    const started = startWhilePromptOpen();
+    expect(restartStream).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+        prompts[0].grant();
+        await started;
+    });
+
+    expect(dictation.status).toBe('recording');
+    expect(durationTimers()).toBe(1);
+});
 
 for (const [ending, end] of [
     ['Cancel', () => dictation.cancelDictation()],
     ['Finish', () => dictation.confirmDictation()],
 ] as const) {
-    test(`a microphone granted after ${ending} starts no timer or stream and leaves the next recording intact`, async () => {
+    test(`a microphone granted after ${ending} starts no timer or extra stream and leaves the next recording intact`, async () => {
         const started = startWhilePromptOpen();
         await act(async () => {
             await end();
@@ -121,7 +134,7 @@ for (const [ending, end] of [
 
         expect(stoppedTracks).toEqual(['track']);
         expect(durationTimers()).toBe(0);
-        expect(restartStream).not.toHaveBeenCalled();
+        expect(restartStream).toHaveBeenCalledTimes(1);
         expect(dictation.status).toBe('idle');
         expect(errors).toEqual([]);
 
@@ -133,7 +146,7 @@ for (const [ending, end] of [
 
         expect(dictation.status).toBe('recording');
         expect(durationTimers()).toBe(1);
-        expect(restartStream).toHaveBeenCalledTimes(1);
+        expect(restartStream).toHaveBeenCalledTimes(2);
     });
 }
 
@@ -179,7 +192,7 @@ test('a denied microphone reports nothing new after Cancel while the audio conte
     expect(dictation.status).toBe('idle');
 });
 
-test('a microphone granted after unmount is released and starts no timer or stream', async () => {
+test('a microphone granted after unmount is released and starts no timer or new stream', async () => {
     const started = startWhilePromptOpen();
     await act(async () => root.unmount());
     mounted = false;
@@ -189,7 +202,7 @@ test('a microphone granted after unmount is released and starts no timer or stre
 
     expect(stoppedTracks).toEqual(['track']);
     expect(durationTimers()).toBe(0);
-    expect(restartStream).not.toHaveBeenCalled();
+    expect(restartStream).toHaveBeenCalledTimes(1);
     expect(errors).toEqual([]);
 });
 

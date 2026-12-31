@@ -103,10 +103,10 @@ afterEach(async () => {
     await dom.happyDOM.close();
 });
 
-test('creates and resumes the audio context in the click, before the microphone answers', async () => {
+test('asks for the microphone first and creates and resumes the audio context before it answers', async () => {
     const started = audio.start();
 
-    expect(events).toEqual(['context', 'resume', 'getUserMedia']);
+    expect(events).toEqual(['getUserMedia', 'context', 'resume']);
 
     grantMicrophone?.();
     expect(await started).toBe(true);

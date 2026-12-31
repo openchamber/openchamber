@@ -184,7 +184,7 @@ describe('annotation overlay script', () => {
   test("a page's own key and click events never reach the app's microphone", async () => {
     const voiceScript = buildAnnotationOverlayScript(theme, labels, {
       shortcut: { key: 'v', meta: true, ctrl: false, alt: true, shift: false },
-      labels: { start: 'Dictate', cancel: 'Cancel', insert: 'Insert', listening: 'Listening', processing: 'Transcribing' },
+      labels: { start: 'Dictate', cancel: 'Cancel', insert: 'Insert', starting: 'Starting', listening: 'Listening', processing: 'Transcribing' },
       icons: { mic: '', close: '', check: '', loader: '' },
     });
     const win = new Window({ url: 'http://annotation.test' });
@@ -201,6 +201,43 @@ describe('annotation overlay script', () => {
       shadow.root!.querySelector('[aria-label="Dictate"]')!.dispatchEvent(new win.MouseEvent('click', { bubbles: true }));
       expect(asked).toEqual([]);
 
+      win.dispatchEvent(new win.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+      expect(await completion).toBeNull();
+    } finally {
+      await win.happyDOM.close();
+    }
+  });
+
+  test('shows starting with Cancel and no finish while the microphone opens', async () => {
+    const voiceScript = buildAnnotationOverlayScript(theme, labels, {
+      shortcut: null,
+      labels: { start: 'Dictate', cancel: 'Cancel', insert: 'Insert', starting: 'Starting', listening: 'Listening', processing: 'Transcribing' },
+      icons: { mic: '', close: '', check: '', loader: '' },
+    });
+    const win = new Window({ url: 'http://annotation.test' });
+    const shadow = captureShadowRoots(win);
+    Object.assign(win, { __openchamberAnnotationSend: () => {} });
+    let receive: (message: { type: 'voice'; phase: string }) => boolean = () => false;
+    Object.defineProperty(win, '__openchamberAnnotationReceive', {
+      configurable: true,
+      set: (value: (message: { type: 'voice'; phase: string }) => boolean) => { receive = value; },
+    });
+    const run = new Function('window', 'document', 'requestAnimationFrame', `return ${voiceScript}`);
+    try {
+      const completion = run(win, win.document, (callback: FrameRequestCallback) => callback(0));
+      receive({ type: 'voice', phase: 'starting' });
+      const voice = shadow.root!.querySelector('.voice')!;
+      const mic = voice.querySelector('button[aria-label="Dictate"]')!;
+      const cancel = voice.querySelector('button[aria-label="Cancel"]')!;
+      const finish = voice.querySelector('button[aria-label="Insert"]')!;
+      const busy = voice.querySelector('.spin')!;
+      expect(mic.hasAttribute('hidden')).toBe(true);
+      expect(cancel.hasAttribute('hidden')).toBe(false);
+      expect(finish.hasAttribute('hidden')).toBe(true);
+      expect(busy.hasAttribute('hidden')).toBe(false);
+      expect(busy.getAttribute('aria-label')).toBe('Starting');
+
+      receive({ type: 'voice', phase: 'idle' });
       win.dispatchEvent(new win.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
       expect(await completion).toBeNull();
     } finally {
