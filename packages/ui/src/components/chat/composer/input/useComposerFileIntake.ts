@@ -199,7 +199,13 @@ export function useComposerFileIntake({
             const inserted = editor ? insertionText.replace(/\r\n?/g, '\n') : insertionText;
             const offset = inserted.lastIndexOf(citationText);
             const leadingSpace = leadingText ? !/\s$/.test(leadingText) : offset > 0;
-            pendingImageCitations.track(options.pendingImages, caret + offset, leadingSpace, inserted.endsWith(' '));
+            pendingImageCitations.track(
+                options.pendingImages,
+                caret + offset,
+                leadingSpace,
+                inserted.endsWith(' '),
+                editor?.getValue() ?? composerText.get(),
+            );
         }
     }, [insertTextAtSelection, keepSelectedText, composerText, composerRef, pendingImageCitations]);
 
@@ -210,11 +216,9 @@ export function useComposerFileIntake({
     const renameCitation = React.useCallback((from: string, to: string) => {
         const editor = composerRef.current;
         if (!editor) return;
-        const citation = `[${from}]`;
-        const text = editor.getValue();
-        const start = text.lastIndexOf(citation);
-        if (start >= 0) editor.replaceRange(start, start + citation.length, `[${to}]`);
-    }, [composerRef]);
+        const range = pendingImageCitations.take(from, editor.getValue());
+        if (range) editor.replaceRange(range.from, range.to, `[${to}]`);
+    }, [composerRef, pendingImageCitations]);
 
     const attachFilesWithCitationNow = React.useCallback(async (
         files: File[],
@@ -267,8 +271,9 @@ export function useComposerFileIntake({
                 const { start, end } = editor.getSelection();
                 editor.replaceRange(from, to, '', changes.mapPos(start), changes.mapPos(end));
             } else {
-                pendingImageCitations.applyChange(changes);
-                setMessage(text.slice(0, from) + text.slice(to));
+                const next = text.slice(0, from) + text.slice(to);
+                pendingImageCitations.applyChange({ changes, value: next, fromValueProp: false });
+                setMessage(next);
             }
         };
 

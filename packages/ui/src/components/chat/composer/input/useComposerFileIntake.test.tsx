@@ -60,8 +60,13 @@ describe('useComposerFileIntake', () => {
         getSelection: () => selection ?? { start: draft.length, end: draft.length },
         setSelection: (start: number, end = start) => { selection = { start, end }; },
         replaceRange: (from: number, to: number, text: string) => {
-            pendingImageCitations.applyChange(ChangeSet.of({ from, to, insert: text }, draft.length));
-            draft = draft.slice(0, from) + text + draft.slice(to);
+            const next = draft.slice(0, from) + text + draft.slice(to);
+            pendingImageCitations.applyChange({
+                changes: ChangeSet.of({ from, to, insert: text }, draft.length),
+                value: next,
+                fromValueProp: false,
+            });
+            draft = next;
         },
         focus: () => undefined,
     };

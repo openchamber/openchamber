@@ -44,6 +44,7 @@ export interface ComposerChange {
     fromPaste: boolean;
     insertedText: string;
     fromValueProp: boolean;
+    fromOtherDraft: boolean;
 }
 
 export interface ComposerEditorHandle {
@@ -135,7 +136,8 @@ function placeholderContentAttributes(text: string) {
 }
 
 const valuePropWrite = Annotation.define<true>();
-type HeldValueWrite = { merge: ChangeSet } | { draft: string };
+const otherDraftValuePropWrite = Annotation.define<true>();
+type HeldValueWrite = { merge: ChangeSet } | { draft: string; otherDraft: boolean };
 const holdValueWrite = StateEffect.define<HeldValueWrite>();
 const heldValueWrite = StateField.define<HeldValueWrite | null>({
     create: () => null,
@@ -159,7 +161,12 @@ const writeHeldValue = (view: EditorView) => {
         view.dispatch({ changes: held.merge, annotations: valuePropWrite.of(true) });
         return;
     }
-    view.dispatch({ ...replaceWithCaret(view.state, 0, view.state.doc.length, held.draft), annotations: valuePropWrite.of(true) });
+    view.dispatch({
+        ...replaceWithCaret(view.state, 0, view.state.doc.length, held.draft),
+        annotations: held.otherDraft
+            ? [valuePropWrite.of(true), otherDraftValuePropWrite.of(true)]
+            : valuePropWrite.of(true),
+    });
     emptyUndoHistory(view);
 };
 // external: https://code.haverbeke.berlin/codemirror/view/src/tag/6.44.2/src/editorview.ts A transaction that changes the document drops the DOM change a composition left unread; an empty one reads it first.
@@ -356,6 +363,9 @@ export const ComposerEditor = React.memo(React.forwardRef<ComposerEditorHandle, 
                                     fromValueProp: update.transactions.every(
                                         (transaction) => !transaction.docChanged || transaction.annotation(valuePropWrite) === true,
                                     ),
+                                    fromOtherDraft: update.transactions.some(
+                                        (transaction) => transaction.annotation(otherDraftValuePropWrite) === true,
+                                    ),
                                 });
                                 return;
                             }
@@ -428,7 +438,10 @@ export const ComposerEditor = React.memo(React.forwardRef<ComposerEditorHandle, 
             const held = view.state.field(heldValueWrite);
             const heldDraft = held !== null && 'draft' in held;
             if (view.compositionStarted) {
-                if (otherDraft || (setByApp && heldDraft)) view.dispatch({ effects: holdValueWrite.of({ draft: value }) });
+                if (otherDraft || (setByApp && heldDraft)) {
+                    const keptOtherDraft = otherDraft || (held !== null && 'draft' in held && held.otherDraft);
+                    view.dispatch({ effects: holdValueWrite.of({ draft: value, otherDraft: keptOtherDraft }) });
+                }
                 else if (setByApp) view.dispatch({ effects: holdValueWrite.of({ merge: changesToValue(view.state, value) }) });
                 return;
             }
@@ -437,7 +450,9 @@ export const ComposerEditor = React.memo(React.forwardRef<ComposerEditorHandle, 
             if (current !== value) {
                 view.dispatch({
                     ...replaceWithCaret(view.state, 0, current.length, value),
-                    annotations: valuePropWrite.of(true),
+                    annotations: otherDraft
+                        ? [valuePropWrite.of(true), otherDraftValuePropWrite.of(true)]
+                        : valuePropWrite.of(true),
                 });
                 requestAnimationFrame(() => {
                     requestAnimationFrame(() => {

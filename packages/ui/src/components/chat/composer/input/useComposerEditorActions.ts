@@ -237,13 +237,15 @@ export function useComposerEditorActions({
     }, [setOpenSharedPageKey, updateLinkedReferences]);
 
     const [pendingImageCitations] = React.useState(() => new PendingImageCitations());
-    const handleComposerChange = ({ value, settledValue, selection, changes, fromPaste, insertedText, fromValueProp }: ComposerChange) => {
+    const handleComposerChange = ({ value, settledValue, selection, changes, fromPaste, insertedText, fromValueProp, fromOtherDraft }: ComposerChange) => {
         const pastedSessionId = pastedSessionIds.applyChange({ value, changes, fromPaste, fromValueProp });
         if (pastedSessionId) void linkPastedSessionId(pastedSessionId);
         if (fromValueProp) {
+            if (fromOtherDraft) pendingImageCitations.clear();
+            else pendingImageCitations.applyChange({ changes, value, fromValueProp: true });
             mentionCompletion.clear();
         } else {
-            pendingImageCitations.applyChange(changes);
+            pendingImageCitations.applyChange({ changes, value, fromValueProp: false });
             mentionCompletion.applyChange(changes, completingMentionRef.current);
         }
         if (largeTextPasteBehavior === 'inline-double-paste') {

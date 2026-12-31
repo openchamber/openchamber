@@ -114,10 +114,15 @@ preferences are inputs to these owners.
   Completion after a switch updates that draft's saved state, never whichever
   composer now owns focus. References that fail to load leave no empty chip.
 - File intake reserves image names before inserting citations and follows
-  converted filenames. Each pending citation follows edits so a failed read
-  removes only its own insertion. Switching chats cancels the remaining images
-  in the pick before the outgoing draft is saved, even if the user returns
-  before a read finishes. Sends and queue writes wait for intake to settle.
+  converted filenames. Each pending citation follows editor transactions and
+  same-draft value-prop writes by mapping across the unchanged prefix and
+  suffix; an edited or replaced citation is forgotten, and a write marked
+  `fromOtherDraft` clears the tracker. Successful conversion renames only its
+  tracked occurrence, and a failed read or cancellation removes only that
+  exact citation and its insertion spaces, preserving user text. Switching
+  chats cancels the remaining images in the pick before the outgoing draft is
+  saved, even if the user returns before a read finishes. Sends and queue
+  writes wait for intake to settle.
 - Attaching inserts after a selection and never replaces it: attached, dropped
   and pasted files, mentions dropped from Files, and linked references. Opening
   a saved draft selects all of its text, so replacing the selection wiped the
