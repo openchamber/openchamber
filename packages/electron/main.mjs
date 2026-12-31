@@ -120,7 +120,7 @@ import { relaunchInstalledApp, runsFromAppImage } from './linux-relaunch.mjs';
 import { installLinuxPackage } from './linux-package-install.mjs';
 import { checkForDesktopUpdate } from './updater-check.mjs';
 import { createUpdateTransfer } from './update-transfer.mjs';
-import { createSystemShutdownTracker, downloadDesktopUpdateWithProgress, handleDesktopUpdatePreferenceCommand, isAutoUpdateSupported, planQuitUpdate, readAutoUpdateEnabled, startBackgroundDesktopUpdateDownload, tryInstallUpdateOnQuit } from './auto-update.mjs';
+import { claimUpdateInstallFailure, createSystemShutdownTracker, downloadDesktopUpdateWithProgress, handleDesktopUpdatePreferenceCommand, isAutoUpdateSupported, planQuitUpdate, readAutoUpdateEnabled, readUpdateInstallFailureFields, startBackgroundDesktopUpdateDownload, tryInstallUpdateOnQuit } from './auto-update.mjs';
 import { resolveUpdaterChannel } from './updater-channel.mjs';
 import { convertShortcutComboToAccelerator, MINI_CHAT_GLOBAL_SHORTCUT_SETTING_KEY, normalizeStoredShortcutCombo, selectMiniChatGlobalShortcutAction } from './mini-chat-global-shortcut.mjs';
 import {
@@ -513,7 +513,7 @@ const quitLifecycle = createQuitLifecycle({
   state, systemShutdown, prepareForQuit, relaunchApp, log, quitUpdateCandidate,
   keepsServerAfterQuit: () => keepsServerAfterQuit(),
   saveDeferral: (release) => fs.writeFileSync(deferredFile(), releaseKey(release.version)),
-  tryInstallUpdateOnQuit: () => tryInstallUpdateOnQuit({ app, autoUpdater, state, log, readAutoUpdateEnabled: isDesktopAutoUpdateEnabled, isLinuxPackageInstall, onFallbackExit: () => app.exit(0) }),
+  tryInstallUpdateOnQuit: () => tryInstallUpdateOnQuit({ app, autoUpdater, state, log, readAutoUpdateEnabled: isDesktopAutoUpdateEnabled, isLinuxPackageInstall, failureRecord: { userDataDir: app.getPath('userData'), installedVersion: APP_VERSION, log }, onFallbackExit: () => app.exit(0) }),
   onForcedExit: () => tearDownSshLocally(sshManager),
   exitApp: (code) => app.exit(code),
   onQuitStart: () => backgroundWindowNotifications.stop(),
@@ -2974,7 +2974,7 @@ const installDownloadedUpdate = () => {
     isLinuxPackageInstall,
     installLinuxPackage,
     readLinuxPackageType,
-    performConfirmedQuit,
+    performConfirmedQuit, failureRecord: { userDataDir: app.getPath('userData'), installedVersion: APP_VERSION, log },
   });
 };
 
@@ -4040,18 +4040,18 @@ const handleInvoke = async (browserWindow, command, args = {}, senderWebContents
       const body = (available && await parseRelevantChangelogNotes(currentVersion, nextVersion))
         || (typeof updateInfo?.releaseNotes === 'string' && updateInfo.releaseNotes.trim() ? updateInfo.releaseNotes : null);
       return {
-        available,
+        available, ...readUpdateInstallFailureFields({ userDataDir: app.getPath('userData'), installedVersion: APP_VERSION, local: Boolean(senderWebContents && isLocalSender(senderWebContents)) }),
         downloaded: pendingUpdate?.downloaded === true,
         deferred: available && wasDeferred(nextVersion),
         transfer: backgroundTransfer.snapshot(nextVersion),
         currentVersion,
         version: available ? nextVersion : null,
         body: body || null,
-        date:
-          (typeof updateInfo?.releaseDate === 'string' && updateInfo.releaseDate) ||
-          null,
+        date: (typeof updateInfo?.releaseDate === 'string' && updateInfo.releaseDate) || null,
       };
     }
+    case 'desktop_claim_update_install_failure':
+      return claimUpdateInstallFailure({ userDataDir: app.getPath('userData'), installedVersion: APP_VERSION, id: args?.id, local: Boolean(senderWebContents && isLocalSender(senderWebContents)), log });
 
     case 'desktop_download_and_install_update':
       return downloadDesktopUpdateWithProgress({

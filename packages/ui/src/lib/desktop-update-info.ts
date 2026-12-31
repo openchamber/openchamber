@@ -13,6 +13,9 @@ export type UpdateInfo = {
   deferred?: boolean;
   transfer?: DesktopTransfer;
   downloaded?: boolean;
+  installFailure?: string | null;
+  installFailureId?: string | null;
+  installFailureVersion?: string | null;
   version?: string;
   currentVersion: string;
   body?: string;

@@ -46,11 +46,10 @@ mock.module('@/lib/desktop', () => ({
 }))
 
 const { checkConnectedServerForUpdates, parseUpdateCheckResponse, useUpdateStore } = await import('./useUpdateStore')
-const { getUpdateInstallErrorMessage } = await import('@/lib/updateInstallError')
 const { getUpdateCheckErrorMessage } = await import('@/lib/updateCheckError')
 const { formatMessage, useI18nStore } = await import('@/lib/i18n/store')
 
-const updaterDisabledError = () => getUpdateInstallErrorMessage(new Error('The command is disabled and cannot be executed'))
+const updaterDisabledError = () => formatMessage(useI18nStore.getState().dictionary, 'updateDialog.error.updaterDisabled')
 
 describe('useUpdateStore restartToUpdate', () => {
   beforeEach(() => {
@@ -176,6 +175,35 @@ describe('useUpdateStore idle install', () => {
     expect(useUpdateStore.getState().idleReason).toBe('install-failed')
     expect(useUpdateStore.getState().downloaded).toBe(true)
   })
+
+  test('an idle install drops the reason of the attempt before it, also for a window that only saw it fail', () => {
+    const recorded = {
+      installFailure: 'The downloaded AppImage is damaged.', installFailureId: 'failure-a', installFailureVersion: '2.0.0',
+    }
+    useUpdateStore.setState({
+      downloaded: true, installing: false, runtimeType: 'desktop', idlePhase: 'counting', ...recorded,
+    })
+    useUpdateStore.getState().applyIdleUpdate({
+      phase: 'installing',
+      reason: null,
+      remainingMs: 0,
+      version: '2.0.0',
+      channel: 'stable',
+    })
+    expect(useUpdateStore.getState()).toMatchObject({
+      installing: true, installFailure: null, installFailureId: null, installFailureVersion: null,
+    })
+
+    useUpdateStore.setState({ ...recorded })
+    useUpdateStore.getState().applyIdleUpdate({
+      phase: 'idle',
+      reason: 'install-failed',
+      remainingMs: 0,
+      version: null,
+      channel: null,
+    })
+    expect(useUpdateStore.getState()).toMatchObject({ installing: false, idleReason: 'install-failed', installFailure: null })
+  })
 })
 
 describe('parseUpdateCheckResponse', () => {
@@ -231,6 +259,82 @@ describe('useUpdateStore checkForUpdates', () => {
     expect(useUpdateStore.getState().downloaded).toBe(false)
     expect(useUpdateStore.getState().downloading).toBe(false)
     expect(useUpdateStore.getState().progress).toBeNull()
+  })
+
+  test('a recorded install failure of the offered release is reported with its translated reason', async () => {
+    desktopCheckResult = {
+      available: true,
+      currentVersion: '1.0.0',
+      version: '2.0.0',
+      installFailure: 'Code signature at URL file:///staging/OpenChamber.app/ did not pass validation',
+      installFailureId: 'failure-a',
+      installFailureVersion: '2.0.0',
+    }
+
+    await useUpdateStore.getState().checkForUpdates()
+
+    expect(useUpdateStore.getState().installFailure).toBe(
+      formatMessage(useI18nStore.getState().dictionary, 'updateDialog.error.signatureRejected'),
+    )
+    expect(useUpdateStore.getState().installFailureId).toBe('failure-a')
+    expect(useUpdateStore.getState().installFailureVersion).toBe('2.0.0')
+    expect(useUpdateStore.getState().downloaded).toBe(true)
+  })
+
+  test('a release without a recorded failure clears the earlier one, and a new restart attempt clears it too', async () => {
+    useUpdateStore.setState({ installFailure: 'stale reason', installFailureId: 'failure-old' })
+    desktopCheckResult = { available: true, currentVersion: '1.0.0', version: '2.0.0', installFailure: null }
+
+    await useUpdateStore.getState().checkForUpdates()
+    expect(useUpdateStore.getState().installFailure).toBeNull()
+    expect(useUpdateStore.getState().installFailureId).toBeNull()
+
+    desktopCheckResult = {
+      available: true,
+      currentVersion: '1.0.0',
+      version: '2.0.0',
+      installFailure: 'The command is disabled and cannot be executed',
+      installFailureId: 'failure-b',
+    }
+    await useUpdateStore.getState().checkForUpdates()
+    expect(useUpdateStore.getState().installFailure).toBe(updaterDisabledError())
+    expect(useUpdateStore.getState().installFailureId).toBe('failure-b')
+
+    restartOutcome = 'pending'
+    void useUpdateStore.getState().restartToUpdate()
+    expect(useUpdateStore.getState().installFailure).toBeNull()
+    expect(useUpdateStore.getState().installFailureId).toBeNull()
+    expect(useUpdateStore.getState().installFailureVersion).toBeNull()
+  })
+
+  test('a download follows the failure of the release it checks, not the one it left', async () => {
+    useUpdateStore.setState({ installFailure: 'stale reason', installFailureId: 'failure-old' })
+    desktopCheckResult = { available: true, currentVersion: '1.0.0', version: '2.1.0', installFailure: null }
+
+    await useUpdateStore.getState().downloadUpdate()
+
+    expect(useUpdateStore.getState().info?.version).toBe('2.1.0')
+    expect(useUpdateStore.getState().installFailure).toBeNull()
+    expect(useUpdateStore.getState().installFailureId).toBeNull()
+  })
+
+  test('a reason recorded for another release is kept for the notice and names its release', async () => {
+    desktopCheckResult = {
+      available: true,
+      currentVersion: '1.0.0',
+      version: '2.1.0',
+      installFailure: 'The downloaded AppImage is damaged.',
+      installFailureId: 'failure-c',
+      installFailureVersion: '2.0.0',
+    }
+
+    await useUpdateStore.getState().checkForUpdates()
+
+    expect(useUpdateStore.getState()).toMatchObject({
+      installFailure: 'The downloaded AppImage is damaged.',
+      installFailureId: 'failure-c',
+      installFailureVersion: '2.0.0',
+    })
   })
 
   test('background progress follows the offered version and stops on failure or verified completion', () => {

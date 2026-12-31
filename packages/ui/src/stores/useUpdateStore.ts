@@ -35,6 +35,9 @@ type UpdateState = {
   info: UpdateInfo | null;
   progress: UpdateProgress | null;
   transfer: DesktopTransfer | null;
+  installFailure: string | null;
+  installFailureId: string | null;
+  installFailureVersion: string | null;
   error: string | null;
   runtimeType: 'desktop' | 'web' | 'vscode' | 'mobile' | null;
   lastChecked: number | null;
@@ -258,6 +261,12 @@ export async function checkConnectedServerForUpdates(params = connectedServerPar
   return readUpdateCheckResponse(response);
 }
 
+const projectInstallFailure = (desktopInfo: UpdateInfo) => ({
+  installFailure: desktopInfo.installFailure ? getUpdateInstallErrorMessage(new Error(desktopInfo.installFailure)) : null,
+  installFailureId: desktopInfo.installFailure ? desktopInfo.installFailureId ?? null : null,
+  installFailureVersion: desktopInfo.installFailure ? desktopInfo.installFailureVersion ?? null : null,
+});
+
 function detectRuntimeType(): 'desktop' | 'web' | 'vscode' | 'mobile' | null {
   if (isCapacitorApp()) {
     return 'mobile';
@@ -291,6 +300,9 @@ const initialState: UpdateState = {
   info: null,
   progress: null,
   transfer: null,
+  installFailure: null,
+  installFailureId: null,
+  installFailureVersion: null,
   error: null,
   runtimeType: null,
   lastChecked: null,
@@ -377,6 +389,7 @@ export const useUpdateStore = create<UpdateStore>()((set, get) => ({
           nextCheckInSec: suggestedSec,
           downloaded: isDownloaded,
           transfer: isDownloaded ? null : currentTransfer,
+          ...projectInstallFailure(desktopInfo),
           ...(!desktopInfo.available || versionChanged
             ? { progress: null }
             : {}),
@@ -425,6 +438,7 @@ export const useUpdateStore = create<UpdateStore>()((set, get) => ({
       }
 
       set((state) => ({
+        ...projectInstallFailure(desktopInfo),
         info: state.info
           ? {
             ...state.info,
@@ -458,7 +472,7 @@ export const useUpdateStore = create<UpdateStore>()((set, get) => ({
       return;
     }
 
-    set({ error: null, installing: true });
+    set({ error: null, installing: true, installFailure: null, installFailureId: null, installFailureVersion: null });
 
     try {
       const ok = await restartToApplyUpdate();
@@ -472,6 +486,7 @@ export const useUpdateStore = create<UpdateStore>()((set, get) => ({
 
   applyIdleUpdate: (status) => {
     const current = get();
+    const attemptRan = status.phase === 'installing' || status.reason === 'install-failed';
     let installing = current.installing;
     let error = current.error;
     if (status.phase === 'installing') {
@@ -486,6 +501,9 @@ export const useUpdateStore = create<UpdateStore>()((set, get) => ({
       idleRemainingMs: status.remainingMs,
       installing,
       error,
+      installFailure: attemptRan ? null : current.installFailure,
+      installFailureId: attemptRan ? null : current.installFailureId,
+      installFailureVersion: attemptRan ? null : current.installFailureVersion,
     });
   },
 
@@ -539,7 +557,7 @@ export const useUpdateStore = create<UpdateStore>()((set, get) => ({
 
   dismiss: () => {
     lastDownloadedDesktopVersion = null;
-    set({ available: false, downloading: false, downloaded: false, transfer: null, progress: null, installing: false, idlePhase: 'idle', idleReason: null, idleRemainingMs: 0, info: null });
+    set({ available: false, downloading: false, downloaded: false, transfer: null, progress: null, installing: false, installFailure: null, installFailureId: null, installFailureVersion: null, idlePhase: 'idle', idleReason: null, idleRemainingMs: 0, info: null });
   },
 
   reset: () => {

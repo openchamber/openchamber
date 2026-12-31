@@ -137,6 +137,7 @@ transcript appears or leaves (`components/chat/lib/scroll/DOCUMENTATION.md`).
 - Notifications read the app's control stream; a separate `EventSource` would consume another HTTP/1.1 connection slot in every browser tab.
 - A hook that only reads a store leaves catalog loading and runtime switching to the surface that owns it.
 - A search drops an answer to anything but the current request. `useConversationSearch` never shows content from an earlier key, while `useMessageSearch` keeps the previous hits visible while the next query loads so the list does not flash empty.
+- `useUpdatePolling` announces a recorded desktop install failure with the running version when the store holds its id and the window is in view, which means the page is visible and has focus; a window that is not in view waits for `visibilitychange` or `focus`, and re-checks on its own from one second up to ten seconds apart, because a minimized window on Linux still reports the page as visible and a window that comes back with the focus inside an embedded frame raises no event on the page. The window in view asks the main process to hand it the failure and announces it only when that hand-over succeeds, so the notice comes once per failure: not on a reload, not in another window of the same app, and not on a later launch, while the update dialog keeps showing the reason for as long as the same release is offered. A hand-over that cannot be answered, as on a page without the desktop bridge, still announces the failure once in the window.
 
 ### Read-aloud automation
 

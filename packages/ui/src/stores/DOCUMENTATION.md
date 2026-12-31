@@ -328,7 +328,16 @@ check preserves the offered package; a successful no-update result clears its
 readiness. A changed offer clears readiness while an active download remains
 locked until its promise settles. Completion can mark only the version that
 download started for as ready. Electron owns the installer record and its
-process-wide download lock.
+process-wide download lock. A desktop check that carries `installFailure`
+projects it through `getUpdateInstallErrorMessage` into `installFailure`, keeps
+its `installFailureId` for the notice and its `installFailureVersion` for the
+release the attempt was for, and clears all three on a check without one, when
+a restart attempt starts and when an idle install runs; the installer drops the
+record when that attempt actually begins, so a restart that was cancelled
+before it began leaves the earlier reason in place. The dialog shows the reason
+only while the offered release is the one it was for, a live error takes
+precedence over it, and `useUpdatePolling` announces it once per failure, after
+the main process hands that failure to one window.
 
 In the web runtime a failed server check sets `error`: the server's `error`,
 also in a 200 answer, the HTTP status, or a message that the answer held no

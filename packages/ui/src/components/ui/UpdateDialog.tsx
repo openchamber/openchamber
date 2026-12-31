@@ -190,6 +190,7 @@ export const UpdateDialog: React.FC<UpdateDialogProps> = ({
   const mobileUpdateUrl = info?.downloadUrl || releaseUrl;
 
   const transfer = useUpdateStore(s => open && runtimeType === 'desktop' && s.transfer?.version === info?.version ? s.transfer : null);
+  const desktopInstallFailure = useUpdateStore(s => open && runtimeType === 'desktop' && s.installFailureVersion === info?.version ? s.installFailure : null);
   const downloading = !downloaded && (manualDownload || transfer?.status === 'downloading');
   const progress = transfer?.progress ?? manualProgress;
   const progressPercent = updateProgressPercent(progress);
@@ -283,7 +284,7 @@ export const UpdateDialog: React.FC<UpdateDialogProps> = ({
       : null;
   const updateError = unwritableDirectory
     ? t('updateDialog.error.npmPermissionDenied', { directory: unwritableDirectory })
-    : downloadFailure || error || webError || installFailure || idleFailure;
+    : downloadFailure || error || desktopInstallFailure || webError || installFailure || idleFailure;
 
   const changelog = useMemo<ParsedChangelog | null>(() => {
     if (!info?.body) {
