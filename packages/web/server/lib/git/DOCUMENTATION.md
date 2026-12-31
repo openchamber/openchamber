@@ -514,7 +514,10 @@ so a failing teardown leaves the sessions alone, and `POST
 /api/git/worktrees/archives` then snapshots what the teardown left; a delete
 with a remote branch uses it the same way before the remote delete. It runs through the same shell runner as the setup
 commands, with the worktree as working directory, stdin closed, and the
-project's current environment (both routes are user actions). The request
+project's current environment (both routes are user actions). On Windows that
+runner is `cmd`, and the command reaches it as written, quotes included
+(`command-launch.ts`, shared with the trusted checkout actions and the VS Code
+extension). The request
 waits for it, so it is stopped after 5 minutes and the removal fails as for any
 other failing command.
 

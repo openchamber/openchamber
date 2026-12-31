@@ -179,7 +179,7 @@ const createSpawn = (results = [], responder) => {
   return { spawnImpl, calls, children };
 };
 
-const setup = ({ mode = 'managed', transport = 'https', credentialId = 'opaque-credential', keyPath = '/keys/selected key', spawnResults, spawnResponder, env, timeoutMs, fsImpl, validateGitIdentity = async () => {}, validateManagedSshCredential, resolveSourceControlAccount = vi.fn(async () => CLONE_CREDENTIAL), applyGitIdentity, bindClonedRepository = async () => {}, inspectMergeState, enumerateManagedConfigKeys = vi.fn(async () => []), resolveChangeRequestSource, validateGitAuxiliaryContext, onCheckoutHydrated, auditStore, operationStore, authorityFor, trustedDirectoriesConfig, sourceControlProviders } = {}) => {
+const setup = ({ mode = 'managed', transport = 'https', credentialId = 'opaque-credential', keyPath = '/keys/selected key', spawnResults, spawnResponder, env, timeoutMs, fsImpl, validateGitIdentity = async () => {}, validateManagedSshCredential, resolveSourceControlAccount = vi.fn(async () => CLONE_CREDENTIAL), applyGitIdentity, bindClonedRepository = async () => {}, inspectMergeState, enumerateManagedConfigKeys = vi.fn(async () => []), resolveChangeRequestSource, validateGitAuxiliaryContext, onCheckoutHydrated, auditStore, operationStore, authorityFor, trustedDirectoriesConfig, sourceControlProviders, platform = 'darwin' } = {}) => {
   const authority = {
     endpoint: transport === 'ssh' ? 'git@example.com:owner/repository.git' : ENDPOINT,
     endpointFingerprint: fingerprintRemoteUrl(transport === 'ssh' ? 'git@example.com:owner/repository.git' : ENDPOINT),
@@ -226,7 +226,7 @@ const setup = ({ mode = 'managed', transport = 'https', credentialId = 'opaque-c
     idFactory: () => 'git_operation_one',
     spawnImpl: spawned.spawnImpl,
     inheritedEnv: env ?? {},
-    platform: 'darwin',
+    platform,
     timeoutMs,
     fsImpl,
     validateGitIdentity,
@@ -1183,6 +1183,21 @@ describe('Git network operations', () => {
     expect(inspect).toHaveBeenCalledTimes(2);
     expect(setupValue.calls).toHaveLength(1);
     expect(setupValue.calls[0].args).toEqual(['-c', 'bun install']);
+  });
+
+  it('hands a checkout command to cmd on Windows with its own quotes intact', async () => {
+    const command = '"C:\\My Tools\\setup.exe" --name "a b"';
+    const { service, calls } = setup({ platform: 'win32', env: { ComSpec: 'C:\\Windows\\system32\\cmd.exe' } });
+    const result = await service.decideCheckoutTrust({
+      directory: '/repository', repositoryId: 'repo_one', digest: 'digest_one', decision: 'run',
+      inspect: async () => ({ digest: 'digest_one', actions: [{ kind: 'setup-command', command }] }),
+      headSha: SHA, nullRef: '0'.repeat(40),
+    });
+
+    expect(result.state).toBe('succeeded');
+    expect(calls).toHaveLength(1);
+    expect(calls[0].args).toEqual(['/d', '/s', '/c', `"${command}"`]);
+    expect(calls[0].options.windowsVerbatimArguments).toBe(true);
   });
 
   it('executes checkout actions with audit enabled and records one compact result', async () => {
