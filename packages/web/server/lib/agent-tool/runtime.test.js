@@ -1068,7 +1068,7 @@ describe('managed agent tool runtime', () => {
     expect(sent[3].input).toEqual({ action: 'render.page', html: '<p>d</p>' });
   });
 
-  it('normalizes the two string boolean spellings a model sends, and nothing else', async () => {
+  it('normalizes the string boolean spellings a model sends in any letter case, and nothing else', async () => {
     const { runtime, dataDir } = await createRuntime();
     const prepared = await prepareManagedEnv(runtime, { includeKnowledge: true });
     const tools = await loadTools(dataDir, 'boolean-strings');
@@ -1090,7 +1090,7 @@ describe('managed agent tool runtime', () => {
       await call('openchamber', { action: 'session.list', parameters: { withStatus: false } });
       await call('openchamber', { action: 'session.list', withStatus: true });
       await call('openchamber', { action: 'session.list', withStatus: false });
-      // Exactly the stringified "true"/"false" spellings are normalized.
+      // The stringified "true"/"false" spellings are normalized, whatever their case.
       await call('openchamber', { action: 'session.list', parameters: { withStatus: 'true' } });
       await call('openchamber', { action: 'session.list', parameters: { withStatus: 'false' } });
       await call('openchamber', { action: 'session.list', withStatus: 'true' });
@@ -1100,7 +1100,10 @@ describe('managed agent tool runtime', () => {
       await call('openchamber_web', { action: 'browser.type', parameters: { selector: '#q', value: 'x', submit: 'true' } });
       await call('openchamber_knowledge', { action: 'knowledge.save', parameters: { kind: 'todo', id: 't1', completed: 'false' } });
       // Every other spelling or value keeps its identity for the strict check.
-      for (const value of ['TRUE', 'False', 'yes', '1', 1, 0, null]) {
+      for (const value of ['yes', '1', 1, 0, null]) {
+        await call('openchamber', { action: 'session.list', parameters: { withStatus: value } });
+      }
+      for (const value of ['True', 'False', 'TRUE', 'fAlse']) {
         await call('openchamber', { action: 'session.list', parameters: { withStatus: value } });
       }
       // A boolean another tool declares is not a field of this tool, so it is
@@ -1113,8 +1116,9 @@ describe('managed agent tool runtime', () => {
     expect(sent.slice(0, 8).map(({ input }) => input.withStatus)).toEqual([true, false, true, false, true, false, true, false]);
     expect(sent[8].input.submit).toBe(true);
     expect(sent[9].input.completed).toBe(false);
-    expect(sent.slice(10, 17).map(({ input }) => input.withStatus)).toEqual(['TRUE', 'False', 'yes', '1', 1, 0, null]);
-    expect(sent[17].input.withStatus).toBe('true');
+    expect(sent.slice(10, 15).map(({ input }) => input.withStatus)).toEqual(['yes', '1', 1, 0, null]);
+    expect(sent.slice(15, 19).map(({ input }) => input.withStatus)).toEqual([true, false, true, false]);
+    expect(sent[19].input.withStatus).toBe('true');
   });
 
   it('omits a tool the user turned off', async () => {

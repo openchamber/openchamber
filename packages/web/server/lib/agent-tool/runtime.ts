@@ -395,12 +395,14 @@ const booleanNormalizationBlock = (parameters: Record<string, ParameterSchema>) 
   if (parameters.ownWork) booleanParameters.push('lastAssistant', 'answerNow', 'last', 'own');
   if (booleanParameters.length === 0) return '';
   return String.raw`        // A harness can stringify a boolean on the way here, and every
-        // downstream === true would read "true" as false. Exactly the two
-        // spellings are normalized, for the fields this tool declares boolean;
-        // every other value keeps its identity for the server's strict check.
+        // downstream === true would read "true" as false, and some models
+        // capitalize it as "True". Those two spellings in any letter case are
+        // normalized, for the fields this tool declares boolean; every other
+        // value keeps its identity for the server's strict check.
         for (const field of ${JSON.stringify(booleanParameters)}) {
-          if (args[field] === "true") args[field] = true
-          else if (args[field] === "false") args[field] = false
+          const spelling = typeof args[field] === "string" ? args[field].toLowerCase() : ""
+          if (spelling === "true") args[field] = true
+          else if (spelling === "false") args[field] = false
         }
 `;
 };
