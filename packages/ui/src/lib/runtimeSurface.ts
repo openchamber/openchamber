@@ -3,6 +3,8 @@ import { isCapacitorApp } from '@/lib/platform';
 
 export type HostedSurface = 'desktop' | 'mobile';
 
+export const SURFACE_PARAM = 'surface';
+
 const MOBILE_SURFACE_MAX_WIDTH = 768;
 export const TABLET_LAYOUT_MIN_SHORT_SIDE_PX = 600;
 const SURFACE_SWITCH_DEBOUNCE_MS = 800;
@@ -15,9 +17,9 @@ const isTouchOrCoarsePointer = (): boolean => {
   return coarsePointer || touchPoints > 0;
 };
 
-const hasSurfaceUrlOverride = (): boolean => {
-  const override = new URLSearchParams(window.location.search).get('surface');
-  return override === 'mobile' || override === 'desktop';
+export const readSurfaceUrlOverride = (): HostedSurface | null => {
+  const override = new URLSearchParams(window.location.search).get(SURFACE_PARAM);
+  return override === 'mobile' || override === 'desktop' ? override : null;
 };
 
 const isPhoneViewport = (): boolean => {
@@ -47,10 +49,8 @@ const detectHostedSurface = (): HostedSurface => {
     return explicitSurface;
   }
 
-  const override = new URLSearchParams(window.location.search).get('surface');
-  if (override === 'mobile' || override === 'desktop') {
-    return override;
-  }
+  const override = readSurfaceUrlOverride();
+  if (override) return override;
 
   if (isCapacitorApp()) return 'mobile';
   if (isDesktopShell() || isVSCodeRuntime()) return 'desktop';
@@ -71,7 +71,7 @@ export const isMobileSurfaceRuntime = (): boolean => detectHostedSurface() === '
 export const watchHostedSurfaceViewport = (): (() => void) => {
   if (typeof window === 'undefined') return () => {};
   if (isCapacitorApp() || isDesktopShell() || isVSCodeRuntime()) return () => {};
-  if (hasSurfaceUrlOverride()) return () => {};
+  if (readSurfaceUrlOverride()) return () => {};
 
   let timeout: ReturnType<typeof setTimeout> | null = null;
   const handleResize = () => {

@@ -57,4 +57,12 @@ describe('updateBrowserURL', () => {
     const writtenURL = history.lastURL ?? '';
     expect(writtenURL).toContain('session=ses_main');
   });
+
+  test('keeps the surface the page was opened with', () => {
+    const history = installWindow('http://127.0.0.1:5173/app?surface=mobile&session=ses_old');
+
+    updateBrowserURL(sessionState('ses_main'), { replace: true, force: true });
+
+    expect(history.lastURL).toBe('/app?surface=mobile&session=ses_main');
+  });
 });

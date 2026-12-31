@@ -9,6 +9,9 @@ window focus, acknowledgement deadlines, and document-navigation fallback.
 
 ## Invariants
 
+- The router writes the query from the route alone, so a parameter it does not
+  know is dropped. `surface=mobile` and `surface=desktop` stay, because
+  `runtimeSurface.ts` reads the choice from the URL again after a reload.
 - Web and hosted-mobile PWA notifications use the mounted router for same-origin,
   same-path navigation. Native notification adapters retain their own entrypoints.
 - Browser-created notifications use the same router even without service-worker
