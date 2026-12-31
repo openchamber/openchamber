@@ -12,6 +12,7 @@ import { Icon } from "@/components/icon/Icon";
 import type { IconName } from "@/components/icon/icons";
 import { BranchSelector } from './BranchSelector';
 import { NestedRepoPicker } from './NestedRepoPicker';
+import type { GitDirectoriesEntry } from '@/lib/gitDirectories';
 import { WorktreeBranchDisplay } from './WorktreeBranchDisplay';
 import { SyncActions } from './SyncActions';
 import { hasUncommittedTrackedChanges } from './changeStatus';
@@ -92,6 +93,7 @@ interface GitHeaderProps {
   onOpenPullRequest?: () => void;
   repositoryName?: string | null;
   repositoryOptions?: string[] | null;
+  repositoryEntries?: ReadonlyMap<string, GitDirectoriesEntry>;
   repositoryRoot?: string | null;
   onSelectRepository?: (directory: string) => void;
 }
@@ -360,6 +362,7 @@ const GitHeaderBody: React.FC<GitHeaderProps> = ({
   onOpenPullRequest,
   repositoryName,
   repositoryOptions,
+  repositoryEntries,
   repositoryRoot,
   onSelectRepository,
 }) => {
@@ -613,6 +616,7 @@ const GitHeaderBody: React.FC<GitHeaderProps> = ({
           selectedRepository={directory}
           onSelectRepository={onSelectRepository}
           repositoryRoot={repositoryRoot ?? undefined}
+          repositoryEntries={repositoryEntries}
         />
       ) : null}
       {isWorktreeMode && !isMobile ? (

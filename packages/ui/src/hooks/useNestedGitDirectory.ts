@@ -15,6 +15,8 @@ import {
   useNestedRepoSelection,
   useNestedRepos,
 } from '@/stores/useGitStore';
+import { selectNestedRepoEntries } from '@/stores/nestedRepoDiscovery';
+import type { GitDirectoriesEntry } from '@/lib/gitDirectories';
 
 type UseNestedGitDirectoryOptions = {
   enabled?: boolean;
@@ -34,6 +36,10 @@ export const useNestedGitDirectory = (
   const rootIsUnborn = useIsUnbornGitRepo(root);
   const gitDirectory = useEffectiveGitDirectory(root);
   const nestedRepos = useNestedRepos(root);
+  const nestedRepoEntries = useGitStore((state) => (root ? selectNestedRepoEntries(state, root) : undefined));
+  const currentNestedRepoEntries = useGitStore((state) => (
+    gitDirectory && gitDirectory !== root ? selectNestedRepoEntries(state, gitDirectory) : undefined
+  ));
   const nestedRepoSelection = useNestedRepoSelection(root);
   const autoSelected = useAutoNestedRepoSelection(root);
   const excluded = useAutoNestedRepoExclusions(enabled ? root : null);
@@ -160,5 +166,9 @@ export const useNestedGitDirectory = (
 
   const repositoriesKnown = (rootIsGitRepo !== null || readsPickedRepository) && (!searchesNested || nestedRepos !== undefined);
 
-  return { rootIsGitRepo, gitDirectory, nestedRepos, nestedRepoSelection, repositoryOptions, repositoriesKnown, unreadable };
+  const repositoryEntries = new Map<string, GitDirectoriesEntry>();
+  for (const entry of nestedRepoEntries?.values() ?? []) repositoryEntries.set(entry.path, entry);
+  for (const entry of currentNestedRepoEntries?.values() ?? []) repositoryEntries.set(entry.path, entry);
+
+  return { rootIsGitRepo, gitDirectory, nestedRepos, nestedRepoSelection, repositoryOptions, repositoryEntries, repositoriesKnown, unreadable };
 };

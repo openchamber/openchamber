@@ -272,7 +272,7 @@ const GitViewBody: React.FC<GitViewProps> = ({
     })));
 
   const repositoriesOwner = useProjectRepositories(currentDirectory ?? null, { visible: isActive });
-  const { rootIsGitRepo, gitDirectory, nestedRepos, repositoryOptions, unreadable } = repositoriesOwner;
+  const { rootIsGitRepo, gitDirectory, nestedRepos, repositoryOptions, repositoryEntries, unreadable } = repositoriesOwner;
   const isGitRepo = useIsGitRepo(gitDirectory ?? null);
   const status = useGitStatus(gitDirectory ?? null);
   const publishChooser = useGitPublishChooser({ directory: gitDirectory, branch: status?.current, chooseContributor: contributorDestination.choose });
@@ -1812,7 +1812,7 @@ const GitViewBody: React.FC<GitViewProps> = ({
             prChecks={prChipStatus?.ci?.summary ?? prChipStatus?.checks ?? null}
             pullRequestStack={prChipStatus?.stack ?? null}
             onOpenPullRequest={gitDirectory ? headerActions.onOpenPullRequest : undefined}
-            repositoryName={headerRepositoryName} repositoryOptions={pickerRepositories} repositoryRoot={currentDirectory} onSelectRepository={headerActions.onSelectRepository}
+            repositoryName={headerRepositoryName} repositoryOptions={pickerRepositories} repositoryEntries={repositoryEntries} repositoryRoot={currentDirectory} onSelectRepository={headerActions.onSelectRepository}
           />
 
           <GitOperationStatus className="mx-4 mt-3" entry={operationRecovery.entry} onRefresh={() => void operationRecovery.refresh(() => refreshAfterGitAction(undefined, { force: true }))} onCancel={() => void operationRecovery.cancel()} />
@@ -1878,7 +1878,7 @@ const GitViewBody: React.FC<GitViewProps> = ({
           isWide={isWide}
           rootDirectory={currentDirectory}
           effectiveDirectory={gitDirectory ?? currentDirectory}
-          repositoryOptions={pickerRepositories ?? repositoryOptions ?? undefined}
+          repositoryOptions={pickerRepositories ?? repositoryOptions ?? undefined} repositoryEntries={repositoryEntries}
           repositoryName={headerRepositoryName}
           onSelectRepository={pickerRepositories ? selectHeaderRepository : undefined}
           activeDiffScope={activeScope}

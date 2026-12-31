@@ -88,7 +88,7 @@ export const WalkthroughView = ({ directory: rootDirectory, visible = true }: Wa
   const inPanelHeader = useInContextPanelHeader();
   const [panelWidth, setPanelWidth] = useState(0);
 
-  const { rootIsGitRepo, gitDirectory, nestedRepos, repositoryOptions, unreadable } = useNestedGitDirectory(rootDirectory || null, { enabled: visible, recheckOnOpen: true });
+  const { rootIsGitRepo, gitDirectory, nestedRepos, repositoryOptions, repositoryEntries, unreadable } = useNestedGitDirectory(rootDirectory || null, { enabled: visible, recheckOnOpen: true });
   const directory = gitDirectory ?? rootDirectory;
 
   useEffect(() => {
@@ -345,6 +345,7 @@ export const WalkthroughView = ({ directory: rootDirectory, visible = true }: Wa
                 if (rootDirectory) selectNestedRepo(rootDirectory, repository);
               }}
               repositoryRoot={rootDirectory ?? undefined}
+              repositoryEntries={repositoryEntries}
             />
           </div>
         ) : null}

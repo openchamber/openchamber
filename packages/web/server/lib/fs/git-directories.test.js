@@ -22,13 +22,16 @@ const initRepository = async (directory) => {
 };
 
 const discover = async (rootPath) => {
-  const { repositories, complete } = await findGitDirectories({
+  const { repositories, root, complete } = await findGitDirectories({
     rootPath,
     fsPromises: fs,
     path,
     readIgnoredFolders: readIgnoredFoldersWithin(spawnGit, 'git', 0),
   });
-  return { repositories: repositories.map((repository) => path.relative(rootPath, repository).split(path.sep).join('/')), complete };
+  return {
+    repositories: repositories.map((repository) => path.relative(rootPath, repository.path).split(path.sep).join('/')),
+    complete,
+  };
 };
 
 describe('repository discovery and linked worktrees', () => {
@@ -53,6 +56,55 @@ describe('repository discovery and linked worktrees', () => {
     await initRepository(path.join(root, 'tools', 'cli'));
 
     expect(await discover(root)).toEqual({ repositories: ['tools/cli', 'vendor/library'], complete: true });
+  });
+
+  it('tells a submodule of the root from a nested repository and gives each repository its own last activity', async () => {
+    await initRepository(path.join(scratch, 'library'));
+    git(root, 'submodule', 'add', '-q', path.join(scratch, 'library'), 'vendor/library');
+    git(root, 'commit', '-q', '-m', 'add submodule');
+    await initRepository(path.join(root, 'tools', 'cli'));
+    // A submodule already committed at this path but no longer declared in
+    // .gitmodules is still a submodule: its git directory sits under the root's modules folder.
+    const nested = path.join(root, 'tools', 'nested');
+    await initRepository(nested);
+    await fs.writeFile(path.join(root, '.gitmodules'), '[submodule "vendor/library"]\n\tpath = vendor/library\n\turl = ./library\n');
+    const { repositories } = await findGitDirectories({
+      rootPath: root,
+      fsPromises: fs,
+      path,
+      readIgnoredFolders: readIgnoredFoldersWithin(spawnGit, 'git', 0),
+    });
+    const described = Object.fromEntries(repositories.map((repository) => [
+      path.relative(root, repository.path).split(path.sep).join('/'),
+      { kind: repository.kind, hasLastActivity: repository.lastActivity !== null },
+    ]));
+    expect(described).toEqual({
+      'tools/cli': { kind: 'nested', hasLastActivity: true },
+      'vendor/library': { kind: 'submodule', hasLastActivity: true },
+      'tools/nested': { kind: 'nested', hasLastActivity: true },
+    });
+  });
+
+  it('recurses submodule nesting and keeps the innermost repository a submodule', async () => {
+    await initRepository(path.join(scratch, 'leaf'));
+    await initRepository(path.join(scratch, 'middle'));
+    git(path.join(scratch, 'middle'), 'submodule', 'add', '-q', path.join(scratch, 'leaf'), 'leaf');
+    git(path.join(scratch, 'middle'), 'commit', '-q', '-m', 'add leaf');
+    git(root, 'submodule', 'add', '-q', path.join(scratch, 'middle'), 'middle');
+    git(root, 'commit', '-q', '-m', 'add middle');
+    git(path.join(root, 'middle'), 'submodule', 'update', '--init', '--recursive');
+
+    const { repositories } = await findGitDirectories({
+      rootPath: root,
+      fsPromises: fs,
+      path,
+      readIgnoredFolders: readIgnoredFoldersWithin(spawnGit, 'git', 0),
+    });
+    const kinds = Object.fromEntries(repositories.map((repository) => [
+      path.relative(root, repository.path).split(path.sep).join('/'),
+      repository.kind,
+    ]));
+    expect(kinds).toEqual({ middle: 'submodule', 'middle/leaf': 'submodule' });
   });
 
   it('hides a linked worktree of the root also when the root is a linked worktree itself', async () => {

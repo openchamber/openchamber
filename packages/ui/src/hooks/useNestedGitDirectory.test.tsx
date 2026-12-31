@@ -45,7 +45,7 @@ test('a root repository offers its nested repositories and keeps its selection (
   const root = '/proj';
   const app = '/proj/app';
   const lib = '/proj/app/lib';
-  const found = (repositories: string[]) => ({ repositories, completeness: 'complete' as const });
+  const found = (repositories: string[]) => ({ repositories, completeness: 'complete' as const, entries: new Map() });
   // `unborn` null seeds a directory that is no repository.
   const seedDirectory = (directory: string, unborn: boolean | null) => {
     const directories = new Map(useGitStore.getState().directories);
@@ -293,7 +293,7 @@ test('opening a surface rescans the repositories under an established root', asy
   try {
     useGitStore.getState().resetForRuntimeSwitch(getRuntimeKey());
     // A cached (empty) answer for an established root: the scan still runs.
-    useGitStore.setState({ directories, nestedReposByRoot: new Map([[root, { repositories: [], completeness: 'complete' as const }]]) });
+    useGitStore.setState({ directories, nestedReposByRoot: new Map([[root, { repositories: [], completeness: 'complete' as const, entries: new Map() }]]) });
 
     await act(async () => {
       reactRoot.render(<RuntimeAPIContext.Provider value={createWebAPIs()}><Harness /></RuntimeAPIContext.Provider>);
@@ -310,7 +310,7 @@ test('opening a surface rescans the repositories under an established root', asy
       const selectedDirectories = new Map(useGitStore.getState().directories);
       selectedDirectories.set(selected, { ...directories.get(root)!, diffCache: new Map() });
       await act(async () => {
-        useGitStore.setState({ directories: selectedDirectories, nestedReposByRoot: new Map([[root, { repositories: [selected], completeness: 'complete' as const }], [selected, cached === null ? null : { repositories: [], completeness: 'complete' as const }]]) });
+        useGitStore.setState({ directories: selectedDirectories, nestedReposByRoot: new Map([[root, { repositories: [selected], completeness: 'complete' as const, entries: new Map() }], [selected, cached === null ? null : { repositories: [], completeness: 'complete' as const, entries: new Map() }]]) });
         useGitStore.getState().selectNestedRepo(root, selected);
       });
       scans.length = 0;

@@ -2819,7 +2819,7 @@ describe('fs git-dirs', () => {
   });
 
   // tree maps directory path -> [[name, type], ...]
-  const registerGitDirs = (tree, { stat, readdir: readdirOverride, realpath } = {}) => {
+  const registerGitDirs = (tree, { stat, readdir: readdirOverride, realpath, readFile } = {}) => {
     const { app, getRoute } = createRouteRegistry();
     const readdir = readdirOverride ?? vi.fn(async (dirPath) => (tree[dirPath] ?? []).map(([name, type]) => createDirent(name, type)));
     registerFsRoutes(app, {
@@ -2827,8 +2827,15 @@ describe('fs git-dirs', () => {
       path: path.posix,
       fsPromises: {
         realpath: realpath ?? (async (targetPath) => targetPath),
-        stat: stat ?? vi.fn(async (targetPath) => ({ isDirectory: () => Boolean(tree[targetPath]) })),
+        stat: stat ?? vi.fn(async (targetPath) => {
+          if (targetPath.endsWith('/.git')) {
+            const type = tree[path.posix.dirname(targetPath)]?.find(([name]) => name === '.git')?.[1];
+            return { isDirectory: () => type === 'dir', isFile: () => type === 'file' };
+          }
+          return { isDirectory: () => Boolean(tree[targetPath]), isFile: () => false };
+        }),
         readdir,
+        readFile: readFile ?? vi.fn(async () => { throw Object.assign(new Error('missing'), { code: 'ENOENT' }); }),
       },
       spawn: vi.fn(),
       crypto: { randomUUID: () => 'job-0' },
@@ -2861,7 +2868,7 @@ describe('fs git-dirs', () => {
     expect(res.statusCode).toBe(200);
     expect(res.body).toEqual({
       path: '/workspace',
-      repositories: [{ path: '/workspace/proj-a', name: 'proj-a' }],
+      repositories: [{ path: '/workspace/proj-a', name: 'proj-a', kind: 'nested', lastActivity: null }],
       complete: true,
     });
   });
@@ -2878,8 +2885,8 @@ describe('fs git-dirs', () => {
 
     expect(res.statusCode).toBe(200);
     expect(res.body.repositories).toEqual([
-      { path: '/workspace/proj-a', name: 'proj-a' },
-      { path: '/workspace/proj-b', name: 'proj-b' },
+      { path: '/workspace/proj-a', name: 'proj-a', kind: 'repository', lastActivity: null },
+      { path: '/workspace/proj-b', name: 'proj-b', kind: 'repository', lastActivity: null },
     ]);
   });
 
@@ -2899,7 +2906,7 @@ describe('fs git-dirs', () => {
     const res = await callGitDirs(handler, { path: '/workspace' });
 
     expect(res.statusCode).toBe(200);
-    expect(res.body.repositories).toEqual([{ path: '/workspace/z-service', name: 'z-service' }]);
+    expect(res.body.repositories).toEqual([{ path: '/workspace/z-service', name: 'z-service', kind: 'repository', lastActivity: null }]);
     expect(res.body.complete).toBe(false);
     expect(readdir).toHaveBeenCalledTimes(3000);
   });
@@ -2915,7 +2922,7 @@ describe('fs git-dirs', () => {
 
     const res = await callGitDirs(handler, { path: '/workspace' });
 
-    expect(res.body.repositories).toEqual([{ path: '/workspace/one/two/three', name: 'three' }]);
+    expect(res.body.repositories).toEqual([{ path: '/workspace/one/two/three', name: 'three', kind: 'repository', lastActivity: null }]);
     expect(res.body.complete).toBe(true);
     expect(readdir).not.toHaveBeenCalledWith('/workspace/one/two/three/four', { withFileTypes: true });
   });
@@ -2947,7 +2954,7 @@ describe('fs git-dirs', () => {
     const res = await callGitDirs(handler, { path: '/workspace' });
 
     expect(res.statusCode).toBe(200);
-    expect(res.body.repositories).toEqual([{ path: '/workspace/worktree', name: 'worktree' }]);
+    expect(res.body.repositories).toEqual([{ path: '/workspace/worktree', name: 'worktree', kind: 'repository', lastActivity: null }]);
   });
 
   it('lists repositories inside repositories after every repository outside one', async () => {
@@ -3011,7 +3018,7 @@ describe('fs git-dirs', () => {
     const res = await callGitDirs(handler, { path: '/workspace' });
 
     expect(res.statusCode).toBe(200);
-    expect(res.body.repositories).toEqual([{ path: '/workspace/real', name: 'real' }]);
+    expect(res.body.repositories).toEqual([{ path: '/workspace/real', name: 'real', kind: 'repository', lastActivity: null }]);
     expect(res.body.complete).toBe(true);
     expect(readdir).not.toHaveBeenCalledWith('/workspace/node_modules', { withFileTypes: true });
   });
@@ -3031,8 +3038,8 @@ describe('fs git-dirs', () => {
 
     expect(res.statusCode).toBe(200);
     expect(res.body.repositories).toEqual([
-      { path: '/workspace/api', name: 'api' },
-      { path: '/workspace/web', name: 'web' },
+      { path: '/workspace/api', name: 'api', kind: 'repository', lastActivity: null },
+      { path: '/workspace/web', name: 'web', kind: 'repository', lastActivity: null },
     ]);
     // `notes.md` is a link to a file: nothing was left unread.
     expect(res.body.complete).toBe(true);
@@ -3052,7 +3059,7 @@ describe('fs git-dirs', () => {
     const res = await callGitDirs(handler, { path: '/workspace' });
 
     expect(res.statusCode).toBe(200);
-    expect(res.body.repositories).toEqual([{ path: '/workspace/again', name: 'again' }]);
+    expect(res.body.repositories).toEqual([{ path: '/workspace/again', name: 'again', kind: 'repository', lastActivity: null }]);
     expect(readdir).toHaveBeenCalledTimes(2);
   });
 
@@ -3139,7 +3146,7 @@ describe('fs git-dirs', () => {
       const res = await callGitDirs(handler, { path: '/workspace' });
 
       expect(res.statusCode).toBe(200);
-      expect(res.body.repositories).toEqual([{ path: '/workspace/open', name: 'open' }]);
+      expect(res.body.repositories).toEqual([{ path: '/workspace/open', name: 'open', kind: 'repository', lastActivity: null }]);
       expect(res.body.complete).toBe(false);
     });
   }
@@ -3161,7 +3168,7 @@ describe('fs git-dirs', () => {
 
       const res = await callGitDirs(handler, { path: '/workspace' });
 
-      expect(res.body.repositories).toEqual([{ path: '/workspace/open', name: 'open' }]);
+      expect(res.body.repositories).toEqual([{ path: '/workspace/open', name: 'open', kind: 'repository', lastActivity: null }]);
       expect(res.body.complete).toBe(true);
     });
   }

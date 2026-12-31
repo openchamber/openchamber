@@ -161,7 +161,7 @@ test('mobile comparisons drill into files, retry, resume, change source, and yie
   const render = () => act(async () => {
     root.render(<SyncProvider sdk={SYNC_SDK} directory={directory}><I18nProvider><RuntimeAPIContext.Provider value={apis}>
       <MobileChangesPane rootDirectory={directory}
-        repository={{ rootIsGitRepo: true, gitDirectory: directory, nestedRepos: null, nestedRepoSelection: null, repositoryOptions: null, repositoriesKnown: true, unreadable: null }}
+        repository={{ rootIsGitRepo: true, gitDirectory: directory, nestedRepos: null, nestedRepoSelection: null, repositoryOptions: null, repositoryEntries: new Map(), repositoriesKnown: true, unreadable: null }}
         visible={visible} initialDiff={initialDiff} />
     </RuntimeAPIContext.Provider></I18nProvider></SyncProvider>);
   });
@@ -416,7 +416,7 @@ const mountWorkingChanges = async (
     await act(async () => {
       root.render(<SyncProvider sdk={SYNC_SDK} directory="/repo"><I18nProvider><RuntimeAPIContext.Provider value={apis}>
         <MobileChangesPane rootDirectory="/repo"
-          repository={{ rootIsGitRepo: true, gitDirectory: '/repo', nestedRepos: null, nestedRepoSelection: null, repositoryOptions: null, repositoriesKnown: true, unreadable: null }}
+          repository={{ rootIsGitRepo: true, gitDirectory: '/repo', nestedRepos: null, nestedRepoSelection: null, repositoryOptions: null, repositoryEntries: new Map(), repositoriesKnown: true, unreadable: null }}
           visible />
       </RuntimeAPIContext.Provider></I18nProvider></SyncProvider>);
     });
@@ -833,7 +833,7 @@ test('mobile changes last turn scope lists the turn diffs, opens one, and shows 
   const renderPane = (initialDiff: MobileChangesInitialDiff | null, rootDirectory = '/repo') => act(async () => {
     root.render(<SyncProvider sdk={SYNC_SDK} directory="/repo"><I18nProvider><RuntimeAPIContext.Provider value={apis}>
       <MobileChangesPane rootDirectory={rootDirectory}
-        repository={{ rootIsGitRepo: true, gitDirectory: rootDirectory, nestedRepos: null, nestedRepoSelection: null, repositoryOptions: null, repositoriesKnown: true, unreadable: null }}
+        repository={{ rootIsGitRepo: true, gitDirectory: rootDirectory, nestedRepos: null, nestedRepoSelection: null, repositoryOptions: null, repositoryEntries: new Map(), repositoriesKnown: true, unreadable: null }}
         visible initialDiff={initialDiff} />
     </RuntimeAPIContext.Provider></I18nProvider></SyncProvider>);
   });
@@ -1006,7 +1006,7 @@ test('mobile changes last turn scope paints loading before the turn fetch settle
     await act(async () => {
       root.render(<SyncProvider sdk={SYNC_SDK} directory="/repo"><I18nProvider><RuntimeAPIContext.Provider value={apis}>
         <MobileChangesPane rootDirectory="/repo"
-          repository={{ rootIsGitRepo: true, gitDirectory: '/repo', nestedRepos: null, nestedRepoSelection: null, repositoryOptions: null, repositoriesKnown: true, unreadable: null }}
+          repository={{ rootIsGitRepo: true, gitDirectory: '/repo', nestedRepos: null, nestedRepoSelection: null, repositoryOptions: null, repositoryEntries: new Map(), repositoriesKnown: true, unreadable: null }}
           visible />
       </RuntimeAPIContext.Provider></I18nProvider></SyncProvider>);
     });
@@ -1113,8 +1113,8 @@ test('names the active repository where the repository picker stood when the pro
   document.body.append(container);
   const root = createRoot(container);
   const { deriveProjectRepositories } = await import('@/lib/projectRepositories');
-  type Listed = { rootIsGitRepo: boolean; gitDirectory: string; nestedRepos: string[] | null; nestedRepoSelection: string | null; repositoryOptions: string[] | null; repositoriesKnown: boolean };
-  const render = (rootDirectory: string, repository: Listed) => act(async () => {
+  type Listed = { rootIsGitRepo: boolean; gitDirectory: string; nestedRepos: string[] | null; nestedRepoSelection: string | null; repositoryOptions: string[] | null; repositoryEntries: Map<string, { path: string; kind: 'repository' | 'nested' | 'submodule'; lastActivity: number | null }>; repositoriesKnown: boolean };
+  const render = (rootDirectory: string, repository: Omit<Listed, 'repositoryEntries'>, repositoryEntries: Listed['repositoryEntries'] = new Map()) => act(async () => {
     const listed = deriveProjectRepositories({
       root: rootDirectory, rootIsGitRepo: repository.rootIsGitRepo, nestedRepos: repository.nestedRepos ?? [], completeness: 'complete',
       searchesNested: true, activeDirectory: repository.gitDirectory, failedReads: new Set(),
@@ -1124,7 +1124,7 @@ test('names the active repository where the repository picker stood when the pro
       },
     });
     root.render(<SyncProvider sdk={SYNC_SDK} directory={rootDirectory}><I18nProvider><RuntimeAPIContext.Provider value={apis}>
-      <MobileChangesPane rootDirectory={rootDirectory} repository={{ unreadable: null, ...repository, ...listed }} visible />
+      <MobileChangesPane rootDirectory={rootDirectory} repository={{ unreadable: null, ...repository, ...listed, repositoryEntries }} visible />
     </RuntimeAPIContext.Provider></I18nProvider></SyncProvider>);
   });
   const named = () => container.querySelector('[data-mobile-changes-repository]')?.textContent ?? null;
@@ -1265,7 +1265,7 @@ const mountMobileChangesOpen = async ({ isGitRepo, discoveryFailed = false }: { 
         }}>
           <MobileChangesPane rootDirectory="/repo"
             repository={{ rootIsGitRepo: isGitRepo, gitDirectory: isGitRepo ? '/repo' : null, nestedRepos: isGitRepo || discoveryFailed ? null : [], nestedRepoSelection: null,
-              repositoryOptions: isGitRepo ? ['/repo'] : null, repositoriesKnown: true, unreadable: null }}
+              repositoryOptions: isGitRepo ? ['/repo'] : null, repositoryEntries: new Map(), repositoriesKnown: true, unreadable: null }}
             visible={visible} closing={closing} initialDiff={chip} />
         </DedicatedMobileAppProvider>
       </RuntimeAPIContext.Provider></I18nProvider></SyncProvider>);

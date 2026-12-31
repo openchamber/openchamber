@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 
-import { awaitsAutoNestedRepo, chooseAutoNestedRepo, discoversNestedRepos, findFileRepository, repositoryLabel } from './nestedRepositories';
+import { awaitsAutoNestedRepo, buildRepositoryTree, chooseAutoNestedRepo, discoversNestedRepos, findFileRepository, repositoryKindOf, repositoryLabel } from './nestedRepositories';
+import type { GitDirectoriesEntry } from './gitDirectories';
 
 describe('the repository a file belongs to', () => {
   test('the deepest repository holding the file wins', () => {
@@ -79,4 +80,55 @@ test('an automatic pick is awaited only while a visible repository can still be 
   expect(awaitsAutoNestedRepo({ ...folder, nestedRepos: ['/work/api'], nestedRepoSelection: '/work/api' })).toBe(false);
   expect(awaitsAutoNestedRepo({ ...folder, nestedRepos: ['/work/api'], rootIsGitRepo: true })).toBe(false);
   expect(awaitsAutoNestedRepo({ ...folder, nestedRepos: undefined })).toBe(false);
+});
+
+describe('repository tree', () => {
+  const entry = (path: string, kind: GitDirectoriesEntry['kind'], lastActivity: number | null = null): [string, GitDirectoriesEntry] => [path, { path, kind, lastActivity }];
+
+  test('nests repositories under the repository that holds them and names the root first', () => {
+    const entries = new Map([
+      entry('/work', 'repository', 10),
+      entry('/work/apps/web', 'nested', 50),
+      entry('/work/apps/api', 'nested', 40),
+      entry('/work/apps/web/libs/ui', 'submodule', 30),
+      entry('/work/docs', 'repository', 20),
+    ]);
+
+    expect(buildRepositoryTree(['/work', '/work/apps/web', '/work/apps/api', '/work/apps/web/libs/ui', '/work/docs'], '/work', entries)).toEqual([
+      { path: '/work', label: 'work', kind: 'root', depth: 0, lastActivity: 10 },
+      { path: '/work/apps/web', label: 'apps/web', kind: 'nested', depth: 1, lastActivity: 50 },
+      { path: '/work/apps/web/libs/ui', label: 'apps/web/libs/ui', kind: 'submodule', depth: 2, lastActivity: 30 },
+      { path: '/work/apps/api', label: 'apps/api', kind: 'nested', depth: 1, lastActivity: 40 },
+      { path: '/work/docs', label: 'docs', kind: 'repository', depth: 1, lastActivity: 20 },
+    ]);
+  });
+
+  test('orders siblings by most recent activity, then by name, and keeps every repository once', () => {
+    const entries = new Map([
+      entry('/work/old', 'nested', 10),
+      entry('/work/new', 'nested', 30),
+      entry('/work/middle', 'nested', 20),
+      entry('/work/untimed-b', 'nested', null),
+      entry('/work/untimed-a', 'nested', null),
+    ]);
+    const rows = buildRepositoryTree(['/work/old', '/work/new', '/work/middle', '/work/untimed-b', '/work/untimed-a', '/work/new'], null, entries);
+
+    expect(rows.map((row) => row.path)).toEqual(['/work/new', '/work/middle', '/work/old', '/work/untimed-a', '/work/untimed-b']);
+    expect(rows.every((row) => row.depth === 0)).toBe(true);
+  });
+
+  test('names a repository its root when the root itself is not listed', () => {
+    const rows = buildRepositoryTree(['/other/api'], '/work', new Map());
+    expect(rows).toEqual([{ path: '/other/api', label: '/other/api', kind: 'repository', depth: 0, lastActivity: null }]);
+  });
+
+  test('a submodule root is named first but the root takes the root kind', () => {
+    const entries = new Map([entry('/repo/sub', 'submodule', 5)]);
+    expect(repositoryKindOf('/repo', '/repo', entries)).toBe('root');
+    expect(repositoryKindOf('/repo/sub', '/repo', entries)).toBe('submodule');
+    expect(buildRepositoryTree(['/repo', '/repo/sub'], '/repo', entries).map((row) => [row.path, row.kind, row.depth])).toEqual([
+      ['/repo', 'root', 0],
+      ['/repo/sub', 'submodule', 1],
+    ]);
+  });
 });

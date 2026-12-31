@@ -1219,7 +1219,7 @@ describe('useGitStore nested repository discovery', () => {
 
   test('runtime switch does not leak selections or discovery across runtimes', () => {
     useGitStore.getState().selectNestedRepo('/root-a', '/root-a/one');
-    useGitStore.setState({ nestedReposByRoot: new Map([['/root-a', { repositories: ['/root-a/one'], completeness: 'complete' as const }]]) });
+    useGitStore.setState({ nestedReposByRoot: new Map([['/root-a', { repositories: ['/root-a/one'], completeness: 'complete' as const, entries: new Map() }]]) });
 
     useGitStore.getState().resetForRuntimeSwitch('runtime-b');
 
@@ -1234,7 +1234,7 @@ describe('useGitStore nested repository discovery', () => {
     listGitDirectoriesControl.impl = () => answer.promise;
     const stale = useGitStore.getState().ensureNestedRepos('/root-a');
     useGitStore.getState().resetForRuntimeSwitch('runtime-b');
-    answer.resolve({ repositories: ['/root-a/one'], completeness: 'incomplete' });
+    answer.resolve({ repositories: ['/root-a/one'], completeness: 'incomplete', entries: new Map() });
     await stale;
 
     // The old runtime's late completion must not repopulate the cleared map.
@@ -1266,7 +1266,7 @@ describe('useGitStore nested repository discovery', () => {
 
   test('stores the list together with whether the walk was complete', async () => {
     for (const completeness of ['complete', 'incomplete', 'unknown'] as const) {
-      listGitDirectoriesControl.impl = async () => ({ repositories: ['/root-a/one'], completeness });
+      listGitDirectoriesControl.impl = async () => ({ repositories: ['/root-a/one'], completeness, entries: new Map() });
       await useGitStore.getState().ensureNestedRepos('/root-a', { force: true });
 
       const state = useGitStore.getState();
@@ -1291,7 +1291,7 @@ describe('useGitStore nested repository discovery', () => {
   });
 
   test('a forced refresh that fails keeps the previous list and its completeness', async () => {
-    const previous = { repositories: ['/root-a/one'], completeness: 'incomplete' as const };
+    const previous = { repositories: ['/root-a/one'], completeness: 'incomplete' as const, entries: new Map() };
     listGitDirectoriesControl.impl = async () => previous;
     await useGitStore.getState().ensureNestedRepos('/root-a');
 

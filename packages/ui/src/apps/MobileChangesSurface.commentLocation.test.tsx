@@ -185,7 +185,7 @@ test("the phone's composer label opens the comparison a comment was written on, 
         <DedicatedMobileAppProvider actions={mobileActions}><MobileCommentComposerContext.Provider value={commentComposer}>
           <ComposerContextRows draftTarget={target} isMobile onOpenAttachment={() => undefined} surfaceActive />
           <MobileChangesPane rootDirectory={DIRECTORY}
-            repository={{ rootIsGitRepo: true, gitDirectory: DIRECTORY, nestedRepos: null, nestedRepoSelection: null, repositoryOptions: null, repositoriesKnown: true, unreadable: null }} />
+            repository={{ rootIsGitRepo: true, gitDirectory: DIRECTORY, nestedRepos: null, nestedRepoSelection: null, repositoryOptions: null, repositoryEntries: new Map(), repositoriesKnown: true, unreadable: null }} />
         </MobileCommentComposerContext.Provider></DedicatedMobileAppProvider>
       </RuntimeAPIContext.Provider></I18nProvider></SyncProvider>);
     });
