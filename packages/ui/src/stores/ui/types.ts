@@ -655,7 +655,7 @@ export interface UIStore {
   markAgentMemoryViewed: (key: string, viewedAt: number) => void;
   setProjectContextTab: (value: string) => void;
   openProjectKnowledgePlan: (directory: string, projectContextId: string, planId: string) => void | 'forwarded';
-  openWorkflowRunInPanel: (directory: string, selectionKey: string, runId: string, scope: string, revalidate?: () => Promise<void>) => Promise<boolean | 'cancelled'>;
+  openWorkflowRunInPanel: (directory: string, selectionKey: string, runId: string, scope: string, view?: 'script', revalidate?: () => Promise<void>) => Promise<boolean | 'cancelled'>;
   clearProjectKnowledgePlanRequest: () => void;
   requestProjectKnowledgeNote: (projectContextId: string, noteId: string) => void;
   clearProjectKnowledgeNoteRequest: () => void;

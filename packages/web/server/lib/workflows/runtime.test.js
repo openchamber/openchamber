@@ -1265,13 +1265,46 @@ describe('workflow runtime', () => {
     expect((await finished(runId)).state).toBe('stopped');
   });
 
-  it('resumes only a failed or stopped run', async () => {
+  it('names the failed agents by error and resumes a completed run that has them', async () => {
+    const agents = fakeAgentSessions({ answer: (prompt, attempt) => (prompt.startsWith('bad') && attempt === 1 ? null : `done: ${prompt}`) });
+    const { runtime, act, finished } = await setup(agents);
+    const body = "const answers = await parallel(['good', 'bad 1', 'bad 2'].map((name) => () => agent(name)))\nconst summary = await agent('sum ' + answers.filter(Boolean).length)\nreturn { answers, summary }";
+    const { runId } = await act('workflow.run', { script: script(body) });
+    await runtime.approve({ runId });
+    const first = await finished(runId);
+    expect(first).toMatchObject({ state: 'completed', resumable: true });
+    const sessionOf = (label) => first.agents.find((agent) => agent.label === label).sessionId;
+    const text = agents.reports[0].body.text;
+    expect(text).toContain(`- agent failed: "bad 1" (${sessionOf('bad 1')}), "bad 2" (${sessionOf('bad 2')})`);
+    expect(text).toContain('workflow.resume');
+
+    await act('workflow.resume', { runId });
+    await waitFor(() => agents.reports.length === 2);
+    expect(agents.started.filter((prompt) => prompt === 'good')).toHaveLength(1);
+    expect(agents.started.slice(4).sort()).toEqual(['bad 1', 'bad 2', 'sum 3']);
+    expect(await act('workflow.result', { runId })).toMatchObject({ result: { answers: ['done: good', 'done: bad 1', 'done: bad 2'], summary: 'done: sum 3' } });
+    expect(agents.reports[1].body.text).not.toContain('Failed agents');
+    expect(await act('workflow.status', { runId })).toMatchObject({ state: 'completed', resumable: false });
+  });
+
+  it('keeps the failure list short when many agents fail', async () => {
+    const agents = fakeAgentSessions({ answer: () => null });
+    const { runtime, act, finished } = await setup(agents);
+    const { runId } = await act('workflow.run', { script: script("return parallel(Array.from({ length: 13 }, (_, i) => () => agent('job ' + i)))") });
+    await runtime.approve({ runId });
+    await finished(runId);
+    const lines = agents.reports[0].body.text.split('\n').filter((line) => line.startsWith('- '));
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toMatch(/ and 3 more$/);
+  });
+
+  it('refuses to resume a completed run without failed agents', async () => {
     const agents = fakeAgentSessions();
     const { runtime, act, finished } = await setup(agents);
     const { runId } = await act('workflow.run', { script: script("return agent('x')") });
     await runtime.approve({ runId });
     await finished(runId);
-    await expect(act('workflow.resume', { runId })).rejects.toThrow(/only a failed or stopped run resumes/);
+    await expect(act('workflow.resume', { runId })).rejects.toThrow(/only a failed or stopped run, or a completed one with failed agents, resumes/);
   });
 
   it('keeps answers an attempt did not reach for the next attempt', async () => {

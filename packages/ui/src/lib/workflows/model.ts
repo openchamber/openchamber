@@ -63,6 +63,7 @@ export const workflowRunSchema = z.object({
   name: z.string(),
   description: z.string(),
   state: workflowRunStateSchema,
+  resumable: z.boolean().optional(),
   attempt: z.number(),
   createdAt: z.number(),
   startedAt: z.number().optional(),
@@ -92,7 +93,9 @@ export const openWorkflowQuestions = (run: WorkflowRun): WorkflowQuestion[] => (
   run.state === 'running' || run.state === 'waiting' ? run.questions.filter((question) => !question.answer) : []
 );
 
-export const canResumeWorkflowRun = (run: WorkflowRun): boolean => (run.state === 'failed' || run.state === 'stopped') && run.version !== 1;
+export const canResumeWorkflowRun = (run: WorkflowRun): boolean => (
+  run.resumable ?? ((run.state === 'failed' || run.state === 'stopped') && run.version !== 1)
+);
 
 export const workflowRunListSchema = z.object({ runs: z.array(workflowRunSchema) });
 

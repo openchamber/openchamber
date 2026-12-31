@@ -180,7 +180,12 @@ server owns run state and report delivery in `packages/web/server/lib/workflows`
 - A phase lists its steps and questions beside its agents, by start time. A
   phase of steps and questions only counts those in the phase strip, so a
   phase whose question was answered never reads as not started.
-- Resume shows only for a run the server can resume: a version 1 run, made by
+- A card waiting for approval has a button that says whether the script is a
+  saved workflow or was written for this run, and opens the panel on the
+  Script tab. VS Code has no panel, so the card there shows it as plain text.
+  A run view that mounts again while the run still waits returns to that tab.
+- Resume shows only for a run the server can resume (`resumable` in the run
+  summary; without it, from an older server, only a failed or stopped run), including a finished run with failed agents: a version 1 run, made by
   an earlier OpenChamber, offers none. Switching to a run's own
   session selects that run first, because the panel remembers a run per session.
 - Spend columns appear only when measured: sessions gone leave no numbers, and

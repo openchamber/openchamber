@@ -18,16 +18,17 @@ interface WorkflowPanelState {
   writerByScope: Record<string, string>;
   draftByForm: Record<string, NewWorkflowDraft>;
   revealed: number;
+  scriptRequest: string | null;
   select: (sessionId: string, runId: string) => void;
   showScreen: (scope: string, screen: WorkflowPanelScreen) => void;
   openForm: (scope: string, edit: string | null, preset: NewWorkflowPreset | null) => void;
   patchDraft: (form: string, change: Partial<NewWorkflowDraft>) => void;
   finishForm: (scope: string, edit: string | null, writer: string | null) => void;
-  reveal: (scope: string) => void;
+  reveal: (scope: string, scriptRequest?: string | null) => void;
   reset: () => void;
 }
 
-const INITIAL = { selectedBySession: {}, screenByScope: {}, writerByScope: {}, draftByForm: {}, revealed: 0 };
+const INITIAL = { selectedBySession: {}, screenByScope: {}, writerByScope: {}, draftByForm: {}, revealed: 0, scriptRequest: null };
 
 export const useWorkflowPanelStore = create<WorkflowPanelState>((set) => ({
   ...INITIAL,
@@ -47,7 +48,7 @@ export const useWorkflowPanelStore = create<WorkflowPanelState>((set) => ({
     const { [workflowDraftKey(scope, edit)]: _finished, ...draftByForm } = state.draftByForm;
     return { draftByForm, writerByScope: writer ? { ...state.writerByScope, [scope]: writer } : state.writerByScope };
   }),
-  reveal: (scope) => set((state) => ({ revealed: state.revealed + 1, screenByScope: { ...state.screenByScope, [scope]: { kind: 'run' } } })),
+  reveal: (scope, scriptRequest = null) => set((state) => ({ revealed: state.revealed + 1, scriptRequest, screenByScope: { ...state.screenByScope, [scope]: { kind: 'run' } } })),
   reset: () => set(INITIAL),
 }));
 

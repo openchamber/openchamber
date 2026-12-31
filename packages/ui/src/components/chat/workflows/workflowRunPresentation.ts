@@ -37,6 +37,10 @@ const WORKFLOW_AGENT_STATE_LOOK = {
 
 export const workflowRunLook = (state: WorkflowRunState): StateLook => WORKFLOW_RUN_STATE_LOOK[state];
 
+export const resumeTooltipKey = (run: WorkflowRun): I18nKey => (
+  run.state === 'completed' ? 'contextTooltips.workspace.workflow.resumeFailed' : 'contextTooltips.workspace.workflow.resume'
+);
+
 type WorkflowAgentWait = 'permission' | 'question' | null;
 
 const WORKFLOW_AGENT_WAIT_LOOK = {

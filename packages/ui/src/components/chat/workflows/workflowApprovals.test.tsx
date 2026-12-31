@@ -563,3 +563,24 @@ test('opening a run brings the panel back to its question view, even on the run 
     await act(async () => openWorkflowRunInPanel(directory, sessionId, 'asking'));
     expect(viewButton('Progress')?.getAttribute('aria-current')).toBe('page');
 });
+
+test('a card waiting for approval names its script and opens it in the panel', async () => {
+    seedRuns([{ ...runOf('saved'), savedName: 'saved' }, runOf('inline')]);
+    const { WorkflowRunCard } = await import('./WorkflowRunCard');
+    await act(async () => root.render(<ParityProviders sessionId={sessionId} directory={directory}>
+        <div data-card="saved"><WorkflowRunCard sessionId={sessionId} runId="saved" /></div>
+        <div data-card="inline"><WorkflowRunCard sessionId={sessionId} runId="inline" /></div>
+        <WorkflowsPanel directory={directory} />
+    </ParityProviders>));
+    const card = (id: string) => host.querySelector<HTMLElement>(`[data-card="${id}"]`);
+    const tab = (label: string) => host.querySelector(`nav button[aria-label="${label}"]`)?.getAttribute('aria-current');
+    for (const [id, label] of [['saved', 'Saved workflow'], ['inline', 'Script of this run']] as const) {
+        const button = [...card(id)?.querySelectorAll('button') ?? []].find((item) => item.textContent === label);
+        await act(async () => button?.click());
+        expect(tab('Script')).toBe('page');
+        expect(host.querySelector('.workflows-header__run-name')?.textContent).toBe(`Workflow ${id}`);
+    }
+    const name = card('inline')?.querySelector('button');
+    await act(async () => name?.click());
+    expect(tab('Progress')).toBe('page');
+});

@@ -211,7 +211,7 @@ export const openGuestWorkflowRun = async (
     && isZoneCoveredByPage(zone, useRightSlotStore.getState().chatCovered)) {
     throw new HostRequestError('UNSUPPORTED', 'The current page covers the Workflows panel.');
   }
-  const opened = await ui.openWorkflowRunInPanel(visible, selectionKey, runId, visibleScope.savedDirectory, revalidate);
+  const opened = await ui.openWorkflowRunInPanel(visible, selectionKey, runId, visibleScope.savedDirectory, undefined, revalidate);
   if (opened === 'cancelled') {
     throw new HostRequestError('HOST_REJECTED', 'The user chose to stay on the current page with unsaved changes.');
   }

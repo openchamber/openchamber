@@ -28,7 +28,7 @@ import { WorkflowLiveColumn } from './WorkflowLiveColumn';
 import { WorkflowResultView } from './WorkflowResultView';
 import { WorkflowScriptView } from './WorkflowScriptView';
 import { useOwnerLabel, useRunOrigin, useRunTimeLabel, type SessionTitles } from './workflowRunLabels';
-import { useWorkflowRunAction, workflowRunLook } from './workflowRunPresentation';
+import { resumeTooltipKey, useWorkflowRunAction, workflowRunLook } from './workflowRunPresentation';
 
 type Tab = 'progress' | 'result' | 'script';
 
@@ -64,7 +64,7 @@ const RunActions: React.FC<{ run: WorkflowRun; onRunAgain: () => void }> = ({ ru
     );
   }
   if (run.state === 'running' || run.state === 'waiting') return action('chat.workflow.action.stop', 'contextTooltips.workspace.workflow.stop', 'stop', () => act(run, 'stop'), 'outline', 'stop');
-  if (canResumeWorkflowRun(run)) return action('chat.workflow.action.resume', 'contextTooltips.workspace.workflow.resume', 'restart', () => act(run, 'resume'), 'outline', 'resume');
+  if (canResumeWorkflowRun(run)) return action('chat.workflow.action.resume', resumeTooltipKey(run), 'restart', () => act(run, 'resume'), 'outline', 'resume');
   return action('workflows.panel.run.again', 'workflows.panel.run.againTooltip', 'refresh', onRunAgain);
 };
 
@@ -156,13 +156,14 @@ type RunViewProps = {
 
 export const WorkflowRunView: React.FC<RunViewProps> = ({ run, directory, savedDirectory, wide, lead, sessionId, titles, onRunAgain }) => {
   const { t } = useI18n();
-  const [tab, setTab] = React.useState<Tab>(() => firstTab(run));
+  const scriptRequested = useWorkflowPanelStore((state) => state.scriptRequest === run.id) && run.state === 'awaiting-approval';
+  const [tab, setTab] = React.useState<Tab>(() => (scriptRequested ? 'script' : firstTab(run)));
   const [selectedAgent, setSelectedAgent] = React.useState<string | null>(null);
   const revealed = useWorkflowPanelStore((state) => state.revealed);
   const [shownReveal, setShownReveal] = React.useState(revealed);
   if (shownReveal !== revealed) {
     setShownReveal(revealed);
-    setTab(openWorkflowQuestions(run).length > 0 ? 'progress' : firstTab(run));
+    setTab(scriptRequested ? 'script' : openWorkflowQuestions(run).length > 0 ? 'progress' : firstTab(run));
   }
   const { detail, failed } = useWorkflowRunDetail(run, savedDirectory, tab !== 'progress' || !isWorkflowRunOpen(run));
   const origin = useRunOrigin(titles);

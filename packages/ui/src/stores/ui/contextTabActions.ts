@@ -169,7 +169,7 @@ export const createContextTabActions: UIStoreSlice<
     state.openContextPanelTab(normalizedDirectory, { mode }, { recordReturn: false });
   },
 
-  openWorkflowRunInPanel: async (directory, selectionKey, runId, scope, revalidate) => {
+  openWorkflowRunInPanel: async (directory, selectionKey, runId, scope, view, revalidate) => {
     const key = normalizeDirectoryPath(directory.trim());
     if (!key) return false;
     const opening = get().isMobile ? openMobileWorkspaceAfterLeave({ tab: 'workflows' }, revalidate) : null;
@@ -183,7 +183,7 @@ export const createContextTabActions: UIStoreSlice<
     }
     const workflow = useWorkflowPanelStore.getState();
     workflow.select(selectionKey, runId);
-    workflow.reveal(scope);
+    workflow.reveal(scope, view === 'script' ? runId : null);
     return true;
   },
 

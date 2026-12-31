@@ -19,8 +19,8 @@ export const isWorkflowsSurfaceShown = (directory: string | null): boolean => (
   selectWorkflowsSurfaceAvailable(useUIStore.getState()) && directory !== null
 );
 
-export const openWorkflowRunInPanel = (directory: string, sessionId: string, runId: string): Promise<boolean | 'cancelled'> => (
-  useUIStore.getState().openWorkflowRunInPanel(directory, sessionId, runId, getWorkflowProjectScope(directory)?.savedDirectory ?? directory)
+export const openWorkflowRunInPanel = (directory: string, sessionId: string, runId: string, view?: 'script'): Promise<boolean | 'cancelled'> => (
+  useUIStore.getState().openWorkflowRunInPanel(directory, sessionId, runId, getWorkflowProjectScope(directory)?.savedDirectory ?? directory, view)
 );
 
 const PANEL_QUESTION_WAIT_MS = 10_000;

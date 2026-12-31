@@ -5,6 +5,9 @@ import type { WorkflowAgent, WorkflowRun } from '../store.js';
 
 const RESULT_CHAR_LIMIT = 50_000;
 const PREVIEW_CHAR_LIMIT = 400;
+const FAILURES_SHOWN = 10;
+const AGENTS_PER_FAILURE = 10;
+const FAILURE_CHAR_LIMIT = 500;
 
 export const truncate = <T extends WorkflowText>(text: T, limit: number) => (text.length > limit ? `${text.slice(0, limit)}…` : text);
 const asText = (value: WorkflowAgent['result']) => (isWorkflowText(value) ? value : JSON.stringify(value ?? null, null, 2));
@@ -28,6 +31,11 @@ export const lightenWorkflowRun = (run: WorkflowRun): WorkflowRun => ({
   result: run.result === undefined ? undefined : preview(run.result),
 });
 
+export const isResumable = (run: WorkflowRun) => run.version !== 1 && (
+  run.state === 'failed' || run.state === 'stopped'
+  || (run.state === 'completed' && !run.round && run.agents.some((agent) => agent.state === 'failed'))
+);
+
 export const summarizeRun = (run: WorkflowRun) => ({
   id: run.id,
   version: run.version,
@@ -39,6 +47,7 @@ export const summarizeRun = (run: WorkflowRun) => ({
   name: run.name,
   description: run.description,
   state: run.state,
+  resumable: isResumable(run),
   attempt: run.attempt,
   createdAt: run.createdAt,
   startedAt: run.startedAt,
@@ -111,16 +120,41 @@ const prSummary = (round: NonNullable<WorkflowRun['round']>) => {
   ];
 };
 
+const oneLine = (text: string, limit: number) => truncate(text.replace(/\s+/g, ' ').trim(), limit);
+
+const failureLines = (run: WorkflowRun) => {
+  const byError = new Map<string, WorkflowAgent[]>();
+  for (const agent of run.agents) {
+    if (agent.state !== 'failed') continue;
+    const error = agent.error ?? 'unknown error';
+    byError.set(error, [...byError.get(error) ?? [], agent]);
+  }
+  if (byError.size === 0) return [];
+  const groups = [...byError].slice(0, FAILURES_SHOWN).map(([error, agents]) => {
+    const names = agents.slice(0, AGENTS_PER_FAILURE).map((agent) => `"${oneLine(agent.label, 80)}" (${agent.sessionId ?? 'no session'})`);
+    const more = agents.length - names.length;
+    return `- ${oneLine(error, FAILURE_CHAR_LIMIT)}: ${names.join(', ')}${more > 0 ? ` and ${more} more` : ''}`;
+  });
+  const hidden = byError.size - groups.length;
+  return [
+    '', 'Failed agents, by error:', ...groups,
+    ...(hidden > 0 ? [`- ${hidden} more errors: read them with workflow.status for ${run.id}.`] : []),
+  ];
+};
+
 export const reportText = (run: WorkflowRun) => {
   const attributes = `runId="${run.id}" name="${escapeAttribute(run.name)}" state="${run.state}"`;
   const counts = run.agents.reduce<Partial<Record<WorkflowAgent['state'], number>>>((total, agent) => ({ ...total, [agent.state]: (total[agent.state] ?? 0) + 1 }), {});
   const tally = Object.entries(counts).map(([state, count]) => `${count} ${state}`).join(', ') || 'no agents';
-  const lines: (string | WorkflowText)[] = [...(run.round ? prSummary(run.round) : []), `Agents: ${tally}.`];
+  const lines: (string | WorkflowText)[] = [...(run.round ? prSummary(run.round) : []), `Agents: ${tally}.`, ...failureLines(run)];
   if (run.state === 'completed') {
     const result = asText(run.result);
     lines.push('', result.length > RESULT_CHAR_LIMIT
       ? `${result.slice(0, RESULT_CHAR_LIMIT)}\n\n[Cut at ${RESULT_CHAR_LIMIT} characters; read the rest with workflow.result for ${run.id}.]`
       : result);
+    if (isResumable(run)) {
+      lines.push('', 'Once the cause of the failures is gone, workflow.resume runs the failed agents again, with any agent whose prompt changes as a result, and reuses the completed answers.');
+    }
   } else if (run.state === 'failed') {
     lines.push('', `The workflow failed: ${run.error ?? 'unknown error'}`, '',
       'workflow.resume runs the same script and reuses completed agents and steps. If the script needs a fix, check the corrected script with workflow.check before proposing a new run.');

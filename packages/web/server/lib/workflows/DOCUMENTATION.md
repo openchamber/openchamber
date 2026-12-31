@@ -173,8 +173,9 @@ workflow in `../session-knowledge/runtime.js` (`WORKFLOW_GUIDANCE`).
    session and the idle record before its prompt (`afterIdleId`).
 4. The script returns (`completed`), throws (`failed`), or is stopped
    (`stopped`). Agents still running are interrupted and counted as stopped.
-5. The report, a synthetic message `<openchamber-workflow …>` with metadata
-   `{ source: 'openchamber-workflow', runId, name, state }`, goes into the
+5. The report lists failed agents grouped by error, with their labels and
+   session ids; logs and usage stay in `workflow.status`. It is a synthetic message `<openchamber-workflow …>` with metadata
+   `{ source: 'openchamber-workflow', runId, name, state }` and goes into the
    proposing session. A completed or failed run wakes it (`resume: true`); a
    declined or stopped one does not, because the user is the one who acted,
    and neither does a triggered run (*Triggers*). For a lead, run results
@@ -569,7 +570,7 @@ delivery-id header of a `generic` sender.
   file under the administrator's policy and the proposing session's metadata on every `workflow.run`. The agent tool has no approve
   action and no input that skips approval, so no client can start a run
   without one of the two. `workflow.resume` restarts a
-  `failed` or `stopped` run without asking again: it is the plan the user
+  `failed` or `stopped` run, or a `completed` one with failed agents, without asking again: it is the plan the user
   already approved, the same script and args, and the agent limit below still
   counts the agents of every attempt.
 - An agent of a running workflow cannot propose another workflow: one level of
@@ -682,7 +683,11 @@ delivery-id header of a `generic` sender.
   and its terminal checkpoint settles, including failure. A stop before the worker
   exists is honoured once it does. The report goes out after the run left `active`, so a
   slow delivery never holds a finished run as running.
-- Only a `failed` or `stopped` run resumes. Completed answers, steps and
+- A `failed` or `stopped` run resumes, and so does a `completed` run with a
+  failed agent, since the script may have finished without that answer. A
+  completed round does not: its coordinator recorded the outcomes when it
+  closed. `isResumable` (`engine/report.ts`) decides, and the run summary
+  carries its answer as `resumable`. Completed answers, steps and
   answered questions an attempt did not ask for again stay on the run for the
   next attempt. While an attempt runs they wait in `carried`, on the run
   file, so an attempt the server continues after a restart still reuses them.

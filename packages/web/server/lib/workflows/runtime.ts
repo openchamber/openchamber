@@ -13,7 +13,7 @@ import { createAgentRunner } from './engine/agent-runner.js';
 import { createExecutionEngine, fileCarried } from './engine/execution.js';
 import { createWorkflowQuestions } from './engine/questions.js';
 import { readRound, roundDescription } from './engine/round.js';
-import { reportText, summarizeRun, truncate } from './engine/report.js';
+import { isResumable, reportText, summarizeRun, truncate } from './engine/report.js';
 import { WorkflowArgsError, applyWorkflowArgs } from './args.js';
 import type { WorkflowArgsSpec } from './args.js';
 import type { JsonValue } from '../shared/json-values.js';
@@ -494,10 +494,10 @@ export const createWorkflowRuntime = ({
     await assertEnabled();
     const run = await requireRun(runId, sessionId);
     if (active.has(run.id) || run.state === 'running' || run.state === 'waiting') throw new OpenChamberControlError('The run is already running', 409);
-    if (run.state !== 'failed' && run.state !== 'stopped') {
-      throw new OpenChamberControlError(`The run is ${run.state}; only a failed or stopped run resumes. Propose a new one with workflow.run`, 409);
-    }
     if (run.version === 1) throw new OpenChamberControlError(EARLIER_ENGINE, 409);
+    if (!isResumable(run)) {
+      throw new OpenChamberControlError(`The run is ${run.state}; only a failed or stopped run, or a completed one with failed agents, resumes. Propose a new one with workflow.run`, 409);
+    }
     const reused = run.agents.filter((agent) => agent.state === 'completed').length;
     if (run.trigger?.kind === 'webhook' && webhooksForcedReadOnly()) run.readOnly = true;
     await engine.admit(run, { attempt: true });

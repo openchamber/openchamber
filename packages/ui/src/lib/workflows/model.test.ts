@@ -69,6 +69,8 @@ describe('groupWorkflowAgentsByPhase', () => {
     expect(openWorkflowQuestions({ ...waiting, state: 'stopped' })).toEqual([]);
     expect(canResumeWorkflowRun({ ...waiting, state: 'stopped' })).toBe(true);
     expect(canResumeWorkflowRun({ ...waiting, state: 'stopped', version: 1 })).toBe(false);
+    expect(canResumeWorkflowRun({ ...waiting, state: 'completed' })).toBe(false);
+    expect(canResumeWorkflowRun({ ...waiting, state: 'completed', resumable: true })).toBe(true);
   });
 });
 

@@ -13,7 +13,7 @@ import { useUIStore } from '@/stores/useUIStore';
 import { selectWorkflowsShown } from '@/lib/workflows/availability';
 import { ButtonTooltip } from '@/components/ui/action-toolbar';
 import { WorkflowQuestionBlock } from './WorkflowQuestionBlock';
-import { useWorkflowRunAction, workflowRunLook } from './workflowRunPresentation';
+import { resumeTooltipKey, useWorkflowRunAction, workflowRunLook } from './workflowRunPresentation';
 
 export const WorkflowRunCard: React.FC<{ sessionId: string; runId: string }> = ({ sessionId, runId }) => {
   const { t } = useI18n();
@@ -51,6 +51,9 @@ const WorkflowRunCardBody: React.FC<{ run: WorkflowRun }> = ({ run }) => {
   const sending = pendingOf(run.id);
   const busy = sending !== null;
   const panelAvailable = !isVSCodeRuntime();
+  const scriptIcon = run.savedName ? 'file-list-2' : 'code-sslash';
+  const scriptSource = t(run.savedName ? 'workflows.panel.script.savedFile' : 'workflows.panel.script.notSaved');
+  const openInPanel = (view?: 'script') => void openWorkflowRunInPanel(run.directory, run.parentSessionId ?? `directory:${run.directory}`, run.id, view);
 
   return (
     <div data-component="workflow-run" className="my-2 oc-tile rounded-xl px-3 py-2.5">
@@ -61,7 +64,7 @@ const WorkflowRunCardBody: React.FC<{ run: WorkflowRun }> = ({ run }) => {
             <TooltipTrigger asChild>
               <button
                 type="button"
-                 onClick={() => void openWorkflowRunInPanel(run.directory, run.parentSessionId ?? `directory:${run.directory}`, run.id)}
+                onClick={() => openInPanel()}
                 aria-label={t('chat.workStatus.workflow.openRun', { name: run.name })}
                 className="min-w-0 truncate text-start typography-ui-label text-foreground/80 hover:text-foreground"
                 dir="auto"
@@ -121,6 +124,19 @@ const WorkflowRunCardBody: React.FC<{ run: WorkflowRun }> = ({ run }) => {
               </ButtonFeedback>
             </Button>
           </ButtonTooltip>
+          {panelAvailable ? (
+            <ButtonTooltip label={t('contextTooltips.workspace.workflow.view.script')} className="shrink-0">
+              <Button type="button" size="sm" variant="ghost" onClick={() => openInPanel('script')}>
+                <Icon name={scriptIcon} className="size-3.5" />
+                {scriptSource}
+              </Button>
+            </ButtonTooltip>
+          ) : (
+            <span className="flex items-center gap-1.5 text-[0.8125rem] text-muted-foreground">
+              <Icon name={scriptIcon} className="size-3.5" />
+              {scriptSource}
+            </span>
+          )}
         </div>
       ) : run.state === 'running' || run.state === 'waiting' ? (
         <div className="mt-3 flex items-center gap-2">
@@ -135,7 +151,7 @@ const WorkflowRunCardBody: React.FC<{ run: WorkflowRun }> = ({ run }) => {
         </div>
       ) : canResumeWorkflowRun(run) ? (
         <div className="mt-3 flex items-center gap-2">
-          <ButtonTooltip label={t('contextTooltips.workspace.workflow.resume')} className="shrink-0">
+          <ButtonTooltip label={t(resumeTooltipKey(run))} className="shrink-0">
             <Button type="button" size="sm" variant="outline" disabled={busy} aria-busy={sending === 'resume'} onClick={() => act(run, 'resume')}>
               <ButtonFeedback state={sending === 'resume' ? 'pending' : null}>
                 <Icon name="restart" className="size-3.5" />
