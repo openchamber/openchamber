@@ -104,6 +104,7 @@ import { createBrowserPanelAgentActions } from './browser-panel-agent-actions.mj
 import { createBrowserPanelWindowOpen } from './browser-panel-window-open.mjs';
 import { createBrowserPanelChallenges } from './browser-panel-challenges.mjs';
 import { COMMANDS_SAFE_FOR_REMOTE, isSplashColor, parseTrayLocale, redactHostsConfigForRemote } from './remote-page-policy.mjs';
+import { isLocalSenderUrl, senderUrlOf } from './ipc-sender-policy.mjs';
 import { connectDefaultSshInstanceAtStartup, resolveDefaultSshInstanceId } from './startup-ssh.mjs';
 import { findReusableHostWindowIndex, hostReuseCandidate, normalizeNotificationInput, notificationOpenSessionPayload, notificationTargetDeepLink, readDeepLinkQueryParam, readTrimmedString, runtimeKeyForDeepLinkHost, sessionDeepLinkTarget, trackerItemClickArguments, resolveHostEntryForRuntimeKey, resolveWindowHostId, stampForwardedNotification, windowRouteEvent, withWindowRoute, deepLinkHostForRuntimeKey } from './notification-host-routing.mjs';
 import { createTrackerItemClicks } from './notification-tracker-item.mjs';
@@ -3289,7 +3290,7 @@ const fileDownloadSink = createFileDownloadSink({
   replaceFile: replaceFileWithRetry,
 });
 
-const handleInvoke = async (browserWindow, command, args = {}, senderWebContents = null) => {
+const handleInvoke = async (browserWindow, command, args = {}, senderWebContents = null, senderFrame = null) => {
   if (command.startsWith('desktop_server_')) return serverServiceCommands(command, args);
   if (contextWindows.handles(command)) return contextWindows.invoke(browserWindow, command, args);
   if (browserPanelChallenges.handles(command)) return browserPanelChallenges.invoke(browserWindow, command, args);
@@ -3891,7 +3892,7 @@ const handleInvoke = async (browserWindow, command, args = {}, senderWebContents
 
     case 'desktop_hosts_get': {
       const blocked = remoteHosts.isBlocked();
-      const config = remoteHosts.effectiveHostsConfig(readDesktopHostsConfig(!blocked && isLocalSender(senderWebContents)));
+      const config = remoteHosts.effectiveHostsConfig(readDesktopHostsConfig(!blocked && isLocalSender(senderFrame ?? senderWebContents)));
       return desktopHostChoices(config, sshManager, state.localOrigin || state.sidecarUrl || null, blocked);
     }
 
@@ -4580,33 +4581,12 @@ app.on('web-contents-created', (_event, contents) => {
   browserPanelWindowOpen.attach(contents);
 });
 
-const isLocalSender = (webContents) => {
-  try {
-    const raw = typeof webContents?.getURL === 'function' ? webContents.getURL() : '';
-    if (!raw) return false;
-    const url = new URL(raw);
-    if (url.protocol === `${UI_PROTOCOL}:` && url.hostname === 'app') return true;
-    if (isDev && url.origin === `http://127.0.0.1:${process.env.OPENCHAMBER_HMR_UI_PORT || '5173'}`) return true;
-    if (url.protocol !== 'http:' && url.protocol !== 'https:') return false;
-    if (state.localOrigin) {
-      try {
-        const allowed = new URL(state.localOrigin);
-        if (allowed.origin === url.origin) return true;
-      } catch {
-      }
-    }
-    if (state.sidecarUrl) {
-      try {
-        const allowed = new URL(state.sidecarUrl);
-        if (allowed.origin === url.origin) return true;
-      } catch {
-      }
-    }
-    return false;
-  } catch {
-    return false;
-  }
-};
+const isLocalSender = (sender) => isLocalSenderUrl(senderUrlOf(sender), {
+  localOrigin: state.localOrigin,
+  sidecarUrl: state.sidecarUrl,
+  isDev,
+  hmrUiOrigin: `http://127.0.0.1:${process.env.OPENCHAMBER_HMR_UI_PORT || '5173'}`,
+});
 
 const appDocumentUrls = (browserWindow) => [
   packagedUiOrigin(),
@@ -4622,13 +4602,14 @@ ipcMain.handle('openchamber:invoke', async (event, command, args) => {
     const ownWindow = BrowserWindow.fromWebContents(event.sender);
     return setMacTrafficLightHeaderHeight(ownWindow, event.senderFrame, args?.height, () => appDocumentUrls(ownWindow));
   }
-  if (!isLocalSender(event.sender) && !COMMANDS_SAFE_FOR_REMOTE.has(command)) {
-    log.warn(`[ipc] rejected ${command} from non-local origin: ${event.sender?.getURL?.() || '(unknown)'}`);
+  const sender = event.senderFrame ?? event.sender;
+  const local = isLocalSender(sender);
+  if (!local && !COMMANDS_SAFE_FOR_REMOTE.has(command)) {
+    log.warn(`[ipc] rejected ${command} from non-local origin: ${senderUrlOf(sender) || '(unknown)'}`);
     throw new Error('IPC not available for this origin');
   }
-  const local = isLocalSender(event.sender);
   const browserWindow = BrowserWindow.fromWebContents(event.sender);
-  const result = await handleInvoke(browserWindow, command, args, event.sender);
+  const result = await handleInvoke(browserWindow, command, args, event.sender, event.senderFrame);
   return !local && command === 'desktop_hosts_get' ? redactHostsConfigForRemote(result) : result;
 });
 
@@ -4648,8 +4629,9 @@ ipcMain.on('openchamber:read-runtime-config', (event) => {
 });
 
 ipcMain.handle('openchamber:dialog:open', async (event, options) => {
-  if (!isLocalSender(event.sender)) {
-    log.warn(`[ipc] rejected dialog:open from non-local origin: ${event.sender?.getURL?.() || '(unknown)'}`);
+  const sender = event.senderFrame ?? event.sender;
+  if (!isLocalSender(sender)) {
+    log.warn(`[ipc] rejected dialog:open from non-local origin: ${senderUrlOf(sender) || '(unknown)'}`);
     throw new Error('IPC not available for this origin');
   }
   const browserWindow = BrowserWindow.fromWebContents(event.sender);
@@ -4696,8 +4678,9 @@ ipcMain.handle('openchamber:dialog:open', async (event, options) => {
 });
 
 ipcMain.handle('openchamber:file:grant-existing', async (event, filePath) => {
-  if (!isLocalSender(event.sender)) {
-    log.warn(`[ipc] rejected file:grant-existing from non-local origin: ${event.sender?.getURL?.() || '(unknown)'}`);
+  const sender = event.senderFrame ?? event.sender;
+  if (!isLocalSender(sender)) {
+    log.warn(`[ipc] rejected file:grant-existing from non-local origin: ${senderUrlOf(sender) || '(unknown)'}`);
     throw new Error('IPC not available for this origin');
   }
 
