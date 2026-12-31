@@ -119,9 +119,11 @@ stdenv.mkDerivation {
     mkdir -p ./app/packages/ui
     ln -s "$PWD/packages/ui/src" ./app/packages/ui/src
     # bundle:main also rewrites its output with the server build's
-    # one-byte-source helper; the link goes before installPhase copies
-    # packages/web into the app.
-    ln -s "$PWD/packages/web/scripts" ./app/packages/web/scripts
+    # one-byte-source helper and reads bundle-server-runtime.mjs, which
+    # imports vite. A copy, not a link: module resolution follows a symlink
+    # to its real path, and the source tree has no node_modules to find vite
+    # in. Removed again before installPhase copies packages/web into the app.
+    cp -r packages/web/scripts ./app/packages/web/scripts
 
     # bundle:main — small electron-* deps get inlined; @openchamber/web and
     # the native modules stay external and resolve from node_modules at
@@ -130,7 +132,7 @@ stdenv.mkDerivation {
       cd ./app/packages/electron
       bun ./scripts/bundle-main.mjs
     )
-    rm ./app/packages/web/scripts
+    rm -r ./app/packages/web/scripts
 
     # ...plus rebuild:native. Under Electron the server runs on Node, so
     # node-pty must exist as a compiled addon. bun-pty stays untouched: its
