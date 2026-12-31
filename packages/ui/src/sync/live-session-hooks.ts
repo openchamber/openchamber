@@ -8,6 +8,7 @@ import { withGlobalRecord } from "./session-records"
 import type { State } from "./types"
 import { useSyncRuntime } from "./sync-runtime-context"
 import { useDirectorySync, useDirectoryStore } from "./directory-sync-hooks"
+import { normalizePath } from "@/lib/pathNormalization"
 
 function getLiveStates(childStores: ChildStoreManager): State[] {
   return Array.from(childStores.children.values(), (store) => store.getState())
@@ -306,18 +307,71 @@ export function useSessionSelector<T>(
     return next
   }, [childStores, directory, isEqual, select, sessionID])
 
-  const subscribe = useCallback((notify: () => void) => {
-    const unsubscribeLive = directory
-      ? childStores.ensureChild(directory, { bootstrap: false }).subscribe((state, previous) => {
-          if (state.session !== previous.session) notify()
-        })
-      : childStores.subscribeAllSelected((state) => state.session, notify)
-    const unsubscribeGlobal = subscribeToGlobalSession(sessionID, notify)
-    return () => {
-      unsubscribeLive()
-      unsubscribeGlobal()
+  const subscribe = useCallback(
+    (notify: () => void) => subscribeSessionList(childStores, sessionID, directory, notify),
+    [childStores, directory, sessionID],
+  )
+
+  return React.useSyncExternalStore(subscribe, getSnapshot, getSnapshot)
+}
+
+const subscribeSessionList = (
+  childStores: ChildStoreManager,
+  sessionID: string | null | undefined,
+  directory: string | undefined,
+  notify: () => void,
+): (() => void) => {
+  const unsubscribeLive = directory
+    ? childStores.ensureChild(directory, { bootstrap: false }).subscribe((state, previous) => {
+        if (state.session !== previous.session) notify()
+      })
+    : childStores.subscribeAllSelected((state) => state.session, notify)
+  const unsubscribeGlobal = subscribeToGlobalSession(sessionID, notify)
+  return () => {
+    unsubscribeLive()
+    unsubscribeGlobal()
+  }
+}
+
+const readGlobalSessionRecord = (sessionID: string | null | undefined, directory: string | undefined): Session | undefined => {
+  if (!sessionID) return undefined
+  const record = useGlobalSessionsStore.getState().entityById.get(sessionID)
+  if (!record) return undefined
+  if (!directory || record.time?.archived) return record
+  const recordDirectory = resolveGlobalSessionDirectory(record)
+  return !recordDirectory || normalizePath(recordDirectory) === normalizePath(directory) ? record : undefined
+}
+
+export function useSessionSelectorInStoreOrIndex<T>(
+  sessionID: string | null | undefined,
+  directory: string | undefined,
+  select: (session: Session | undefined) => T,
+  isEqual: (left: T, right: T) => boolean = Object.is,
+): T {
+  const { childStores } = useSyncRuntime()
+  const cacheRef = useRef<{ value: T } | null>(null)
+  const getSnapshot = useCallback(() => {
+    let session: Session | undefined
+    if (directory) {
+      const sessions = childStores.getChild(directory)?.getState().session
+      session = sessions ? getSessionById(sessions, sessionID) : undefined
+    } else {
+      session = findLiveSession(getLiveStates(childStores), sessionID)
     }
-  }, [childStores, directory, sessionID])
+    if (!session) {
+      session = readGlobalSessionRecord(sessionID, directory)
+    }
+    const next = select(session)
+    const cached = cacheRef.current
+    if (cached && isEqual(cached.value, next)) return cached.value
+    cacheRef.current = { value: next }
+    return next
+  }, [childStores, directory, isEqual, select, sessionID])
+
+  const subscribe = useCallback(
+    (notify: () => void) => subscribeSessionList(childStores, sessionID, directory, notify),
+    [childStores, directory, sessionID],
+  )
 
   return React.useSyncExternalStore(subscribe, getSnapshot, getSnapshot)
 }

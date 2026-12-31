@@ -906,7 +906,7 @@ export function SyncProvider(props: {
 }
 
 export { useSyncRuntime } from "./sync-runtime-context"
-export { useAllSessionStatuses, useAllLiveSessions, useLiveSessionsExcluding, useSessions, useSessionStartTimes, useParentSession, useSession, useSessionSelector, useLeadSessionSelector, useSessionDirectory } from "./live-session-hooks"
+export { useAllSessionStatuses, useAllLiveSessions, useLiveSessionsExcluding, useSessions, useSessionStartTimes, useParentSession, useSession, useSessionSelector, useSessionSelectorInStoreOrIndex, useLeadSessionSelector, useSessionDirectory } from "./live-session-hooks"
 export { MESSAGE_COMPLETION_STATUS_POLL_DELAY_MS, applySessionStatusSnapshot, maybePollStatusAfterMessageCompletion, needsSnapshotAfterStatusPoll } from "./session-status-recovery"
 export { setActiveSession, setExternallyViewedSession } from "./viewed-sessions"
 export { shouldTriggerStaleResync } from "./sync-watchdog-policy"

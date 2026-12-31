@@ -995,7 +995,10 @@ session's agent (history and record restores, `setAgent` from Settings or a
 directory snapshot) cannot replace an unsent pick either. Following moves the
 agent only (`setAgent(name, { keepModel: true })`): the session keeps running
 on its own model, so neither the agent's pinned nor its remembered model is
-applied, and Auto stays.
+applied, and Auto stays. History and fallback restores also keep the model
+when switching the agent, applying only an explicit saved or record model,
+so a missing model on the session never turns the previous chat's model into
+a manual session choice for the child.
 
 ### Why an agent pick waits for the send
 

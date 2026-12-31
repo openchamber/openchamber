@@ -2846,7 +2846,12 @@ reads a few fields of either goes through `useSessionSelector` or
 `useSessionMessagesSelector` with an equality for the derived value, never
 `useSession` or `useSessionMessages`. `useSessionDirectory` is one such
 selector. These read the directory store alone: pinned columns, machine moves and the
-mobile title depend on an unknown record staying unknown. The same holds for a directory's session list: `useSessions`
+mobile title depend on an unknown record staying unknown. A reader that must also
+see windowed child sessions held only in the global session index (the composer's
+model picker, which needs the child's own model and agent) opts in with
+`useSessionSelectorInStoreOrIndex` (same `select`/`isEqual` leaf contract), which
+falls back to a global-index record of the same directory when the directory
+store has none. The same holds for a directory's session list: `useSessions`
 changes on every streamed step, so a reader that needs when sessions started
 uses `useSessionStartTimes`, which changes only when a session is added or
 removed. A list that must ignore sessions another source already holds reads
