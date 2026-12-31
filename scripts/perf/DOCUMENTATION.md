@@ -1883,3 +1883,12 @@ per pair: an A/A run has an interval of about ±10% at 12 pairs, and a 3 ms task
 every 100 ms (+88%) reads `WORSE` at 8. A ±3% bound would need over 60 pairs. A
 small change therefore comes back without a verdict, and `--max-minutes` stops it
 early instead of spending an hour on the same answer.
+
+## Question card header regression
+
+`question-card-header.browser.test.mjs` renders the real `FormDock` and `PermissionDock` in the session activity card and on their own, inside a `<main>` and once without one, as in VS Code, with the UI stylesheet in an isolated Vite fixture; only their data hooks are stubbed, and no action is exercised (no reply, cancel or permission answer). It starts with four questions at 412×915 and 360×740 with touch: the title whole, four dots and two copy buttons inside the card, Dismiss and Next in reach. It then checks 1, 4 and 12 questions and permissions, long titles, a waiting count, a subagent badge, German and Arabic; long questions and the deferred-question notice; touch swipes that reach the buttons on 300 px high screens; the floating panel staying below the chat's top at 412×450 and 360×360; Next, Back and a dot showing the new question; where the browser knows `field-sizing`, an answer box whose caret line stays on screen through new lines and a paste of 18 while the screen is low, with the text staying put when it grows; the focused box staying in view as a 412×915 screen shrinks in one step or several, and on a very low screen where only the card around the text still shrinks; a reader who scrolled away from the focused box staying put as the screen gets lower; and one header row at 1280×800. It stays on loopback and stops what it started.
+
+```bash
+node --test scripts/perf/question-card-header.browser.test.mjs
+OPENCHAMBER_TEST_CHROME=/path/to/chrome node --test scripts/perf/question-card-header.browser.test.mjs
+```

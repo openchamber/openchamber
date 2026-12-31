@@ -21,7 +21,8 @@ import { ActivityDisclosure, useSessionActivity } from './composer/ui/activityDi
 import { useIsRequestFromSubagent } from './requestSource';
 import * as sessionActions from '@/sync/session-actions';
 import { agentUnavailableFrom, connectionLostMessage, isFormRequestNotFoundError } from '@/sync/form-request-error';
-import { useMobileAutocompleteMaxHeight } from './useMobileAutocompleteMaxHeight';
+import { useRevealFocusedOnShrink } from '@/hooks/useRevealFocusedOnShrink';
+import { useStepFromFirstLine } from '@/hooks/useStepFromFirstLine';
 import { FormDockModeContext, formWaitingBlockId } from './formsInChat';
 import { FormCopyButtons } from './FormCopyButtons';
 import { FormFieldControl } from './FormFieldControl';
@@ -232,19 +233,14 @@ const FormDockPanel: React.FC<{
     const canSubmit = missing.length === 0;
     const lastStep = Math.max(0, shown.length - 1);
     const currentStep = Math.min(step, lastStep);
+    useStepFromFirstLine(bodyRef, currentStep);
     const currentField = shown[currentStep];
     const answered = React.useMemo(() => shown.map((field) => isFieldAnswered(field, values)), [shown, values]);
     const allAnswered = answered.every(Boolean);
     const offline = useChatActionUnavailable();
     const submitEnabled = !offline && !isResponding && allAnswered;
 
-    const availableMaxHeight = useMobileAutocompleteMaxHeight(bodyRef, !collapsed, 320);
-
-    React.useLayoutEffect(() => {
-        const focused = document.activeElement;
-        if (!focused || !bodyRef.current?.contains(focused)) return;
-        focused.scrollIntoView({ block: 'nearest' });
-    }, [availableMaxHeight]);
+    useRevealFocusedOnShrink(bodyRef, !collapsed);
 
     const updateValue = React.useCallback((key: string, patch: Partial<FormValues[string]>) => {
         setValues((previous) => ({ ...previous, [key]: { ...valueOf(previous, key), ...patch } }));
@@ -372,8 +368,9 @@ const FormDockPanel: React.FC<{
             role="dialog"
             ariaLabel={title}
             compact={collapsed}
+            request={!collapsed}
             holdReserve={collapse === 'reading'}
-            header={<>
+            header={<div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2">
                 <Tooltip>
                 <TooltipTrigger asChild>
                 <button
@@ -381,63 +378,67 @@ const FormDockPanel: React.FC<{
                     onClick={toggleCollapsed}
                     aria-expanded={!collapsed}
                     aria-label={collapsed ? t('chat.formDock.expandAria') : t('chat.formDock.collapseAria')}
-                    className="flex min-w-0 flex-1 items-center gap-2 text-start text-muted-foreground transition-colors hover:text-foreground"
+                    className="flex min-w-0 flex-auto items-center gap-2 text-start text-muted-foreground transition-colors hover:text-foreground"
                 >
                     <Icon name="question" className="size-3.5 shrink-0 text-primary" />
                     <Icon name={collapsed ? 'arrow-up-s' : 'arrow-down-s'} className="size-4 shrink-0" />
-                    <span dir="auto" className="typography-ui-label min-w-0 truncate oc-ui-start-align text-foreground">{title}</span>
-                    {isFromSubagent ? (
-                        <span className="typography-micro shrink-0 rounded bg-foreground/5 px-1.5 py-0.5 text-muted-foreground">
-                            {t('chat.formCard.fromSubagent')}
-                        </span>
-                    ) : null}
-                    {(!disclosure || shown.length > 1) && <span className="typography-micro shrink-0 tabular-nums text-muted-foreground">
-                        {t('chat.formDock.progress', { current: String(currentStep + 1), total: String(shown.length) })}
-                    </span>}
+                    <span className="flex min-w-0 flex-wrap items-center gap-x-2">
+                        <span dir="auto" className="typography-ui-label min-w-0 truncate oc-ui-start-align text-foreground">{title}</span>
+                        {isFromSubagent ? (
+                            <span className="typography-micro shrink-0 rounded bg-foreground/5 px-1.5 py-0.5 text-muted-foreground">
+                                {t('chat.formCard.fromSubagent')}
+                            </span>
+                        ) : null}
+                        {(!disclosure || shown.length > 1) && <span className="typography-micro shrink-0 tabular-nums text-muted-foreground">
+                            {t('chat.formDock.progress', { current: String(currentStep + 1), total: String(shown.length) })}
+                        </span>}
+                    </span>
                 </button>
                 </TooltipTrigger>
                 <TooltipContent side="top" sideOffset={6}>{collapsed ? t('chat.formDock.expandAria') : t('chat.formDock.collapseAria')}</TooltipContent>
                 </Tooltip>
-                {!collapsed && (!disclosure || shown.length > 1) ? (
-                    <div className="flex shrink-0 items-center gap-1" role="tablist">
-                        {shown.map((field, index) => (
-                            <Tooltip key={field.key}>
-                                <TooltipTrigger asChild>
-                                    <button
-                                        type="button"
-                                        role="tab"
-                                        aria-selected={index === currentStep}
-                                        aria-label={t('chat.formDock.stepAria', { index: String(index + 1), title: stepLabel(field, index) })}
-                                        onClick={() => setStep(index)}
-                                        className="flex size-4 items-center justify-center"
-                                    >
-                                        <span
-                                            className={cn(
-                                                'block size-1.5 rounded-full transition-colors',
-                                                index === currentStep
-                                                    ? 'bg-foreground'
-                                                    : answered[index]
-                                                        ? 'bg-foreground/40'
-                                                        : 'bg-foreground/15',
-                                            )}
-                                        />
-                                    </button>
-                                </TooltipTrigger>
-                                <TooltipContent side="top" sideOffset={6}>{stepLabel(field, index)}</TooltipContent>
-                            </Tooltip>
-                        ))}
-                    </div>
-                ) : null}
-                {waiting > 0 ? (
-                    <span className="typography-micro shrink-0 text-muted-foreground">
-                        {t('chat.formDock.waiting', { count: String(waiting) })}
-                    </span>
-                ) : null}
-                <FormCopyButtons form={form} />
-            </>}
+                <div className="ms-auto flex flex-wrap items-center justify-end gap-x-2">
+                    {!collapsed && (!disclosure || shown.length > 1) ? (
+                        <div className="flex flex-wrap items-center justify-end gap-1" role="tablist">
+                            {shown.map((field, index) => (
+                                <Tooltip key={field.key}>
+                                    <TooltipTrigger asChild>
+                                        <button
+                                            type="button"
+                                            role="tab"
+                                            aria-selected={index === currentStep}
+                                            aria-label={t('chat.formDock.stepAria', { index: String(index + 1), title: stepLabel(field, index) })}
+                                            onClick={() => setStep(index)}
+                                            className="flex size-4 items-center justify-center"
+                                        >
+                                            <span
+                                                className={cn(
+                                                    'block size-1.5 rounded-full transition-colors',
+                                                    index === currentStep
+                                                        ? 'bg-foreground'
+                                                        : answered[index]
+                                                            ? 'bg-foreground/40'
+                                                            : 'bg-foreground/15',
+                                                )}
+                                            />
+                                        </button>
+                                    </TooltipTrigger>
+                                    <TooltipContent side="top" sideOffset={6}>{stepLabel(field, index)}</TooltipContent>
+                                </Tooltip>
+                            ))}
+                        </div>
+                    ) : null}
+                    {waiting > 0 ? (
+                        <span className="typography-micro shrink-0 text-muted-foreground">
+                            {t('chat.formDock.waiting', { count: String(waiting) })}
+                        </span>
+                    ) : null}
+                    <FormCopyButtons form={form} />
+                </div>
+            </div>}
         >
             {!collapsed ? (
-                <div onKeyDown={handlePanelKeyDown} onFocus={trackAnswerFocus} onBlur={trackAnswerFocus}>
+                <div className="oc-request-body" onKeyDown={handlePanelKeyDown} onFocus={trackAnswerFocus} onBlur={trackAnswerFocus}>
                     {recovered ? (
                         <div className="typography-micro mx-1.5 mb-1 rounded bg-[var(--status-warning-background)] px-2 py-1.5 text-[var(--status-warning-text)]">
                             {t(recovered.evidence === 'deferred-on-send' ? 'chat.formCard.deferredNotice' : 'chat.formCard.recoveredNotice')}
@@ -445,9 +446,7 @@ const FormDockPanel: React.FC<{
                     ) : null}
                     <ScrollableOverlay
                         ref={bodyRef}
-                        outerClassName="max-h-[50vh]"
-                        outerStyle={availableMaxHeight === undefined ? undefined : { maxHeight: Math.max(120, availableMaxHeight - 96) }}
-                        className="overscroll-contain px-1.5"
+                        className="px-1.5"
                         disableHorizontal
                     >
                         {currentField ? (

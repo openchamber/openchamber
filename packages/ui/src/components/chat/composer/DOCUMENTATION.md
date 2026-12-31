@@ -170,6 +170,10 @@ composer back to the parent session, so the parent's own request takes the
 dock and the strip returns once it is answered (`btwHoldsDock`).
 The frame also owns the header row through its `header` and `compact` props;
 callers supply controls and content, not their own header padding.
+`FormDock` and `PermissionDock` wrap that row, because their step dots and
+copy buttons are 36px each on a touch screen: when the title and the controls
+do not fit side by side, the controls take a second row, the subagent badge and
+the counter move under the title before a word of it breaks, and many dots wrap.
 
 `GlassPopupMotion` gives the frame and the autocomplete pickers one enter and exit motion, mostly a fade with a short
 rise from below and no scale (from the wrapper's corner, scaling read as a
@@ -258,13 +262,28 @@ in a chat pinned in the side panel (`resolveFormsInChat`); an empty or
 loading session, an expanded composer and a pinned chat show the dock as
 before.
 
-On a phone the dock's body is clamped to the room above the keyboard
-(`useMobileAutocompleteMaxHeight`), up to the top of `<main>`; the lead
-digest bound is `/btw`'s alone. iOS Safari raises the keyboard after the
-answer box takes focus, so the clamp shrinks the body under a box Safari has
+On a phone the room above the keyboard is measured
+(`useMobileAutocompleteMaxHeight`), up to the top of `<main>`; the floating
+panel is capped like `/btw`'s frame, below any pinned strip. iOS Safari raises the keyboard after the
+answer box takes focus, so the dock shrinks under a box Safari has
 already revealed, and Safari does not reveal it again until the first
-keystroke. The dock therefore scrolls the focused field back into view
-whenever that height changes.
+keystroke. The dock therefore scrolls the focused field back into view when its
+text, or the request around it, gets lower and the field was at least partly in
+view before; the request is watched too because on a very low screen the text
+stops at its floor (`useRevealFocusedOnShrink`).
+
+An open question or permission is a column, in the session activity card and
+in its floating panel alike (`ComposerFloatingPanel`'s `request`, the
+`oc-request` rules in `sessionActivity.css`): header, notice and buttons keep
+their height, and the text alone shrinks and scrolls. The column is no taller
+than the card, or than the room above the composer. On a screen too low for the
+text's floor, the request scrolls, and no scroller inside holds a swipe back.
+The answer box sizes itself in layout (`field-sizing`), so the browser keeps its
+own caret in view; where that is unknown, `AutoGrowTextarea` sets its height.
+The dock scrolls a focused box into view only when its text or the request gets
+lower, not when they grow and not when the reader had scrolled away from it, and
+after Next, Back or a dot it shows the new question's first line.
+`scripts/perf/question-card-header.browser.test.mjs` measures this.
 
 ### Why questions in the chat sit at the end of the transcript and the dock keeps a line
 
