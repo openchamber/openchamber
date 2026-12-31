@@ -50,6 +50,7 @@ describe('useComposerFileIntake', () => {
     const heldForSend = () => sharedCalls.filter((call) => call.options?.saveOnSend === 'reference').map((call) => call.name);
 
     let selection: { start: number; end: number } | null;
+    let mountedEditor: React.RefObject<unknown>;
 
     const editor = {
         getValue: () => draft,
@@ -62,11 +63,12 @@ describe('useComposerFileIntake', () => {
     const Harness = () => {
         const offerIdRef = React.useRef(0);
         const composerRef = React.useRef(editor);
+        mountedEditor = composerRef;
         const [composerText] = React.useState(() => ({ ...createComposerText(''), get: () => draft }));
         // SAFETY: the hook reads only the members these fakes provide; the rest of each dependency is never touched.
         const dependencies: Parameters<typeof useComposerFileIntake>[0] = {
             editorState: { composerRef } as never,
-            draftText: { composerText },
+            draftText: { composerText, setMessage: (value: string) => { draft = value; } },
             i18n: { t: ((key: string, vars?: Record<string, string>) => `${key}${vars ? JSON.stringify(vars) : ''}`) as never },
             attachmentWork: {
                 pendingPastedAttachmentFilenamesRef: { current: reservedNames },
@@ -99,8 +101,11 @@ describe('useComposerFileIntake', () => {
                         const landed: AttachedFile = { id: file.name, file, dataUrl: '', mimeType: file.type, filename: file.name, size: file.size, source: 'local' };
                         useInputStore.getState().restoreAttachedFiles([landed], target ?? null);
                     }
-                    attached.push(file.name);
-                    onAttached?.([{ filename: file.name, agentPath: pathReferences.get(file.name) }]);
+                    const isHeic = file.type === 'image/heic';
+                    if (isHeic && gate) await gate;
+                    const filename = isHeic ? file.name.replace(/\.heic$/, '.jpg') : file.name;
+                    attached.push(filename);
+                    onAttached?.([{ filename, agentPath: pathReferences.get(file.name) }]);
                     return true;
                 },
             } as never,
@@ -650,6 +655,47 @@ describe('useComposerFileIntake', () => {
             expect(sharedCalls).toEqual([]);
             expect(attached).toEqual(['image-1.png']);
             expect(writes).toEqual([]);
+        });
+    });
+
+    describe('a HEIC picked with the message box folded', () => {
+        const heic = (name: string) => new File(['heic'], name, { type: 'image/heic' });
+        const sent = () => attachmentsCitedIn(draft, attached.map((filename) => ({ filename }))).map((file) => file.filename);
+        let converted: () => void;
+
+        beforeEach(() => {
+            mountedEditor.current = null;
+            gate = new Promise((resolve) => { converted = resolve; });
+        });
+
+        const pickThenConvert = async (files: File[], meanwhile: () => void = () => undefined) => {
+            let picking: Promise<void> | undefined;
+            await act(async () => { picking = intake?.attachFilesWithCitation(files); });
+            meanwhile();
+            converted();
+            await act(async () => { await picking; });
+        };
+
+        test('the text names the converted file, so a send takes it', async () => {
+            await pickThenConvert([heic('photo.heic')]);
+            expect(draft).toBe('[photo.jpg]');
+            expect(sent()).toEqual(['photo.jpg']);
+        });
+
+        test('text typed around the name stays', async () => {
+            await pickThenConvert([heic('photo.heic')], () => { draft = `see ${draft} here`; });
+            expect(draft).toBe('see [photo.jpg] here');
+        });
+
+        test('two at once are both renamed', async () => {
+            await pickThenConvert([heic('one.heic'), heic('two.heic')]);
+            expect(draft).toBe('[one.jpg] [two.jpg]');
+            expect(sent()).toEqual(['one.jpg', 'two.jpg']);
+        });
+
+        test('a name deleted during the conversion is not put back', async () => {
+            await pickThenConvert([heic('photo.heic')], () => { draft = 'never mind'; });
+            expect(draft).toBe('never mind');
         });
     });
 
