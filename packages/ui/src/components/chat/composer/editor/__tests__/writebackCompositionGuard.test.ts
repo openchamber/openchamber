@@ -83,11 +83,30 @@ describe('composer value writeback composition guard (issue #2527)', () => {
         await act(async () => view.dispatch({ changes: { from: view.state.doc.length, insert: ' typed' }, userEvent: 'input.type.compose' }));
         await endComposition();
         expect(view.state.doc.toString()).toBe('other draft');
+        expect(changes.at(-1)).toMatchObject({ value: 'other draft', fromValueProp: true, fromOtherDraft: true });
         await act(async () => { undo(view); });
         expect(view.state.doc.toString()).toBe('other draft');
         await render('replacement', 4, 1);
         expect(view.state.doc.toString()).toBe('replacement');
-        expect(changes.at(-1)).toMatchObject({ value: 'replacement', fromValueProp: true });
+        expect(changes.at(-1)).toMatchObject({ value: 'replacement', fromValueProp: true, fromOtherDraft: false });
+    }));
+
+    test('another draft write followed by a same-draft write keeps the held switch marked', () => withEditorDom(async ({ browser, host, changes, render }) => {
+        await render('draft', 0);
+        const content = host.querySelector<HTMLElement>('.cm-content');
+        if (!content) throw new Error('Composer not mounted');
+        await act(async () => content.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true })));
+        await render('other draft', 1, 1);
+        await render('other draft updated', 2, 1);
+        await act(async () => {
+            content.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true }));
+            await browser.happyDOM.waitUntilComplete();
+        });
+        expect(changes.at(-1)).toMatchObject({
+            value: 'other draft updated',
+            fromValueProp: true,
+            fromOtherDraft: true,
+        });
     }));
 
     test('a Send waiting for the editor to read pending input waits for the frame that reads it, not early layout reads', () => withEditorDom(async ({ browser, host, editor, render }) => {

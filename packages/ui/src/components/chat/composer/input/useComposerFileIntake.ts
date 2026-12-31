@@ -8,6 +8,7 @@ import type { useComposerAttachmentWork } from './useComposerAttachmentWork';
 import type { useComposerLargePasteState } from './useComposerLargePasteState';
 import type { useComposerMobileShell } from './useComposerMobileShell';
 import React from 'react';
+import { ChangeSet } from '@codemirror/state';
 import { createStore, type StoreApi } from 'zustand/vanilla';
 import { useUIStore } from '@/stores/useUIStore';
 import { pathForDroppedFile } from '@/lib/desktop';
@@ -38,10 +39,10 @@ export type SharedAttachOptions = {
 
 type Dependencies = {
     editorState: Pick<ReturnType<typeof useComposerEditorState>, 'composerRef'>;
-    draftText: Pick<ReturnType<typeof useComposerDraftText>, 'composerText'>;
+    draftText: Pick<ReturnType<typeof useComposerDraftText>, 'composerText' | 'setMessage'>;
     i18n: Pick<ReturnType<typeof useI18n>, 't'>;
     attachmentWork: Pick<ReturnType<typeof useComposerAttachmentWork>, 'pendingPastedAttachmentFilenamesRef' | 'pendingAttachWorkRef'>;
-    editorActions: Pick<ReturnType<typeof useComposerEditorActions>, 'insertTextAtSelection'>;
+    editorActions: Pick<ReturnType<typeof useComposerEditorActions>, 'insertTextAtSelection' | 'pendingImageCitations'>;
     selection: Pick<ReturnType<typeof useComposerSelection>, 'currentModelMetadata' | 'btwModelMetadata'>;
     sessionScope: Pick<ReturnType<typeof useComposerSessionScope>, 'addAttachedFile' | 'chatDraftIdentity' | 'attachedFiles' | 'isBtwActive' | 'newSessionDraft' | 'newSessionDraftOpen'>;
     largePasteState: Pick<ReturnType<typeof useComposerLargePasteState>, 'largeTextPasteOfferIdRef' | 'setLargeTextPasteOffer'>;
@@ -155,10 +156,10 @@ export function useComposerFileIntake({
     editorState, draftText, i18n, attachmentWork, editorActions, selection, sessionScope, largePasteState, mobileShell: mobileShellState,
 }: Dependencies) {
     const { composerRef } = editorState;
-    const { composerText } = draftText;
+    const { composerText, setMessage } = draftText;
     const { t } = i18n;
     const { pendingPastedAttachmentFilenamesRef, pendingAttachWorkRef } = attachmentWork;
-    const { insertTextAtSelection } = editorActions;
+    const { insertTextAtSelection, pendingImageCitations } = editorActions;
     const { currentModelMetadata } = selection;
     const { addAttachedFile, chatDraftIdentity, attachedFiles } = sessionScope;
     const { largeTextPasteOfferIdRef, setLargeTextPasteOffer } = largePasteState;
@@ -178,7 +179,7 @@ export function useComposerFileIntake({
     const insertCitationAtSelection = React.useCallback((
         citationText: string,
         leadingText: string,
-        options?: { spaceAtEnd?: boolean },
+        options?: { spaceAtEnd?: boolean; pendingImages?: string[] },
     ) => {
         if (!citationText && !leadingText) return;
         keepSelectedText();
@@ -194,7 +195,19 @@ export function useComposerFileIntake({
         );
         const linkEnd = options?.spaceAtEnd && after ? insertionText.trimEnd().length : undefined;
         insertTextAtSelection(insertionText, getFileMentionInputSourceForInsertedText(insertionText), linkEnd);
-    }, [insertTextAtSelection, keepSelectedText, composerText, composerRef]);
+        if (options?.pendingImages) {
+            const inserted = editor ? insertionText.replace(/\r\n?/g, '\n') : insertionText;
+            const offset = inserted.lastIndexOf(citationText);
+            const leadingSpace = leadingText ? !/\s$/.test(leadingText) : offset > 0;
+            pendingImageCitations.track(
+                options.pendingImages,
+                caret + offset,
+                leadingSpace,
+                inserted.endsWith(' '),
+                editor?.getValue() ?? composerText.get(),
+            );
+        }
+    }, [insertTextAtSelection, keepSelectedText, composerText, composerRef, pendingImageCitations]);
 
     const saveImageCopies = useUIStore((state) => state.attachmentSaveMode !== 'none');
 
@@ -203,11 +216,9 @@ export function useComposerFileIntake({
     const renameCitation = React.useCallback((from: string, to: string) => {
         const editor = composerRef.current;
         if (!editor) return;
-        const citation = `[${from}]`;
-        const text = editor.getValue();
-        const start = text.lastIndexOf(citation);
-        if (start >= 0) editor.replaceRange(start, start + citation.length, `[${to}]`);
-    }, [composerRef]);
+        const range = pendingImageCitations.take(from, editor.getValue());
+        if (range) editor.replaceRange(range.from, range.to, `[${to}]`);
+    }, [composerRef, pendingImageCitations]);
 
     const attachFilesWithCitationNow = React.useCallback(async (
         files: File[],
@@ -246,25 +257,54 @@ export function useComposerFileIntake({
             : { saveOnSend: imageSaveMode === 'instead' ? 'reference' : 'copy' };
         const assignedImageNames = assignImageAttachmentFilenames(imageFiles, usedNames());
         for (const filename of assignedImageNames) pendingPastedAttachmentFilenamesRef.current.add(filename);
-        insertCitation(assignedImageNames, leadingText);
+        insertCitationAtSelection(buildAttachmentCitationText(assignedImageNames), leadingText, { pendingImages: assignedImageNames });
 
-        for (let index = 0; index < imageFiles.length; index += 1) {
-            const filename = assignedImageNames[index];
-            const file = renameFileForAttachmentCitation(imageFiles[index], filename);
-            try {
-                attached = (await addAttachedFile(file, undefined, ([landed]) => {
-                    if (landed && landed.filename.toLowerCase() !== filename.toLowerCase()) renameCitation(filename, landed.filename);
-                }, withNativePath(imageFiles[index], file, imageOptions))) || attached;
-            } catch (error) {
-                console.error('Clipboard image attach failed', error);
-                toast.error(error instanceof Error ? error.message : t('chat.chatInput.toast.clipboardAttachFailed'));
-            } finally {
-                pendingPastedAttachmentFilenamesRef.current.delete(filename);
+        const settleImage = (name: string, accepted: boolean) => {
+            pendingPastedAttachmentFilenamesRef.current.delete(name);
+            const editor = composerRef.current;
+            const text = editor?.getValue() ?? composerText.get();
+            const range = pendingImageCitations.settle(name, text);
+            if (accepted || !range) return;
+            const { from, to } = range;
+            const changes = ChangeSet.of({ from, to }, text.length);
+            if (editor) {
+                const { start, end } = editor.getSelection();
+                editor.replaceRange(from, to, '', changes.mapPos(start), changes.mapPos(end));
+            } else {
+                const next = text.slice(0, from) + text.slice(to);
+                pendingImageCitations.applyChange({ changes, value: next, fromValueProp: false });
+                setMessage(next);
             }
-            if (useInputStore.getState().attachmentDraftKey !== attachmentDraftKey) {
-                for (const rest of assignedImageNames.slice(index + 1)) pendingPastedAttachmentFilenamesRef.current.delete(rest);
-                return;
+        };
+
+        let cancelled = false;
+        const pending = new Set(assignedImageNames);
+        const unsubscribe = imageFiles.length ? useInputStore.subscribe((state) => {
+            if (state.attachmentDraftKey === attachmentDraftKey || cancelled) return;
+            cancelled = true;
+            for (const name of [...pending].reverse()) settleImage(name, false);
+        }) : undefined;
+
+        try {
+            for (const [index, image] of imageFiles.entries()) {
+                const filename = assignedImageNames[index];
+                let accepted = false;
+                try {
+                    const file = renameFileForAttachmentCitation(image, filename);
+                    accepted = await addAttachedFile(file, undefined, ([landed]) => {
+                        if (landed && landed.filename.toLowerCase() !== filename.toLowerCase()) renameCitation(filename, landed.filename);
+                    }, withNativePath(image, file, imageOptions));
+                } catch (error) {
+                    console.error('Clipboard image attach failed', error);
+                    toast.error(error instanceof Error ? error.message : t('chat.chatInput.toast.clipboardAttachFailed'));
+                }
+                if (cancelled) return;
+                attached ||= accepted;
+                pending.delete(filename);
+                settleImage(filename, accepted);
             }
+        } finally {
+            unsubscribe?.();
         }
 
         const attachedOtherNames: string[] = [];
@@ -302,7 +342,7 @@ export function useComposerFileIntake({
         if (files.length > 0 && !attached && !reported) {
             toast.error(t('chat.chatInput.toast.attachFileFailed'));
         }
-    }, [addAttachedFile, chatDraftIdentity, imageSaveMode, insertCitationAtSelection, renameCitation, t, composerText, composerRef, pendingPastedAttachmentFilenamesRef]);
+    }, [addAttachedFile, chatDraftIdentity, imageSaveMode, insertCitationAtSelection, renameCitation, t, composerText, composerRef, pendingPastedAttachmentFilenamesRef, pendingImageCitations, setMessage]);
 
     const attachNowRef = React.useRef(attachFilesWithCitationNow);
     attachNowRef.current = attachFilesWithCitationNow;

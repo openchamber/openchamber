@@ -62,7 +62,7 @@ describe('composer change reports text set through the value prop', () => {
     test('a prompt handed in through value is marked as set by the app', async () => {
         await render(conflictPrompt);
         expect(changes).toHaveLength(1);
-        expect(changes[0]).toMatchObject({ value: conflictPrompt, fromValueProp: true });
+        expect(changes[0]).toMatchObject({ value: conflictPrompt, fromValueProp: true, fromOtherDraft: false });
     });
 
     test('text inserted at the caret is not marked', async () => {
@@ -88,10 +88,12 @@ describe('composer change reports text set through the value prop', () => {
     test('undo stops at a value from another draft and walks through one draft', async () => {
         await act(async () => editor.current?.insertText('first session'));
         await render('second session', 1, 1);
+        expect(changes.at(-1)).toMatchObject({ value: 'second session', fromValueProp: true, fromOtherDraft: true });
         await undoOnce();
         expect(editor.current?.getValue()).toBe('second session');
 
         await render('second session with a chip', 2, 1);
+        expect(changes.at(-1)).toMatchObject({ value: 'second session with a chip', fromValueProp: true, fromOtherDraft: false });
         await undoOnce();
         expect(editor.current?.getValue()).toBe('second session');
     });

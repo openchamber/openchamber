@@ -1057,6 +1057,9 @@ and bumps `valueRevision` on `ComposerEditor`. The editor's `value` prop is
 current text; the revision makes the editor write a value equal to the one it
 last rendered with, which happens because typing no longer renders it (type
 after a render, then the app restores the text of that render).
+Same-draft value-prop writes keep the change identified as an app write, so
+transient occurrence tracking such as pending image citations relocates across
+the unchanged text instead of trusting the whole-document replacement.
 
 ### Why a write during IME composition waits for its end and is not dropped
 
@@ -1119,6 +1122,8 @@ through other sessions' drafts. `setMessage(text, { otherDraft: true })` bumps
 (`emptyUndoHistory`: CodeMirror keeps a history field through a reconfigure
 that still includes it, so the history compartment is reconfigured to nothing
 and back).
+The change also reports `fromOtherDraft`, allowing transient same-draft
+trackers to clear instead of relocating an old occurrence into the new draft.
 The draft switch in `useComposerDraft` passes it, except when the draft on
 screen moves to a new identity (a new-session draft becoming its session, a
 `/btw` draft reaching its fork through `migrateDraft`), so undo of what was

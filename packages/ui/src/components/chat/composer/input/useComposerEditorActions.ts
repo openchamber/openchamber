@@ -31,6 +31,7 @@ import { takeShareLink } from '../../sharePages/received/takeShareLink';
 import { usePlaceholderFitsOneLine } from '../../composer/ui/usePlaceholderFitsOneLine';
 import { MAX_MOBILE_COMPOSER_LINES, MAX_VISIBLE_COMPOSER_LINES, MOBILE_COMPOSER_BOUND_GAP_PX } from './composerInputLimits';
 import { continuesSessionMention } from './composerMentionTokens';
+import { PendingImageCitations } from './pendingImageCitations';
 
 type Dependencies = {
     preferences: Pick<ReturnType<typeof useComposerPreferences>, 'isMobile' | 'largeTextPasteBehavior'>;
@@ -235,12 +236,16 @@ export function useComposerEditorActions({
         setOpenSharedPageKey(composerReferenceKey(reference));
     }, [setOpenSharedPageKey, updateLinkedReferences]);
 
-    const handleComposerChange = ({ value, settledValue, selection, changes, fromPaste, insertedText, fromValueProp }: ComposerChange) => {
+    const [pendingImageCitations] = React.useState(() => new PendingImageCitations());
+    const handleComposerChange = ({ value, settledValue, selection, changes, fromPaste, insertedText, fromValueProp, fromOtherDraft }: ComposerChange) => {
         const pastedSessionId = pastedSessionIds.applyChange({ value, changes, fromPaste, fromValueProp });
         if (pastedSessionId) void linkPastedSessionId(pastedSessionId);
         if (fromValueProp) {
+            if (fromOtherDraft) pendingImageCitations.clear();
+            else pendingImageCitations.applyChange({ changes, value, fromValueProp: true });
             mentionCompletion.clear();
         } else {
+            pendingImageCitations.applyChange({ changes, value, fromValueProp: false });
             mentionCompletion.applyChange(changes, completingMentionRef.current);
         }
         if (largeTextPasteBehavior === 'inline-double-paste') {
@@ -317,7 +322,7 @@ export function useComposerEditorActions({
     }, [clearDropTextSuppression, clearFileMentionPasteSuppression]);
 
     return {
-        handleCycleAgent, insertTextAtSelection, updateAutocompleteState, markFileMentionPasteSuppression, attachShareLink,
+        handleCycleAgent, insertTextAtSelection, pendingImageCitations, updateAutocompleteState, markFileMentionPasteSuppression, attachShareLink,
         clearDropTextSuppression, scheduleDropTextSuppressionExpiry, handleCycleThinking,
         handleOpenThinkingPanel, handleComposerChange, updateAutocompleteOverlayPosition, handleAbort,
         autocompleteOverlayPosition, dictationHeightHostRef, dictationContentHeight, dictationHeightLimit,

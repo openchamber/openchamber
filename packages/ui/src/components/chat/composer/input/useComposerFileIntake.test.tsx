@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, jest, spyOn, test } from 'bun:test';
 import { Window } from 'happy-dom';
+import { ChangeSet } from '@codemirror/state';
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 
@@ -12,7 +13,7 @@ import { getRuntimeKey } from '@/lib/runtime-switch';
 import { fileCommentKey, fileCommentStore } from '@/lib/unfinishedComments';
 import { attachmentsCitedIn } from '@/lib/attachmentIdentity';
 import { useConfigStore } from '@/stores/useConfigStore';
-import { getChatDraftIdentityKey, type ChatDraftIdentity } from '@/lib/chatDraftPersistence';
+import { getChatDraftIdentityKey, readChatDraft, type ChatDraftIdentity } from '@/lib/chatDraftPersistence';
 import type { LargeTextPasteChoiceAction, LargeTextPasteChoiceKind } from '../ui/LargeTextPasteChoice';
 import { useComposerFileIntake, useComposerVideoOffer, videoDraftKey } from './useComposerFileIntake';
 import { useSessionUIStore } from '@/sync/session-ui-store';
@@ -20,6 +21,8 @@ import type { AttachedFile } from '@/stores/types/sessionTypes';
 import { I18nProvider } from '@/lib/i18n';
 import type { DownscaleReply } from '@/lib/video/downscale';
 import { createComposerText } from '../state/composerText';
+import { useComposerDraft } from '../state/useComposerDraft';
+import { PendingImageCitations } from './pendingImageCitations';
 import { AttachmentDownscaleRow } from './AttachmentDownscaleRow';
 
 type Offer = { id: number; kind: LargeTextPasteChoiceKind; resolve: (action: LargeTextPasteChoiceAction, explicitlyChosen: boolean, typedText?: string) => void; onDismiss?: () => void };
@@ -50,32 +53,55 @@ describe('useComposerFileIntake', () => {
     const heldForSend = () => sharedCalls.filter((call) => call.options?.saveOnSend === 'reference').map((call) => call.name);
 
     let selection: { start: number; end: number } | null;
+    let pendingImageCitations: PendingImageCitations;
 
     const editor = {
         getValue: () => draft,
         getSelection: () => selection ?? { start: draft.length, end: draft.length },
         setSelection: (start: number, end = start) => { selection = { start, end }; },
-        replaceRange: (from: number, to: number, text: string) => { draft = draft.slice(0, from) + text + draft.slice(to); },
+        replaceRange: (from: number, to: number, text: string) => {
+            const next = draft.slice(0, from) + text + draft.slice(to);
+            pendingImageCitations.applyChange({
+                changes: ChangeSet.of({ from, to, insert: text }, draft.length),
+                value: next,
+                fromValueProp: false,
+            });
+            draft = next;
+        },
         focus: () => undefined,
     };
 
-    const Harness = () => {
+    const Draft = ({ text }: { text: ReturnType<typeof createComposerText> }) => {
+        useComposerDraft({
+            text, identity, initialDraft: { identity, text: '' },
+            confirmedMentionsRef: React.useRef(new Set<string>()),
+            setMessage: React.useCallback((value: string) => { draft = value; }, []),
+        });
+        return null;
+    };
+
+    const Harness = ({ withDraft = false, folded = false }: { withDraft?: boolean; folded?: boolean }) => {
         const offerIdRef = React.useRef(0);
         const composerRef = React.useRef(editor);
         const [composerText] = React.useState(() => ({ ...createComposerText(''), get: () => draft }));
         // SAFETY: the hook reads only the members these fakes provide; the rest of each dependency is never touched.
         const dependencies: Parameters<typeof useComposerFileIntake>[0] = {
-            editorState: { composerRef } as never,
-            draftText: { composerText },
+            editorState: { composerRef: folded ? { current: null } : composerRef } as never,
+            draftText: { composerText, setMessage: (value) => { draft = value; } },
             i18n: { t: ((key: string, vars?: Record<string, string>) => `${key}${vars ? JSON.stringify(vars) : ''}`) as never },
             attachmentWork: {
                 pendingPastedAttachmentFilenamesRef: { current: reservedNames },
                 pendingAttachWorkRef: { current: pendingWork },
             },
             editorActions: {
+                pendingImageCitations,
                 insertTextAtSelection: (text: string) => {
+                    if (folded) {
+                        draft += text;
+                        return;
+                    }
                     const { start, end } = editor.getSelection();
-                    draft = draft.slice(0, start) + text + draft.slice(end);
+                    editor.replaceRange(start, end, text);
                     selection = selection && { start: start + text.length, end: start + text.length };
                 },
             },
@@ -86,6 +112,7 @@ describe('useComposerFileIntake', () => {
                 newSessionDraft: { draftId: newDraftId },
                 attachedFiles: [],
                 addAttachedFile: async (file: File, target?: ChatDraftIdentity | null, onAttached?: (files: ReadonlyArray<{ filename: string; agentPath?: string }>) => void, options?: AddAttachedFileOptions) => {
+                    if (withDraft) return useInputStore.getState().addAttachedFile(file, target, onAttached, options);
                     if (file.type.startsWith('video/')) {
                         if (gate) await gate;
                         return useInputStore.getState().addAttachedFile(file, target, (files) => {
@@ -119,6 +146,7 @@ describe('useComposerFileIntake', () => {
         const video = useComposerVideoOffer(dependencies.editorState.composerRef, videoDraftKey(identity, newDraftId));
         return (
             <I18nProvider>
+                {withDraft && <Draft text={composerText} />}
                 {video && <AttachmentDownscaleRow offer={video} isMobile radius="12px" />}
             </I18nProvider>
         );
@@ -130,12 +158,16 @@ describe('useComposerFileIntake', () => {
 
     beforeEach(async () => {
         windowInstance = new Window({ url: 'http://localhost' });
-        Object.assign(globalThis, { window: windowInstance, document: windowInstance.document, navigator: windowInstance.navigator, IS_REACT_ACT_ENVIRONMENT: true });
+        Object.assign(globalThis, {
+            window: windowInstance, document: windowInstance.document, navigator: windowInstance.navigator,
+            Event: windowInstance.Event, CustomEvent: windowInstance.CustomEvent, IS_REACT_ACT_ENVIRONMENT: true,
+        });
         draft = '';
         selection = null;
         intake = null;
         offer = null;
         pendingWork = new Set();
+        pendingImageCitations = new PendingImageCitations();
         attached = [];
         errorToasts = [];
         infoToasts = [];
@@ -148,7 +180,7 @@ describe('useComposerFileIntake', () => {
         newDraftId = null;
         writes = [];
         writeResult = (files) => files.map(({ filename }) => ({ filename, path: `/oc-tmp/openchamber/abc/${filename}` }));
-        useInputStore.setState({ attachmentDraftKey: 'draft-a', attachedFiles: [] });
+        useInputStore.setState({ attachmentDraftKey: 'draft-a', attachedFiles: [], attachmentDrafts: new Map() });
         spies.push(
             spyOn(toast, 'loading').mockImplementation(() => 'saving'),
             spyOn(toast, 'dismiss').mockImplementation(() => 'saving'),
@@ -178,6 +210,99 @@ describe('useComposerFileIntake', () => {
         windowInstance.close();
     });
 
+    // Bun has File but no FileReader.
+    class DataUrlReader {
+        result = '';
+        onload?: () => void;
+        onerror?: () => void;
+        async readAsDataURL(file: File) {
+            if (file.name === 'photo.png' && gate) await gate;
+            if (file.name === 'bad.png') return this.onerror?.();
+            this.result = `data:${file.type};base64,${Buffer.from(await file.arrayBuffer()).toString('base64')}`;
+            this.onload?.();
+        }
+    }
+
+    describe('pending image citations', () => {
+        const originalRaf = globalThis.requestAnimationFrame;
+        const originalReader = Object.getOwnPropertyDescriptor(globalThis, 'FileReader');
+        beforeEach(() => {
+            globalThis.requestAnimationFrame = () => 0;
+            Object.defineProperty(globalThis, 'FileReader', { value: DataUrlReader, configurable: true });
+        });
+        afterEach(() => {
+            globalThis.requestAnimationFrame = originalRaf;
+            if (originalReader) Object.defineProperty(globalThis, 'FileReader', originalReader);
+            else Reflect.deleteProperty(globalThis, 'FileReader');
+        });
+        const photo = (name = 'photo.png') => new File(['photo'], name, { type: 'image/png' });
+        const show = async (target: ChatDraftIdentity, folded = false) => {
+            identity = target;
+            await act(async () => root.render(<Harness withDraft folded={folded} />));
+        };
+
+        for (const early of [true, false]) {
+            test(`returning ${early ? 'before' : 'after'} the read finishes leaves no citation for a cancelled photo`, async () => {
+                const source = { runtimeKey: 'runtime', directory: '/repo', sessionId: `photo-${early}` };
+                const other = { ...source, sessionId: `other-${early}` };
+                await show(source, true);
+                draft = 'Check this';
+                let release = () => {};
+                gate = new Promise((resolve) => { release = resolve; });
+                const work = intake?.attachFilesWithCitation([photo(), photo()]);
+                expect(draft).toBe('Check this [photo.png] [photo-2.png]');
+                await show(other, true);
+                draft = 'Other [photo.png]';
+                if (early) await show(source, true);
+                release();
+                await work;
+                if (!early) {
+                    expect(draft).toBe('Other [photo.png]');
+                    await show(source, true);
+                }
+                expect(draft).toBe('Check this');
+                expect(readChatDraft(source).text).toBe('Check this');
+                expect(useInputStore.getState().getAttachedFiles(source)).toEqual([]);
+                expect(useInputStore.getState().getAttachedFiles(other)).toEqual([]);
+                expect([...reservedNames]).toEqual([]);
+            });
+        }
+
+        test('a failed read removes only its own citation between edits and successful photos', async () => {
+            await show({ runtimeKey: 'runtime', directory: '/repo', sessionId: 'mixed' });
+            draft = 'Typed [bad.png]';
+            const work = intake?.attachFilesWithCitation([photo(), photo('bad.png'), photo()], 'pasted');
+            editor.replaceRange(0, 0, 'Before ');
+            editor.replaceRange(draft.length, draft.length, ' after [bad.png]');
+            await work;
+            expect(draft).toBe('Before Typed [bad.png] pasted [photo.png] [photo-2.png] after [bad.png]');
+            expect(useInputStore.getState().attachedFiles.map((file) => file.filename)).toEqual(['photo.png', 'photo-2.png']);
+        });
+
+        test('a thrown size error restores the words on both sides of the insertion', async () => {
+            await show({ runtimeKey: 'runtime', directory: '/repo', sessionId: 'oversize' });
+            spies.push(spyOn(console, 'error').mockImplementation(() => {}));
+            const file = photo();
+            Object.defineProperty(file, 'size', { value: 120 * 1024 * 1024 });
+            draft = 'unchanged';
+            editor.setSelection(2);
+            await intake?.attachFilesWithCitation([file]);
+            expect(draft).toBe('unchanged');
+            expect(errorToasts[0][0]).toContain('photo.png');
+            expect([...reservedNames]).toEqual([]);
+        });
+
+        test('deleting the pending citation and typing the same text keeps the new text', async () => {
+            await show({ runtimeKey: 'runtime', directory: '/repo', sessionId: 'edited' });
+            const work = intake?.attachFilesWithCitation([photo('bad.png')]);
+            editor.replaceRange(0, draft.length, '');
+            editor.replaceRange(0, 0, '[bad.png]');
+            await work;
+            expect(draft).toBe('[bad.png]');
+            expect(errorToasts).toEqual([['chat.chatInput.toast.attachFileFailed']]);
+        });
+    });
+
     describe('video compression choices', () => {
         const workers: EncoderWorker[] = [];
         class EncoderWorker {
@@ -187,15 +312,6 @@ describe('useComposerFileIntake', () => {
             postMessage() {}
             terminate() { this.terminated = true; }
             reply(data: DownscaleReply) { this.onmessage?.({ data }); }
-        }
-        // The attachment store reads small clips inline. Bun has File but no FileReader.
-        class DataUrlReader {
-            result = '';
-            onload?: () => void;
-            async readAsDataURL(file: File) {
-                this.result = `data:${file.type};base64,${Buffer.from(await file.arrayBuffer()).toString('base64')}`;
-                this.onload?.();
-            }
         }
         const capabilities = { Worker: EncoderWorker, VideoEncoder: class {}, VideoDecoder: class {} };
         const globals = { ...capabilities, FileReader: DataUrlReader };
