@@ -601,11 +601,13 @@ page and lets other clients pay only for the digest they already show.
   (`workTitle.by === 'user'`). Every other session keeps the rule that
   `work.name` never renames a session.
 - Sleep compaction runs only for an idle lead whose context is at least
-  200,000 tokens, or three quarters of a smaller window, once its provider cache
+  300,000 tokens, or three quarters of a smaller window, once its provider cache
   has run out (the model's cache lifetime plus 30 seconds; when the lifetime is
   unknown, 5 minutes for a Claude model and an hour for any other). The global
   `leadsAutoCompact` setting (Settings → Chat → Leads) turns off this sleep
-  compaction and the one at 160k tokens (`../agent-context/`).
+  compaction. A working lead is compacted only by OpenCode, when its window
+  fills: a fixed 160k limit was tried (2026-12) and compacted a lead on a
+  large window every few hours, down to 28 minutes after a model switch.
   It is read from `settings.json` on every sleep,
   before any other read or request, so turning it off stops a lead already
   waiting. A missing file or key means on; a read that fails skips that sleep

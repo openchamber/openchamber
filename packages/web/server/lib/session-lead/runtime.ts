@@ -13,7 +13,7 @@ import type { ArchiveOverlay } from '../session-index/index.js';
 import { noticeWhenSent } from '../opencode-trust/fetch-guard.js';
 import { createMessageId } from '../dispatch-results/message.js';
 
-export const SLEEP_COMPACTION_MIN_TOKENS = 200_000;
+export const SLEEP_COMPACTION_MIN_TOKENS = 300_000;
 const SLEEP_COMPACTION_WINDOW_SHARE = 0.75;
 const DEFAULT_CACHE_LIFETIME_MS = 60 * 60 * 1000;
 const CLAUDE_CACHE_LIFETIME_MS = 5 * 60 * 1000;
