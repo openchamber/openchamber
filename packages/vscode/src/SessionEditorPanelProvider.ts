@@ -1,4 +1,5 @@
 import * as vscode from 'vscode';
+import type { VSCodeDevicePreferences } from '../../ui/src/lib/vscodeDevicePreferences';
 import { randomUUID } from 'node:crypto';
 import { scheduleCachedStateRetries } from './webviewCachedStateRetry';
 import { handleBridgeMessage, type BridgeRequest, type BridgeResponse } from './bridge';
@@ -484,6 +485,16 @@ export class SessionEditorPanelProvider {
         type: 'command',
         command: 'settingsSynced',
         payload: settings,
+      });
+    }
+  }
+
+  public notifyDevicePreferencesSynced(changes: VSCodeDevicePreferences): void {
+    for (const entry of this._allPanels()) {
+      entry.panel.webview.postMessage({
+        type: 'command',
+        command: 'devicePreferencesSynced',
+        payload: changes,
       });
     }
   }

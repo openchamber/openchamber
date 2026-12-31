@@ -4,6 +4,8 @@
 
 `VSCodeApp` composes the shared runtime, theme and sync contexts for VS Code webviews. The extension host selects the root's `panelType` in its bootstrap document. `VSCodeLayout` owns chat/session navigation; `SettingsView` owns Settings pages and responsive navigation. The native panel lifecycle belongs to `packages/vscode/src`, documented there. `vscodeTrustReview.ts` hands a folder-trust review the extension host asks for to `VSCodeTrustReviewListener`, which shows the shared trust dialog through the same resume path as the panel's own Review and trust; a request that arrives before the listener mounts waits for it.
 
+`vscodeDevicePreferences.ts` keeps a VS Code webview's device-local controls in step with the extension host's copy (`packages/vscode/src/DOCUMENTATION.md`).
+
 `MobileShell` in `MobileApp` owns the phone and tablet surfaces, Settings among them.
 
 `mobileConnections` owns saved mobile instances and their connect, password and reconnect flows. The welcome screen and Instances are one view (`MobileConnectionsView`) over its controller. Runtime HTTP authentication remains in `lib/runtime-auth` and `lib/runtime-fetch`.
