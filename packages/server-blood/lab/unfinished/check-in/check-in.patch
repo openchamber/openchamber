@@ -1,0 +1,1877 @@
+diff --git a/packages/server-blood/domains/ocdispatch/DOCUMENTATION.md b/packages/server-blood/domains/ocdispatch/DOCUMENTATION.md
+index 00409b557b..21536e038f 100644
+--- a/packages/server-blood/domains/ocdispatch/DOCUMENTATION.md
++++ b/packages/server-blood/domains/ocdispatch/DOCUMENTATION.md
+@@ -12,7 +12,7 @@ Pass the canonical action and input from `occaller` separately from `Scope`. Bin
+ 
+ Use SESSION validation before dispatch. `.Denied` has no effects. For `.Dispatch`, pass the payload to the selected create, send or fork service. Use `parent` for the sender and for `operatorParentId` on `own` creates. Apply `lead` separately. Resolve folder, worktree destination and direction with the corresponding host services before admission. Scope the receipt to the authorized final directory. Keep the original input for CLI wait options. A CLI wait uses the live session service and timeout, never a result journal entry.
+ 
+-For `.Report`, supply the previous validated report, latest idle ID or `""` for confirmed empty history, and a fresh `running` array of work objects from the caller's own work probe. Null means work is unavailable, an empty array means nothing runs. Neither refuses a wait. An array makes unknown IDs in `waitingOn` a refusal and binds the wait to the rest. The reply to an empty array promises one check-in, so supply `running` only from a host that sends it. `dispatch_report` supplies none today. Merge the returned metadata patch with SESSION semantics, including null removal. Return `answer` only after a successful update under the session metadata lock. Recheck the same parent and operator-child link immediately before updating.
++For `.Report`, supply the previous validated report, latest idle ID or `""` for confirmed empty history, and a fresh `running` array of work objects from the caller's own work probe. Null means work is unavailable, an empty array means nothing runs. Neither refuses a wait. An array makes unknown IDs in `waitingOn` a refusal and binds the wait to the rest. The reply to an empty array promises one check-in, so supply `running` only from a host that sends it. `dispatch_report` reads it with `report_work`. Merge the returned metadata patch with SESSION semantics, including null removal. Return `answer` only after a successful update under the session metadata lock. Recheck the same parent and operator-child link immediately before updating.
+ 
+ ## Saving and replay
+ 
+@@ -31,7 +31,23 @@ An owned local prompt arms provider recovery. The scheduler checkpoints new reco
+ 
+ `standing` projects only direct local followers selected by the host. Read it under the result owner's lock after checking the profile, project, runtime, quarantine and generation. Recheck the generation and journal revision before publishing. Revision zero and missing entry state mean the checkpoint predates tracking or the clock is exhausted. Delivery may continue but no complete inventory can be issued from it.
+ 
+-Replay checks nested operator sessions and OpenCode's running background jobs of the child and its subagents. OpenCode can list a job as running after a restart that ended it, so the 30 minute limit bounds every hold. A failed read never starts a hold and never ends one. Status reminders, timed wait escalation, approval and watch batching, context accounting and assignment measurement require separate host integration.
++`own_work` in the host reads what a session can still be woken by: OpenCode's jobs, busy subagents, sessions whose results it expects, waits and workflow runs. OpenCode can list a job as running after a restart that ended it, so the shell route decides about commands and the 30 minute limit bounds every hold. A failed read never starts a hold and never ends one. Timed wait escalation, approval and watch batching and context accounting require separate host integration.
++
++## Check-ins and reminders
++
++`Check` holds what the server still owes one followed child: a message on its way, answers kept for a status, and the start of each grace period. The host stores the checks beside the journal in one file, so a cursor and the answer it passed are always saved together. `Journal.checks` drops them with the follower.
++
++For an idle child call `settled` on the history, then `decide` before `tick`. `Rest` ends the pass. `Tick` means `live` names what to deliver: call `tick`, then `dress`, which adds the kept answers, `lastReply` and the measured `assignment`. `Send` means the message to the child is in the check. Save it, post `wire` to the child's synthetic route, then call `admitted` on success or `drop` on 404. Any other reply leaves the same message for the next pass. After 409 repeat the same ID once, then `rotate` it once.
++
++- A completed turn without a status keeps its answer and sends one `no-status` reminder, whatever the child still runs. If the next turn has no status either, the answers go out as those of a held turn. A lead gets them at once, as a missing result.
++- While a wait stands and what it waits for runs, a turn without a status passes quietly. Its answer goes out with the next final status, the last three are kept.
++- An item of `waitingOn` that no longer runs is reported to the child once, 30 seconds after the server first saw that. A wait that names nothing gets one `nothing-runs` check-in, also over repeated reports of the same wait. Either counts as the reminder.
++- A new turn or report drops a message that was not taken yet. A failed read of the work, a shell or the inbox changes nothing.
++- A turn that took in a later message of the parent is delivered with its answer and wakes the parent, also during a wait. The parent's signature in the history shows which turn that is.
++- After `done` a lead hears about a turn only if the user or the parent asked for it. A remote owner gets it marked `leftover`.
++- An idle record that only ends a compaction is no turn.
++
++A server that did not run for two minutes starts a grace period again. The reminder names `openchamber_report`, so a child without that permission gets none.
+ 
+ ## Work for another computer
+ 
+diff --git a/packages/server-blood/domains/ocdispatch/checkin.blood b/packages/server-blood/domains/ocdispatch/checkin.blood
+new file mode 100644
+index 0000000000..9be5182ff3
+--- /dev/null
++++ b/packages/server-blood/domains/ocdispatch/checkin.blood
+@@ -0,0 +1,765 @@
++namespace ocdispatch
++
++priv const GRACE: u64 = 30000
++priv const HOLD: u64 = 1800000
++priv const REMINDER: str = "You ended your turn without a status. Call openchamber_report with state done, waiting, needs-decision or failed, then end your turn. Without a status your owner will see that you stopped without a result."
++priv const ASKS: str = "Something it runs waits on an answer or an approval right now."
++priv const RESUMED: str = "Your model step was interrupted."
++
++@derive(std.Json, Eq)
++priv struct Gone { id: str, at: u64 }
++
++// What the server still owes one followed child, beside its journal entry.
++// The message and its ID are saved before the first attempt to send it.
++@derive(std.Json, Eq)
++pub struct Check {
++    priv parent: str,
++    priv child: str,
++    priv reminded: bool = false,
++    priv unreported: bool = false,
++    priv completed: bool = false,
++    // Answers kept for the status the child was reminded to give.
++    priv kept: Vec<str> = [],
++    priv asked: bool = false,
++    // Answers of turns that passed quietly during a wait.
++    priv passed: Vec<str> = [],
++    priv gone: Vec<Gone> = [],
++    priv seen: u64 = 0,
++    // Start of the unbound wait that already had its check-in.
++    priv counted: u64 = 0,
++    priv message: str = "",
++    priv reason: str = "",
++    priv text: str = "",
++    priv wait: u64 = 0,
++    priv rotated: bool = false,
++}
++
++// What a session runs that can still wake it. `None` in place of this means
++// a read failed, which never counts as an end.
++pub struct Work {
++    pub running: Vec<str> = [],
++    pub items: Vec<std.json.Value> = [],
++    pub jobs: Vec<std.json.Value> = [],
++    pub asks: bool = false,
++}
++
++@derive(Copy, Eq)
++pub enum Next { Rest, Tick, Send }
++
++priv struct Turn { id: str, outcome: str, answer: str, failure: str, asked: bool }
++
++pub fn check_for(rows: Vec<Check>, parent: str, child: str) -> Check {
++    for c in rows { if c.parent == parent && c.child == child { return c.clone() } }
++    Check { parent: parent.clone(), child: child.clone() }
++}
++
++pub fn keep_check(mut rows: Vec<Check>, check: Check) {
++    let empty = Check { parent: check.parent.clone(), child: check.child.clone() }
++    rows = rows.filter { c => c.parent != check.parent || c.child != check.child }
++    if check != empty { rows.push(check.clone()) }
++}
++
++// A takeover, an archive or a deletion ends the follower and with it
++// everything not sent yet.
++pub fn Journal.checks(j: Journal, rows: Vec<Check>) -> Vec<Check> {
++    rows.filter { c =>
++        for e in j.entries { if e.follow && e.parent == c.parent && e.child == c.child { return true } }
++        false
++    }
++}
++
++// The sessions whose results a session still waits for.
++pub fn Journal.dispatched(j: Journal, parent: str, active: std.json.Value) -> Vec<str> {
++    let out: Vec<str> = []
++    for e in j.entries {
++        if e.parent != parent || e.remote.is_some() || out.contains(e.child) { continue }
++        let held = if e.standing is .Some(s) { s.held.is_some() || s.watching || s.waiting.is_some() } else { false }
++        if !e.follow || held || active.get_view(e.child).is_some() { out.push(e.child.clone()) }
++    }
++    move out
++}
++
++priv fn signer(row: std.json.Value) -> str {
++    let oc = (row.get("metadata") ?? .Null).get("openchamber") ?? .Null
++    text(oc.get("promptedBy") ?? .Null,"sessionID")
++}
++
++// OpenCode ends a compaction of an idle session with an idle record too. That
++// is no turn of the child. Rows are newest first, the cursor row stays.
++pub fn settled(rows: std.json.Value, cursor: str, report: std.json.Value) -> (std.json.Value,std.json.Value) {
++    let bound = report.clone()
++    let kinds: Vec<str> = []
++    for i in 0..rows.len() { kinds.push(text(rows.at(i) ?? .Null,"type")) }
++    if !kinds.contains("compaction") { return (rows.clone(),bound) }
++    let after = text(report,"afterIdleId")
++    let out: Vec<std.json.Value> = []
++    let moved = false
++    for i in 0..rows.len() {
++        let row = rows.at(i) ?? .Null
++        let id = text(row,"id")
++        if kinds[i] == "compaction" { continue }
++        if kinds[i] == "idle" && id != cursor {
++            let packed = false
++            let older = for k in i+1..rows.len() {
++                if kinds[k] == "compaction" { packed = true }
++                if kinds[k] == "assistant" || kinds[k] == "user" || kinds[k] == "synthetic" { break false }
++                if kinds[k] == "idle" { break true }
++            } else { false }
++            if older && packed {
++                if after != "" && id == after { moved = true }
++                continue
++            }
++        }
++        if kinds[i] == "idle" && moved {
++            moved = false
++            bound = with(bound,[("afterIdleId",.Str(id))])
++        }
++        out.push(row)
++    }
++    (.List(move out.items),bound)
++}
++
++// Every turn after the cursor, oldest first. `None` means the history could
++// not be read.
++priv fn turns(live: Live, rows: std.json.Value, origin: str) -> Option<Vec<Turn>> {
++    let out: Vec<Turn> = []
++    if live.previous.starts_with("@") {
++        if live.turn != "" { out.push(Turn { id: live.turn.clone(), outcome: live.outcome.clone(), answer: live.answer.clone(), failure: live.failure.clone(), asked: false }) }
++        return .Some(move out)
++    }
++    if !rows.is_array() { return .None }
++    let newest = ""
++    for i in 0..rows.len() {
++        let row = rows.at(i) ?? .Null
++        if text(row,"type") == "idle" { newest = text(row,"id"); break }
++    }
++    let scan = live.clone()
++    for _ in 0..3200 {
++        if newest == scan.previous { return .Some(move out) }
++        if !scan.read(rows,true) { return .None }
++        // The first message the parent signed in a new session is its
++        // assignment. Any later one asks for an answer.
++        let signed: u64 = 0
++        let inside = false
++        for i in 0..rows.len() {
++            let row = rows.at(i) ?? .Null
++            let id = text(row,"id")
++            if text(row,"type") == "idle" {
++                if inside { break }
++                inside = id == scan.turn
++                continue
++            }
++            if !inside || text(row,"type") != "user" || text(row,"text").starts_with(RESUMED) { continue }
++            let by = signer(row)
++            if by != "" && (by == live.parent || by == origin) { signed += 1 }
++        }
++        let first: u64 = if scan.previous == "" { 1 } else { 0 }
++        out.push(Turn { id: scan.turn.clone(), outcome: scan.outcome.clone(), answer: scan.answer.clone(), failure: scan.failure.clone(), asked: signed > first })
++        scan.previous = scan.turn.clone()
++    }
++    .None
++}
++
++// After `done` a turn counts only when the user or the parent asked for it.
++priv fn assigned(rows: std.json.Value, cursor: str, parent: str, origin: str) -> bool {
++    for i in 0..rows.len() {
++        let row = rows.at(i) ?? .Null
++        if text(row,"id") == cursor { break }
++        if text(row,"type") != "user" { continue }
++        let by = signer(row)
++        if by == "" || by == parent || by == origin { return true }
++    }
++    false
++}
++
++priv fn outcome_state(outcome: str) -> str {
++    if outcome == "succeeded" { "completed" } else if outcome == "failed" { "error" } else { "cancelled" }
++}
++
++priv fn turn_body(live: Live, t: Turn) -> str {
++    let l = live.clone()
++    l.answer = t.answer.clone()
++    l.failure = t.failure.clone()
++    answer(l,outcome_state(t.outcome))
++}
++
++priv fn units(raw: str) -> u64 {
++    let n: u64 = 0
++    for c in raw.chars() { n += if c > 65535 { 2 } else { 1 } }
++    n
++}
++
++// Earlier answers share the limit of one message with the current one.
++priv fn joined(bodies: Vec<str>, room: u64, child: str) -> str {
++    let all = std.text.join(bodies,"\n\n")
++    if units(all) <= room { return move all }
++    let from = if bodies.len() > 50 { bodies.len()-50 } else { 0 }
++    let share = std.num.max(room/(bodies.len()-from+1),400)-200
++    let out: Vec<str> = []
++    if from > 0 { out.push("[$from earlier answers are left out; read them with session.messages for $child.]") }
++    for i in from..bodies.len() {
++        out.push(if capped(bodies[i],share) is .Some(start) { "$start\n\n[Cut; read the rest with session.messages for $child.]" } else { bodies[i].clone() })
++    }
++    std.text.join(out,"\n\n")
++}
++
++priv fn Check.elapsed(mut c: Check, id: str, now: u64) -> bool {
++    for g in c.gone { if g.id == id { return now >= g.at && now-g.at >= GRACE } }
++    c.gone.push(Gone { id: id.clone(), at: now })
++    false
++}
++
++priv fn Check.save(mut c: Check, id: str, reason: str, body: str, wait: u64 = 0) -> Next {
++    c.message = id.clone()
++    c.reason = reason.clone()
++    c.text = body.clone()
++    c.wait = wait
++    c.rotated = false
++    .Send
++}
++
++pub fn Check.pending(c: Check) -> bool { c.message != "" }
++
++pub fn Check.drop(mut c: Check) {
++    c.message = ""
++    c.reason = ""
++    c.text = ""
++    c.wait = 0
++    c.rotated = false
++}
++
++// OpenCode took the message in. Two of the three reasons are at the same time
++// the one reminder to report.
++pub fn Check.admitted(mut c: Check) {
++    if c.reason == "ended" || c.reason == "nothing-runs" { c.reminded = true }
++    if c.reason == "nothing-runs" { c.counted = c.wait }
++    c.drop()
++}
++
++// One new ID for a confirmed conflict with another message.
++pub fn Check.rotate(mut c: Check, id: str) -> bool {
++    if c.rotated || c.message == "" || !id.starts_with("msg_") { return false }
++    c.message = id.clone()
++    c.rotated = true
++    true
++}
++
++pub fn Check.wire(c: Check, parent: str) -> str {
++    let meta = with(.Null,[("source",.Str("openchamber-check-in")),("reason",.Str(c.reason.clone())),("parentSessionID",.Str(parent.clone()))])
++    with(.Null,[("id",.Str(c.message.clone())),("text",.Str(c.text.clone())),("description",.Str("Status check")),
++        ("metadata",meta),("delivery",.Str("steer")),("resume",.Bool(true))]).encode()
++}
++
++pub fn Check.delivered(mut c: Check, post: Post) {
++    let meta = (std.json.Value.parse(post.json) ?? .Null).get("metadata") ?? .Null
++    if text(meta,"status") == "done" { c.completed = true }
++}
++
++priv fn Journal.follower(j: Journal, parent: str, child: str) -> Option<u64> {
++    for i in 0..j.entries.len() {
++        let .Some(e) = j.entries.get_view(i) else { return .None }
++        if e.parent == parent && e.child == child && e.follow { return .Some(i) }
++    }
++    .None
++}
++
++priv fn Journal.stand(mut j: Journal, at: u64, state: Standing) {
++    if j.entries[at].standing == .Some(state.clone()) { return }
++    j.entries[at].standing = .Some(state.clone())
++    j.revision = next_revision(j.revision)
++}
++
++priv fn Journal.pass(mut j: Journal, at: u64, mut live: Live, id: str) {
++    j.entries[at].cursor = id.clone()
++    live.previous = id.clone()
++    j.revision = next_revision(j.revision)
++}
++
++priv fn load(mut live: Live, t: Turn) {
++    live.turn = t.id.clone()
++    live.outcome = t.outcome.clone()
++    live.answer = t.answer.clone()
++    live.failure = t.failure.clone()
++    live.folded = false
++    live.at_cursor = false
++}
++
++priv fn fill(mut live: Live, work: Option<Work>) {
++    live.running = []
++    live.work_known = false
++    if work is .Some(w) {
++        live.running = w.running.clone()
++        live.blocked = w.asks
++        live.work_known = true
++    }
++}
++
++priv fn last_three(mut rows: Vec<str>) {
++    if rows.len() > 3 { rows = rows.slice(rows.len()-3,rows.len()) }
++}
++
++// A message about the child between two of its turns. The cursor stays.
++priv fn Journal.notice(mut j: Journal, at: u64, mut live: Live, body: str, status: str, cause: str, wakes: bool, wait: std.json.Value = .Null) -> Next {
++    let title = if live.title == "" { "Dispatched session" } else { live.title.clone() }
++    let attr = if status == "" { "" } else { " status=\"$status\"" }
++    let meta = with(.Null,[("source",.Str("openchamber-session")),("sessionID",.Str(live.child.clone())),("state",.Str("completed")),
++        ("title",if live.title == "" { .Null } else { .Str(live.title.clone()) }),("status",if status == "" { .Null } else { .Str(status.clone()) }),
++        ("wakesLead",if wakes { .Bool(true) } else { .Null }),("cause",if cause == "" { .Null } else { .Str(cause.clone()) }),("wait",wait.clone())])
++    let out = with(.Null,[("id",.Str(live.message.clone())),
++        ("text",.Str("<openchamber-session sessionID=\"${escape(live.child)}\" state=\"completed\"$attr title=\"${escape(title)}\">\n${contained(body)}\n</openchamber-session>")),
++        ("description",.Str(title)),("metadata",meta),("delivery",.Str("steer")),("resume",.Bool(!live.parent_archived))])
++    let e = j.entries[at].clone()
++    e.idle = e.cursor.clone()
++    e.message = live.message.clone()
++    e.outgoing = out.encode()
++    e.silent = false
++    e.watch_end = true
++    j.entries[at] = move e
++    j.revision = next_revision(j.revision)
++    live.at_cursor = true
++    .Tick
++}
++
++priv fn label_of(item: std.json.Value) -> str {
++    let label = std.text.join(words(text(item,"label"),false)," ")
++    label = capped(label,120) ?? label
++    let name = "${text(item,"kind")} ${text(item,"id")}"
++    if label == "" { name } else { "$name ($label)" }
++}
++
++priv fn is_live(id: str, items: Vec<std.json.Value>) -> bool {
++    for item in items { if text(item,"id") == id || text(item,"alias") == id { return true } }
++    false
++}
++
++priv fn ended_line(item: std.json.Value, notices: Vec<std.json.Value>, jobs: Vec<std.json.Value>, shell: std.json.Value) -> str {
++    let kind = text(item,"kind")
++    let id = text(item,"id")
++    let name = label_of(item)
++    if kind == "subagent" {
++        for job in jobs {
++            if text(job,"sessionID") != id || text(job,"status") != "running" { continue }
++            let what = if text(job,"kind") == "shell" { "background command" } else { text(job,"kind") }
++            let lost = if text(job,"childSessionID") == "" { text(job,"id") } else { text(job,"childSessionID") }
++            return "$name stopped: its $what $lost is gone, as after an OpenCode restart, and will not wake it. Send the subagent a message if you still need its work."
++        }
++    }
++    for n in notices {
++        let ours = if kind == "shell" || kind == "job" { text(n,"jobID") == id || text(n,"shellID") == id }
++            else if kind == "subagent" { text(n,"source") == "subagent" && text(n,"childID") == id }
++            else { kind == "session" && text(n,"source") == "openchamber-session" && text(n,"sessionID") == id }
++        if !ours { continue }
++        let state = if text(n,"state") == "" { "" } else { " (${text(n,"state")})" }
++        return if flag(n,"inbox") { "$name ended$state; OpenCode's notice with its result arrives with this message." }
++            else { "$name ended$state; its result is in your history." }
++    }
++    let path = text(item,"file")
++    let file = if path == "" { "" } else { " Its output file: $path" }
++    for job in jobs {
++        let ours = if kind == "subagent" { text(job,"kind") == "subagent" && text(job,"childSessionID") == id } else { text(job,"id") == id }
++        if ours && text(job,"status") != "running" { return "$name ended (${text(job,"status")}), but OpenCode has not delivered its result to you.$file" }
++        if ours { break }
++    }
++    if text(shell,"status") != "" {
++        let code = shell.get("exit") ?? .Null
++        let exit = if code.is_null() { "" } else { ", exit code ${code.encode()}" }
++        return "$name ended (${text(shell,"status")}$exit), but OpenCode has not delivered its result to you.$file"
++    }
++    match kind {
++        "shell" => "$name is gone: OpenCode no longer knows it and recorded no result.${if path == "" { "" } else { " Its output file, if it survived: $path" }}",
++        "job" => "$name is gone: OpenCode no longer knows it and recorded no result.",
++        "subagent" => "$name stopped without reporting: it is idle and nothing of it runs. Read its last reply with session.messages for $id, and start it again if you still need it.",
++        "session" => "$name no longer runs; read its answer with session.messages for $id.",
++        "workflow" => "$name no longer runs; read its result with workflow.result for $id.",
++        _ => "$name ended without waking you.",
++    }
++}
++
++priv fn notices_of(rows: std.json.Value, inbox: std.json.Value) -> Vec<std.json.Value> {
++    let out: Vec<std.json.Value> = []
++    for i in 0..inbox.len() {
++        let row = inbox.at(i) ?? .Null
++        let meta = (row.get("payload") ?? .Null).get("metadata") ?? .Null
++        if text(row,"type") == "synthetic" && meta.is_object() { out.push(with(meta,[("inbox",.Bool(true))])) }
++    }
++    for i in 0..rows.len() {
++        let row = rows.at(i) ?? .Null
++        let meta = row.get("metadata") ?? .Null
++        if text(row,"type") == "synthetic" && meta.is_object() { out.push(with(meta,[("inbox",.Null)])) }
++    }
++    move out
++}
++
++// The child waits and has not started a turn since. Every item it named is
++// checked on its own, a wait that names nothing against all its work.
++priv fn Journal.watch(mut j: Journal, at: u64, mut c: Check, mut live: Live, rows: std.json.Value, wait: Measure,
++    work: () -> Option<Work>, shell: (str, str) -> std.json.Value, inbox: () -> std.json.Value) -> Next {
++    let .Some(now_runs) = work() else { return .Rest }
++    let .Some(before) = j.entries[at].standing else { return .Rest }
++    let state = before.clone()
++    let current = wait.clone()
++    if now_runs.asks {
++        if wait.blocked { return .Rest }
++        current.blocked = true
++        state.waiting = .Some(current.clone())
++        j.stand(at,state)
++        let about = if wait.minutes is .Some(n) { " (about $n min)" } else { "" }
++        let body = "Status: waiting\n${text(live.report,"summary")}\nWaiting for: ${wait.reason}$about\n\n$ASKS"
++        return j.notice(at,mut live,body,"waiting","asks",true,wait_note(wait))
++    }
++    current.blocked = false
++    // The clock of a grace period stops with the server, so that work which
++    // ended meanwhile still gets its time to wake the child.
++    if !c.gone.is_empty() && live.now > c.seen + 120000 { c.gone = [] }
++    let next: Next = .Rest
++    if wait.on is .Some(on) && !on.is_empty() {
++        let named = live.report.get("waitingOn") ?? .Null
++        let facts: Vec<std.json.Value> = []
++        let shells: Vec<std.json.Value> = []
++        let list = on.clone()
++        let waiting_gone: Vec<Gone> = []
++        let due: Vec<u64> = []
++        for i in 0..list.len() {
++            let fact = with(.Null,[("kind",.Str(list[i].kind.clone())),("id",.Str(list[i].id.clone())),("label",.Str(list[i].label.clone()))])
++            for k in 0..named.len() {
++                let row = named.at(k) ?? .Null
++                if text(row,"id") == list[i].id && text(row,"kind") == list[i].kind { fact = row.clone() }
++            }
++            let seen: std.json.Value = .Null
++            if !list[i].ended && list[i].kind == "shell" && text(fact,"directory") != "" {
++                seen = shell(list[i].id,text(fact,"directory"))
++                if (seen.get("lastOutputAt") ?? .Null).as_u64() is .Some(time) { list[i].lastOutputAt = .Some(time) }
++                if text(seen,"status") == "running" { seen = .Null }
++            }
++            facts.push(fact)
++            shells.push(seen.clone())
++            if list[i].ended || (seen.is_null() && is_live(list[i].id,now_runs.items)) { continue }
++            if c.elapsed(list[i].id,live.now) { due.push(i) }
++            for g in c.gone { if g.id == list[i].id { waiting_gone.push(g.clone()) } }
++        }
++        c.gone = move waiting_gone
++        let box: std.json.Value = if due.is_empty() { .Null } else { inbox() }
++        if box.is_array() {
++            let notices = notices_of(rows,box)
++            let lines: Vec<str> = ["You reported waiting for: ${wait.reason}. Since then:"]
++            for i in due {
++                lines.push("- ${ended_line(facts[i],notices,now_runs.jobs,shells[i])}")
++                list[i].ended = true
++                c.gone = c.gone.filter { g => g.id != list[i].id }
++            }
++            let left: Vec<str> = []
++            for i in 0..list.len() { if !list[i].ended { left.push(label_of(facts[i])) } }
++            if !left.is_empty() { lines.push("Still running: ${std.text.join(left,"; ")}.") }
++            lines.push("Take what you need from it and report where things stand.")
++            next = c.save(live.message,"ended",std.text.join(lines,"\n"))
++        }
++        current.on = .Some(move list)
++    } else if c.counted == wait.since || !now_runs.running.is_empty() { c.gone = [] }
++    else if c.elapsed("",live.now) {
++        c.gone = []
++        next = c.save(live.message,"nothing-runs","You reported waiting for: ${wait.reason}, but nothing you started is running now that would wake you. Check what happened and report where things stand.",wait.since)
++    }
++    c.seen = if c.gone.is_empty() { 0 } else { live.now }
++    state.waiting = .Some(move current)
++    j.stand(at,state)
++    next
++}
++
++// A wait without a standing result stays as an episode for the next report.
++priv fn set_aside(mut state: Standing) {
++    if state.episode.is_none() { state.episode = state.waiting.clone() }
++    if state.episode is .Some(old) {
++        let wait = old.clone()
++        wait.open = false
++        state.episode = .Some(move wait)
++    }
++    state.waiting = .None
++}
++
++priv fn still_running(running: Vec<str>) -> str {
++    let notice = "Held for 30 minutes because its own work still runs:"
++    for i in 0..std.num.min(running.len(),5) { notice.push("\n- ${running[i]}") }
++    if running.len() > 5 { notice.push("\n- ${running.len()-5} more") }
++    notice
++}
++
++// The reminded child did not start another turn. Its answers follow the rules
++// of a held one.
++priv fn Journal.release(mut j: Journal, at: u64, mut c: Check, mut live: Live, work: () -> Option<Work>) -> Next {
++    let .Some(now_runs) = work() else { return .Rest }
++    let .Some(before) = j.entries[at].standing else { return .Rest }
++    let state = before.clone()
++    let since = state.held ?? live.now
++    let bodies = c.kept.clone()
++    if now_runs.asks {}
++    else if now_runs.running.is_empty() {
++        if !c.elapsed("",live.now) {
++            c.seen = live.now
++            return .Rest
++        }
++        bodies.push(nothing_left())
++    } else {
++        c.gone = []
++        c.seen = 0
++        if live.now < since || live.now-since < HOLD { return .Rest }
++        bodies.push(still_running(now_runs.running))
++        state.watching = true
++        j.stand(at,state)
++    }
++    let cause = if now_runs.asks { "asks" } else if !now_runs.running.is_empty() { "stopped" } else { "" }
++    let body = joined(bodies,50000,live.child)
++    c.kept = []
++    c.asked = false
++    c.gone = []
++    c.seen = 0
++    j.notice(at,mut live,body,"",cause,true)
++}
++
++// Decides about an idle child its parent still owns. Call it before `tick`
++// with the complete history after the cursor and `live.now` set. `Tick` means
++// `live` now names what to deliver, then `dress` completes that message. `Send`
++// means a message to the child is saved in `c`.
++pub fn Journal.decide(mut j: Journal, mut c: Check, mut live: Live, rows: std.json.Value, lead: bool, tool: bool, origin: str,
++    work: () -> Option<Work>, shell: (str, str) -> std.json.Value, inbox: () -> std.json.Value) -> Next {
++    // A tick without a message ID only turns a verified one-shot into a follower.
++    let adopt = live.clone()
++    adopt.message = ""
++    let _ = j.tick(adopt)
++    let .Some(at) = j.follower(live.parent,live.child) else { return .Tick }
++    if j.entries[at].message != "" { return .Tick }
++    if j.entries[at].cursor != live.previous || !live.message.starts_with("msg_") { return .Rest }
++    let .Some(all) = turns(live,rows,origin) else { return .Rest }
++    let n = all.len()
++    let said = text(live.report,"state")
++    let states: Vec<str> = ["needs-decision","failed","waiting","done"]
++    let place = n+1
++    if states.contains(said) && (live.report.get("afterIdleId") ?? .Null).as_str() is .Some(after) {
++        if after == live.previous { place = 0 }
++        else { for i in 0..n { if all[i].id == after { place = i+1 } } }
++    }
++    let pending = place == n
++    if c.message != "" {
++        let stands = n == 0 && !pending
++        if stands && c.reason == "nothing-runs" {
++            let .Some(w) = work() else { return .Rest }
++            stands = w.running.is_empty() && !w.asks
++        }
++        if stands { return .Send }
++        c.drop()
++    }
++    let .Some(first) = j.entries[at].standing else {
++        // A checkpoint from before this state was tracked. Start from here.
++        j.entries[at].standing = .Some(new_standing())
++        j.revision = next_revision(j.revision)
++        return .Rest
++    }
++    let state = first.clone()
++    if n == 0 {
++        if pending || live.previous == "" || live.previous.starts_with("@") { return .Rest }
++        if !c.kept.is_empty() { return j.release(at,mut c,mut live,work) }
++        if state.waiting is .Some(wait) && state.held.is_none() {
++            return j.watch(at,mut c,mut live,rows,wait,work,shell,inbox)
++        }
++        if !state.watching { return .Rest }
++        fill(mut live,work())
++        return .Tick
++    }
++    c.gone = []
++    c.seen = 0
++    if c.completed {
++        if assigned(rows,live.previous,live.parent,origin) {
++            c.completed = false
++            c.unreported = false
++        } else if lead {
++            j.pass(at,mut live,all[n-1].id)
++            state.episode = .None
++            j.stand(at,state)
++            return .Rest
++        }
++    }
++    let broken = for i in 0..n { if all[i].outcome != "succeeded" { break i } } else { n }
++    // A turn that failed or was stopped speaks at once, unless its own final
++    // report or an earlier report comes first.
++    if broken < n && (place > n || pending || place > broken || (place == broken && said == "waiting")) {
++        c.kept = if c.passed.is_empty() { c.kept.clone() } else {
++            let both = c.passed.clone()
++            for body in c.kept { both.push(body.clone()) }
++            both
++        }
++        c.passed = []
++        c.reminded = false
++        for i in 0..broken { c.kept.push(turn_body(live,all[i])); if all[i].asked { c.asked = true } }
++        if broken > 0 { j.pass(at,mut live,all[broken-1].id) }
++        load(mut live,all[broken])
++        live.asked = c.asked || all[broken].asked
++        return .Tick
++    }
++    if pending { return .Rest }
++    let answered = for i in 0..n { if all[i].asked { break i } } else { n }
++    let waits = state.waiting.is_some() && c.kept.is_empty() && state.held.is_none()
++    if waits && answered < n && (place > n || (said == "waiting" && answered < place)) {
++        for i in 0..answered { c.passed.push(turn_body(live,all[i])) }
++        last_three(mut c.passed)
++        if answered > 0 { j.pass(at,mut live,all[answered-1].id) }
++        load(mut live,all[answered])
++        live.asked = true
++        c.reminded = false
++        return .Tick
++    }
++    if place < n {
++        let quiet = said == "waiting" && waits
++        for i in 0..place {
++            let body = turn_body(live,all[i])
++            if quiet { c.passed.push(body) } else { c.kept.push(body) }
++            if all[i].asked { c.asked = true }
++        }
++        last_three(mut c.passed)
++        if place > 0 {
++            j.pass(at,mut live,all[place-1].id)
++            live.report = with(live.report,[("afterIdleId",.Str(live.previous.clone()))])
++        }
++        if said == "waiting" && !c.kept.is_empty() {
++            let body = joined(c.kept,50000,live.child)
++            let asked = c.asked
++            c.kept = []
++            c.asked = false
++            return j.notice(at,mut live,body,"",if asked { "reply" } else { "works" },asked)
++        }
++        load(mut live,all[place])
++        live.asked = c.asked || all[place].asked
++        c.reminded = false
++        c.unreported = false
++        if said == "waiting" {
++            state.held = .None
++            j.stand(at,state)
++            fill(mut live,work())
++        } else if live.outcome != "succeeded" {
++            // `tick` applies a report to a completed turn only. `dress` puts
++            // the real outcome back.
++            live.answer = turn_body(live,all[place])
++            live.outcome = "succeeded"
++        }
++        return .Tick
++    }
++    let fresh = false
++    if !c.unreported {
++        if waits && state.waiting is .Some(wait) {
++            let .Some(w) = work() else { return .Rest }
++            let runs = !w.running.is_empty()
++            if wait.on is .Some(on) && !on.is_empty() {
++                runs = false
++                for item in on { if !item.ended && is_live(item.id,w.items) { runs = true } }
++            }
++            if runs {
++                for t in all { c.passed.push(turn_body(live,t)) }
++                last_three(mut c.passed)
++                j.pass(at,mut live,all[n-1].id)
++                return .Rest
++            }
++        }
++        if !c.reminded && tool {
++            for t in all { c.kept.push(turn_body(live,t)); if t.asked { c.asked = true } }
++            j.pass(at,mut live,all[n-1].id)
++            c.reminded = true
++            if state.held.is_none() { state.held = .Some(live.now) }
++            state.watching = false
++            j.stand(at,state)
++            return c.save(live.message,"no-status",REMINDER)
++        }
++        c.unreported = true
++        c.reminded = false
++        let both = c.passed.clone()
++        for body in c.kept { both.push(body.clone()) }
++        c.kept = move both
++        c.passed = []
++        set_aside(mut state)
++        j.stand(at,state)
++        fresh = true
++    }
++    for i in 0..n-1 { c.kept.push(turn_body(live,all[i])); if all[i].asked { c.asked = true } }
++    if n > 1 { j.pass(at,mut live,all[n-2].id) }
++    load(mut live,all[n-1])
++    live.asked = c.asked || all[n-1].asked
++    fill(mut live,work())
++    // A new turn needs no time for a wake to arrive. A lead learns about a
++    // missing result at once.
++    live.folded = fresh || n > 1
++    if lead {
++        live.running = []
++        live.work_known = true
++        live.folded = true
++    }
++    .Tick
++}
++
++priv fn excerpt(raw: str) -> str {
++    let start = capped(raw,2000) ?? return raw.clone()
++    let cut = capped(raw,1999) ?? start
++    "${cut.trim_end()}…"
++}
++
++// `tick` saved a new message for `live`. Add the answers kept for it and what
++// the owner's board reads from it.
++pub fn Journal.dress(mut j: Journal, mut c: Check, live: Live, rows: std.json.Value) -> Option<Post> {
++    let at = j.follower(live.parent,live.child)?
++    let e = j.entries[at].clone()
++    if e.message == "" { return .None }
++    if e.watch_end { return .Some(post(e)) }
++    let out = std.json.Value.parse(e.outgoing) ?? return .None
++    let meta = out.get("metadata") ?? .Null
++    let body = text(out,"text")
++    let status = text(meta,"status")
++    let state = text(meta,"state")
++    let start = (body.find(">\n") ?? return .None)+2
++    if status != "waiting" {
++        let extras = c.passed.clone()
++        for old in c.kept { extras.push(old.clone()) }
++        c.passed = []
++        c.kept = []
++        c.asked = false
++        if !extras.is_empty() {
++            let cut = start
++            if status != "" && !live.provider_failure {
++                let head = "Status: $status\n${text(live.report,"summary")}"
++                if status == "needs-decision" { head.push("\nQuestion: ${text(live.report,"question")}") }
++                cut += contained(head).len()+2
++            }
++            let size = units(body)
++            let room = if size < 40000 { 50000-size } else { 10000 }
++            body = "${body[0..cut]}${contained(joined(extras,room,live.child))}\n\n${body[cut..body.len()]}"
++        }
++    }
++    let cause = ""
++    let waiting = false
++    if e.standing is .Some(s) {
++        if status == "" && state == "completed" && s.waiting is .Some(wait) {
++            let end = "\n</openchamber-session>"
++            body = "${body[0..body.len()-end.len()]}\n\nIt gave no new status and goes on waiting for: ${contained(wait.reason)}.$end"
++            waiting = true
++            cause = "reply"
++        } else if status == "" && live.blocked { cause = "asks" }
++        else if status == "" && s.watching { cause = "stopped" }
++        else if status == "waiting" && live.blocked { cause = "asks" }
++        else if status == "waiting" && live.asked { cause = "reply" }
++    }
++    let real = state.clone()
++    for i in 0..rows.len() {
++        let row = rows.at(i) ?? .Null
++        if text(row,"id") == live.turn && text(row,"type") == "idle" && !live.provider_failure { real = outcome_state(text(row,"outcome")) }
++    }
++    let was = " state=\"$state\""
++    let now = if waiting { " state=\"$real\" status=\"waiting\"" } else { " state=\"$real\"" }
++    if real != state || waiting {
++        let mark = (body.find(was) ?? return .None)
++        body = "${body[0..mark]}$now${body[mark+was.len()..body.len()]}"
++    }
++    let changes: Vec<(str,std.json.Value)> = [("state",.Str(real)),("assignment",measure(rows,live.turn))]
++    if waiting { changes.push(("status",.Str("waiting"))) }
++    else if status == "" { changes.push(("lastReply",.Str(excerpt(live.answer)))) }
++    if cause != "" { changes.push(("cause",.Str(cause.clone()))) }
++    if cause == "asks" || waiting { changes.push(("wakesLead",.Bool(true))) }
++    if e.remote.is_some() && c.completed { changes.push(("leftover",.Bool(true))) }
++    e.outgoing = with(out,[("text",.Str(body)),("metadata",with(meta,changes))]).encode()
++    j.entries[at] = e.clone()
++    .Some(post(e))
++}
+diff --git a/packages/server-blood/domains/ocdispatch/checkin_tests.blood b/packages/server-blood/domains/ocdispatch/checkin_tests.blood
+new file mode 100644
+index 0000000000..1ec8a9753f
+--- /dev/null
++++ b/packages/server-blood/domains/ocdispatch/checkin_tests.blood
+@@ -0,0 +1,287 @@
++namespace ocdispatch
++
++// One followed child. Every step decodes the saved state first, so each of
++// them also covers a restart of the server.
++priv struct Kid {
++    journal: str = r#"{"revision":1,"entries":[{"parent":"ses_p","child":"ses_c","cursor":"","follow":true,"standing":{"waiting":null,"episode":null,"held":null,"watching":false}}]}"#,
++    checks: str = "[]",
++    rows: Vec<str> = [],
++    report: str = "null",
++    now: u64 = 1000,
++    count: u64 = 0,
++    lead: bool = false,
++    work: Option<Work> = .Some(Work {}),
++    shell: str = "null",
++    inbox: str = "[]",
++}
++
++// Newest first, like the history route.
++priv fn Kid.turn(mut k: Kid, id: str, answer: str, by: str = "", outcome: str = "succeeded") {
++    let who = if by == "" { "" } else { ",\"metadata\":{\"openchamber\":{\"promptedBy\":{\"sessionID\":\"$by\"}}}" }
++    let kind = if by == "" { "synthetic" } else { "user" }
++    let next: Vec<str> = ["{\"type\":\"idle\",\"id\":\"$id\",\"outcome\":\"$outcome\",\"time\":{\"created\":${k.now}}}",
++        "{\"type\":\"assistant\",\"id\":\"a_$id\",\"time\":{\"created\":${k.now}},\"content\":[{\"type\":\"text\",\"text\":\"$answer\"}]}",
++        "{\"type\":\"$kind\",\"id\":\"u_$id\",\"time\":{\"created\":${k.now}},\"text\":\"go\"$who}"]
++    for row in k.rows { next.push(row.clone()) }
++    k.rows = move next
++}
++
++priv fn Kid.say(mut k: Kid, state: str, after: str, extra: str = "") {
++    k.report = "{\"state\":\"$state\",\"summary\":\"S-$state\",\"at\":${k.now},\"afterIdleId\":\"$after\"$extra}"
++}
++
++priv fn json(raw: str) -> std.json.Value { std.json.Value.parse(raw) ?? .Null }
++
++// The message this step delivers to the parent, or the one it owes the child
++// with a leading "child:". `heard` tells whether OpenCode takes the latter.
++priv fn Kid.step(mut k: Kid, heard: bool = true) -> str {
++    let j = Journal.decode(k.journal) ?? return "broken journal"
++    let list = std.json.decode<Vec<Check>>(k.checks) ?? return "broken checks"
++    let c = check_for(list,"ses_p","ses_c")
++    let cursor = j.pending()[0].cursor.clone()
++    let raw: Vec<std.json.Value> = []
++    for row in k.rows {
++        raw.push(json(row))
++        if cursor != "" && text(json(row),"id") == cursor { break }
++    }
++    let (rows,report) = settled(.List(move raw.items),cursor,json(k.report))
++    k.count += 1
++    let live = Live { child: "ses_c", parent: "ses_p", owner: "ses_p", allowed: true, idle: true, previous: cursor, turn: "", outcome: "",
++        answer: "", report, now: k.now, message: "msg_${k.count}" }
++    let _ = live.read(rows,true)
++    let next = j.decide(mut c,mut live,rows,k.lead,true,"",{ => k.work.clone() },{ _id,_path => json(k.shell) },{ => json(k.inbox) })
++    let out = ""
++    if next == .Send {
++        out = "child:${text(json(c.wire("ses_p")),"text")}"
++        if heard { c.admitted() }
++    } else if next == .Tick && j.tick(live).is_some() {
++        if j.dress(mut c,live,rows) is .Some(post) {
++            out = post.json.clone()
++            if j.ack(post,200) { c.delivered(post) }
++        }
++    }
++    keep_check(mut list,c)
++    k.journal = j.encode()
++    k.checks = std.json.encode(list)
++    move out
++}
++
++priv const BOUND: str = ",\"waitingFor\":\"the build\",\"waitingOn\":[{\"kind\":\"shell\",\"id\":\"sh_1\",\"label\":\"bun  run build\",\"file\":\"/o\",\"directory\":\"/repo\"}]"
++
++priv fn busy() -> Option<Work> { .Some(Work { running: ["shell: bun run build"], items: [json(r#"{"kind":"shell","id":"sh_1","label":"bun run build"}"#)] }) }
++
++test "a turn without a status gets one reminder, and its answer goes out once with the next status" {
++    let k = Kid {}
++    k.turn("i1","First answer","ses_p")
++    // Its own background command does not postpone the reminder.
++    k.work = busy()
++    assert k.step(false) == "child:$REMINDER"
++    let id = text(json(k.checks).at(0)?,"message")
++    // A lost reply repeats the saved message under the same ID.
++    k.now += 15000
++    assert k.step() == "child:$REMINDER" && id == "msg_1" && !k.checks.contains("msg_")
++    assert k.step() == ""
++    k.now += 15000
++    k.turn("i2","Second answer")
++    k.say("done","i1")
++    let sent = json(k.step())
++    assert text(sent.get("metadata")?,"status") == "done"
++    assert text(sent,"text").contains("Status: done\nS-done\n\nFirst answer\n\nSecond answer\n<")
++    assert k.step() == "" && !k.checks.contains("First answer")
++}
++
++test "a child that ignores the reminder is not reminded again and a lead learns at once" {
++    let k = Kid { lead: true }
++    k.turn("i1","First answer","ses_p")
++    assert k.step() == "child:$REMINDER"
++    k.turn("i2","Still nothing")
++    k.work = busy()
++    let sent = json(k.step())
++    let meta = sent.get("metadata")?
++    assert text(meta,"status") == "" && text(meta,"lastReply") == "Still nothing" && text(sent,"text").contains("First answer\n\nStill nothing")
++    k.turn("i3","And again")
++    assert k.step().contains("And again")
++}
++
++test "a wait on nothing gets one check-in after thirty seconds, also over repeated reports" {
++    let k = Kid {}
++    k.turn("i1","Started","ses_p")
++    k.say("waiting","",",\"waitingFor\":\"verify\",\"waitingOn\":[],\"episode\":{\"since\":1000,\"reports\":1}")
++    let note = json(k.step())
++    assert (note.get("resume")?) == .Bool(false) && text(note.get("metadata")?,"status") == "waiting"
++    assert k.step() == ""
++    k.now += 29999
++    assert k.step() == ""
++    // An unknown state is not an end.
++    k.now += 60000
++    k.work = .None
++    assert k.step() == ""
++    k.work = .Some(Work {})
++    assert k.step() == "child:You reported waiting for: verify, but nothing you started is running now that would wake you. Check what happened and report where things stand."
++    k.now += 600000
++    assert k.step() == ""
++    k.turn("i2","Still waiting")
++    k.say("waiting","i1",",\"waitingFor\":\"verify\",\"waitingOn\":[],\"episode\":{\"since\":1000,\"reports\":2}")
++    assert text(json(k.step()).get("metadata")?,"status") == "waiting"
++    k.now += 600000
++    assert k.step() == "" && k.step() == ""
++}
++
++test "the child hears once that the command it waits on is gone, never from a failed read" {
++    let k = Kid {}
++    k.turn("i1","Started","ses_p")
++    k.say("waiting","",BOUND)
++    k.work = busy()
++    assert k.step().contains("Waiting for: the build")
++    k.shell = r#"{"status":"running","lastOutputAt":77}"#
++    assert k.step() == "" && k.journal.contains("\"lastOutputAt\":77")
++    k.shell = "null"
++    k.work = .None
++    k.now += 100000
++    assert k.step() == ""
++    k.work = busy()
++    k.shell = r#"{"gone":true}"#
++    assert k.step() == ""
++    k.now += 30000
++    k.inbox = "null"
++    assert k.step() == ""
++    k.inbox = "[]"
++    assert k.step() == "child:You reported waiting for: the build. Since then:\n- shell sh_1 (bun run build) is gone: OpenCode no longer knows it and recorded no result. Its output file, if it survived: /o\nTake what you need from it and report where things stand."
++    assert k.journal.contains("\"ended\":true")
++    k.now += 600000
++    assert k.step() == ""
++    // The check-in was its reminder too.
++    k.turn("i2","Looked at it")
++    k.work = .Some(Work {})
++    assert k.step().contains("Looked at it")
++}
++
++test "a notice OpenCode holds for the idle child arrives with the check-in" {
++    let k = Kid {}
++    k.turn("i1","Started","ses_p")
++    k.say("waiting","",BOUND)
++    k.work = busy()
++    assert k.step() != ""
++    k.work = .Some(Work {})
++    k.inbox = r#"[{"type":"synthetic","payload":{"metadata":{"source":"shell","jobID":"sh_1","state":"completed"}}}]"#
++    assert k.step() == ""
++    k.now += 30000
++    assert k.step().contains("- shell sh_1 (bun run build) ended (completed); OpenCode's notice with its result arrives with this message.")
++}
++
++test "a new status drops a check-in OpenCode has not taken yet" {
++    let k = Kid {}
++    k.turn("i1","Started","ses_p")
++    k.say("waiting","",BOUND)
++    k.work = busy()
++    assert k.step() != ""
++    k.work = .Some(Work {})
++    assert k.step() == ""
++    k.now += 30000
++    assert k.step(false).starts_with("child:")
++    k.turn("i2","Built")
++    k.say("done","i1")
++    let sent = k.step()
++    assert sent.contains("Status: done") && !k.checks.contains("Since then")
++}
++
++test "a quiet turn during a live wait reaches the parent with the final status" {
++    let k = Kid {}
++    k.turn("i1","Started","ses_p")
++    k.say("waiting","",BOUND)
++    k.work = busy()
++    assert k.step() != ""
++    k.turn("i2","Halfway")
++    assert k.step() == "" && k.step() == ""
++    k.turn("i3","Finished")
++    k.say("done","i2")
++    let sent = text(json(k.step()),"text")
++    assert sent.contains("S-done\n\nHalfway\n\nFinished")
++}
++
++test "a waiting child still answers a message its parent sent" {
++    let k = Kid {}
++    k.turn("i1","Started","ses_p")
++    k.say("waiting","",BOUND)
++    k.work = busy()
++    assert k.step() != ""
++    k.turn("i2","The port is 80","ses_p")
++    let sent = json(k.step())
++    let meta = sent.get("metadata")?
++    assert text(meta,"status") == "waiting" && flag(meta,"wakesLead") && flag(sent,"resume")
++    assert text(sent,"text").contains("status=\"waiting\"") && text(sent,"text").contains("The port is 80\n\nIt gave no new status and goes on waiting for: the build.")
++    assert k.journal.contains("\"reason\":\"the build\"")
++}
++
++test "the parent wakes once when something a waiting child runs needs an answer" {
++    let k = Kid {}
++    k.turn("i1","Started","ses_p")
++    k.say("waiting","",BOUND)
++    k.work = busy()
++    assert k.step() != ""
++    let asks = busy() ?? Work {}
++    asks.asks = true
++    k.work = .Some(asks)
++    let sent = json(k.step())
++    assert text(sent.get("metadata")?,"cause") == "asks" && text(sent,"text").contains(ASKS)
++    assert k.step() == ""
++}
++
++test "after done a lead hears only about a new assignment" {
++    let k = Kid { lead: true }
++    k.turn("i1","Result","ses_p")
++    k.say("done","")
++    assert k.step().contains("Status: done")
++    k.turn("i2","A late job finished")
++    assert k.step() == "" && k.step() == ""
++    k.turn("i3","Second result","ses_p")
++    k.say("done","i2")
++    assert k.step().contains("Second result")
++}
++
++test "a compaction of the idle child is no turn" {
++    let k = Kid {}
++    k.turn("i1","Result","ses_p")
++    k.say("done","")
++    assert k.step() != ""
++    let packed: Vec<str> = [r#"{"type":"idle","id":"i2","outcome":"interrupted"}"#,r#"{"type":"compaction","id":"m2"}"#]
++    for row in k.rows { packed.push(row.clone()) }
++    k.rows = packed.clone()
++    assert k.step() == "" && k.step() == ""
++    // OpenCode's newest record is what the next report names.
++    k.turn("i3","More","ses_p")
++    k.say("done","i2")
++    let sent = json(k.step())
++    assert text(sent.get("metadata")?,"status") == "done" && text(sent,"text").contains("More")
++}
++
++test "a stopped turn keeps the final status the child gave in it" {
++    let k = Kid {}
++    k.turn("i1","Partial","ses_p","interrupted")
++    k.say("failed","")
++    let sent = json(k.step())
++    let meta = sent.get("metadata")?
++    assert text(meta,"status") == "failed" && text(meta,"state") == "cancelled"
++    assert text(sent,"text").contains("state=\"cancelled\" status=\"failed\"") && text(sent,"text").contains("Status: failed\nS-failed\n\nThe session was stopped before it finished.\n\nIts last reply:\nPartial")
++}
++
++test "an assignment is measured only when the records show all of it" {
++    let rows = json(r#"[{"type":"idle","id":"i1","time":{"created":90}},{"type":"assistant","id":"a","time":{"created":50},"cost":0.5,"tokens":{"input":1,"output":2,"reasoning":3,"cache":{"read":4,"write":5}}},{"type":"user","id":"u","time":{"created":10}}]"#)
++    let found = measure(rows,"i1")
++    assert text(found,"id") == "u" && (found.get("tokens")?).as_u64() == .Some(15) && (found.get("cacheReadTokens")?).as_u64() == .Some(4)
++    assert (found.get("ended")?).as_f64() == .Some(90.0) && measure(rows,"i2").is_null()
++}
++
++test "a long command is shortened wherever it is shown and stays whole in the saved report" {
++    let long = "x"
++    for _ in 0..70 { long.push("😀") }
++    let work = json("[{\"kind\":\"shell\",\"id\":\"sh_1\",\"label\":\"$long\"}]")
++    let scope = Scope { caller: .Plugin, session: "ses_c", owner: "ses_p", directory: "/repo", project: "repo", allowed: true, now: 10, running: work }
++    let input = json(r#"{"state":"waiting","summary":"S","waitingFor":"it"}"#)
++    let .Report { patch, answer, .. } = plan(scope,"report.send",input) else { assert false; return }
++    assert patch.contains(long) && !answer.json.contains(long) && answer.json.contains("x😀")
++    let .Denied(refusal) = plan(scope,"report.send",json(r#"{"state":"waiting","summary":"S","waitingFor":"it","waitingOn":["sh_2"]}"#)) else { assert false; return }
++    assert refusal.json.contains("What you run now: shell sh_1 (x") && !refusal.json.contains(long)
++    let shown = public_items([Watched { kind: "shell", id: "sh_1", label: long.clone() }])
++    assert units(text(shown.at(0)?,"label")) <= 120 && units(text(shown.at(0)?,"label")) > 117
++}
+diff --git a/packages/server-blood/domains/ocdispatch/measure.blood b/packages/server-blood/domains/ocdispatch/measure.blood
+new file mode 100644
+index 0000000000..8689cf8814
+--- /dev/null
++++ b/packages/server-blood/domains/ocdispatch/measure.blood
+@@ -0,0 +1,58 @@
++namespace ocdispatch
++
++// Time, tokens and cost of the turn that ended with `idle`, from newest-first
++// records. Null when they do not show one whole assignment.
++pub fn measure(rows: std.json.Value, idle: str) -> std.json.Value {
++    let ended: Option<f64> = .None
++    let started: Option<f64> = .None
++    let id = ""
++    let steps: u64 = 0
++    let priced: u64 = 0
++    let counted: u64 = 0
++    let cost: f64 = 0.0
++    let total: u64 = 0
++    let cached: u64 = 0
++    for i in 0..rows.len() {
++        let row = rows.at(i) ?? return .Null
++        let kind = text(row,"type")
++        let at = ((row.get("time") ?? .Null).get("created") ?? .Null).as_f64()
++        if ended.is_none() {
++            if kind == "idle" && text(row,"id") == idle { ended = .Some(at ?? return .Null) }
++            continue
++        }
++        if kind == "idle" && id != "" { break }
++        if kind != "user" && kind != "assistant" { continue }
++        if id != "" { return .Null }
++        if kind == "user" {
++            id = text(row,"id")
++            started = .Some(at ?? return .Null)
++            continue
++        }
++        steps += 1
++        if (row.get("cost") ?? .Null).as_f64() is .Some(value) {
++            priced += 1
++            cost += value
++        }
++        let tokens = row.get("tokens") ?? .Null
++        if !tokens.is_object() { continue }
++        counted += 1
++        let cache = tokens.get("cache") ?? .Null
++        let read = (cache.get("read") ?? .Null).as_u64() ?? return .Null
++        cached += read
++        total += read + ((cache.get("write") ?? .Null).as_u64() ?? return .Null)
++        for key in ["input","output","reasoning"] { total += (tokens.get(key) ?? .Null).as_u64() ?? return .Null }
++    }
++    let .Some(from) = started else { return .Null }
++    let .Some(to) = ended else { return .Null }
++    if id == "" || from > to { return .Null }
++    let out = std.json.object()
++    out.push("id",.Str(id))
++    out.push("started",std.json.Value.from_f64(from))
++    out.push("ended",std.json.Value.from_f64(to))
++    if counted > 0 && counted == steps {
++        out.push("tokens",std.json.Value.from_u64(total))
++        out.push("cacheReadTokens",std.json.Value.from_u64(cached))
++    }
++    if priced > 0 && priced == steps { out.push("cost",std.json.Value.from_f64(cost)) }
++    out.finish()
++}
+diff --git a/packages/server-blood/domains/ocdispatch/standing.blood b/packages/server-blood/domains/ocdispatch/standing.blood
+index 2cc0858ff4..243fa666da 100644
+--- a/packages/server-blood/domains/ocdispatch/standing.blood
++++ b/packages/server-blood/domains/ocdispatch/standing.blood
+@@ -188,7 +188,7 @@ priv fn public_items(items: Vec<Watched>) -> std.json.Value {
+         let row = std.json.object()
+         row.push("kind",.Str(item.kind.clone()))
+         row.push("id",.Str(item.id.clone()))
+-        row.push("label",.Str(item.label.clone()))
++        row.push("label",.Str(capped(item.label,120) ?? item.label))
+         if item.lastOutputAt is .Some(at) { row.push("lastOutputAt",std.json.Value.from_u64(at)) }
+         if item.ended { row.push("ended",.Bool(true)) }
+         rows.push(row.finish())
+diff --git a/packages/server-blood/domains/ocdispatch/wait.blood b/packages/server-blood/domains/ocdispatch/wait.blood
+index 4ee1ef5656..51e5e81579 100644
+--- a/packages/server-blood/domains/ocdispatch/wait.blood
++++ b/packages/server-blood/domains/ocdispatch/wait.blood
+@@ -74,8 +74,7 @@ priv fn bind(request: std.json.Value, work: std.json.Value) -> Binding {
+         let kind = text(item,"kind")
+         let id = text(item,"id")
+         let alias = text(item,"alias")
+-        let label = std.text.join(words(text(item,"label"), false), " ")
+-        let desc = if label == "" { "$kind $id" } else { "$kind $id ($label)" }
++        let desc = label_of(item)
+         descriptions.push(desc.clone())
+         available.push(id.clone())
+         if alias != "" { available.push(alias.clone()) }
+diff --git a/packages/server-blood/server/dispatch_checkin.blood b/packages/server-blood/server/dispatch_checkin.blood
+new file mode 100644
+index 0000000000..c8d9c16e01
+--- /dev/null
++++ b/packages/server-blood/server/dispatch_checkin.blood
+@@ -0,0 +1,79 @@
++namespace server
++
++@derive(Copy, Eq)
++priv enum CheckStep { Stop, Skip, Tick }
++
++// Decide what an idle child's turn, wait or silence means. `place` is the
++// child's own folder, the journal belongs to `config`.
++priv fn dispatch_check(config: Access, place: Access, mut owner: ResultOwner, entry: ocdispatch.Pending, child: DispatchSession,
++    parent: DispatchSession, mut live: ocdispatch.Live, rows: std.json.Value, active: std.json.Value,
++    mut links: Map<str,std.json.Value>) -> CheckStep
++    needs { DispatchGate, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
++    let before = owner.file.clone()
++    let known = ocdispatch.check_for(before.checks,entry.parent,entry.child)
++    let check = known.clone()
++    let path = field_text(queue_value(child.row,"location"),"directory")
++    let lead = entry.remote.is_none() && queue_value(queue_value(squad_link(parent.row),"lead"),"at").as_f64().is_some()
++    let origin = if entry.remote is .Some(remote) { remote.session.clone() } else { "" }
++    let children = before.journal.dispatched(entry.child,active)
++    live.now = machine_time()
++    let now = live.now
++    let next = owner.file.journal.decide(mut check,mut live,rows,lead,report_granted(child.row),origin,{ =>
++        for id in children { if before.quarantined.contains(id) { return .None } }
++        own_work(place,entry.child,path,active,children,now,mut links)
++    },{ id,folder => own_shell(place,id,folder) },{ =>
++        queue_value(dispatch_get(place,"/api/session/${entry.child}/inbox") ?? .Null,"data")
++    })
++    if next == .Rest && check == known && std.json.encode(owner.file) == std.json.encode(before) { return .Skip }
++    // The child can report and end a turn between the first read of its
++    // record and the read of its history. Decide again from fresh ones.
++    let same = if dispatch_session(place,entry.child) is .Some(latest) {
++        latest.report == child.report && latest.parent == child.parent && !latest.archived
++    } else { false }
++    if !same {
++        owner.file = move before
++        return .Skip
++    }
++    ocdispatch.keep_check(mut owner.file.checks,check)
++    if next == .Tick { return .Tick }
++    if !save_results(mut owner,config) { return .Stop }
++    if next == .Rest { return .Skip }
++    if checkin_send(config,place,mut owner,entry,check) { .Skip } else { .Stop }
++}
++
++// The rule that lets the session call the tool a reminder names.
++priv fn report_granted(row: std.json.Value) -> bool {
++    let rules = queue_value(row,"permissions")
++    let granted = false
++    for i in 0..rules.len() {
++        let rule = rules.at(i) ?? return false
++        let name = field_text(rule,"action")
++        if name == "openchamber_report" || (granted && name == "*") { granted = field_text(rule,"effect") == "allow" }
++    }
++    granted
++}
++
++// The message and its ID are saved. A lost reply or a restart repeats exactly
++// them, and OpenCode takes a repeated ID once.
++priv fn checkin_send(config: Access, place: Access, mut owner: ResultOwner, entry: ocdispatch.Pending, saved: ocdispatch.Check) -> bool
++    needs { DispatchGate, http.Client, std.sys.Fs, std.os.Libc, std.sys.Random } {
++    let check = saved.clone()
++    let session = if entry.remote is .Some(remote) { remote.session.clone() } else { entry.parent.clone() }
++    let conflicts: u64 = 0
++    while check.pending() {
++        let active = dispatch_active(place) ?? return true
++        if active.get_view(entry.child).is_some() || !dispatch_allowed(config) { return true }
++        let reply = execute(place,"/api/session/${entry.child}/synthetic",.Some(check.wire(session))) ?? return true
++        if reply.status == 409 {
++            conflicts += 1
++            if conflicts == 1 { continue }
++            let random = std.sys.Random.bytes(16) ?? return true
++            if conflicts > 2 || !check.rotate("msg_${std.enc.hex_str(random)}") { return true }
++        } else if reply.status == 404 { check.drop() }
++        else if reply.status >= 200 && reply.status < 300 { check.admitted() }
++        else { return true }
++        ocdispatch.keep_check(mut owner.file.checks,check)
++        if !save_results(mut owner,config) { return false }
++    }
++    true
++}
+diff --git a/packages/server-blood/server/dispatch_checkin_tests.blood b/packages/server-blood/server/dispatch_checkin_tests.blood
+new file mode 100644
+index 0000000000..84e9a35f39
+--- /dev/null
++++ b/packages/server-blood/server/dispatch_checkin_tests.blood
+@@ -0,0 +1,163 @@
++namespace server
++
++priv struct CheckCore {
++    rows: str,
++    report: str = "null",
++    jobs: str = "{\"data\":[]}",
++    jobs_status: u16 = 200,
++    child_status: u16 = 200,
++    shell: str = "{\"_tag\":\"ShellNotFoundError\"}",
++    shell_status: u16 = 404,
++}
++
++priv fn check_routes(root: str, core: CheckCore) -> http.ClientStubConfig {
++    let dir = std.json.encode(root)
++    let link = "{\"openchamber\":{\"kind\":\"operator-child\",\"parentID\":\"ses_parent\",\"report\":${core.report}}}"
++    let child = "{\"data\":{\"id\":\"ses_child\",\"title\":\"Build\",\"location\":{\"directory\":$dir},\"time\":{\"created\":1},\"permissions\":$OPERATOR_RULES,\"metadata\":$link}}"
++    let none = "{\"data\":[]}"
++    http.ClientStubConfig { routes:[
++        http.StubRoute.text(.Get,.Exact { path:"/api/session/active" },200,"{\"data\":{}}"),
++        http.StubRoute.text(.Get,.Exact { path:"/api/session/ses_parent" },200,"{\"data\":{\"id\":\"ses_parent\",\"title\":\"Chat\",\"location\":{\"directory\":$dir},\"time\":{\"created\":1}}}"),
++        http.StubRoute.text(.Get,.Exact { path:"/api/session/ses_child" },200,child),
++        http.StubRoute.text(.Patch,.Exact { path:"/api/session/ses_child" },204,""),
++        http.StubRoute.text(.Get,.Exact { path:"/api/session/ses_child/message" },200,"{\"data\":${core.rows}}"),
++        http.StubRoute.text(.Get,.Exact { path:"/api/session/ses_child/inbox" },200,none),
++        http.StubRoute.text(.Get,.Exact { path:"/api/experimental/job" },core.jobs_status,core.jobs),
++        http.StubRoute.text(.Get,.Exact { path:"/api/shell/sh_1" },core.shell_status,core.shell),
++        http.StubRoute.text(.Get,.Exact { path:"/api/form" },200,none),
++        http.StubRoute.text(.Get,.Exact { path:"/api/permission/request" },200,none),
++        http.StubRoute.text(.Post,.Exact { path:"/api/session/ses_parent/synthetic" },200,"{}"),
++        http.StubRoute.text(.Post,.Exact { path:"/api/session/ses_child/synthetic" },core.child_status,"{}"),
++    ] }
++}
++
++priv fn check_body(req: http.ClientRequest) -> str {
++    match req.body { .Bytes(raw) => std.text.from_utf8_slice(raw) ?? "", .Text(raw) => raw.clone(), .Json(raw) => raw.clone(), .Empty => "" }
++}
++
++// One pass of the scheduler over the files as a restarted server finds them.
++// Returns what went to the parent and to the child.
++priv fn check_pass(config: Access, core: CheckCore) -> (Vec<str>,Vec<std.json.Value>)
++    needs { DispatchGate,std.sys.Fs,std.os.Libc,std.sys.Clock,std.sys.Random } {
++    let parent: Vec<str> = []
++    let child: Vec<std.json.Value> = []
++    provide { http.Client.Stub(check_routes(config.root,core)) } {
++        let _ = dispatch_replay(config)
++        for req in http.ClientStubCtrl.requests() {
++            if req.url.ends_with("/ses_parent/synthetic") { parent.push(check_body(req)) }
++            if req.url.ends_with("/ses_child/synthetic") { child.push(std.json.Value.parse(check_body(req)) ?? .Null) }
++        }
++    }
++    (move parent,move child)
++}
++
++// A private profile in which `ses_parent` follows its new child `ses_child`.
++priv fn check_profile(run: Access -> ()) needs { std.sys.Env,std.sys.Fs,std.os.Libc } fails { std.sys.IoError,std.NotFound,std.Malformed } {
++    std.sys.Fs.make_dir_all(temporary_prefix())?
++    let env = std.sys.EnvMap.empty().set("TMPDIR",temporary_prefix()) ?? fail std.NotFound {}
++    let home = provide { std.sys.Env.Fixed(env.clone()) } { std.r#test.TempDir.with_prefix("checkin")? }
++    defer home.close_quiet()
++    let folder = provide { std.sys.Env.Fixed(move env) } { std.r#test.TempDir.with_prefix("checkin-project")? }
++    defer folder.close_quiet()
++    let root = std.sys.Fs.resolve(folder.path())?
++    let path = "${temporary_prefix()}oc-profile-${std.path.file_name(home.path())?}"
++    std.sys.Fs.rename(home.path(),path)?
++    defer { let _ = try std.sys.Fs.rename(path,home.path()) }
++    let config = Access { root:root.clone(),port:0,token:"",upstream:1,upstream_auth:"Basic fixture",managed:true,server_id:"test",
++        profile:profile(path,root),options:octrust.Options { home:path.clone(),global_dirs:[] } }
++    let scope = ocdispatch.Scope { caller:.Plugin,session:"ses_parent",directory:root.clone(),project:"repo",allowed:true,now:1 }
++    let plan = ocdispatch.plan(scope,"session.create",std.json.Value.parse(r#"{"prompt":"do","ownWork":true}"#) ?? .Null)
++    let receipt = std.json.Value.parse("{\"sessionId\":\"ses_child\",\"directory\":${std.json.encode(root)},\"promptDispatched\":true,\"dispatchedAsCommand\":false,\"baselineIdleRecordId\":null}") ?? .Null
++    {
++        let owner = result_owner(config) ?? fail std.NotFound {}
++        defer release_results(move owner)
++        assert(owner.file.journal.register(plan,receipt).status == 200)
++        assert(save_results(mut owner,config))
++    }
++    run(config)
++}
++
++priv const CHECK_TURN: str = r#"[{"type":"idle","id":"idle_a","outcome":"succeeded","time":{"created":3}},{"type":"assistant","id":"msg_a","time":{"created":2},"content":[{"type":"text","text":"Started the build"}]},{"type":"user","id":"msg_u","time":{"created":1},"metadata":{"openchamber":{"promptedBy":{"sessionID":"ses_parent"}}}}]"#
++
++test "a check-in keeps its ID over a refused send and a restart, and changes it once on a confirmed conflict" {
++    if !(std.os.target() is .Linux) { return }
++    provide { std.sys.Host,std.os.Libc,HandlerTicket } { provide { std.sys.Clock.Test } {
++        std.sys.Clock.Test.set_step(std.time.nanos(0))
++        std.sys.Clock.Test.advance(std.time.nanos(1000000000000))
++        check_profile() { config =>
++            let build = r#"{"data":[{"id":"sh_1","kind":"shell","sessionID":"ses_child","status":"running","command":"bun run build","time":{"started":1}}]}"#
++            let core = CheckCore { rows:CHECK_TURN.clone(),jobs:build.clone(),shell:r#"{"data":{"id":"sh_1","status":"running","file":"/nowhere/sh_1.out"}}"#,shell_status:200,
++                report:"{\"state\":\"waiting\",\"summary\":\"Building\",\"waitingFor\":\"the build\",\"at\":2,\"afterIdleId\":\"\",\"waitingOn\":[{\"kind\":\"shell\",\"id\":\"sh_1\",\"label\":\"bun run build\",\"directory\":${std.json.encode(config.root)}}]}" }
++            let (note,early) = check_pass(config,core)
++            assert(note.len() == 1 && note[0].contains("Status: waiting") && early.is_empty())
++            // Core lists the job as running although a restart ended it.
++            core.shell = CheckCore { rows:"" }.shell.clone()
++            core.shell_status = 404
++            core.jobs_status = 503
++            std.sys.Clock.Test.advance(std.time.nanos(31000000000))
++            assert(check_pass(config,core).1.is_empty())
++            core.jobs_status = 200
++            assert(check_pass(config,core).1.is_empty())
++            std.sys.Clock.Test.advance(std.time.nanos(31000000000))
++            core.child_status = 503
++            let (_,refused) = check_pass(config,core)
++            assert(refused.len() == 1 && field_text(refused[0],"text").contains("shell sh_1 (bun run build) is gone"))
++            let meta = queue_value(refused[0],"metadata")
++            assert(field_text(meta,"source") == "openchamber-check-in" && field_text(meta,"reason") == "ended")
++            assert(queue_flag(refused[0],"resume") && field_text(refused[0],"delivery") == "steer")
++            core.child_status = 409
++            let (_,conflict) = check_pass(config,core)
++            assert(conflict.len() == 3)
++            let id = field_text(refused[0],"id")
++            assert(field_text(conflict[0],"id") == id && field_text(conflict[1],"id") == id && field_text(conflict[2],"id") != id)
++            core.child_status = 200
++            let (_,sent) = check_pass(config,core)
++            assert(sent.len() == 1 && field_text(sent[0],"id") == field_text(conflict[2],"id"))
++            std.sys.Clock.Test.advance(std.time.nanos(600000000000))
++            let (again,quiet) = check_pass(config,core)
++            assert(again.is_empty() && quiet.is_empty())
++        }?
++    } }
++}
++
++test "a finished turn without a status reminds the child and only then tells the parent" {
++    if !(std.os.target() is .Linux) { return }
++    provide { std.sys.Host,std.os.Libc,HandlerTicket } {
++        check_profile() { config =>
++            let core = CheckCore { rows:CHECK_TURN.clone() }
++            let (early,reminder) = check_pass(config,core)
++            assert(early.is_empty() && reminder.len() == 1)
++            assert(field_text(queue_value(reminder[0],"metadata"),"reason") == "no-status" && field_text(reminder[0],"text").contains("openchamber_report"))
++            let (none,repeated) = check_pass(config,core)
++            assert(none.is_empty() && repeated.is_empty())
++            core.rows = "[{\"type\":\"idle\",\"id\":\"idle_b\",\"outcome\":\"succeeded\",\"time\":{\"created\":9}},{\"type\":\"synthetic\",\"id\":\"msg_s\",\"time\":{\"created\":8}},${CHECK_TURN[1..CHECK_TURN.len()]}"
++            core.report = r#"{"state":"done","summary":"Green","at":9,"afterIdleId":"idle_a"}"#
++            let (result,more) = check_pass(config,core)
++            assert(result.len() == 1 && more.is_empty() && result[0].contains("Status: done") && result[0].contains("Started the build"))
++        }?
++    }
++}
++
++test "a waiting report is bound to the command that really runs, with its last output" {
++    if !(std.os.target() is .Linux) { return }
++    provide { std.sys.Host,std.os.Libc,HandlerTicket } {
++        check_profile() { config =>
++            let file = "${config.profile.path}/sh_1.out"
++            std.sys.write_text(file,"progress") ?? assert(false)
++            let core = CheckCore { rows:"[]",shell_status:200,shell:"{\"data\":{\"id\":\"sh_1\",\"status\":\"running\",\"file\":${std.json.encode(file)}}}",
++                jobs:r#"{"data":[{"id":"sh_1","kind":"shell","sessionID":"ses_child","status":"running","command":"bun run build","time":{"started":1}}]}"# }
++            let call = occaller.Call { caller:.Agent,directory:config.root.clone(),session:"ses_child",message:"m",call_id:"c",tool:"openchamber_report",action:"report.send",
++                input:std.json.Value.parse(r#"{"state":"waiting","summary":"Building","waitingFor":"the build"}"#) ?? .Null }
++            provide { http.Client.Stub(check_routes(config.root,core)) } {
++                let reply = dispatch_local(config,call)
++                assert(reply.status == 200 && reply.json.contains("shell sh_1 (bun run build)"))
++                let saved = ""
++                for req in http.ClientStubCtrl.requests() { if req.method == .Patch { saved = check_body(req) } }
++                assert(saved.contains("\"waitingOn\":[{") && saved.contains("\"lastOutputAt\":") && saved.contains("sh_1.out"))
++                call.input = std.json.Value.parse(r#"{"state":"waiting","summary":"Building","waitingFor":"the build","waitingOn":["sh_2"]}"#) ?? .Null
++                let refused = dispatch_local(config,call)
++                assert(refused.status == 400 && refused.json.contains("not running now: sh_2"))
++            }
++        }?
++    }
++}
+diff --git a/packages/server-blood/server/dispatch_commands_image.blood b/packages/server-blood/server/dispatch_commands_image.blood
+index e5130d995b..f770af78a2 100644
+--- a/packages/server-blood/server/dispatch_commands_image.blood
++++ b/packages/server-blood/server/dispatch_commands_image.blood
+@@ -208,6 +208,7 @@ priv fn dispatch_report(config: Access, call: occaller.Call, scope: ocdispatch.S
+     trusted.owner = child.parent.clone()
+     trusted.baseline = baseline.clone()
+     trusted.previous_report = child.report.clone()
++    if field_text(call.input,"state").trim() == "waiting" { trusted.running = report_work(config,owner,child.row,scope.now) }
+     let plan = ocdispatch.plan(trusted, call.action, call.input)
+     if plan is .Denied(error) { return error.clone() }
+     let .Report { session, patch, answer } = plan else { return denied }
+diff --git a/packages/server-blood/server/dispatch_live.blood b/packages/server-blood/server/dispatch_live.blood
+index 1d17961dbe..d2004e886b 100644
+--- a/packages/server-blood/server/dispatch_live.blood
++++ b/packages/server-blood/server/dispatch_live.blood
+@@ -161,52 +161,6 @@ priv fn dispatch_asked(config: Access, sessions: Set<str>) -> Option<bool>
+     .Some(false)
+ }
+ 
+-// What the child still runs and will wake it. Core can list a job as running
+-// after a restart that ended it, so the journal limits a hold to 30 minutes.
+-priv fn dispatch_work(config: Access, active: std.json.Value, mut live: ocdispatch.Live)
+-    needs { DispatchGate, http.Client, std.sys.Fs, std.os.Libc } {
+-    let id = live.child.clone()
+-    let known = live.work_known
+-    live.work_known = false
+-    let jobs = queue_value(dispatch_get(config,"/api/experimental/job?sessionID=$id&descendants=true&status=running") ?? return,"data")
+-    if !jobs.is_array() { return }
+-    let related: Set<str> = Set.new()
+-    let _ = related.insert(id.clone())
+-    let shells: Option<std.json.Value> = .None
+-    for i in 0..jobs.len() {
+-        let job = jobs.at(i) ?? return
+-        let kind = field_text(job,"kind")
+-        let owner = field_text(job,"sessionID")
+-        let nested = field_text(job,"childSessionID")
+-        if field_text(job,"status") != "running" { continue }
+-        if kind == "image" && live.now > (queue_value(queue_value(job,"time"),"started").as_u64() ?? 0)+1860000 { continue }
+-        if kind == "subagent" && owner != id && active.get_view(nested).is_none() { continue }
+-        if kind == "shell" && owner != id {
+-            // A subagent's command that died with an earlier Core has no shell.
+-            if shells.is_none() { shells = .Some(queue_value(dispatch_get(config,"/api/shell") ?? return,"data")) }
+-            let list = shells ?? return
+-            let found = false
+-            for k in 0..list.len() { if field_text(list.at(k) ?? .Null,"id") == field_text(job,"id") { found = true } }
+-            if !found { continue }
+-        }
+-        let _ = related.insert(owner)
+-        if !nested.is_empty() { let _ = related.insert(nested) }
+-        let command = ""
+-        let count: u64 = 0
+-        for word in std.text.split_whitespace(field_text(job,"command")) {
+-            if count+word.len() > 120 { break }
+-            count += word.len()+1
+-            command.push(" $word")
+-        }
+-        live.running.push(if command.is_empty() { kind.clone() } else { "$kind:$command" })
+-    }
+-    if !live.running.is_empty() {
+-        let asked = dispatch_asked(config,related) ?? return
+-        if asked { live.blocked = true }
+-    }
+-    live.work_known = known
+-}
+-
+ priv fn replay_results(config: Access, heard: Map<str,u64>,
+     replace_child: (str, str, str) -> bool,
+     defer_post: (ocdispatch.Post, DispatchSession) -> Option<bool>) -> bool
+@@ -216,6 +170,7 @@ priv fn replay_results(config: Access, heard: Map<str,u64>,
+     defer release_results(move owner)
+     if owner.file.fork_pending { return false }
+     let handled: Set<str> = Set.new()
++    let links: Map<str,std.json.Value> = Map.new()
+     for _ in 0..400 {
+         let pending = owner.file.journal.pending()
+         let selected: Option<ocdispatch.Pending> = .None
+@@ -260,12 +215,13 @@ priv fn replay_results(config: Access, heard: Map<str,u64>,
+         // A handover without a readable baseline stores a time fence, not
+         // an OpenCode record ID. read_turn needs the complete history here.
+         let boundary = if entry.follow && entry.cursor.starts_with("@lead-by-time:") { "" } else { entry.cursor.clone() }
+-        let .Some(rows) = dispatch_history(config, entry.child, boundary) else { continue }
++        let .Some(history) = dispatch_history(config, entry.child, boundary) else { continue }
++        let (rows,report) = ocdispatch.settled(history,boundary,child.report)
+         let random = std.sys.Random.bytes(16) ?? return false
+         let live = ocdispatch.Live { child: entry.child.clone(), parent: entry.parent.clone(), owner: child.parent.clone(),
+             allowed: true, idle: true, previous: entry.cursor.clone(), turn: "", outcome: "", answer: "",
+             parent_archived: parent.archived, parent_busy: active.get_view(entry.parent).is_some(),
+-            report: child.report.clone(), title: child.title.clone(), message: "msg_${std.enc.hex_str(random)}" }
++            report, title: child.title.clone(), message: "msg_${std.enc.hex_str(random)}" }
+         let found = oclead.read_turn(mut live, rows, true, entry.saved_turn)
+         if found && entry.follow && boundary == entry.cursor && (entry.held || !entry.saved_turn.is_empty()) {
+             live.fold(rows,entry.saved_turn)
+@@ -290,20 +246,15 @@ priv fn replay_results(config: Access, heard: Map<str,u64>,
+                 let _ = owner.file.journal.track(entry.parent,entry.child,.Some(cleared))
+             }
+         }
+-        // An active nested follower is work only while the same operator
+-        // child still owns it. A failed ownership read cannot end a hold.
+         live.at_cursor = !found && entry.watching && !boundary.is_empty() && rows.len() == 1 &&
+             field_text(rows.at(0) ?? .Null,"id") == boundary
+-        if entry.follow && entry.saved_turn.is_empty() && (live.at_cursor || (found && live.outcome == "succeeded")) {
+-            live.now = machine_time()
+-            live.work_known = true
+-            for nested in pending {
+-                if nested.parent != entry.child || !nested.follow || active.get_view(nested.child).is_none() { continue }
+-                if owner.file.quarantined.contains(nested.child) { live.work_known = false; break }
+-                let .Some(worker) = dispatch_session(config,nested.child) else { live.work_known = false; break }
+-                if !worker.archived && worker.parent == entry.child { live.running.push("session ${nested.child}") }
++        let owned = child.parent == entry.parent && entry.saved_turn.is_empty()
++        if owned && !live.provider_failure {
++            match dispatch_check(config,config,mut owner,entry,child,parent,mut live,rows,active,mut links) {
++                .Stop => return false,
++                .Skip => continue,
++                .Tick => {},
+             }
+-            dispatch_work(config,active,mut live)
+         }
+         if found && child.parent.is_empty() && entry.remote.is_none() {
+             // A one-shot answer also needs the parent's prompt in this turn.
+@@ -320,10 +271,15 @@ priv fn replay_results(config: Access, heard: Map<str,u64>,
+             if !matched { continue }
+         }
+         let post = owner.file.journal.tick(live)
++        if owned && post.is_some() {
++            let check = ocdispatch.check_for(owner.file.checks,entry.parent,entry.child)
++            post = owner.file.journal.dress(mut check,live,rows)
++            ocdispatch.keep_check(mut owner.file.checks,check)
++        }
+         // tick can fold several baselines even without a new idle record.
+         if !save_results(mut owner, config) { return false }
+         let .Some(outgoing) = post else { continue }
+-        let end_notice = (entry.watch_end || live.at_cursor) && outgoing.turn == entry.cursor
++        let end_notice = (entry.watch_end || live.at_cursor) && outgoing.turn == live.previous
+         if (!end_notice && (!found || outgoing.turn != live.turn)) || outgoing.parent != entry.parent || outgoing.child != entry.child { continue }
+         let .Some(current) = dispatch_session(config, entry.child) else { continue }
+         let .Some(target) = dispatch_owner(config, entry) else { continue }
+@@ -342,6 +298,9 @@ priv fn replay_results(config: Access, heard: Map<str,u64>,
+             reply.status
+         }
+         if owner.file.journal.ack(outgoing, status) {
++            let check = ocdispatch.check_for(owner.file.checks,entry.parent,entry.child)
++            check.delivered(outgoing)
++            ocdispatch.keep_check(mut owner.file.checks,check)
+             if !save_results(mut owner, config) { return false }
+             let _ = handled.remove("${entry.parent}:${entry.child}")
+         }
+diff --git a/packages/server-blood/server/dispatch_own_work.blood b/packages/server-blood/server/dispatch_own_work.blood
+new file mode 100644
+index 0000000000..256b4e13b0
+--- /dev/null
++++ b/packages/server-blood/server/dispatch_own_work.blood
+@@ -0,0 +1,257 @@
++namespace server
++
++// A session's place among subagents never changes. `.Null` means it is gone.
++priv fn own_link(config: Access, id: str, mut links: Map<str,std.json.Value>) -> Option<std.json.Value>
++    needs { DispatchGate, http.Client, std.sys.Fs, std.os.Libc } {
++    if links.lookup(id) is .Some(known) { return .Some(known) }
++    if !safe_id(id) || !dispatch_allowed(config) { return .None }
++    let reply = execute(config,"/api/session/$id",.None)?
++    if reply.status == 404 { return .Some(.Null) }
++    if reply.status != 200 { return .None }
++    let row = queue_value(std.json.Value.parse_bytes(reply.body) ?? return .None,"data")
++    if field_text(row,"id") != id { return .None }
++    let link = squad_fields([("parentID",queue_value(row,"parentID")),("title",.Str(field_text(row,"title"))),
++        ("directory",.Str(field_text(queue_value(row,"location"),"directory")))])
++    links.insert(id.clone(),link.clone())
++    .Some(link)
++}
++
++priv fn output_time(path: str) -> Option<u64> needs { std.os.Libc } {
++    if !path.starts_with("/") || path.contains("\0") { return .None }
++    let st = std.os.lstat(path) ?? return .None
++    let info = std.sys.stat_meta(st)
++    let time = std.sys.stat_mtime(st)
++    if info.kind != .File || info.len == 0 || time.sec < 0 { return .None }
++    .Some((time.sec*1000 + time.nsec/1000000).to_u64())
++}
++
++// OpenCode lists a job as running after a restart that ended its process. Only
++// this route knows. `.Null` means the state could not be read.
++priv fn own_shell(config: Access, id: str, path: str) -> std.json.Value
++    needs { DispatchGate, http.Client, std.sys.Fs, std.os.Libc } {
++    if !safe_id(id) || path.is_empty() || !dispatch_allowed(config) { return .Null }
++    let place = config.clone()
++    place.root = path.clone()
++    let reply = execute(place,"/api/shell/$id",.None) ?? return .Null
++    let doc = std.json.Value.parse_bytes(reply.body) ?? return .Null
++    if reply.status == 404 && field_text(doc,"_tag") == "ShellNotFoundError" { return squad_fields([("gone",.Bool(true))]) }
++    let row = queue_value(doc,"data")
++    let file = field_text(row,"file")
++    if reply.status != 200 || field_text(row,"status").is_empty() || file.is_empty() { return .Null }
++    let out = std.json.object()
++    out.push("status",queue_value(row,"status"))
++    out.push("file",.Str(file.clone()))
++    if row.get_view("exit") is .Some(code) { out.push("exit",code.clone()) }
++    // Only a managed Core surely writes to this file system.
++    if config.managed && output_time(file) is .Some(at) { out.push("lastOutputAt",std.json.Value.from_u64(at)) }
++    out.finish()
++}
++
++priv fn own_nested(job: std.json.Value, kept: Vec<std.json.Value>, active: std.json.Value, seen: Vec<str>) -> bool {
++    let child = field_text(job,"childSessionID")
++    if child.is_empty() || active.get_view(child).is_some() { return true }
++    if seen.contains(child) { return false }
++    let deeper = seen.clone()
++    deeper.push(child.clone())
++    for other in kept {
++        if field_text(other,"sessionID") == child && (field_text(other,"kind") != "subagent" || own_nested(other,kept,active,deeper)) { return true }
++    }
++    false
++}
++
++priv fn own_item(kind: str, id: str, label: str, alias: str = "") -> std.json.Value {
++    let out = std.json.object()
++    out.push("kind",.Str(kind.clone()))
++    out.push("id",.Str(id.clone()))
++    out.push("label",.Str(label.clone()))
++    if !alias.is_empty() { out.push("alias",.Str(alias.clone())) }
++    out.finish()
++}
++
++priv fn own_command(job: std.json.Value) -> str {
++    let command = ""
++    let count: u64 = 0
++    for word in std.text.split_whitespace(field_text(job,"command")) {
++        if count+word.len() > 120 { break }
++        count += word.len()+1
++        command.push(" $word")
++    }
++    if command.is_empty() { field_text(job,"kind") } else { "${field_text(job,"kind")}:$command" }
++}
++
++// Timers, pull requests and extension waits of one session. The files belong
++// to their schedulers and are only read here.
++priv fn own_waits(config: Access, id: str, mut work: ocdispatch.Work) -> bool needs { std.os.Libc } {
++    let dir = std.os.DirFd.open_dir(config.profile.path) ?? return false
++    defer dir.close_quiet()
++    let saved = result_raw(dir,LOCAL_WAIT_JOURNAL) ?? return false
++    let project = ocknowledge.project_id(config.root)
++    let journal = if saved.is_empty() {
++        let raw = result_raw(dir,"extension-waits.json") ?? return false
++        let pulls = result_raw(dir,"pr-watch.json") ?? return false
++        ocwait.from_web(project,if raw.is_empty() { .None } else { .Some(move raw) },if pulls.is_empty() { .None } else { .Some(move pulls) }) ?? return false
++    } else {
++        // One journal serves the launch project. Its rows name their session.
++        project = field_text(std.json.Value.parse(saved) ?? return false,"project")
++        ocwait.Journal.decode(project,saved) ?? return false
++    }
++    let scope = ocdispatch.Scope { caller:.Plugin,session:id.clone(),directory:config.root.clone(),project,allowed:true,now:0 }
++    let reply = journal.apply(scope,.List,std.json.object().finish(),ocwait.Context {})
++    if reply.status != 200 { return false }
++    let rows = queue_value(std.json.Value.parse(reply.json) ?? return false,"waiting")
++    if !rows.is_array() { return false }
++    for i in 0..rows.len() {
++        let row = rows.at(i) ?? return false
++        let title = field_text(row,"title")
++        let source = field_text(row,"source")
++        let label = if source == "pr" { title } else if title.is_empty() { source } else { "$source: $title" }
++        work.items.push(own_item("wait",field_text(row,"waitId"),label))
++        work.running.push("wait: ${if source == "pr" { title } else { source }}")
++    }
++    let raw = result_raw(dir,COMBINED) ?? return false
++    let guests = if raw.is_empty() { journal.guest_waits() ?? "" }
++        else { field_text(queue_value(std.json.Value.parse(raw) ?? return false,"receiver"),"journal") }
++    if guests.is_empty() { return true }
++    let list = queue_value(std.json.Value.parse(guests) ?? return false,"waits")
++    if !list.is_array() { return false }
++    for i in 0..list.len() {
++        let row = list.at(i) ?? return false
++        if field_text(row,"sessionID") != id { continue }
++        let source = "${field_text(row,"guestId")}/${field_text(row,"type")}"
++        let title = field_text(row,"title")
++        work.items.push(own_item("wait",field_text(row,"id"),if title.is_empty() { source } else { "$source: $title" }))
++        work.running.push("wait: $source")
++    }
++    true
++}
++
++priv fn own_runs(config: Access, id: str, path: str, mut work: ocdispatch.Work) -> bool needs { std.sys.Fs } {
++    if !(std.sys.Fs.exists("${config.profile.path}/workflow-runs-native") ?? return false) { return true }
++    let runs = ocflow.board_runs(config.profile.path,path,id,"") ?? return false
++    for i in 0..runs.len() {
++        let run = runs.at(i) ?? return false
++        let state = field_text(run,"state")
++        if state == "completed" || state == "failed" || state == "stopped" || state == "declined" { continue }
++        if state == "running" { work.running.push("workflow: ${field_text(run,"name")}") }
++        if state == "awaiting-approval" || state == "waiting" { work.asks = true }
++        work.items.push(own_item("workflow",field_text(run,"id"),field_text(run,"name")))
++    }
++    true
++}
++
++// What session `id` in folder `path` runs that can still wake it. `children`
++// are the sessions whose results it waits for.
++priv fn own_work(config: Access, id: str, path: str, active: std.json.Value, children: Vec<str>, now: u64,
++    mut links: Map<str,std.json.Value>) -> Option<ocdispatch.Work>
++    needs { DispatchGate, http.Client, std.sys.Fs, std.os.Libc } {
++    let listed = queue_value(dispatch_get(config,"/api/experimental/job?sessionID=$id&descendants=true")?,"data")
++    let .Object { keys: busy_ids, .. } = active else { return .None }
++    if !listed.is_array() { return .None }
++    let work = ocdispatch.Work {}
++    let kept: Vec<std.json.Value> = []
++    for i in 0..listed.len() {
++        let job = listed.at(i) ?? return .None
++        let kind = field_text(job,"kind")
++        let owner = field_text(job,"sessionID")
++        if kind.is_empty() || owner.is_empty() || field_text(job,"id").is_empty() { return .None }
++        work.jobs.push(job.clone())
++        if field_text(job,"status") != "running" { continue }
++        if kind == "image" && now > (queue_value(queue_value(job,"time"),"started").as_u64() ?? 0)+1860000 { continue }
++        if kind == "shell" && owner != id {
++            let link = own_link(config,owner,mut links) ?? .Null
++            if queue_flag(own_shell(config,field_text(job,"id"),field_text(link,"directory")),"gone") { continue }
++        }
++        kept.push(move job)
++    }
++    let related: Set<str> = Set.new()
++    let _ = related.insert(id.clone())
++    let busy: Set<str> = Set.new()
++    for i in 0..busy_ids.len() { let _ = busy.insert(busy_ids.get(i).clone()) }
++    let background: Vec<std.json.Value> = []
++    for job in kept {
++        let kind = field_text(job,"kind")
++        let owner = field_text(job,"sessionID")
++        let nested = field_text(job,"childSessionID")
++        if kind == "subagent" && owner != id && !own_nested(job,kept,active,[]) { continue }
++        let _ = busy.insert(owner.clone())
++        let _ = related.insert(owner.clone())
++        if !nested.is_empty() { let _ = related.insert(nested) }
++        work.running.push(own_command(job))
++        background.push(job.clone())
++        if owner != id || kind == "subagent" { continue }
++        let command = field_text(job,"command")
++        let title = field_text(job,"title")
++        work.items.push(own_item(if kind == "shell" { "shell" } else { "job" },field_text(job,"id"),
++            if !command.is_empty() { command } else if !title.is_empty() { title } else { kind }))
++    }
++    // OpenCode drops a subagent's job once it reported, so follow each busy
++    // session up to the direct subagent that leads to it.
++    let found: Set<str> = Set.new()
++    for start in busy.items_view() {
++        let seen: Set<str> = Set.new()
++        let current = start.clone()
++        while current != id && seen.insert(current.clone()) {
++            let parent = ""
++            let title = ""
++            let alias = ""
++            let known = false
++            for i in 0..listed.len() {
++                let job = listed.at(i) ?? return .None
++                if field_text(job,"kind") != "subagent" || field_text(job,"childSessionID") != current { continue }
++                parent = field_text(job,"sessionID")
++                title = field_text(job,"title")
++                alias = field_text(job,"id")
++                known = true
++            }
++            if !known {
++                let link = own_link(config,current,mut links)?
++                parent = field_text(link,"parentID")
++                title = field_text(link,"title")
++            }
++            if parent.is_empty() { break }
++            if parent == id {
++                let _ = related.insert(start.clone())
++                if found.insert(current.clone()) {
++                    work.items.push(own_item("subagent",current,title,alias))
++                    let shown = false
++                    for job in background {
++                        if field_text(job,"childSessionID") == current ||
++                            (field_text(job,"sessionID") == current && active.get_view(current).is_none()) { shown = true }
++                    }
++                    if !shown { work.running.push("subagent: $title") }
++                }
++            }
++            current = parent
++        }
++    }
++    if !own_waits(config,id,mut work) || !own_runs(config,id,path,mut work) { return .None }
++    for child in children {
++        let _ = related.insert(child.clone())
++        work.running.push("session: $child")
++        work.items.push(own_item("session",child,""))
++    }
++    if dispatch_asked(config,related)? { work.asks = true }
++    .Some(move work)
++}
++
++// The `running` list a waiting report is bound to. `.Null` when unknown.
++priv fn report_work(config: Access, owner: ResultOwner, row: std.json.Value, now: u64) -> std.json.Value
++    needs { DispatchGate, http.Client, std.sys.Fs, std.os.Libc } {
++    let id = field_text(row,"id")
++    let path = field_text(queue_value(row,"location"),"directory")
++    let active = dispatch_active(config) ?? return .Null
++    let links: Map<str,std.json.Value> = Map.new()
++    let work = own_work(config,id,path,active,owner.file.journal.dispatched(id,active),now,mut links) ?? return .Null
++    let out: Vec<std.json.Value> = []
++    for item in work.items {
++        if field_text(item,"kind") != "shell" { out.push(item.clone()); continue }
++        let shell = own_shell(config,field_text(item,"id"),path)
++        let extra: Vec<(str,std.json.Value)> = [("directory",.Str(path.clone()))]
++        for key in ["file","lastOutputAt"] {
++            let value = queue_value(shell,key)
++            if !value.is_null() { extra.push((key.clone(),value)) }
++        }
++        out.push(lead_merge(item,squad_fields(extra)))
++    }
++    queue_list(out)
++}
+diff --git a/packages/server-blood/server/dispatch_store.blood b/packages/server-blood/server/dispatch_store.blood
+index 65c7219cb5..e38eb6485f 100644
+--- a/packages/server-blood/server/dispatch_store.blood
++++ b/packages/server-blood/server/dispatch_store.blood
+@@ -14,6 +14,7 @@ priv struct ResultFile {
+     pub journal: ocdispatch.Journal,
+     pub fork_pending: bool = false,
+     pub quarantined: Vec<str> = [],
++    pub checks: Vec<ocdispatch.Check> = [],
+ }
+ 
+ priv struct ResultOwner {
+@@ -90,6 +91,7 @@ priv fn read_result_owner(config: Access) -> ResultOwner needs { std.sys.Fs, std
+ }
+ 
+ priv fn save_results(mut owner: ResultOwner, config: Access) -> bool needs { std.sys.Fs, std.os.Libc } {
++    owner.file.checks = owner.file.journal.checks(owner.file.checks)
+     if owner.receipts.is_empty() {
+         let next = std.json.encode(owner.file)
+         if !checkpoint(owner.dir, config, project_state(config, config.root, RESULTS), owner.original, next) { return false }

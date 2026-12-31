@@ -1,0 +1,343 @@
+namespace server
+
+// Real admission, folder checks and handlers. Only the reactor and its worker lane are absent.
+priv layer TreeChatApp(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>): http.Exchange
+    needs { http.Client, occapabilities.Idna, ocpairing.Native, occlassify.Resolver, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, std.sys.Random,
+        std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let routing: std.sync.Mutex<Routing> = std.sync.Mutex.new(new_routing())
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        for (id, method, path, _) in tree_calls("{id}", "/") {
+            if path.contains("?") { continue }
+            b.add(method, path.replace("frm_1", "{form}").replace("per_1", "{request}").replace("item-one", "{item}").replace("key-0001", "{key}").replace("job_{id}", "{id}"), id)?
+        }
+        b.add(http.Method.Get, "/api/experimental/job", 2222)?
+        b.add(http.Method.Get, "/api/session/{id}", 20)?
+    }
+    fn check_head(_meta: http.RequestMeta, req: http.Request) -> http.ExchangeHeadVerdict {
+        let fields = request_headers(req) ?? return .Reply(problem(400, "Invalid headers"))
+        let session = BrowserSession {}
+        restore_device(fields, config, mut session)
+        let scope = project_access(req, config)
+        let verdict = admission(req, scope, session)
+        if verdict is .Proceed {
+            if project_refused(req, config, scope) is .Some(answer) { return .Reply(answer) }
+        }
+        verdict
+    }
+    fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
+        pages.with_mutex { mut p => p.calls.insert(meta.conn_id.slot, CallTicket { id: meta.request_id, browser: 0, until: 0 }) }
+        if session_answer_route(meta.route_id) {
+            return match session_answer(req, meta, config, pages) {
+                .Pipe { upstream, .. } => upstream_response(http.Client.execute(upstream) ?? return .Reply(problem(502, "unreachable"))),
+                other => other,
+            }
+        }
+        if session_control_route(meta.route_id) || meta.route_id == 287 { return session_control(req, meta, config, pages) }
+        let scope = match chat_scope_now(req, config, pages) { .Ok(found) => found, .Err(answer) => return .Reply(answer) }
+        if meta.route_id >= 111 && meta.route_id <= 117 { return queue_api(req, scope, queue) }
+        if trust_guard(req, scope) is .Some(answer) { return .Reply(answer) }
+        if meta.route_id == 20 { return .Reply(http.Response.text(200, scope.root)) }
+        if meta.route_id == 32 { return compact_here(req, scope, pages, meta.conn_id.raw()) }
+        routing.with { mut state => route_send(req, meta, scope, pages, mut state) }
+    }
+}
+
+// What the interface sends for a chat, with the folder of the chat in the header.
+priv fn tree_calls(id: str, folder: str) -> Vec<(u32, http.Method, str, str)> {
+    let chat = "/api/session/$id"
+    let list = "/api/message-queue/sessions/$id"
+    [
+        (1794, .Post, "$chat/interrupt", ""),
+        (1794, .Post, "$chat/interrupt?resume=true", ""),
+        (1790, .Post, "$chat/revert/stage", r#"{"messageID":"msg_one","files":true}"#),
+        (1791, .Post, "$chat/revert/conversation-only", r#"{"messageID":"msg_one"}"#),
+        (1792, .Post, "$chat/revert/commit", ""),
+        (1793, .Delete, "$chat/revert", ""),
+        (2224, .Post, "$chat/background", ""),
+        (2221, .Post, "$chat/synthetic", r#"{"text":"note","resume":false}"#),
+        (2223, .Post, "/api/experimental/job/job_$id/cancel?quiet=true", ""),
+        (2223, .Post, "/api/experimental/job/job_$id/cancel", ""),
+        (2226, .Patch, chat.clone(), r#"{"title":"Renamed"}"#),
+        (287, .Post, "$chat/fork", "{}"),
+        (30, .Post, "$chat/form/frm_1/reply", r#"{"answer":{}}"#),
+        (2217, .Delete, "$chat/form/frm_1", ""),
+        (2216, .Post, "$chat/permission/per_1/reply", r#"{"decision":"once"}"#),
+        (29, .Post, "$chat/command", r#"{"command":"init","arguments":""}"#),
+        (32, .Post, "$chat/compact", "{}"),
+        (111, .Post, "$list/items", "{\"directory\":${std.json.encode(folder)},\"item\":{\"content\":\"later\",\"text\":\"later\",\"sendConfig\":{\"providerID\":\"p\",\"modelID\":\"m\"}},\"clientKey\":\"key-0001\"}"),
+        (112, .Post, "$list/take", ""),
+        (113, .Put, "$list/order", r#"{"itemIds":[]}"#),
+        (116, .Delete, "$list/enqueues/key-0001", ""),
+        (115, .Post, "$list/items/item-one/take", ""),
+        (117, .Delete, "$list/items/item-one", ""),
+        (114, .Delete, list.clone(), ""),
+        (2220, .Delete, chat.clone(), ""),
+    ]
+}
+
+priv fn tree_req(method: http.Method, path: str, body: str, folder: str, auth: str) -> http.TestReq {
+    let req = match method {
+        .Put => http.TestReq.put(path), .Delete => http.TestReq.delete(path),
+        .Patch => http.TestReq.patch(path), .Get => http.TestReq.get(path), _ => http.TestReq.post(path),
+    }
+    req = req.host("localhost:4321")
+    if !folder.is_empty() { req = req.header("x-opencode-directory", ocproxy.encode_directory(folder, false)) }
+    if !body.is_empty() { req = req.body_json(body) }
+    if auth.is_empty() { req } else { req.bearer(auth) }
+}
+
+// An item that is not in the queue is an answer of the queue itself.
+priv fn tree_passed(route: u32, status: u16) -> bool {
+    status == 200 || status == 204 || ((route == 115 || route == 117) && status == 404)
+}
+
+priv fn tree_writes() -> u64 needs { http.ClientStubCtrl } {
+    let writes: u64 = 0
+    for call in http.ClientStubCtrl.requests() { if call.method != .Get { writes += 1 } }
+    http.ClientStubCtrl.clear_requests()
+    writes
+}
+
+// How many of the actions got past the checks or reached OpenCode.
+priv fn tree_refused(app: http.TestServer, id: str, named: str, body_folder: str, auth: str, why: str) -> u64
+    needs { http.Exchange, http.ClientStubCtrl, std.sys.Stdio } {
+    let opened: u64 = 0
+    for (route, method, target, body) in tree_calls(id, body_folder) {
+        http.ClientStubCtrl.clear_requests()
+        let answer = app.call(tree_req(method, target, body, named, auth))
+        let sent = tree_writes()
+        if answer.status >= 400 && answer.status < 500 && sent == 0 && !(answer.status == 404 && route >= 111 && route <= 117) { continue }
+        opened += 1
+        std.sys.Stdio.eprintln("OPEN $why: $route $target ${answer.status} sent $sent")
+    }
+    opened
+}
+
+priv fn tree_job(id: str) -> str { "{\"id\":\"job_$id\",\"sessionID\":\"$id\",\"kind\":\"shell\"}" }
+
+test "every chat action works in a worktree of the project, moved or ordinary, and nowhere else" {
+    if !(std.os.target() is .Linux) { return }
+    provide { std.sys.Host, std.os.Libc, ocrepo.Native, occapabilities.Idna, ocpairing.Native, occlassify.Resolver, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        std.sys.Fs.make_dir_all(temporary_prefix())?
+        let env = std.sys.EnvMap.empty().set("TMPDIR", temporary_prefix())?
+        let home = provide { std.sys.Env.Fixed(move env) } { std.r#test.TempDir.with_prefix("oc-profile-tree-chat")? }
+        defer home.close_quiet()
+        let path = "${temporary_prefix()}oc-profile-${std.path.file_name(home.path())?}"
+        std.sys.Fs.rename(home.path(), path)?
+        defer { let _ = try std.sys.Fs.rename(path, home.path()) }
+        let dir = std.os.DirFd.open_dir(path)?
+        defer dir.close_quiet()
+        std.os.fchmod(dir.raw_fd(), 0o700)?
+        let project = std.r#test.TempDir.with_prefix("tree-chat-project")?
+        defer project.close_quiet()
+        let root = std.sys.Fs.resolve(project.path())?
+        let cmd = std.sys.command("/bin/sh")
+        cmd.cwd = root.clone()
+        cmd.env = .Some(["PATH=/usr/bin:/bin", "HOME=$path", "GIT_CONFIG_NOSYSTEM=1",
+            "GIT_AUTHOR_NAME=Test", "GIT_AUTHOR_EMAIL=test@example.invalid", "GIT_COMMITTER_NAME=Test", "GIT_COMMITTER_EMAIL=test@example.invalid"])
+        cmd.args = ["-ec", "umask 077; git init -q -b main; git commit -q --allow-empty -m fixture; mkdir \"$path/worktrees\""]
+        let _ = std.sys.Process.run(cmd)?
+        let config = Access { root: root.clone(), port: 4321, token: "owner", upstream: 4099, upstream_auth: "Basic fixture", managed: true,
+            git_writes: true, server_id: "server-tree-chat-identity", profile: profile(path, root),
+            options: octrust.Options { home: path.clone(), global_dirs: [] }, policy: .Some(occapabilities.PolicyEnv.capture()) }
+        config.durable.home = path.clone()
+        config.git_origin = repo_bind(root)
+        let .Some(origin) = config.git_origin else { assert false; return }
+        let .Some(tree) = tree_identity(config, origin) else { assert false; return }
+        let moved = "${tree.root}/moved"
+        let plain = "${tree.root}/plain"
+        let stranger = "${tree.root}/stranger"
+        cmd.args = ["-ec", "umask 077; for name in moved plain stranger; do git worktree add -q -b $$name \"${tree.root}/$$name\"; echo work > \"${tree.root}/$$name/work.txt\"; done"]
+        let _ = std.sys.Process.run(cmd)?
+        let head = std.sys.Fs.read_text("$root/.git/refs/heads/main")?.trim()
+        let rows: Vec<str> = []
+        for folder in [moved.clone(), plain.clone()] {
+            let .Some(linked) = repo_bind(folder) else { assert false; return }
+            rows.push("{\"path\":\"$folder\",\"status\":\"ready\",\"admin\":\"${linked.git_dir}\",\"head\":\"$head\"}")
+            std.sys.write_text(tree_marker(tree, folder), "${tree.owner}:${refs_stamp(linked)}")?
+        }
+        std.sys.write_text(tree.journal, "{\"owner\":\"${tree.owner}\",\"common\":\"${origin.common_dir}\",\"entries\":[${std.text.join(rows, ",")}]}")?
+        let admin = "${origin.common_dir}/worktrees/moved"
+        let claim = std.enc.hex_32(std.crypto.sha256("claim"))
+        let journal = "${tree.journal}.move-ses_moved"
+        let done = "{\"phase\":\"done\",\"claim\":\"$claim\",\"request\":{\"owner\":\"${tree.owner}\",\"common\":\"${origin.common_dir}\",\"session\":\"ses_moved\"},\"source\":\"$root\",\"target\":\"$moved\",\"directory\":\"$moved\",\"target_admin\":\"$admin\",\"head\":\"$head\"}"
+        std.sys.write_text(journal, done)?
+        let seal = "{\"claim\":\"$claim\",\"admin\":\"$admin\",\"head\":\"$head\"}"
+        std.sys.write_text("$admin/openchamber-move", seal)?
+
+        let .Some(store) = device_store(config) else { assert false; return }
+        let invite = store.issue(ocpairing.Options { kinds: ["mobile"] })?
+        let phone = store.redeem(ocpairing.Redemption { pairingId: invite.id.clone(), secret: invite.secret.clone(), clientKind: "mobile" })?.clientToken.clone()
+        let hub_invite = store.issue(ocpairing.Options { uses_relay: true })?
+        let hub = store.redeem(ocpairing.Redemption { pairingId: hub_invite.id.clone(), secret: hub_invite.secret.clone(),
+            clientKind: "hub", hubServerId: "server-hub-a-identity" })?.clientToken.clone()
+
+        // ses_child is a fork or a subagent of the moved chat, which has no MOVE of its own.
+        let places = [("ses_root", root.clone(), ""), ("ses_plain", plain.clone(), ""), ("ses_moved", moved.clone(), ""), ("ses_child", moved.clone(), ""),
+            ("ses_stranger", stranger.clone(), ""), ("ses_away", "/another", ""), ("ses_hidden", plain.clone(), ",\"metadata\":{\"hidden\":true}")]
+        let jobs: Vec<str> = []
+        for (id, place, extra) in places {
+            http.ClientStubCtrl.on_get("/api/session/$id", 200, "{\"data\":{\"id\":\"$id\",\"location\":{\"directory\":${std.json.encode(place)}}$extra}}")
+            for item in ["form/frm_1", "permission/per_1"] {
+                http.ClientStubCtrl.on_get("/api/session/$id/$item", 200, "{\"data\":{\"id\":\"${item.split("/")[1]}\",\"sessionID\":\"$id\"}}")
+            }
+            jobs.push(tree_job(id))
+            for (route, method, target, _) in tree_calls(id, place) {
+                if route < 111 || route > 117 { http.ClientStubCtrl.on(method, .Exact { path: target.split("?")[0].clone() }, 200, r#"{"data":{}}"#) }
+            }
+        }
+        http.ClientStubCtrl.on_get("/api/experimental/job", 200, "{\"data\":[${std.text.join(jobs, ",")}]}")
+        let pages = std.sync.Shared.new_mutex(pages_new())
+        defer pages.release_mutex()
+        let queue = std.sync.Shared.new_mutex(queue_init(config))
+        defer queue.release_mutex()
+        provide { TreeChatApp(config, pages, queue) } {
+            let app = http.TestServer.new()?
+            // Name every closed action at once instead of stopping at the first.
+            let closed: u64 = 0
+            for (id, folder) in [("ses_root", root.clone()), ("ses_plain", plain.clone()), ("ses_moved", moved.clone()), ("ses_child", moved.clone())] {
+                for (who, auth) in [("owner", "owner"), ("phone", phone.clone())] {
+                    // The folder can be missing from the header while the interface does not know it yet.
+                    for named in [folder.clone(), ""] {
+                        for (route, method, target, body) in tree_calls(id, folder) {
+                            // A command is found through its folder.
+                            if named.is_empty() && route == 2223 { continue }
+                            http.ClientStubCtrl.clear_requests()
+                            let answer = app.call(tree_req(method, target, body, named, auth))
+                            let expected = tree_passed(route, answer.status)
+                            let sent: u64 = 0
+                            for call in http.ClientStubCtrl.requests() {
+                                if call.method == .Get { continue }
+                                sent += 1
+                                if call.headers.get("x-opencode-directory") != .Some(ocproxy.encode_directory(folder, false)) || !call.url.contains(target.split("?")[0]) { sent += 100 }
+                            }
+                            let wanted: u64 = if route >= 111 && route <= 117 { 0 } else { 1 }
+                            if expected && sent == wanted { continue }
+                            closed += 1
+                            std.sys.Stdio.eprintln("CLOSED $id $who header:${!named.is_empty()} $route $target ${answer.status} sent $sent ${std.text.from_utf8_lossy(answer.body)}")
+                        }
+                    }
+                    let list = app.call(tree_req(.Get, "/api/experimental/job?status=running", "", folder, auth))
+                    let shown = std.text.from_utf8_lossy(list.body)
+                    if list.status != 200 || !shown.contains("job_$id") || shown.contains("job_ses_stranger") || shown.contains("job_ses_hidden") || shown.contains("job_ses_away") {
+                        closed += 1
+                        std.sys.Stdio.eprintln("CLOSED $id $who 2222 ${list.status} $shown")
+                    }
+                }
+            }
+            let every = std.text.from_utf8_lossy(app.call(tree_req(.Get, "/api/experimental/job?kind=image&status=running", "", "", "owner")).body)
+            for id in ["ses_root", "ses_plain", "ses_moved", "ses_child"] { if !every.contains("job_$id") { closed += 1; std.sys.Stdio.eprintln("CLOSED list of the server lacks $id") } }
+            for id in ["ses_stranger", "ses_hidden", "ses_away"] { assert !every.contains("job_$id") }
+            if closed != 0 { std.test.fail_msg("$closed chat actions are closed") }
+            // Deleting a chat leaves its folder alone.
+            for folder in [moved.clone(), plain.clone()] { assert std.sys.Fs.read_text("$folder/work.txt")? == "work\n" }
+
+            // Everyone below sends the same requests and OpenCode must see no change.
+            let opened: u64 = 0
+            opened += tree_refused(app, "ses_stranger", stranger, stranger, "owner", "unregistered worktree")
+            opened += tree_refused(app, "ses_away", "/another", "/another", "owner", "foreign folder")
+            opened += tree_refused(app, "ses_plain", "$plain/sub", "$plain/sub", "owner", "folder inside a worktree")
+            opened += tree_refused(app, "ses_plain", "$plain/../moved", "$plain/../moved", "owner", "dotted folder")
+            opened += tree_refused(app, "ses_plain", tree.root, tree.root, "owner", "parent of the worktrees")
+            opened += tree_refused(app, "ses_plain", path, path, "owner", "profile")
+            for (id, named) in [("ses_away", plain.clone()), ("ses_root", plain.clone()), ("ses_moved", plain.clone()), ("ses_plain", moved.clone()), ("ses_stranger", plain.clone())] {
+                opened += tree_refused(app, id, named, named, "owner", "$id named in $named")
+            }
+            for (who, auth) in [("nobody", ""), ("wrong key", "wrong"), ("unknown device", CREATE_TOKEN.clone()), ("hub", hub.clone())] {
+                for (id, folder) in [("ses_plain", plain.clone()), ("ses_moved", moved.clone()), ("ses_child", moved.clone())] {
+                    opened += tree_refused(app, id, folder, folder, auth, who)
+                    opened += tree_refused(app, id, "", folder, auth, "$who without a folder")
+                }
+            }
+            for (route, method, target, body) in tree_calls("ses_plain", root) {
+                if !session_control_route(route) && route != 287 { continue }
+                http.ClientStubCtrl.clear_requests()
+                let answer = app.call(tree_req(method, target, body, root, "owner"))
+                let sent = tree_writes()
+                if answer.status != 404 || sent != 0 { opened += 1; std.sys.Stdio.eprintln("OPEN project folder: $route ${answer.status} sent $sent") }
+            }
+            // Hidden chats, their commands and a query that contradicts the header.
+            for (route, method, target, body) in tree_calls("ses_hidden", plain) {
+                if !session_control_route(route) && route != 287 { continue }
+                http.ClientStubCtrl.clear_requests()
+                let answer = app.call(tree_req(method, target, body, plain, "owner"))
+                let sent = tree_writes()
+                if answer.status != 404 || sent != 0 { opened += 1; std.sys.Stdio.eprintln("OPEN hidden: $route ${answer.status} sent $sent") }
+            }
+            for (route, method, target, body) in tree_calls("ses_plain", plain) {
+                if target.contains("?") { continue }
+                for query in ["directory=${ocproxy.encode_directory(moved, false)}", "directory=${ocproxy.encode_directory(root, false)}",
+                    "directory=${ocproxy.encode_directory(plain, false)}&directory=${ocproxy.encode_directory(moved, false)}"] {
+                    http.ClientStubCtrl.clear_requests()
+                    let answer = app.call(tree_req(method, "$target?$query", body, plain, "owner"))
+                    let sent = tree_writes()
+                    if answer.status < 400 || answer.status >= 500 || sent != 0 { opened += 1; std.sys.Stdio.eprintln("OPEN mixed: $route $query ${answer.status} sent $sent") }
+                }
+            }
+            opened += tree_refused(app, "ses_plain", plain, moved, "wrong", "body names another worktree")
+            http.ClientStubCtrl.clear_requests()
+            let (_, method, target, body) = tree_calls("ses_plain", moved)[17]
+            told(app.call(tree_req(method, target, body, plain, "owner")), 403, "Directory not authorized")
+            // A MOVE that has not finished, is forged or lost its seal.
+            for text in [done.replace("\"done\"", "\"target\""), done.replace(claim, "forged"), done.replace(head, "0000"), "{"] {
+                std.sys.write_text(journal, text)?
+                opened += tree_refused(app, "ses_moved", moved, moved, "owner", "unfinished MOVE")
+                opened += tree_refused(app, "ses_child", moved, moved, "owner", "child of an unfinished MOVE")
+            }
+            std.sys.write_text(journal, done)?
+            std.sys.write_text("$journal.pending", done)?
+            opened += tree_refused(app, "ses_moved", moved, moved, "owner", "MOVE still writing")
+            opened += tree_refused(app, "ses_child", moved, moved, "owner", "child of a MOVE still writing")
+            std.sys.Fs.remove("$journal.pending")?
+            std.sys.Fs.remove("$admin/openchamber-move")?
+            opened += tree_refused(app, "ses_moved", moved, moved, "owner", "MOVE without a seal")
+            opened += tree_refused(app, "ses_child", moved, moved, "owner", "child without a seal")
+            std.sys.write_text("$admin/openchamber-move", seal)?
+            let next = "${tree.journal}.move-ses_next.pending"
+            std.sys.write_text(next, done.replace("ses_moved", "ses_next").replace(moved, plain))?
+            opened += tree_refused(app, "ses_plain", plain, plain, "owner", "MOVE into this worktree")
+            std.sys.Fs.remove(next)?
+            assert store.revoke(store.device(phone, false, false)?.client_id)?
+            for (id, folder) in [("ses_plain", plain.clone()), ("ses_moved", moved.clone())] {
+                opened += tree_refused(app, id, folder, folder, phone, "revoked phone")
+                opened += tree_refused(app, id, "", folder, phone, "revoked phone without a folder")
+            }
+            if opened != 0 { std.test.fail_msg("$opened requests passed") }
+            // The refusals above changed nothing for the owner.
+            told(app.call(tree_req(.Post, "/api/session/ses_moved/interrupt", "", moved, "owner")), 200, "data")
+            told(app.call(tree_req(.Post, "/api/session/ses_plain/interrupt", "", plain, "owner")), 200, "data")
+        }
+        // A queued message is sent from its folder. After a restart it is still listed there and, as in the
+        // project folder, waits for the user.
+        let (_, method, target, body) = tree_calls("ses_plain", plain)[17]
+        provide { TreeChatApp(config, pages, queue) } {
+            told(http.TestServer.new()?.call(tree_req(method, target, body.replace("key-0001", "key-0002"), plain, "owner")), 200, "\"itemId\":\"")
+        }
+        let again = std.sync.Shared.new_mutex(queue_init(config))
+        defer again.release_mutex()
+        assert again.with_mutex({ mut q => queue_snapshot(mut q, config, false) }).contains(std.json.encode(plain))
+        assert !again.with_mutex({ mut q => queue_snapshot(mut q, config, true) }).contains(std.json.encode(plain))
+        let scope = queue_scoped(config, plain)
+        assert queue_authorized(scope) && queue_target(scope, "ses_plain").is_some() && queue_target(scope, "ses_moved").is_none()
+        let probe = queue.with_mutex({ mut all =>
+            queue_connected(mut all, true)
+            queue_in(mut all, scope) { mut q => queue_next_ordinary(mut q, scope, queue_now() + 1000) }
+        }) ?? .None
+        let .Some(due) = probe else { assert false; return }
+        http.ClientStubCtrl.on_get("/api/session/active", 200, r#"{"data":{}}"#)
+        http.ClientStubCtrl.on_get("/api/session/ses_plain/message", 200, r#"{"data":[]}"#)
+        for name in ["model", "agent", "prompt"] { http.ClientStubCtrl.on_post("/api/session/ses_plain/$name", 200, r#"{"data":{}}"#) }
+        http.ClientStubCtrl.clear_requests()
+        queue_probe(scope, queue, pages, due)
+        let delivered: u64 = 0
+        for call in http.ClientStubCtrl.requests() {
+            if call.method == .Get { continue }
+            assert call.headers.get("x-opencode-directory") == .Some(ocproxy.encode_directory(plain, false))
+            if call.url.ends_with("/api/session/ses_plain/prompt") { delivered += 1 }
+        }
+        assert delivered == 1
+        assert !queue_authorized(queue_scoped(config, stranger))
+        std.sys.Fs.rename(plain, "$plain-gone")?
+        assert !queue_authorized(scope)
+    }
+}
