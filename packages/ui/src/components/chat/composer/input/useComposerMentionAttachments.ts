@@ -11,14 +11,15 @@ import { getRuntimeKey } from '@/lib/runtime-switch';
 import { runtimeFetch } from '@/lib/runtime-fetch';
 import { opencodeClient } from '@/lib/opencode/client';
 import { isFileMentionCandidate, isMentionDismissed, scanMentions } from '../../composer/language/mentions';
-import { isLikelyAbsolutePath, toServerFileUrl } from '../../composer/attachments/filePaths';
+import { expandHomeMentionPath, isLikelyAbsolutePath, toServerFileUrl } from '../../composer/attachments/filePaths';
 import { INLINE_SERVER_ATTACHMENT_ID_PREFIX, findMissingPaths, isMentionAlreadyAttached } from '../../composer/attachments/inlineMentionAttachments';
+import { isFilePathWithinDirectory } from '@/lib/path-utils';
 import { useFileMentionCheck } from '../../composer/state/useFileMentionCheck';
 
 type Dependencies = {
     language: Pick<ReturnType<typeof useComposerLanguage>, 'knownAgentNamesRef' | 'setConfirmedMentionsRevision'>;
     draftText: Pick<ReturnType<typeof useComposerDraftText>, 'confirmedMentionsRef' | 'composerText'>;
-    mentionPaths: Pick<ReturnType<typeof useComposerMentionPaths>, 'chatSearchDirectory'>;
+    mentionPaths: Pick<ReturnType<typeof useComposerMentionPaths>, 'chatSearchDirectory' | 'homeDirectory'>;
     sessionScope: Pick<ReturnType<typeof useComposerSessionScope>, 'inputMode' | 'isBtwActive'>;
     selection: Pick<ReturnType<typeof useComposerSelection>, 'agents'>;
 };
@@ -28,7 +29,7 @@ export function useComposerMentionAttachments({
 }: Dependencies) {
     const { knownAgentNamesRef, setConfirmedMentionsRevision } = language;
     const { confirmedMentionsRef, composerText } = draftText;
-    const { chatSearchDirectory } = mentionPaths;
+    const { chatSearchDirectory, homeDirectory } = mentionPaths;
     const { inputMode, isBtwActive } = sessionScope;
     const { agents } = selection;
 
@@ -56,7 +57,10 @@ export function useComposerMentionAttachments({
         const clientDirectory = opencodeClient.getDirectory() || '';
         const root = (chatSearchDirectory || clientDirectory).replace(/\\/g, '/').replace(/\/+$/, '');
         let serverPath: string | null = null;
-        if (isLikelyAbsolutePath(mentionPath)) {
+        const expandedHomePath = expandHomeMentionPath(mentionPath, homeDirectory);
+        if (expandedHomePath !== null) {
+            serverPath = expandedHomePath.replace(/\\/g, '/');
+        } else if (isLikelyAbsolutePath(mentionPath)) {
             serverPath = mentionPath.replace(/\\/g, '/');
         } else if (root) {
             serverPath = `${root}/${normalizedMentionPath}`;
@@ -68,7 +72,7 @@ export function useComposerMentionAttachments({
             filename: normalizedMentionPath.split('/').filter(Boolean).pop() || normalizedMentionPath,
             root,
         };
-    }, [chatSearchDirectory, confirmedMentionsRef, knownAgentNamesRef]);
+    }, [chatSearchDirectory, confirmedMentionsRef, homeDirectory, knownAgentNamesRef]);
 
     const resolveFileMentionPath = React.useCallback(
         (name: string) => resolveInlineFileMention(name)?.serverPath ?? null,
@@ -161,7 +165,11 @@ export function useComposerMentionAttachments({
                 }
                 try {
                     const response = await runtimeFetch('/api/fs/raw', {
-                        query: { path: mention.serverPath, directory: mention.root || undefined },
+                        query: {
+                            path: mention.serverPath,
+                            directory: mention.root || undefined,
+                            allowOutsideWorkspace: mention.root && isFilePathWithinDirectory(mention.serverPath, mention.root) ? undefined : 'true',
+                        },
                     });
                     if (!response.ok) throw new Error(`Failed to read ${mention.filename}`);
                     const sourceBlob = await response.blob();

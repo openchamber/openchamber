@@ -29,6 +29,15 @@ export function isLikelyAbsolutePath(value: string): boolean {
         || /^[A-Za-z]:[\\/]/.test(value);
 }
 
+export function expandHomeMentionPath(rawPath: string, homeDirectory: string | null | undefined): string | null {
+    const path = rawPath.trim();
+    if (path !== '~' && !path.startsWith('~/') && !path.startsWith('~\\')) return null;
+    const home = homeDirectory?.replace(/\\/g, '/').replace(/\/+$/, '');
+    if (!home) return null;
+    if (path === '~') return home;
+    return `${home}${path.slice(1).replace(/\\/g, '/')}`;
+}
+
 export function toLikelyFileDropReference(value: string): string | null {
     const trimmed = value.trim().replace(/^['"]+|['"]+$/g, '');
     if (!trimmed) return null;
