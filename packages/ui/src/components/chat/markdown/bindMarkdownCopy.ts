@@ -16,7 +16,8 @@ function selectedCopyPayload(element: HTMLElement): { text: string; html: string
   if (codeOnly) {
     const full = element.ownerDocument.createRange();
     full.selectNodeContents(code);
-    const source = code.closest('[data-oc-code-source]')?.getAttribute('data-oc-code-source');
+    const source = code.closest('[data-streamdown="code-block-body"]')
+      ? code.closest('[data-oc-code-source]')?.getAttribute('data-oc-code-source') : null;
     if (
       source !== null && source !== undefined
       && range.compareBoundaryPoints(Range.START_TO_START, full) <= 0

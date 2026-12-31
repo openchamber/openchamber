@@ -90,8 +90,7 @@ const codeBlockText = (element: Element): string => {
     ?? (element.matches('[data-streamdown="code-block"]') ? element.parentElement?.getAttribute('data-oc-code-source') : null);
   if (source != null) return source;
   const code = element.querySelector('code') ?? element;
-  if (!element.matches('[data-streamdown="code-block"]')
-    && !element.closest('[data-streamdown="code-block-body"]')) return code.textContent ?? '';
+  if (!code.closest('[data-streamdown="code-block-body"]')) return code.textContent ?? '';
   return Array.from(code.childNodes).map((row) => {
     const text = row.textContent ?? '';
     return text === '\n' ? '' : text;
