@@ -5,6 +5,7 @@ import { createParsedStatus, getActiveAssistantContext, hasBackgroundableWork, l
 import { formatAgentStatusPhrase, type AgentStatus } from '@/lib/agentStatus';
 import { formatMessage } from '@/lib/i18n';
 import { dict as enDict } from '@/lib/i18n/messages/en';
+import { acknowledgeOptimisticEcho, createOptimisticUserMessage } from '@/sync/optimistic';
 
 // Statuses are keys; the tests read them through the English dictionary.
 const english = (status: AgentStatus): string => formatAgentStatusPhrase((key, params) => formatMessage(enDict, key, params), 'en', status);
@@ -105,6 +106,27 @@ describe('getActiveAssistantContext', () => {
         // Without a session record nothing is shown: naming the previous turn's
         // model would name the wrong one.
         expect(getActiveAssistantContext(messages)).toEqual({ assistantId: previousAssistant.id, model: null });
+    });
+
+    test('keeps the first sending prompt as the next turn and ignores a later waiting steer', () => {
+        const previous = { ...assistantMessage('assistant_1', 'test', 'old'), time: { created: 2, completed: 3 } };
+        const record = { providerID: 'test', id: 'old' };
+        const first = createOptimisticUserMessage('ses_1', 'user_2', 4, false, { providerID: 'test', id: 'first' }, record);
+        const second = createOptimisticUserMessage('ses_1', 'user_3', 5, false, { providerID: 'test', id: 'second' }, record);
+        const steer = createOptimisticUserMessage('ses_1', 'steer', 6, true);
+        expect(getActiveAssistantContext([previous, first, second, steer], record).model).toEqual({ providerId: 'test', modelId: 'first' });
+        expect(getActiveAssistantContext([previous, first, steer], record).model).toEqual({ providerId: 'test', modelId: 'first' });
+        expect(getActiveAssistantContext([{ ...previous, time: { created: 2 } }, first], record).model).toEqual({ providerId: 'test', modelId: 'old' });
+    });
+
+    test('an unresolved Auto prompt names no model until the record changes or the server echoes the prompt', () => {
+        const previous = { ...assistantMessage('assistant_1', 'test', 'old'), time: { created: 2, completed: 3 } };
+        const record = { providerID: 'test', id: 'old' };
+        const auto = createOptimisticUserMessage('ses_1', 'user_2', 4, false, { providerID: 'openchamber', id: 'auto' }, record);
+        expect(getActiveAssistantContext([previous, auto], record).model).toBeNull();
+        expect(getActiveAssistantContext([previous, auto], { providerID: 'test', id: 'routed' }).model).toEqual({ providerId: 'test', modelId: 'routed' });
+        acknowledgeOptimisticEcho(auto);
+        expect(getActiveAssistantContext([previous, auto], record).model).toEqual({ providerId: 'test', modelId: 'old' });
     });
 
     test('names no model while a compaction runs, since the compactor may be another model', () => {
