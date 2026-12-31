@@ -12,6 +12,7 @@ import { guestSessionModelId, toGuestSessionSnapshot } from '@/lib/guests/host-b
 import { useHostDevice } from '@/lib/guests/useHostDevice';
 import type { MachineInvocation } from '@/lib/guests/machine-invocation';
 import { useHostTheme } from '@/lib/guests/useHostTheme';
+import { useGuestWorkstreamId } from '@/lib/guests/useGuestWorkstreamId';
 import { useI18n } from '@/lib/i18n';
 import { machinePathOf, nodeIdOfLocation } from '@/lib/locations/location';
 import { isNodeUnreachable, useNodeMark } from '@/lib/locations/nodes-store';
@@ -66,13 +67,14 @@ export const MachinePluginPane: React.FC<MachinePluginPaneProps> = ({ nodeId, gu
   const sessionId = invocation ? invocation.sessionId : pinnedSessionId !== undefined ? pinnedSessionId : selectedSession;
   const item = panelItem && 'sessionId' in panelItem && panelItem.sessionId !== sessionId ? null : panelItem;
   const session = useGlobalSessionsStore((state) => (sessionId ? state.entityById.get(sessionId) : undefined));
+  const workstreamId = useGuestWorkstreamId(sessionId ?? null);
   const status = useSessionStatus(sessionId ?? '', session?.directory);
   const busy = status?.type === 'busy' || status?.type === 'retry';
   const ready = React.useMemo<HostReadyContext | null>(() => (here && folder ? {
     theme,
     locale,
     device,
-    directory: machinePathOf(folder),
+    directory: machinePathOf(folder), workstreamId,
     session: session && nodeIdOfLocation(session.directory) === nodeId
       ? toGuestSessionSnapshot({ id: session.id, title: session.title, busy, model: guestSessionModelId(session.model), agent: session.agent })
       : null,
@@ -82,7 +84,7 @@ export const MachinePluginPane: React.FC<MachinePluginPaneProps> = ({ nodeId, gu
     settings: NO_SETTINGS,
     item,
     features: NO_FEATURES,
-  } : null), [block, busy, device, folder, here, invocation, item, locale, nodeId, session, theme]);
+  } : null), [block, busy, device, folder, here, invocation, item, locale, nodeId, session, theme, workstreamId]);
 
   const { iframeRef, pushState, dialog } = useMachineGuestFrame({
     nodeId, guestId, invocation, page: html, isolated, ready, postItem,

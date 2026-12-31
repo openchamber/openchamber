@@ -71,6 +71,7 @@ import { machineDelegationI18n } from './machine-delegation.i18n';
 import { machineSatellitesI18n } from './machine-satellites.i18n';
 import { machinesUnifiedI18n } from './machines-unified.i18n';
 import { sidebarSectionsI18n } from './sidebar-sections.i18n';
+import { workstreamsI18n } from './workstreams.i18n';
 import { worktreeArchiveI18n } from './worktree-archive.i18n';
 import { operatorChildrenI18n } from './operator-children.i18n';
 import { leadI18n } from './lead.i18n';
@@ -329,6 +330,7 @@ export const dict = {
   ...machineSatellitesI18n.it,
   ...machinesUnifiedI18n.it,
   ...sidebarSectionsI18n.it,
+  ...workstreamsI18n.it,
   ...worktreeArchiveI18n.it,
   ...operatorChildrenI18n.it,
   ...leadI18n.it,

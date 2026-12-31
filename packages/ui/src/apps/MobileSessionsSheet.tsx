@@ -476,7 +476,8 @@ export const MobileSessionsSheet: React.FC<MobileSessionsSheetProps> = ({ open, 
   );
 
   const projectListConfirmed = useProjectListConfirmed();
-  const empty = !hasProjects && !hasChats && !attentionFocused;
+  const hasWorkstreams = !hiddenSections.includes('workstreams') && savedSections.some((entry) => entry.kind === 'builtin' && entry.id === 'workstreams');
+  const empty = !hasProjects && !hasChats && !attentionFocused && !hasWorkstreams;
 
   const surfaceContent = (
       <div className="flex min-h-0 flex-1 flex-col">

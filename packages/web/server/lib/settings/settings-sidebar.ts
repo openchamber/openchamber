@@ -1,11 +1,12 @@
 import { z } from 'zod';
 import { sidebarSectionFilterSchema } from './sidebar-section-filter.js';
 import { sidebarSectionIdSchema, sidebarStringList } from './sidebar-schemas.js';
+import { sanitizeWorkstreams } from './settings-workstreams.js';
 import type { JsonValue } from '../shared/json-values.js';
 import { isBoolean } from '../shared/object-guards.js';
 import type { SanitizedSettings, SettingsDocument } from './settings-helpers.js';
 
-const SIDEBAR_BUILTIN_SECTION_IDS = ['pages', 'chats', 'pinned', 'work', 'projects'];
+const SIDEBAR_BUILTIN_SECTION_IDS = ['pages', 'chats', 'pinned', 'work', 'workstreams', 'projects'];
 const SIDEBAR_SECTIONS_STORED_MAX = 24 + SIDEBAR_BUILTIN_SECTION_IDS.length;
 const sidebarSectionNameSchema = z.string().trim().min(1).transform((value) => value.slice(0, 60));
 const sidebarPageIds = sidebarStringList(z.string().trim().min(1).max(128));
@@ -67,6 +68,9 @@ export const sanitizeSidebarSettings = (candidate: SettingsDocument, result: San
   }
   if (Array.isArray(candidate.sidebarPinLists)) {
     result.sidebarPinLists = sanitizeSidebarPinLists(candidate.sidebarPinLists);
+  }
+  if (Array.isArray(candidate.workstreams)) {
+    result.workstreams = sanitizeWorkstreams(candidate.workstreams);
   }
   if (Array.isArray(candidate.sidebarHiddenSections)) {
     result.sidebarHiddenSections = [...new Set(candidate.sidebarHiddenSections.flatMap((entry) => {

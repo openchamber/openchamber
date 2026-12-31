@@ -449,6 +449,9 @@
     "sidebarPinLists": {
       "scope": "profile"
     },
+    "workstreams": {
+      "scope": "profile"
+    },
     "sidebarHiddenSections": {
       "scope": "profile",
       "perSurface": true

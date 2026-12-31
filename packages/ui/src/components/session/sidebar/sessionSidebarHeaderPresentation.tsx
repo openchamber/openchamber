@@ -13,6 +13,7 @@ import { sessionEvents } from '@/lib/sessionEvents';
 import { useUIStore } from '@/stores/useUIStore';
 import { formatTimelineDate, type TimelineDay } from './timelineDates';
 import { MachineStatusMark } from './works/MachineStatus';
+import { WorkstreamRowMenu } from './workstreams/WorkstreamRowMenu';
 
 const AddProjectButton: React.FC = () => {
   const { t } = useI18n();
@@ -56,6 +57,7 @@ export const SessionSidebarActivityHeader: React.FC<{
 }> = ({ activityKey, label, preview = false, loading = false, collapsed, alwaysShowActions, statusIndicator = null, onToggle, onNewChat }) => {
   const { t } = useI18n();
   const chats = activityKey === 'chats';
+  const workstreams = activityKey === 'workstreams';
   const timeline = activityKey === 'timeline';
   const pagesAction = activityKey === 'pages'
     ? t(collapsed ? 'sessions.sidebar.pages.expand' : 'sessions.sidebar.pages.collapse')
@@ -65,7 +67,7 @@ export const SessionSidebarActivityHeader: React.FC<{
       type="button"
       onClick={onToggle}
       data-row-drag=""
-      className={cn('group flex w-full items-center gap-1 py-1 ps-4 text-start oc-control-focus outline-none', chats || timeline ? 'pe-10' : 'pe-3.5')}
+      className={cn('group flex w-full items-center gap-1 py-1 ps-4 text-start oc-control-focus outline-none', chats || workstreams || timeline ? 'pe-10' : 'pe-3.5')}
       aria-expanded={!collapsed}
       aria-label={pagesAction}
     >
@@ -89,11 +91,12 @@ export const SessionSidebarActivityHeader: React.FC<{
       <TooltipTrigger asChild>{toggle}</TooltipTrigger>
       <TooltipContent side="top">{pagesAction}</TooltipContent>
     </Tooltip> : toggle}
-    {chats ? <button
+    {chats || workstreams ? <button
       type="button"
       onClick={(event) => { event.stopPropagation(); onNewChat(); }}
       className={cn('absolute inset-e-0.5 top-1/2 z-10 inline-flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-md text-muted-foreground hover:text-foreground oc-control-focus outline-none', alwaysShowActions ? 'opacity-100' : 'opacity-0 pointer-events-none group-hover/chats:opacity-100 group-hover/chats:pointer-events-auto group-has-[:focus-visible]/chats:opacity-100 group-has-[:focus-visible]/chats:pointer-events-auto')}
-      aria-label={t('sessions.sidebar.header.actions.newSession')}
+      aria-label={workstreams ? t('sessions.sidebar.workstream.new') : t('sessions.sidebar.header.actions.newSession')}
+      title={workstreams ? t('sessions.sidebar.workstream.new') : undefined}
     >
       <Icon name="add" className="h-4 w-4" />
     </button> : null}
@@ -107,16 +110,18 @@ export const SessionSidebarCaption: React.FC<{
   collapsed: boolean;
   alwaysShowActions: boolean;
   addsProjects: boolean;
+  nested?: boolean;
+  workstreamId?: string | null;
   statusIndicator?: React.ReactNode;
   onToggle: () => void;
-}> = ({ label, preview = false, collapsed, alwaysShowActions, addsProjects, statusIndicator = null, onToggle }) => {
+}> = ({ label, preview = false, collapsed, alwaysShowActions, addsProjects, nested = false, workstreamId = null, statusIndicator = null, onToggle }) => {
   const { t } = useI18n();
   return <div className="relative -ms-2.5 -me-2">
     <button
       type="button"
       onClick={onToggle}
       data-row-drag=""
-      className={cn('group flex w-full items-center gap-1 py-1 ps-4 text-start oc-control-focus outline-none', addsProjects ? 'pe-10' : 'pe-3.5')}
+      className={cn('group flex w-full items-center gap-1 py-1 text-start oc-control-focus outline-none', nested ? 'ps-7' : 'ps-4', addsProjects || workstreamId ? 'pe-10' : 'pe-3.5')}
       aria-expanded={!collapsed}
     >
       <span className="min-w-0 truncate typography-micro font-semibold tracking-[0.01em] text-muted-foreground group-hover:text-foreground" dir="auto">
@@ -132,6 +137,13 @@ export const SessionSidebarCaption: React.FC<{
       />
       {statusIndicator ? <span className="ms-0.5 inline-flex shrink-0 items-center">{statusIndicator}</span> : null}
     </button>
+    {workstreamId ? (
+      <WorkstreamRowMenu
+        workstreamId={workstreamId}
+        triggerClassName="absolute inset-e-0.5 top-1/2 z-10 inline-flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-md text-muted-foreground hover:text-foreground oc-control-focus outline-none"
+        iconClassName="size-3.5"
+      />
+    ) : null}
     {addsProjects ? <AddProjectButton /> : null}
   </div>;
 };

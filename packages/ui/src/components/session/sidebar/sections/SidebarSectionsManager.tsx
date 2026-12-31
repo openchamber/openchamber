@@ -87,6 +87,7 @@ const BUILTIN_TITLE_KEY = {
   chats: 'sessions.sidebar.activity.chatsTitle',
   pinned: 'sessions.sidebar.activity.pinnedTitle',
   work: 'sessions.sidebar.work.title',
+  workstreams: 'sessions.sidebar.workstream.manageTitle',
   projects: 'sessions.sidebar.activity.projectsTitle',
 } as const satisfies Record<BuiltinSidebarSectionId, I18nKey>;
 
@@ -316,7 +317,7 @@ const SectionRow: React.FC<{ entry: SidebarSectionEntry }> = ({ entry }) => {
   const sessionWorkEnabled = useUIStore((state) => state.sessionWorkEnabled);
   const name = entry.kind === 'builtin' ? t(BUILTIN_TITLE_KEY[entry.id]) : entry.name;
   let visibility: { shown: boolean; set: (shown: boolean) => void } | null = null;
-  if (entry.kind === 'custom' || entry.id === 'pages') {
+  if (entry.kind === 'custom' || entry.id === 'pages' || entry.id === 'workstreams') {
     visibility = { shown: !hiddenSections.includes(entry.id), set: (shown) => setSidebarSectionHidden(entry.id, !shown) };
   } else if (entry.id === 'chats') {
     visibility = { shown: showChats, set: (shown) => { useSessionDisplayStore.getState().setShowChatsSection(shown); void updateDesktopSettings({ sidebarShowChatsSection: shown }); } };

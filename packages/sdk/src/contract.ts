@@ -212,6 +212,7 @@ export type HostReadyContext = {
   theme: HostTheme;
   locale: string;
   directory: string | null;
+  workstreamId?: string | null;
   session: SessionSnapshot | null;
   surface: GuestHostSurface;
   connection: GuestConnection;

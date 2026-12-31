@@ -12,13 +12,13 @@ type SidebarBlocksInput = Omit<Parameters<typeof buildSidebarBlocks>[0], 'names'
 };
 
 export const useSidebarBlocks = ({
-  sections, computers, membership, chatGroups, entriesById, pages, focusPending, hubName, projectCount, canAddProjects,
+  sections, computers, membership, chatGroups, entriesById, workstreams, pages, focusPending, hubName, projectCount, canAddProjects,
 }: SidebarBlocksInput): readonly SessionSidebarBlock[] => {
   const { t } = useI18n();
   const projectsConfirmed = useProjectListConfirmed();
   const noProjects = canAddProjects && projectsConfirmed && projectCount === 0;
   return React.useMemo(() => buildSidebarBlocks({
-    sections, computers, membership, chatGroups, entriesById, pages, focusPending, noProjects,
+    sections, computers, membership, chatGroups, entriesById, workstreams, pages, focusPending, noProjects,
     names: {
       hub: hubName || t('chat.chatInput.machines.thisComputer'),
       machine: t('sessions.sidebar.grouping.machineUnnamed'),
@@ -27,5 +27,5 @@ export const useSidebarBlocks = ({
       work: t(ACTIVITY_TITLE_KEY.work),
       projects: t(ACTIVITY_TITLE_KEY.timeline),
     },
-  }), [chatGroups, computers, entriesById, focusPending, hubName, membership, noProjects, pages, sections, t]);
+  }), [chatGroups, computers, entriesById, focusPending, hubName, membership, noProjects, pages, sections, t, workstreams]);
 };

@@ -194,7 +194,7 @@ export type SanitizedSettings = Partial<Record<BooleanSettingsKey, boolean>>
     permissionDefaultMode?: PermissionMode;
     projects?: NonNullable<ReturnType<Normalization['sanitizeProjects']>>;
     sidebarSections?: SidebarSection[];
-    sidebarPinLists?: { id: string; name: string }[];
+    sidebarPinLists?: { id: string; name: string }[]; workstreams?: import('./settings-workstreams.js').Workstream[];
     draftStarters?: { type: 'command' | 'skill'; name: string }[];
     selectionQuickReplies?: { icon: string; prompt: string }[];
     fileTreeSide?: 'left' | 'right';

@@ -8,6 +8,11 @@ kept at this root in `types.ts` and `utils.tsx`.
   layout-owned synchronization, authoritative cleanup, and nearby-session prefetch.
 - `projects/` owns project zones, grouping, ordering, scroller behavior, project
   view state, repository state, and worktree presentation.
+- `workstreams/` owns workstream definitions, session membership, the session
+  menu and dialogs, and the per-workstream sections shown before Projects. A
+  session belongs to at most one workstream from any project, stored in session
+  metadata; workstream blocks list their root sessions without taking them out
+  of their projects. See `workstreams/DOCUMENTATION.md`.
 - `sessions/` owns session rows, row actions, expansion, ownership, and activity indicators. Collapsed headers and Show more controls share one indicator for their hidden sessions: a pending permission (shield) outranks a pending question, which outranks a running turn, which outranks unread. Pending requests are read from the cross-directory `global-blocking-requests` index, so a project never opened in this launch still shows them; running and unread come from the global status index and the global session store.
 - `recent/` owns the In work and timeline row projections and session
   locations (the name predates the removal of Recent).

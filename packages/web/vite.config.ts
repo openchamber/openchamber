@@ -146,19 +146,19 @@ export default defineConfig(({ command }) => ({
     proxy: {
       '/auth': {
         target: `http://127.0.0.1:${process.env.OPENCHAMBER_PORT || 3001}`,
-        changeOrigin: true,
+        changeOrigin: false,
       },
       '/health': {
         target: `http://127.0.0.1:${process.env.OPENCHAMBER_PORT || 3001}`,
-        changeOrigin: true,
+        changeOrigin: false,
       },
       '/linear': {
         target: `http://127.0.0.1:${process.env.OPENCHAMBER_PORT || 3001}`,
-        changeOrigin: true,
+        changeOrigin: false,
       },
       '/api': {
         target: `http://127.0.0.1:${process.env.OPENCHAMBER_PORT || 3001}`,
-        changeOrigin: true,
+        changeOrigin: false,
         ws: true,
       },
     },

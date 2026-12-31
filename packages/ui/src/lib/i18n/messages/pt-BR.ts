@@ -72,6 +72,7 @@ import { machineDelegationI18n } from './machine-delegation.i18n';
 import { machineSatellitesI18n } from './machine-satellites.i18n';
 import { machinesUnifiedI18n } from './machines-unified.i18n';
 import { sidebarSectionsI18n } from './sidebar-sections.i18n';
+import { workstreamsI18n } from './workstreams.i18n';
 import { worktreeArchiveI18n } from './worktree-archive.i18n';
 import { operatorChildrenI18n } from './operator-children.i18n';
 import { leadI18n } from './lead.i18n';
@@ -338,6 +339,7 @@ export const dict: Record<I18nKey, string> = {
   ...machineSatellitesI18n['pt-BR'],
   ...machinesUnifiedI18n['pt-BR'],
   ...sidebarSectionsI18n['pt-BR'],
+  ...workstreamsI18n['pt-BR'],
   ...worktreeArchiveI18n['pt-BR'],
   ...operatorChildrenI18n['pt-BR'],
   ...leadI18n['pt-BR'],

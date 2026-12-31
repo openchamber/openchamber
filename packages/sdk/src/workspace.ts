@@ -36,11 +36,14 @@ export type SessionSnapshot = {
   tokens?: GuestSessionTokenTotals | null;
 };
 
+export type GuestWorkstream = { id: string; name: string };
+
 export type GuestSessionRecord = {
   id: string;
   title: string;
   projectId: string;
   directory: string;
+  workstreamId?: string | null;
   agent?: string;
   parentId: string | null;
   createdAt: number;
@@ -59,14 +62,15 @@ export type GuestSessionRecord = {
 };
 export type GuestDirectoryCoverage = { directory: string; state: GuestLoadState };
 export type GuestProjectsSnapshot = { kind: 'projects'; state: GuestLoadState; projects: GuestProject[] };
+export type GuestWorkstreamsSnapshot = { kind: 'workstreams'; state: GuestLoadState; workstreams: GuestWorkstream[] };
 export type GuestWorktreesSnapshot = { kind: 'worktrees'; projectId: string; state: GuestLoadState; worktrees: GuestWorktree[] };
 export type GuestSessionsSnapshot = {
   kind: 'sessions'; projectId: string; state: GuestLoadState;
   coverage: GuestDirectoryCoverage[];
   sessions: GuestSessionRecord[];
 };
-export type GuestWorkspaceSnapshot = GuestProjectsSnapshot | GuestWorktreesSnapshot | GuestSessionsSnapshot;
-export type GuestWorkspaceQuery = { kind: 'projects' } | { kind: 'worktrees'; projectId: string } | { kind: 'sessions'; projectId: string };
+export type GuestWorkspaceSnapshot = GuestProjectsSnapshot | GuestWorkstreamsSnapshot | GuestWorktreesSnapshot | GuestSessionsSnapshot;
+export type GuestWorkspaceQuery = { kind: 'projects' } | { kind: 'workstreams' } | { kind: 'worktrees'; projectId: string } | { kind: 'sessions'; projectId: string };
 export type GuestWorkspaceSubscription = { subscriptionId: string; query: GuestWorkspaceQuery };
 export type GuestWorkspaceUpdate = { subscriptionId: string; snapshot: GuestWorkspaceSnapshot };
 

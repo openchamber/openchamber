@@ -6,6 +6,7 @@ import { machineSessionEvidenceOf } from '@/lib/locations/useMachineSessionEvide
 import { normalizePath } from '@/lib/pathNormalization';
 import type { Session } from '@/lib/opencode/model';
 import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
+import { useSessionDisplayStore } from '@/stores/useSessionDisplayStore';
 import { useGlobalSessionStatusStore } from '@/sync/global-session-status';
 import { checkoutHoldsDirectory } from '@/lib/worktrees/worktreePaths';
 
@@ -44,6 +45,9 @@ export const readMachineWorkspace = (nodeId: string, guestId: string, query: Gue
   const projects = projectsOf(nodeId);
   if (query.kind === 'projects') {
     return { kind: 'projects', state: reach, projects: projects.map(({ id, name, directory }) => ({ id, name, directory: machinePathOf(directory) })) };
+  }
+  if (query.kind === 'workstreams') {
+    return { kind: 'workstreams', state: 'ready', workstreams: useSessionDisplayStore.getState().workstreams.map(({ id, name }) => ({ id, name })) };
   }
   const project = projects.find((entry) => entry.id === query.projectId);
   if (query.kind === 'worktrees') return { ...query, state: project ? reach : 'error', worktrees: project ? [...project.worktrees.values()] : [] };
@@ -84,7 +88,12 @@ export const observeMachineWorkspace = (nodeId: string, guestId: string, query: 
     queueMicrotask(send);
   };
   send();
-  const stops = [useNodesStore.subscribe(update), useGlobalSessionsStore.subscribe(update), useGlobalSessionStatusStore.subscribe(update)];
+  const stops = [
+    useNodesStore.subscribe(update),
+    useGlobalSessionsStore.subscribe(update),
+    useGlobalSessionStatusStore.subscribe(update),
+    useSessionDisplayStore.subscribe((state, previous) => { if (state.workstreams !== previous.workstreams) update(); }),
+  ];
   return () => {
     disposed = true;
     for (const stop of stops) stop();

@@ -1,5 +1,5 @@
 import { OPENCHAMBER_SDK_API_VERSION, OPENCHAMBER_SDK_CHANNEL } from './api-version.ts';
-import { GUEST_STORAGE_KEY_MAX, GUEST_STORAGE_VALUE_BYTES, type GuestProjectsSnapshot, type GuestWorktreesSnapshot, type GuestSessionsSnapshot, type GuestWorkspaceQuery, type GuestWorkspaceSnapshot, type GuestStorageOptions, type GuestStorageRequest, type GuestStorageResult } from './workspace.ts';
+import { GUEST_STORAGE_KEY_MAX, GUEST_STORAGE_VALUE_BYTES, type GuestProjectsSnapshot, type GuestWorkstreamsSnapshot, type GuestWorktreesSnapshot, type GuestSessionsSnapshot, type GuestWorkspaceQuery, type GuestWorkspaceSnapshot, type GuestStorageOptions, type GuestStorageRequest, type GuestStorageResult } from './workspace.ts';
 import { isGuestStatusControls, type GuestStatusControl, type GuestStatusControlEvent } from './status-controls.ts'; import { guestStatusSummaryCalls, type GuestStatusSummaryClient } from './status-summary.ts';
 import { guestModelPickerCalls, type GuestModelPickerClient } from './model-picker.ts';
 import { guestNotifyCalls, type GuestNotifyClient } from './notify.ts';
@@ -104,7 +104,7 @@ export type HostClientOptions = {
 };
 
 export type HostClient = {
-  onProjects: (listener: (snapshot: GuestProjectsSnapshot) => void) => Promise<() => void>;
+  onProjects: (listener: (snapshot: GuestProjectsSnapshot) => void) => Promise<() => void>; onWorkstreams: (listener: (snapshot: GuestWorkstreamsSnapshot) => void) => Promise<() => void>;
   onWorktrees: (projectId: string, listener: (snapshot: GuestWorktreesSnapshot) => void) => Promise<() => void>;
   onSessions: (projectId: string, listener: (snapshot: GuestSessionsSnapshot) => void) => Promise<() => void>;
   onRunningShells: (scope: GuestShellsScope, listener: (snapshot: GuestRunningShellsSnapshot) => void) => Promise<() => void>;
@@ -559,7 +559,7 @@ export const connectHost = (options: HostClientOptions = {}): HostClient => {
     reportPopoverActivity();
   };
   const subscribeWorkspace = async (query: GuestWorkspaceQuery, listener: (snapshot: GuestWorkspaceSnapshot) => void): Promise<() => void> => {
-    if (query.kind !== 'projects') requireIdentity(query.projectId);
+    if (query.kind === 'worktrees' || query.kind === 'sessions') requireIdentity(query.projectId);
     const subscriptionId = nextId(ids);
     workspaceListeners.set(subscriptionId, listener);
     try {
@@ -635,7 +635,7 @@ export const connectHost = (options: HostClientOptions = {}): HostClient => {
       return () => { if (actionHandler === handler) actionHandler = null; };
     },
     ...guestWorkspaceCalls(send, () => nextId(ids), requireIdentity, (message) => Promise.reject(new HostRequestError('HOST_REJECTED', message))),
-    onProjects: (listener) => subscribeWorkspace({ kind: 'projects' }, (snapshot) => { if (snapshot.kind === 'projects') listener(snapshot); }),
+    onProjects: (listener) => subscribeWorkspace({ kind: 'projects' }, (snapshot) => { if (snapshot.kind === 'projects') listener(snapshot); }), onWorkstreams: (listener) => subscribeWorkspace({ kind: 'workstreams' }, (snapshot) => { if (snapshot.kind === 'workstreams') listener(snapshot); }),
     onWorktrees: (projectId, listener) => subscribeWorkspace({ kind: 'worktrees', projectId }, (snapshot) => { if (snapshot.kind === 'worktrees') listener(snapshot); }),
     onSessions: (projectId, listener) => subscribeWorkspace({ kind: 'sessions', projectId }, (snapshot) => { if (snapshot.kind === 'sessions') listener(snapshot); }),
     onRunningShells: (scope, listener) => subscribeShells(scope, listener),

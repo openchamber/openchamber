@@ -88,7 +88,7 @@ import { useRevealMachineCheckoutInTree } from '@/hooks/useMachineCheckoutNaviga
 import { useOpenSidebarTargets } from './useOpenSidebarTargets';
 import { useSidebarWorkSettings } from '../sections/useSidebarWorkSettings';
 import { useClosePinnedWork } from '../works/useClosePinnedWork';
-import { isSessionPinned } from '@/lib/sessionPins';
+import { isSessionPinned } from '@/lib/sessionPins'; import { useWorkstreamSidebarBlocks } from '../workstreams/useWorkstreamSidebarBlocks';
 import { buildMultiRunIndex } from '@/lib/multirun/runs';
 import type { ContentSearchStatus } from '@/hooks/useConversationSearch';
 import { useSidebarConversationSearch } from '../useSidebarConversationSearch';
@@ -670,7 +670,7 @@ const VisibleSessionProjects: React.FC<SessionProjectCollectionProps> = ({ topol
   const latestWorkEntries = React.useMemo(() => toWorkEntries(zoneWorks.work), [toWorkEntries, zoneWorks.work]);
   const latestCustomEntries = React.useMemo(() => new Map(
     [...placed.membership.custom].map(([id, refs]) => [id, toWorkEntries(refs)] as const),
-  ), [placed.membership.custom, toWorkEntries]);
+  ), [placed.membership.custom, toWorkEntries]); const latestWorkstreamBlocks = useWorkstreamSidebarBlocks({ sessions: placed.collection.orderedSessions, ownershipBySessionId: placed.ownership.bySessionId, goneArchivedIds: placed.collection.goneArchivedIds, toWorkEntries });
   const latestTimeEntries = React.useMemo((): readonly SessionSidebarTimelineEntry[] | null => {
     if (!timeGrouping) return null;
     const listedKeys = new Set([...placed.membership.claimedKeys, ...zoneWorks.work.flatMap((ref) => (placed.isPinnedWork(ref) ? [] : [ref.key]))]);
@@ -709,7 +709,7 @@ const VisibleSessionProjects: React.FC<SessionProjectCollectionProps> = ({ topol
   const { collapsedGroups, workSessions, pinnedItems, pinnedWorktreeEntries, workEntries, customEntries, timeEntries, movedSessionIds, movedGroupKeys } = rowSource;
   const pageStates = React.useMemo(() => sidebarPages.map((page) => ({ id: page.id, open: page.open })), [sidebarPages]);
   const sidebarBlocks = useSidebarBlocks({
-    sections: visibleSections, computers, membership, chatGroups: shownMachineChats, entriesById: customEntries, pages: pageStates, focusPending,
+    sections: visibleSections, computers, membership, chatGroups: shownMachineChats, entriesById: customEntries, workstreams: latestWorkstreamBlocks, pages: pageStates, focusPending,
     hubName: machineSidebars[0]?.hubName, projectCount: topology.projects.length,
     canAddProjects: !view.hideDirectoryControls && !view.showOnlyMainWorkspace && !view.mobileVariant,
   });
@@ -1048,9 +1048,9 @@ const VisibleSessionProjects: React.FC<SessionProjectCollectionProps> = ({ topol
     ? new Set(orderedSectionsForRender.map((section) => section.project.id))
     : projectView.collapsedProjects), [blockDrag, orderedSectionsForRender, projectView.collapsedProjects]);
   const rowCollapsedActivities = React.useMemo(() => (blockDrag === 'section'
-    ? new Set<string>(['chats', 'pinned', 'work', 'timeline', PROJECTS_CAPTION_COLLAPSE_KEY, ...visibleSections.flatMap((section) => (
+    ? new Set<string>(['chats', 'pinned', 'work', 'timeline', 'workstreams', 'workstreams-archived', PROJECTS_CAPTION_COLLAPSE_KEY, ...latestWorkstreamBlocks.map((workstream) => `workstream:${workstream.id}`), ...visibleSections.flatMap((section) => (
       section.kind === 'custom' ? [sidebarSectionActivityKey(section.section.id)] : [])), ...computers.map((computer) => sidebarComputerKey(computer.nodeId))])
-    : projectView.collapsedActivities), [blockDrag, computers, projectView.collapsedActivities, visibleSections]);
+    : projectView.collapsedActivities), [blockDrag, computers, latestWorkstreamBlocks, projectView.collapsedActivities, visibleSections]);
   const searchSectionsWithMore = conversationSearch.sectionsWithMore;
   const searchIncomplete = conversationSearch.contentStatus.kind === 'loading' || (conversationSearch.contentStatus.kind === 'ready'
     && (conversationSearch.contentStatus.indexing !== null || !conversationSearch.contentStatus.lifecycleComplete));

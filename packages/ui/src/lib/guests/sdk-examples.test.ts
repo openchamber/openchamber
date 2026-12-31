@@ -51,8 +51,10 @@ const load = async (name: string, script = 'main', folder = 'panel') => {
     return result;
   };
   const update = (snapshot: GuestWorkspaceSnapshot) => {
-    const subscription = [...messages].reverse().find((message) => message.type === 'workspace-subscribe' && message.payload.query.kind === snapshot.kind
-      && (snapshot.kind === 'projects' || ('projectId' in message.payload.query && message.payload.query.projectId === snapshot.projectId)));
+    const subscription = [...messages].reverse().find((message) => message.type === 'workspace-subscribe'
+      && message.payload.query.kind === snapshot.kind
+      && ((snapshot.kind === 'projects' || snapshot.kind === 'workstreams')
+        || ('projectId' in message.payload.query && message.payload.query.projectId === snapshot.projectId)));
     if (!subscription || subscription.type !== 'workspace-subscribe') throw new Error(`Missing ${snapshot.kind} subscription`);
     reply(subscription);
     send({ channel: 'openchamber.sdk', v: 1, type: 'workspace', payload: { subscriptionId: subscription.payload.subscriptionId, snapshot } });

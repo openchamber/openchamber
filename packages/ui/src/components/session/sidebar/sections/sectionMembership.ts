@@ -15,6 +15,7 @@ export type VisibleSidebarSection =
   | { kind: 'chats' }
   | { kind: 'pinned'; claims: boolean }
   | { kind: 'work'; claims: boolean }
+  | { kind: 'workstreams'; claims: boolean }
   | { kind: 'custom'; section: CustomSidebarSection; preview: boolean; focus?: true }
   | { kind: 'projects' };
 
@@ -35,7 +36,7 @@ export const resolveVisibleSidebarSections = ({
   draft: CustomSidebarSection | null;
   draftIsNew: boolean;
   focus?: CustomSidebarSection | null;
-  show: Readonly<Record<Exclude<BuiltinSidebarSectionId, 'projects' | 'pages'>, boolean>>;
+  show: Readonly<Record<Exclude<BuiltinSidebarSectionId, 'projects' | 'pages' | 'workstreams'>, boolean>>;
   keepWorkInPlace: boolean;
   keepPinnedInPlace: boolean;
   customSections: boolean;
@@ -55,6 +56,7 @@ export const resolveVisibleSidebarSections = ({
         case 'chats': return show.chats ? [{ kind: 'chats' }] : [];
         case 'pinned': return show.pinned ? [{ kind: 'pinned', claims: !keepPinnedInPlace }] : [];
         case 'work': return show.work ? [{ kind: 'work', claims: !keepWorkInPlace }] : [];
+        case 'workstreams': return hidden.has('workstreams') ? [] : [{ kind: 'workstreams', claims: false }];
         case 'projects': return [{ kind: 'projects' }];
       }
     }
@@ -123,6 +125,7 @@ export const resolveSidebarSectionMembership = ({
     switch (section.kind) {
       case 'pages':
       case 'chats':
+      case 'workstreams':
       case 'projects':
         continue;
       case 'pinned':

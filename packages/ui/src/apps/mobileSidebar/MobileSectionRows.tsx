@@ -23,6 +23,7 @@ import type { MobileTreeGeometry } from './mobileSidebarGeometry';
 import { useMobileRowSwipe, useMobileSidebarActions, useMobileSidebarRowsStore } from './mobileSidebarState';
 import { MobileSwipeAction } from './mobileRowParts';
 import { MobileRowMenu } from './MobileRowMenu';
+import { WorkstreamRowMenu } from '@/components/session/sidebar/workstreams/WorkstreamRowMenu';
 
 const SECTION_HEADER_CLASS = 'flex min-h-10 min-w-0 flex-1 items-center gap-1.5 ps-2 pe-3 py-1.5 text-start transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring';
 
@@ -36,14 +37,15 @@ const putAwayRevealed = (): boolean => {
 const MobileCaption: React.FC<{
   label: string;
   collapsed: boolean;
+  nested?: boolean;
   statusIndicator?: React.ReactNode;
   onToggle: () => void;
-}> = ({ label, collapsed, statusIndicator = null, onToggle }) => {
+}> = ({ label, collapsed, nested = false, statusIndicator = null, onToggle }) => {
   const { t } = useI18n();
   return (
     <button
       type="button"
-      className={cn(SECTION_HEADER_CLASS, 'w-full gap-1')}
+      className={cn(SECTION_HEADER_CLASS, 'w-full gap-1', nested && 'ps-6')}
       onClick={() => {
         if (!putAwayRevealed()) onToggle();
       }}
@@ -61,12 +63,27 @@ const MobileCaption: React.FC<{
 export const MobileZoneHeader: React.FC<{
   row: Extract<SessionSidebarRow, { kind: 'activity-header' }>;
   onToggle: () => void;
-}> = ({ row, onToggle }) => {
+  onCreate?: () => void;
+}> = ({ row, onToggle, onCreate }) => {
   const { t } = useI18n();
   const statusIndicator = row.collapsed && row.collapsedNodes && row.collapsedNodes.length > 0
     ? <CollapsedSessionActivityIndicator nodes={row.collapsedNodes} />
     : null;
-  return <MobileCaption label={row.label ?? (isBuiltinActivityKey(row.activityKey) ? t(ACTIVITY_TITLE_KEY[row.activityKey]) : '')} collapsed={row.collapsed} statusIndicator={statusIndicator} onToggle={onToggle} />;
+  const header = <MobileCaption label={row.label ?? (isBuiltinActivityKey(row.activityKey) ? t(ACTIVITY_TITLE_KEY[row.activityKey]) : '')} collapsed={row.collapsed} statusIndicator={statusIndicator} onToggle={onToggle} />;
+  if (!onCreate) return header;
+  return <div className="flex items-center gap-1">
+    {header}
+    <button
+      type="button"
+      onClick={onCreate}
+      className="flex size-9 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:text-foreground active:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      aria-label={t('sessions.sidebar.workstream.new')}
+      title={t('sessions.sidebar.workstream.new')}
+      style={{ touchAction: 'manipulation' }}
+    >
+      <Icon name="add" className="size-4" />
+    </button>
+  </div>;
 };
 
 const MobileComputerHeading: React.FC<{
@@ -106,7 +123,18 @@ export const MobileProjectsCaption: React.FC<{
     ? <CollapsedSessionActivityIndicator nodes={row.collapsedNodes} />
     : null;
   if (row.computer) return <MobileComputerHeading nodeId={row.computer.nodeId} label={row.label ?? ''} collapsed={row.collapsed} statusIndicator={statusIndicator} onToggle={onToggle} />;
-  return <MobileCaption label={row.label ?? t('sessions.sidebar.activity.projectsTitle')} collapsed={row.collapsed} statusIndicator={statusIndicator} onToggle={onToggle} />;
+  const label = row.caption === 'workstreams-archived' ? t('sessions.sidebar.workstream.archived') : row.label;
+  const caption = <MobileCaption label={label ?? t('sessions.sidebar.activity.projectsTitle')} collapsed={row.collapsed} nested={row.nested === true} statusIndicator={statusIndicator} onToggle={onToggle} />;
+  const workstreamId = row.caption.startsWith('workstream:') ? row.caption.slice('workstream:'.length) : null;
+  if (!workstreamId) return caption;
+  return <div className="flex min-w-0 items-center gap-1">
+    <div className="min-w-0 flex-1">{caption}</div>
+    <WorkstreamRowMenu
+      workstreamId={workstreamId}
+      triggerClassName="flex size-9 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:text-foreground active:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      iconClassName="size-4"
+    />
+  </div>;
 };
 
 const HeaderIconButton: React.FC<{ icon: 'add' | 'git-branch'; label: string; onClick: () => void }> = ({ icon, label, onClick }) => (

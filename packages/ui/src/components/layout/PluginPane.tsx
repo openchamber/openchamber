@@ -45,7 +45,7 @@ import { useHostTheme } from '@/lib/guests/useHostTheme';
 import { guestGenerate } from '@/lib/guests/generate'; import { guestNotifyEffect } from '@/lib/guests/notify';
 import { guestGenerateResults, lateGenerateResult, type GenerateOwner } from '@/lib/guests/generate-results';
 import { useConfigStore } from '@/stores/useConfigStore';
-import { guestNavigationEffects } from '@/lib/guests/navigation';
+import { useGuestWorkstreamId } from '@/lib/guests/useGuestWorkstreamId'; import { guestNavigationEffects } from '@/lib/guests/navigation';
 import { openGuestFrameSurface } from './openGuestFrameSurface';
 import { openGuestLink } from '@/lib/guests/open-url';
 import { useShowTrackerItem } from '@/components/sourceBoard/openTrackerItem';
@@ -167,7 +167,7 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
   const actionItem = backgroundAction?.item;
   const { currentSessionId, bindingKey } = usePluginPaneActionBinding(actionItem, pinnedDirectory, pinnedSessionId, surface === 'status' ? statusSessionId : undefined);
   const actionSessionTitle = actionItem && 'sessionTitle' in actionItem ? actionItem.sessionTitle : undefined;
-  const { sessionBusy, lifecyclePhase, baseSessionSnapshot, sessionSnapshot } = useGuestPaneSession(currentSessionId, directory || undefined, actionSessionTitle);
+  const { sessionBusy, lifecyclePhase, baseSessionSnapshot, sessionSnapshot } = useGuestPaneSession(currentSessionId, directory || undefined, actionSessionTitle); const workstreamId = useGuestWorkstreamId(currentSessionId);
   const iframeRef = React.useRef<HTMLIFrameElement>(null);
   const [activePopover, setActivePopover] = React.useState<{ request: GuestPopoverRequest; position: GuestPopoverPosition; entry: string; directory: string; activation: GuestPopoverActivation } | null>(null);
   const activePopoverRef = React.useRef<typeof activePopover>(null);
@@ -199,7 +199,7 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
   const ready = React.useMemo<HostReadyContext>(() => ({
     theme,
     locale,
-    directory: directory || null,
+    directory: directory || null, workstreamId,
     session: baseSessionSnapshot,
     surface: headless && guest?.backgroundEntry ? 'background' : surface,
     connection,
@@ -210,7 +210,7 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
     features: buildGuestReadyFeatures({ surface, headless, isPopover, hasStorageId: Boolean(guest?.storageId), hasStatusControls: Boolean(onStatusControls), hasStatusSummary }),
     ...(hasStatusSummary ? { statusScope } : {}),
     device,
-  }), [block, connection, device, theme, directory, guest?.backgroundEntry, guest?.storageId, hasStatusSummary, headless, isPopover, item, locale, settings, onStatusControls, popover, popoverHost, baseSessionSnapshot, statusScope, surface]);
+  }), [block, connection, device, theme, directory, workstreamId, guest?.backgroundEntry, guest?.storageId, hasStatusSummary, headless, isPopover, item, locale, settings, onStatusControls, popover, popoverHost, baseSessionSnapshot, statusScope, surface]);
   const hostState = React.useMemo<HostReadyContext>(() => ({ ...ready, session: sessionSnapshot }), [ready, sessionSnapshot]);
 
   const fileEditorEntry = surface === 'file' && fileEditor

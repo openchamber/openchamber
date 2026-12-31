@@ -3,6 +3,9 @@ import { MobilePinToSheet } from '@/apps/mobileSidebar/MobilePinToSheet';
 import { LeadAppearanceHost } from '@/components/session/LeadAppearance';
 import { NewFolderDialog } from './sidebar/folders/NewFolderDialog';
 import { NewPinListDialog } from './sidebar/sections/NewPinListDialog';
+import { NewWorkstreamDialog } from './sidebar/workstreams/NewWorkstreamDialog';
+import { ManageWorkstreamsDialog } from './sidebar/workstreams/ManageWorkstreamsDialog';
+import { RenameWorkstreamDialog } from './sidebar/workstreams/RenameWorkstreamDialog';
 import { toast } from '@/components/ui';
 import { useI18n } from '@/lib/i18n';
 import { useDeviceInfo } from '@/lib/device';
@@ -701,7 +704,7 @@ const SessionSidebarComponent: React.FC<SessionSidebarProps> = ({
       }}
     />
   );
-  if (phone) return <div className="flex min-h-0 flex-1 flex-col">{collection}<NewPinListDialog /><MobilePinToSheet /><LeadAppearanceHost /></div>;
+  if (phone) return <div className="flex min-h-0 flex-1 flex-col">{collection}<NewPinListDialog /><NewWorkstreamDialog /><RenameWorkstreamDialog /><ManageWorkstreamsDialog /><MobilePinToSheet /><LeadAppearanceHost /></div>;
 
   return (
     <TooltipProvider delay={400} closeDelay={0} timeout={300}>
@@ -780,6 +783,9 @@ const SessionSidebarComponent: React.FC<SessionSidebarProps> = ({
       />
 
       <NewPinListDialog />
+      <NewWorkstreamDialog />
+      <RenameWorkstreamDialog />
+      <ManageWorkstreamsDialog />
       <NewFolderDialog />
       {mobileVariant ? <MobilePinToSheet /> : null}
 

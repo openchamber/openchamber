@@ -237,6 +237,7 @@ const readyPayloadSchema = z.object({
   }),
   locale: z.string().min(1),
   directory: z.string().nullable(),
+  workstreamId: z.string().min(1).max(64).nullable().optional(),
   session: sessionSnapshotSchema,
   surface: z.enum(['panel', 'dialog', 'page', 'background', 'status', 'file', 'popover', 'block']),
   connection: guestConnectionSchema,

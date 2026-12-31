@@ -112,23 +112,24 @@ test('chats share one list until the sidebar is separated by machine, then each 
 
   // The laptop has neither projects nor chats, so it gets no heading.
   await setDisplay({ splitByComputer: true });
-  expect(listed()).toEqual(['[desk]', 'chats', '- here', '[studio]', 'Chats', '- there']);
+  expect(listed()).toEqual(['[desk]', 'chats', '- here', 'workstreams', '[studio]', 'Chats', '- there']);
 
   // A pinned chat leaves Chats for its own computer's Pinned, and an emptied Chats goes with it.
   const [here, there] = useGlobalSessionsStore.getState().activeSessions;
   await act(async () => setSessions([here!, { ...there!, metadata: withSessionPinned({}, true, 1) }]));
   await setDisplay({ keepPinnedInPlace: false });
-  expect(listed()).toEqual(['[desk]', 'chats', '- here', '[studio]', 'Pinned', '- there']);
+  expect(listed()).toEqual(['[desk]', 'chats', '- here', 'workstreams', '[studio]', 'Pinned', '- there']);
   // Hiding Chats leaves the pinned chat on its own computer.
   await setDisplay({ showChatsSection: false });
-  expect(listed()).toEqual(['[desk]', '[studio]', 'Pinned', '- there']);
+  expect(listed()).toEqual(['[desk]', 'workstreams', '[studio]', 'Pinned', '- there']);
   await act(async () => setSessions([here!, there!]));
-  expect(listed()).toEqual([]);
+  expect(listed()).toEqual(['workstreams']);
   await setDisplay({ showChatsSection: true, showOtherMachines: false });
-  expect(listed()).toEqual(['chats', '- here']);
+  expect(listed()).toEqual(['chats', '- here', 'workstreams']);
 });
 
 test('an open phone drawer leaves the empty state when the chats roots of a machine arrive after its sessions', async () => {
+  await setDisplay({ hiddenSections: ['workstreams'] });
   setSessions([session('there', `/nodes/${STUDIO}/srv/chats/day/there`)]);
   // The machine is already known, so only its chats roots change below.
   applyNodeMarks(parseNodeMarks([machine(STUDIO, 'studio', [])]));
@@ -147,6 +148,13 @@ test('an open phone drawer leaves the empty state when the chats roots of a mach
 
   await setDisplay({ showOtherMachines: false });
   expect(isEmpty()).toBe(true);
+});
+
+test('an open phone drawer keeps the workstreams section instead of the empty state with no projects or chats', async () => {
+  await setDisplay({ hiddenSections: [] });
+  await act(async () => useProjectsStore.setState({ hasServerSnapshot: true, serverSnapshotFailed: false }));
+  await render(<MobileSessionsSheet open onOpenChange={() => undefined} />);
+  expect(document.body.textContent?.includes('Choose a folder with your code.') ?? false).toBe(false);
 });
 
 test('the desktop sidebar offers the first project only once the server confirms there is none', async () => {
