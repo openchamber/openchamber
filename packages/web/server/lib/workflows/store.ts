@@ -83,6 +83,14 @@ const questionSchema = z.object({
 const V1_STATES = ['awaiting-approval', 'running', 'completed', 'failed', 'stopped', 'declined'] as const;
 const RUN_STATES = [...V1_STATES, 'waiting'] as const;
 
+const plannedPhaseSchema = z.object({
+  phase: z.string().nullable(),
+  models: z.array(z.string()),
+  sessionModel: z.boolean(),
+  scriptModel: z.boolean(),
+  agents: z.number().nullable(),
+});
+
 const runFields = {
   id: z.string().regex(RUN_ID_PATTERN),
   parentSessionId: z.string().min(1).nullable(),
@@ -90,6 +98,7 @@ const runFields = {
   name: z.string().min(1),
   description: z.string(),
   phases: z.array(z.string()),
+  plan: z.array(plannedPhaseSchema).optional(),
   script: z.string(),
   args: z.unknown().optional(),
   attempt: z.number().int().nonnegative(),

@@ -41,6 +41,8 @@ export const resumeTooltipKey = (run: WorkflowRun): I18nKey => (
   run.state === 'completed' ? 'contextTooltips.workspace.workflow.resumeFailed' : 'contextTooltips.workspace.workflow.resume'
 );
 
+export const shortModel = (model: string): string => model.slice(model.indexOf('/') + 1);
+
 type WorkflowAgentWait = 'permission' | 'question' | null;
 
 const WORKFLOW_AGENT_WAIT_LOOK = {

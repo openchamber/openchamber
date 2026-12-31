@@ -1,7 +1,7 @@
 {
   "zone": "workflows",
   "name": "Workflows",
-  "sources": ["packages/web/server/lib/workflows/runtime.ts", "packages/ui/src/components/sections/openchamber/OpenChamberToolsSettings.tsx", "packages/ui/src/components/chat/workflows/WorkflowRunCard.tsx", "packages/ui/src/components/chat/workflows/WorkflowsPanel.tsx", "packages/ui/src/components/layout/ContextPanel.tsx"],
+  "sources": ["packages/web/server/lib/workflows/runtime.ts", "packages/web/server/lib/workflows/script-plan.ts", "packages/ui/src/components/sections/openchamber/OpenChamberToolsSettings.tsx", "packages/ui/src/components/chat/workflows/WorkflowRunCard.tsx", "packages/ui/src/components/chat/workflows/WorkflowsPanel.tsx", "packages/ui/src/components/layout/ContextPanel.tsx"],
   "features": [
     {
       "id": "approval",
@@ -28,6 +28,7 @@
             {"do": "open", "session": "s"},
             {"do": "see", "on": "workflow.card", "text": "Waiting for you"},
             {"do": "see", "on": "workflow.button", "text": "Run workflow"},
+            {"do": "see", "on": "workflow.card", "text": "stream-100cps"},
             {"do": "click", "on": "workflow.button", "text": "Script of this run"},
             {"do": "see", "on": "workflows.script", "text": "export const meta"},
             {"do": "screenshot", "name": "script-from-card"},

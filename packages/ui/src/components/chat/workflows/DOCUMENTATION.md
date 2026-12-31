@@ -180,6 +180,10 @@ server owns run state and report delivery in `packages/web/server/lib/workflows`
 - A phase lists its steps and questions beside its agents, by start time. A
   phase of steps and questions only counts those in the phase strip, so a
   phase whose question was answered never reads as not started.
+- A card waiting for approval shows each phase's models and agent count as far
+  as the server could read them from the script (`plan` in the run summary,
+  `script-plan.ts`). Agents whose phase could not be read sit under Other
+  agents. The numbers leave once the run starts and real agents replace them.
 - A card waiting for approval has a button that says whether the script is a
   saved workflow or was written for this run, and opens the panel on the
   Script tab. VS Code has no panel, so the card there shows it as plain text.

@@ -54,6 +54,7 @@ export const summarizeRun = (run: WorkflowRun) => ({
   endedAt: run.endedAt,
   currentPhase: run.currentPhase,
   phases: run.phases,
+  plan: run.state === 'awaiting-approval' ? run.plan : undefined,
   agents: run.agents.map((agent) => ({
     key: agent.key,
     label: agent.label,

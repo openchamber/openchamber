@@ -52,6 +52,14 @@ const workflowQuestionSchema = z.object({
   answer: z.object({ choice: z.string().nullable(), note: z.string() }).optional(),
 });
 
+const workflowPlannedPhaseSchema = z.object({
+  phase: z.string().nullable(),
+  models: z.array(z.string()),
+  sessionModel: z.boolean(),
+  scriptModel: z.boolean(),
+  agents: z.number().nullable(),
+});
+
 export const workflowRunSchema = z.object({
   id: z.string().min(1),
   version: z.number().optional(),
@@ -70,6 +78,7 @@ export const workflowRunSchema = z.object({
   endedAt: z.number().optional(),
   currentPhase: z.string().nullable(),
   phases: z.array(z.string()),
+  plan: z.array(workflowPlannedPhaseSchema).optional().catch(undefined),
   agents: z.array(workflowAgentSchema),
   steps: z.array(workflowStepSchema).default([]),
   questions: z.array(workflowQuestionSchema).default([]),
@@ -79,6 +88,7 @@ export const workflowRunSchema = z.object({
 });
 
 export type WorkflowRun = z.infer<typeof workflowRunSchema>;
+export type WorkflowPlannedPhase = z.infer<typeof workflowPlannedPhaseSchema>;
 export type WorkflowRunState = WorkflowRun['state'];
 export type WorkflowAgent = z.infer<typeof workflowAgentSchema>;
 export type WorkflowAgentState = WorkflowAgent['state'];

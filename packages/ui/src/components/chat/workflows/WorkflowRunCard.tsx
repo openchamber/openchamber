@@ -6,14 +6,16 @@ import { Button, ButtonFeedback } from '@/components/ui/button';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { isVSCodeRuntime } from '@/lib/desktop';
 import { useI18n } from '@/lib/i18n';
-import { canResumeWorkflowRun, groupWorkflowAgentsByPhase, type WorkflowRun } from '@/lib/workflows/model';
+import { canResumeWorkflowRun, groupWorkflowAgentsByPhase, type WorkflowPlannedPhase, type WorkflowRun } from '@/lib/workflows/model';
 import { openWorkflowRunInPanel } from '@/lib/workflows/panel';
 import { useWorkflowRunsStore, useWorkflowRun } from '@/lib/workflows/store';
+import { findSessionModelKey } from '@/lib/routing/contextWindowLimits';
+import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
 import { useUIStore } from '@/stores/useUIStore';
 import { selectWorkflowsShown } from '@/lib/workflows/availability';
 import { ButtonTooltip } from '@/components/ui/action-toolbar';
 import { WorkflowQuestionBlock } from './WorkflowQuestionBlock';
-import { resumeTooltipKey, useWorkflowRunAction, workflowRunLook } from './workflowRunPresentation';
+import { resumeTooltipKey, shortModel, useWorkflowRunAction, workflowRunLook } from './workflowRunPresentation';
 
 export const WorkflowRunCard: React.FC<{ sessionId: string; runId: string }> = ({ sessionId, runId }) => {
   const { t } = useI18n();
@@ -43,11 +45,33 @@ export const WorkflowRunCard: React.FC<{ sessionId: string; runId: string }> = (
   return <WorkflowRunCardBody run={run} />;
 };
 
+const PlannedModels: React.FC<{ plan: WorkflowPlannedPhase; sessionId: string | null }> = ({ plan, sessionId }) => {
+  const { t } = useI18n();
+  const sessionModel = useGlobalSessionsStore((state) => (sessionId ? findSessionModelKey(state.entityById.get(sessionId)) : null));
+  const describe = (name: (model: string) => string) => [
+    ...plan.models.map(name),
+    ...(plan.sessionModel ? [sessionModel ? t('chat.workflow.plan.sessionModel', { model: name(sessionModel) }) : t('chat.workflow.plan.sessionModelUnnamed')] : []),
+    ...(plan.scriptModel ? [t('chat.workflow.plan.scriptModel')] : []),
+  ].join(', ');
+  return (
+    <span className="flex min-w-0 max-w-[65%] shrink-0 gap-1.5 text-muted-foreground">
+      <span className="min-w-0 truncate" dir="auto" title={describe((model) => model)}>{describe(shortModel)}</span>
+      {plan.agents !== null ? <span className="shrink-0 tabular-nums" dir="ltr">×{plan.agents}</span> : null}
+    </span>
+  );
+};
+
 const WorkflowRunCardBody: React.FC<{ run: WorkflowRun }> = ({ run }) => {
   const { t } = useI18n();
   const { pendingOf, act } = useWorkflowRunAction();
   const look = workflowRunLook(run.state);
-  const phases = React.useMemo(() => groupWorkflowAgentsByPhase(run), [run]);
+  const phases = React.useMemo(() => {
+    const listed = groupWorkflowAgentsByPhase(run).map(({ title, agents, done }) => ({
+      title, agents, done, plan: run.plan?.find((entry) => entry.phase === title),
+    }));
+    const unlisted = run.plan?.filter((entry) => !listed.some(({ title }) => title === entry.phase)) ?? [];
+    return [...listed, ...unlisted.map((plan) => ({ title: plan.phase, agents: [], done: 0, plan }))];
+  }, [run]);
   const sending = pendingOf(run.id);
   const busy = sending !== null;
   const panelAvailable = !isVSCodeRuntime();
@@ -93,7 +117,7 @@ const WorkflowRunCardBody: React.FC<{ run: WorkflowRun }> = ({ run }) => {
                 <span className="shrink-0 tabular-nums text-muted-foreground" dir="auto">
                   {phase.done}/{phase.agents.length}
                 </span>
-              ) : null}
+              ) : phase.plan ? <PlannedModels plan={phase.plan} sessionId={run.parentSessionId} /> : null}
             </li>
           ))}
         </ol>

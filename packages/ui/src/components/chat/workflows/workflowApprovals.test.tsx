@@ -584,3 +584,21 @@ test('a card waiting for approval names its script and opens it in the panel', a
     await act(async () => name?.click());
     expect(tab('Progress')).toBe('page');
 });
+
+test('a card waiting for approval shows the models and agents of each phase, and drops them once it runs', async () => {
+    const planned = { models: [], sessionModel: false, scriptModel: false, agents: null };
+    const run: WorkflowRun = { ...runOf('planned'), phases: ['Read', 'Check', 'Write'], plan: [
+        { ...planned, phase: 'Read', models: ['go/flash', 'go/pro'], agents: 3 },
+        { ...planned, phase: 'Check', sessionModel: true, agents: 1 },
+        { ...planned, phase: null, scriptModel: true },
+    ] };
+    seedRuns([run]);
+    const { WorkflowRunCard } = await import('./WorkflowRunCard');
+    await act(async () => root.render(<ParityProviders sessionId={sessionId} directory={directory}>
+        <WorkflowRunCard sessionId={sessionId} runId="planned" />
+    </ParityProviders>));
+    const rows = () => [...host.querySelectorAll('ol li')].map((row) => row.textContent);
+    expect(rows()).toEqual(['Readflash, pro×3', "Checkthis chat's model×1", 'Write', 'Other agentsthe script picks the model']);
+    await act(async () => seedRuns([{ ...run, state: 'running', plan: undefined }]));
+    expect(rows()).toEqual(['Read', 'Check', 'Write']);
+});

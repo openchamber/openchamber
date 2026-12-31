@@ -26,12 +26,11 @@ import {
 } from '@/lib/workflows/model';
 import { WorkflowAnswerBlock } from './WorkflowAnswerBlock';
 import { WorkflowQuestionBlock } from './WorkflowQuestionBlock';
-import { useWorkflowAgentModel, useWorkflowAgentWait, workflowAgentLook } from './workflowRunPresentation';
+import { shortModel, useWorkflowAgentModel, useWorkflowAgentWait, workflowAgentLook } from './workflowRunPresentation';
 import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
 
 type PhaseGroup = ReturnType<typeof groupWorkflowAgentsByPhase>[number];
 
-const shortModel = (model: string): string => model.slice(model.indexOf('/') + 1);
 
 const Duration: React.FC<{ start: number | undefined; end: number | undefined; className?: string }> = ({ start, end, className }) => {
   const now = useDurationTickerNow(start !== undefined && end === undefined);

@@ -60,6 +60,12 @@ card and the Workflows panel open them.
 - `machine-agents.ts`: the router in front of `agent-session.ts` that sends
   an agent placed on another machine there (*Agents on other machines*
   below), and the turn key both sides name a turn by.
+- `script-plan.ts`: what the approval card shows about each phase before the
+  run: the models and how many agents. It reads the syntax tree with the run's
+  args and never runs the script. A value it cannot follow is reported as
+  picked by the script (`scriptModel`) or left out (`agents: null`), never
+  guessed; an `agent()` without a model takes the proposing session's
+  (`sessionModel`). Informative only: nothing holds the script to it.
 - `json-schema.ts`: the small part of JSON Schema `agent({ schema })` checks.
 - `args.ts`: `meta.args`, the arguments a saved workflow asks for before each
   run, and the check every run's args goes through (*Declared args* below).

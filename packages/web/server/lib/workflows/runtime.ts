@@ -21,6 +21,7 @@ import { validateJsonSchema, parseJsonAnswer } from './json-schema.js';
 import { readWorkflowProcessStart } from './process-owner.js';
 import { createSavedWorkflows } from './saved.js';
 import { WorkflowScriptError, parseWorkflowScript, plannedPhases } from './script.js';
+import { planWorkflowScript } from './script-plan.js';
 import { isWorkflowRunId } from './store.js';
 import { createWorkflowReplies } from './webhooks/reply.js';
 import type { WorkflowRun } from './store.js';
@@ -165,6 +166,15 @@ export const createWorkflowRuntime = ({
     } catch (error) {
       if (error instanceof WorkflowScriptError) throw new OpenChamberControlError(error.message, 400);
       throw error;
+    }
+  };
+
+  const readPlan = (parsed: ReturnType<typeof parse>, args: JsonValue | undefined) => {
+    try {
+      return planWorkflowScript(parsed, args);
+    } catch (error) {
+      console.warn('[workflows] could not read the models of a proposed script:', error instanceof Error ? error.message : error);
+      return undefined;
     }
   };
 
@@ -415,6 +425,7 @@ export const createWorkflowRuntime = ({
     if (round && (!sessionId || trigger || origin || !input.script || parseNodeKey(directory))) {
       throw new OpenChamberControlError('A round requires an inline proposal from its owning session', 400);
     }
+    const args = fitArgs(parsed.meta.args, readArgs(input.args, argsLimit), argsMode);
     const run: WorkflowRun = {
       version: store.version,
       id: createRunId(),
@@ -425,7 +436,7 @@ export const createWorkflowRuntime = ({
       round,
       phases: plannedPhases(parsed),
       script,
-      args: fitArgs(parsed.meta.args, readArgs(input.args, argsLimit), argsMode),
+      args,
       state: 'awaiting-approval',
       attempt: 0,
       agentsStarted: 0,
@@ -436,6 +447,7 @@ export const createWorkflowRuntime = ({
       questions: [],
       logs: [],
     };
+    if (!approved) run.plan = readPlan(parsed, args);
     if (origin) run.origin = origin;
     if (trigger) run.trigger = trigger;
     if (readOnly) run.readOnly = true;
