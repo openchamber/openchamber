@@ -147,6 +147,7 @@ const serializeList = (list: Element, format: RenderedCopyFormat): string => {
       .find((element) => element.matches('input[type="checkbox"]'));
     const task = checkbox ? taskMarker(checkbox.hasAttribute('checked'), format) : '';
     const body = serializeChildren(child, '\n', format);
+    if (!task && !body.trim()) continue;
     items.push(prefixLines(`${task}${body}`, marker, ' '.repeat(marker.length)));
   }
   return items.join('\n');
@@ -362,6 +363,30 @@ export const normalizeMarkdownCopyContent = (root: HTMLElement): void => {
     strong.append(...Array.from(span.childNodes));
     span.replaceWith(strong);
   });
+  for (const item of Array.from(root.querySelectorAll('li')).reverse()) {
+    if (item.textContent?.trim()
+      || item.querySelector('img, input, video, hr, pre, table, svg, canvas, iframe')) continue;
+    const parent = item.parentElement;
+    if (parent?.tagName === 'OL') {
+      const siblings = Array.from(parent.children).filter((child) => child.tagName === 'LI');
+      const next = siblings[siblings.indexOf(item) + 1];
+      if (next && !next.hasAttribute('value')) {
+        let ordinal = Number.parseInt(parent.getAttribute('start') ?? '1', 10);
+        if (!Number.isFinite(ordinal)) ordinal = 1;
+        for (const sibling of siblings) {
+          const value = Number.parseInt(sibling.getAttribute('value') ?? '', 10);
+          if (Number.isFinite(value)) ordinal = value;
+          if (sibling === next) break;
+          ordinal += 1;
+        }
+        next.setAttribute('value', String(ordinal));
+      }
+    }
+    item.remove();
+  }
+  for (const list of Array.from(root.querySelectorAll('ol, ul')).reverse()) {
+    if (!list.querySelector('li')) list.remove();
+  }
   for (const element of [root, ...Array.from(root.querySelectorAll('*'))]) {
     for (const attribute of Array.from(element.attributes)) {
       if (attribute.name.startsWith('data-oc-') || attribute.name.startsWith('data-openchamber-')
