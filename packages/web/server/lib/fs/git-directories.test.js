@@ -85,6 +85,31 @@ describe('repository discovery and linked worktrees', () => {
     });
   });
 
+  it('ignores reflog entries that did not change the commit or branch', async () => {
+    const nested = path.join(root, 'tools', 'cli');
+    await initRepository(nested);
+    const reflogPath = path.join(root, '.git', 'logs', 'HEAD');
+    const original = await fs.readFile(reflogPath, 'utf8');
+    const lastCommitTs = Number(/(\d+) [+-]\d{4}\t/.exec(original.split('\n').filter(Boolean).at(-1))[1]);
+    const head = git(root, 'rev-parse', 'HEAD').toString().trim();
+    // A switch back to the same commit and a reset to the same commit are
+    // what an editor's periodic checkout or a script's `git reset --hard HEAD`
+    // leaves behind; neither is real activity.
+    await fs.appendFile(reflogPath, [
+      `${head} ${head} Test <test@example.com> ${lastCommitTs + 60} +0800\tcheckout: moving from main to main`,
+      `${head} ${head} Test <test@example.com> ${lastCommitTs + 120} +0800\treset: moving to HEAD`,
+      '',
+    ].join('\n'));
+    const { repositories } = await findGitDirectories({
+      rootPath: root,
+      fsPromises: fs,
+      path,
+      readIgnoredFolders: readIgnoredFoldersWithin(spawnGit, 'git', 0),
+    });
+    const cli = repositories.find((repository) => repository.path === nested);
+    expect(cli?.lastActivity).toBe(lastCommitTs * 1000);
+  });
+
   it('recurses submodule nesting and keeps the innermost repository a submodule', async () => {
     await initRepository(path.join(scratch, 'leaf'));
     await initRepository(path.join(scratch, 'middle'));

@@ -51,16 +51,22 @@ const commonGitDirectoryOf = async (checkout: string, fsPromises: FsPromises, pa
   }
 };
 
+const reflogActivityOf = (reflog: string): number | null => {
+  let timestamp: number | null = null;
+  for (const line of reflog.split(/\r?\n/)) {
+    const beforeMessage = line.split('\t')[0] ?? '';
+    const match = /^([0-9a-f]{40}) ([0-9a-f]{40})(?: .*)? (\d+) [+-]\d{4}$/.exec(beforeMessage);
+    if (!match || match[1] === match[2]) continue;
+    timestamp = Number(match[3]);
+  }
+  return timestamp !== null && Number.isFinite(timestamp) && timestamp > 0 ? timestamp * 1000 : null;
+};
+
 const lastActivityOf = async (gitDirectory: string, fsPromises: FsPromises, path: PathApi) => {
   const reflog = await fsPromises.readFile(path.join(gitDirectory, 'logs', 'HEAD'), 'utf8').catch(() => null);
   if (reflog !== null) {
-    let timestamp: number | null = null;
-    for (const line of reflog.split(/\r?\n/)) {
-      const beforeMessage = line.split('\t')[0] ?? '';
-      const match = /(\d+)\s+[+-]\d{4}$/.exec(beforeMessage);
-      if (match?.[1]) timestamp = Number(match[1]);
-    }
-    if (timestamp !== null && Number.isFinite(timestamp) && timestamp > 0) return timestamp * 1000;
+    const timestamp = reflogActivityOf(reflog);
+    if (timestamp !== null) return timestamp;
   }
   const head = await fsPromises.stat(path.join(gitDirectory, 'HEAD')).catch(() => null);
   return head && Number.isFinite(head.mtimeMs) ? head.mtimeMs : null;
