@@ -205,7 +205,7 @@ export function createGitHubAccounts({ createOctokit, events, fetch: fetchImpl, 
     await markGitHubAuthAccountInvalidForHost(instance, accountId, 'unauthorized');
   };
 
-  const gitHubComStatus = async () => {
+  const gitHubComStatus = async (): Promise<GitHubAccountStatus> => {
     const auth = await getGitHubAuthForHost(GITHUB_COM);
     let accounts: AccountRow[] = await getGitHubAuthAccountsForHost(GITHUB_COM);
     const cliDisabled = await isGhCliDisabledForHost(GITHUB_COM);
@@ -255,7 +255,10 @@ export function createGitHubAccounts({ createOctokit, events, fetch: fetchImpl, 
       user = await userSummary(await clientFor(token, cliCurrent ? '' : hasAuth(auth).accountId, GITHUB_COM));
     } catch (error) {
       if (statusOf(error) === 401) {
-        if (!cliCurrent && ownToken) await invalidateStored(GITHUB_COM, hasAuth(auth).accountId);
+        if (!cliCurrent && ownToken) {
+          await invalidateStored(GITHUB_COM, hasAuth(auth).accountId);
+          if (await getGitHubAuthForHost(GITHUB_COM)) return gitHubComStatus();
+        }
         return statusBody(GITHUB_COM, { accounts: await getGitHubAuthAccountsForHost(GITHUB_COM), cli: cli() });
       }
       const storedUser = cliCurrent ? null : auth?.user;
@@ -324,8 +327,11 @@ export function createGitHubAccounts({ createOctokit, events, fetch: fetchImpl, 
       if (!rejected && hostStatusUnsettled(statusOf(error), isGitHubRateLimitError(error))) throw hostUnanswered();
     }
     if (!user) {
-      if (rejected) await invalidateStored(host, active.accountId);
-      return statusBody(host, { accounts: await accountsWith(() => false), cli: { ...cli, active: false } });
+      if (rejected) {
+        await invalidateStored(host, active.accountId);
+        if (await getGitHubAuthForHost(host)) return enterpriseStatus(host);
+      }
+      return statusBody(host, { accounts: await accountsWith((account) => !rejected && account.id === active.accountId), cli: { ...cli, active: false } });
     }
     return statusBody(host, {
       user,

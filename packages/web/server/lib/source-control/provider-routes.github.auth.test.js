@@ -903,7 +903,7 @@ describe('GitHub account routes', () => {
     answer = () => Response.json({ message: 'Resource not accessible by personal access token' }, { status: 403 });
     const refused = await status();
     expect(refused).toMatchObject({ status: 'disconnected', connected: false });
-    expect(refused.accounts.map(({ id }) => id)).toEqual([first.accountId, second.accountId]);
+    expect(refused.accounts.map(({ id, current, status }) => ({ id, current, status }))).toEqual(secondSelected);
     expect(await stored()).toEqual(secondSelected);
 
     answer = () => { throw new TypeError('fetch failed'); };
@@ -917,6 +917,25 @@ describe('GitHub account routes', () => {
 
     answer = () => Response.json({ id: 11, login: 'first-user', email: 'first@example.com' });
     expect(await status()).toMatchObject({ status: 'connected', user: { username: 'first-user' } });
+  });
+
+  it.each(['github.com', 'github.example.com'])('stays connected on the working %s account when the one switched to was revoked', async (instance) => {
+    const save = (id, login) => auth.setGitHubAuthForHost(instance, { accessToken: `token-${login}`, user: { id, login }, source: 'pat' });
+    const revoked = await save(11, 'revoked-user');
+    const working = await save(12, 'working-user');
+    await auth.setGhCliDisabledForHost(instance, true);
+    vi.stubGlobal('fetch', vi.fn(async (_url, init) => (new Headers(init?.headers).get('authorization') === 'token token-revoked-user'
+      ? Response.json({ message: 'Bad credentials' }, { status: 401 })
+      : Response.json({ id: 12, login: 'working-user' }))));
+
+    const { body } = await request(makeApp()).post(`/api/source-control/github/auth/activate?instance=${instance}`)
+      .send({ accountId: revoked.accountId }).expect(200);
+
+    expect(body).toMatchObject({ status: 'connected', user: { username: 'working-user' } });
+    expect(body.accounts.map(({ id, current, status }) => ({ id, current, status }))).toEqual([
+      { id: revoked.accountId, current: false, status: 'invalid' },
+      { id: working.accountId, current: true, status: 'valid' },
+    ]);
   });
 
   it('keeps the exact account valid after a network failure', async () => {
