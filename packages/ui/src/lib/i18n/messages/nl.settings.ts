@@ -65,6 +65,8 @@ export const settingsDict = {
   "settings.machines.autoInfo": "Automatische selectie kan deze computer kiezen voor een nieuwe sessie op basis van de beschikbare capaciteit.",
   "settings.machines.agents": "Agents mogen deze machine gebruiken",
   "settings.machines.agentsInfo": "Agents in deze OpenChamber kunnen er sessies en workflow-agents starten.",
+  "settings.machines.showInSidebar": "In zijbalk tonen",
+  "settings.machines.showInSidebarInfo": "De sessies en projecten van deze machine in de zijbalk tonen.",
   'settings.machines.retry': "Opnieuw proberen",
   'settings.machines.open': "In eigen venster openen",
   'settings.machines.remove': "Verwijderen",

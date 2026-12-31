@@ -65,6 +65,8 @@ export const settingsDict = {
   "settings.machines.autoInfo": "建立工作階段時，自動選擇可根據可用資源選用這台電腦。",
   "settings.machines.agents": "允許代理使用這台機器",
   "settings.machines.agentsInfo": "此 OpenChamber 中的代理可以在那裡啟動工作階段和工作流程代理。",
+  "settings.machines.showInSidebar": "在側邊欄顯示",
+  "settings.machines.showInSidebarInfo": "在側邊欄顯示這台機器的會話和專案。",
   'settings.machines.retry': "重試",
   'settings.machines.open': "在獨立視窗中開啟",
   'settings.machines.remove': "移除",

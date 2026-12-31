@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test';
-import { applyNodeMarks, machineProjectOfSession, nodeProjectsOn, parseNodeMarks, useNodesStore } from './nodes-store';
+import { applyMachineHeadMark, applyNodeMarks, machineProjectOfSession, nodeProjectsOn, noteMachineSidebarVisibility, parseNodeMarks, useNodesStore } from './nodes-store';
 import { isDirectoryListIncomplete, isDirectoryOffline } from './liveness';
 
 const ID = 'a1b2c3d4e5f6';
@@ -44,6 +44,20 @@ describe('the nodes mark of the global session list', () => {
     applyNodeMarks(parseNodeMarks([]));
     expect(useNodesStore.getState().nodes.size).toBe(0);
     expect(useNodesStore.getState().loaded).toBe(true);
+  });
+
+  test('a head mark built before a sidebar toggle does not undo it until the server confirms the new value', () => {
+    applyNodeMarks(parseNodeMarks([wire({ showInSidebar: true })]));
+    noteMachineSidebarVisibility(ID, false);
+    expect(useNodesStore.getState().nodes.get(ID)?.showInSidebar).toBe(false);
+
+    applyMachineHeadMark(parseNodeMarks([wire({ showInSidebar: true })])![0]!);
+    expect(useNodesStore.getState().nodes.get(ID)?.showInSidebar).toBe(false);
+
+    applyNodeMarks(parseNodeMarks([wire({ showInSidebar: false })]));
+    expect(useNodesStore.getState().nodes.get(ID)?.showInSidebar).toBe(false);
+    applyNodeMarks(parseNodeMarks([wire({ showInSidebar: true })]));
+    expect(useNodesStore.getState().nodes.get(ID)?.showInSidebar).toBe(true);
   });
 
   test('keeps the chats roots a machine reported for itself and drops another machine roots', () => {

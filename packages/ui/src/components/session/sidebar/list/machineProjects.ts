@@ -6,6 +6,7 @@ import { formatDirectoryName } from '@/lib/utils';
 import type { SidebarNodeWork } from '../sessions/sessionOwnership';
 import type { SessionGroupFolderScope, SidebarMachineWork } from '../types';
 import type { WorktreeMetadata } from '@/types/worktree';
+import { NO_HIDDEN_MACHINE_IDS } from './sidebarMachineVisibility';
 
 export type MachineProjectEntry = {
   machineIcon?: NodeMark['icon'];
@@ -37,9 +38,10 @@ export const machineProjectLabelAt = (nodes: ReadonlyMap<string, NodeMark>, proj
   return project ? machineProjectLabel(project) : null;
 };
 
-export const hasUnmatchedMachineProjects = (nodes: ReadonlyMap<string, NodeMark>, hubRoots: ReadonlySet<string>, atLeast: number): boolean => {
+export const hasUnmatchedMachineProjects = (nodes: ReadonlyMap<string, NodeMark>, hubRoots: ReadonlySet<string>, atLeast: number, hiddenMachineIds: ReadonlySet<string> = NO_HIDDEN_MACHINE_IDS): boolean => {
   let count = 0;
   for (const node of nodes.values()) {
+    if (hiddenMachineIds.has(node.id)) continue;
     for (const project of node.projects) {
       if (!normalizePath(project.directory) || matchSidebarHubProject(project, hubRoots)) continue;
       count += 1;
@@ -49,8 +51,8 @@ export const hasUnmatchedMachineProjects = (nodes: ReadonlyMap<string, NodeMark>
   return false;
 };
 
-export const unmatchedMachineProjects = (nodes: ReadonlyMap<string, NodeMark>, hubRoots: ReadonlySet<string>): MachineProjectEntry[] => (
-  sortedNodes(nodes).flatMap((node) => node.projects.flatMap((project) => {
+export const unmatchedMachineProjects = (nodes: ReadonlyMap<string, NodeMark>, hubRoots: ReadonlySet<string>, hiddenMachineIds: ReadonlySet<string> = NO_HIDDEN_MACHINE_IDS): MachineProjectEntry[] => (
+  sortedNodes(nodes).flatMap((node) => hiddenMachineIds.has(node.id) ? [] : node.projects.flatMap((project) => {
     const key = normalizePath(project.directory);
     if (!key || matchSidebarHubProject(project, hubRoots)) return [];
     return [{
@@ -65,9 +67,9 @@ export const unmatchedMachineProjects = (nodes: ReadonlyMap<string, NodeMark>, h
   }))
 );
 
-export const machineCheckoutScopesOf = (nodes: ReadonlyMap<string, NodeMark>, projectPaths: readonly string[], projectRoot: string): string[] => {
+export const machineCheckoutScopesOf = (nodes: ReadonlyMap<string, NodeMark>, projectPaths: readonly string[], projectRoot: string, hiddenMachineIds: ReadonlySet<string> = NO_HIDDEN_MACHINE_IDS): string[] => {
   const hubRoots = new Set(projectPaths.flatMap((path) => normalizePath(path) ?? []));
-  return sortedNodes(nodes).flatMap((node) => node.projects.flatMap((project) => {
+  return sortedNodes(nodes).flatMap((node) => hiddenMachineIds.has(node.id) ? [] : node.projects.flatMap((project) => {
     const key = normalizePath(project.directory);
     return key && matchSidebarHubProject(project, hubRoots) === projectRoot ? [key] : [];
   }));
@@ -118,17 +120,18 @@ type MachineWorks = {
   worktrees: Map<string, WorktreeMetadata>;
 };
 
-export const machineWorksOf = (nodes: ReadonlyMap<string, NodeMark>, hubRoots: ReadonlySet<string>, showOtherMachines = true): MachineWorks => {
+export const machineWorksOf = (nodes: ReadonlyMap<string, NodeMark>, hubRoots: ReadonlySet<string>, showOtherMachines = true, hiddenMachineIds: ReadonlySet<string> = NO_HIDDEN_MACHINE_IDS): MachineWorks => {
   const worksByProject = new Map<string, SidebarMachineWork[]>();
   const hiddenFolderScopes = new Map<string, SessionGroupFolderScope[]>();
   const ownership: SidebarNodeWork[] = [];
   const worktrees = new Map<string, WorktreeMetadata>();
   for (const node of sortedNodes(nodes)) {
+    const shown = showOtherMachines && !hiddenMachineIds.has(node.id);
     for (const project of node.projects) {
       const key = normalizePath(project.directory);
       if (!key) continue;
       const hubRoot = matchSidebarHubProject(project, hubRoots);
-      if (!showOtherMachines) {
+      if (!shown) {
         if (hubRoot) {
           const scopes = hiddenFolderScopes.get(hubRoot) ?? [];
           scopes.push({ scopeKey: key, directory: key });

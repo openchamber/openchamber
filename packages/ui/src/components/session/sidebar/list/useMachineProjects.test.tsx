@@ -55,6 +55,24 @@ test("a machine's projects leave the sidebar when the administrator turns other 
   expect(listed).toEqual([`/nodes/${ID}/srv/notes`]);
 });
 
+test('a machine turned off in its own menu keeps its projects out of the sidebar while the others stay', async () => {
+  const OTHER = 'b2c3d4e5f6a1';
+  applyNodeMarks(parseNodeMarks([
+    { id: ID, state: 'complete', reach: 'online', projects: [{ directory: `/nodes/${ID}/srv/notes`, path: '/srv/notes' }] },
+    { id: OTHER, state: 'complete', reach: 'online', projects: [{ directory: `/nodes/${OTHER}/srv/app`, path: '/srv/app' }] },
+  ]));
+  await act(async () => root.render(<Probe />));
+  expect(listed).toEqual([`/nodes/${ID}/srv/notes`, `/nodes/${OTHER}/srv/app`]);
+
+  await act(async () => applyNodeMarks(parseNodeMarks([
+    { id: ID, state: 'complete', reach: 'online', showInSidebar: false, projects: [{ directory: `/nodes/${ID}/srv/notes`, path: '/srv/notes' }] },
+    { id: OTHER, state: 'complete', reach: 'online', projects: [{ directory: `/nodes/${OTHER}/srv/app`, path: '/srv/app' }] },
+  ])));
+  expect(listed).toEqual([`/nodes/${OTHER}/srv/app`]);
+  expect(remoteWorks.machineNodes.has(ID)).toBe(false);
+  expect(remoteWorks.machineNodes.has(OTHER)).toBe(true);
+});
+
 test('a hub with only a machine\'s projects is not an empty sidebar', async () => {
   await act(async () => root.render(<Probe />));
   expect(mobile).toEqual({ hasProjects: false, hasMachines: false });

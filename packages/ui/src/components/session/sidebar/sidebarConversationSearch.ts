@@ -1,12 +1,12 @@
 import React from 'react';
 import type { Session } from '@/lib/opencode/model';
-import { nodeIdOfLocation } from '@/lib/locations/location';
 import type { ConversationMetadata } from '@/lib/search/conversationSearch';
 import { getChildLinkVersion, getIndexedParentId, subscribeChildLinks } from '@/sync/session-children-window';
 import type { WorktreeMetadata } from '@/types/worktree';
 import type { DirectoryOwner, SidebarNodeWork } from './sessions/sessionOwnership';
 import { normalizePath } from './utils';
 import type { ReadOnlySessionAssociation } from '@/lib/worktrees/readOnlySessionAssociation';
+import { isSidebarMachineDirectoryShown, NO_HIDDEN_MACHINE_IDS } from './list/sidebarMachineVisibility';
 
 type SearchProject = { id: string; label?: string; normalizedPath: string };
 type ScopeInput = {
@@ -17,9 +17,10 @@ type ScopeInput = {
   nestedSessionOwners?: ReadonlyMap<string, ReadOnlySessionAssociation>;
   machineCheckouts?: readonly SidebarNodeWork[];
   showOtherMachines?: boolean;
+  hiddenMachineIds?: ReadonlySet<string>;
 };
 
-export function resolveSidebarSearchScope({ projects, worktrees, knownDirectories, isVSCode, nestedSessionOwners, machineCheckouts = [], showOtherMachines = true }: ScopeInput) {
+export function resolveSidebarSearchScope({ projects, worktrees, knownDirectories, isVSCode, nestedSessionOwners, machineCheckouts = [], showOtherMachines = true, hiddenMachineIds = NO_HIDDEN_MACHINE_IDS }: ScopeInput) {
   const knownDirectoryKeys = new Set([...knownDirectories].map((directory) => normalizePath(directory)));
   const roots = new Set<string>();
   for (const project of projects) {
@@ -27,6 +28,7 @@ export function resolveSidebarSearchScope({ projects, worktrees, knownDirectorie
     for (const worktree of worktrees.get(project.normalizedPath) ?? []) roots.add(normalizePath(worktree.path) ?? worktree.path);
   }
   for (const checkout of machineCheckouts) {
+    if (hiddenMachineIds.has(checkout.nodeId)) continue;
     for (const directory of [checkout.directory, ...(checkout.worktrees ?? []), ...(checkout.chosenWorktrees ?? [])]) {
       const root = normalizePath(directory);
       if (root) roots.add(root);
@@ -46,7 +48,7 @@ export function resolveSidebarSearchScope({ projects, worktrees, knownDirectorie
     return false;
   };
   const isSessionAdmitted = (directory: string | null, sessionId?: string): boolean => {
-    if (!showOtherMachines && nodeIdOfLocation(directory)) return false;
+    if (!isSidebarMachineDirectoryShown(directory, showOtherMachines, hiddenMachineIds)) return false;
     return isAdmitted(directory) || Boolean(!isVSCode && sessionId && nestedSessionOwners?.has(sessionId)
       && nestedSessionOwners.get(sessionId)?.directory === normalizePath(directory));
   };

@@ -16,7 +16,7 @@ import { captureRuntimeInstance, getRuntimeKey } from '@/lib/runtime-switch';
 import { openExternalUrl } from '@/lib/url';
 import { cn } from '@/lib/utils';
 import { locationOf, machinePathOf } from '@/lib/locations/location';
-import { noteMachineIcon, useNodesStore } from '@/lib/locations/nodes-store';
+import { noteMachineIcon, noteMachineSidebarVisibility, useNodesStore } from '@/lib/locations/nodes-store';
 import { MachineIconPicker } from './MachineIconPicker';
 import { machineGlyphs } from '@/lib/locations/machine-icons';
 import { normalizePath } from '@/lib/pathNormalization';
@@ -307,6 +307,22 @@ export function MachineRow({ machine, controls = [], listedOnOtherServer, onChan
             )}
             {machine && (hasWindow || accountWindow) && <DropdownMenuSeparator />}
             {machine && <DropdownMenuItem onClick={() => { setName(displayName); setDialog('rename'); }}>{t('settings.machines.rename')}</DropdownMenuItem>}
+            {hub && (
+              <DropdownMenuCheckboxItem
+                checked={hub.showInSidebar !== false}
+                onCheckedChange={(showInSidebar) => void run(async () => {
+                  const current = captureRuntimeInstance();
+                  await updateMachine(hub.id, { showInSidebar });
+                  if (current()) noteMachineSidebarVisibility(hub.id, showInSidebar);
+                  return (previous) => previous && { ...previous, showInSidebar };
+                })}
+              >
+                <span>
+                  <span className="block">{t('settings.machines.showInSidebar')}</span>
+                  <span className="block max-w-48 typography-meta text-muted-foreground">{t('settings.machines.showInSidebarInfo')}</span>
+                </span>
+              </DropdownMenuCheckboxItem>
+            )}
             {hub && (
               <DropdownMenuCheckboxItem
                 checked={hub.agents}

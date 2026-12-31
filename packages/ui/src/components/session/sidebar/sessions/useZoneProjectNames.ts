@@ -4,6 +4,7 @@ import { normalizePath } from '@/lib/pathNormalization';
 import { useProjectsStore } from '@/stores/useProjectsStore';
 import { useSessionDisplayStore } from '@/stores/useSessionDisplayStore';
 import { hasUnmatchedMachineProjects } from '../list/machineProjects';
+import { useHiddenSidebarMachineIds } from '../list/sidebarMachineVisibility';
 import { useMachinesAllowed } from '../list/useMachineProjects';
 
 export const useZoneProjectNames = (): boolean => {
@@ -12,8 +13,9 @@ export const useZoneProjectNames = (): boolean => {
   const allowed = useMachinesAllowed();
   const machinesShown = useSessionDisplayStore((state) => state.showOtherMachines) && allowed;
   const hubRoots = React.useMemo(() => new Set([normalizePath(onlyRegisteredPath)].filter((root) => root !== null)), [onlyRegisteredPath]);
+  const hiddenMachineIds = useHiddenSidebarMachineIds();
   const severalWithMachines = useNodesStore((state) => (
-    !severalRegistered && machinesShown && hasUnmatchedMachineProjects(state.nodes, hubRoots, onlyRegisteredPath === null ? 2 : 1)
+    !severalRegistered && machinesShown && hasUnmatchedMachineProjects(state.nodes, hubRoots, onlyRegisteredPath === null ? 2 : 1, hiddenMachineIds)
   ));
   return severalRegistered || severalWithMachines;
 };

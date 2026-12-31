@@ -65,6 +65,8 @@ export const settingsDict = {
   "settings.machines.autoInfo": "새 세션의 자동 선택에서 가용 자원에 따라 이 컴퓨터를 선택할 수 있습니다.",
   "settings.machines.agents": "에이전트가 이 머신을 사용할 수 있음",
   "settings.machines.agentsInfo": "이 OpenChamber의 에이전트가 그곳에서 세션과 워크플로 에이전트를 시작할 수 있습니다.",
+  "settings.machines.showInSidebar": "사이드바에 표시",
+  "settings.machines.showInSidebarInfo": "이 머신의 세션과 프로젝트를 사이드바에 표시합니다.",
   'settings.machines.retry': "다시 시도",
   'settings.machines.open': "별도 창에서 열기",
   'settings.machines.remove': "제거",

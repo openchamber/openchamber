@@ -158,6 +158,7 @@ describe('createNodeSessions', () => {
       id: A,
       name: 'island',
       serverId: 'srv-a1b2c3d4e5f6',
+      showInSidebar: true,
       state: 'complete',
       conflicts: 0,
       reach: 'online',

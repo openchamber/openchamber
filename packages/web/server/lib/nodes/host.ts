@@ -16,6 +16,8 @@ import { INSECURE_FILE_ROUTE, routeCarriesSecrets } from './route-privacy.js';
 import { classifyNodeRoute, isClassifierWrite, isMachineProviderSetup, isMachineSignInRoute, isPluginContentWrite } from './policy.js';
 import { bindingsOf, satelliteViewsOf } from './satellites.js';
 import type { SatelliteView } from './satellites.js';
+import { publicKind, routeLabel } from './view.js';
+import type { NodeReach, NodeView } from './view.js';
 import { createRelayTunnels } from './routes/relay.js';
 import type { RelayTunnels } from './routes/relay.js';
 import { nodeRequestSignal, nodeTimedOut, openRouteConnection, parseJsonAnswer, sendToNode, withinDeadline } from './transport.js';
@@ -36,7 +38,8 @@ const RETRY_CAP_MS = 5 * 60_000;
 const PROJECTS_MAX_AGE_MS = 60_000;
 const DEMAND_COOLDOWN_MS = 2_000;
 
-export type NodeReach = 'checking' | 'online' | 'unreachable' | 'needs_update' | 'refused';
+export { publicKind };
+export type { NodeReach, NodeView };
 
 const healthSchema = z.object({ serverId: z.string().optional() }).passthrough();
 
@@ -73,44 +76,7 @@ interface KnownNodes {
   readAt: number;
 }
 
-export interface NodeView {
-  icon?: MachineIcon;
-  id: string;
-  linked: boolean;
-  removal: 'pending' | null;
-  name: string;
-  serverId: string;
-  source: string;
-  routes: { kind: NodeRoute['kind']; label: string; url: string | null }[];
-  auto: boolean;
-  agents: boolean;
-  addedAt: string;
-  lastSeenAt: string | null;
-  last: NodeRecord['last'];
-  reach: NodeReach;
-  route: NodeRoute['kind'] | null;
-  error: string | null;
-  errorCode: string | null;
-  running: number | null;
-  activity: ReturnType<typeof activityOf>;
-  slots: NodeLiveStatus['slots'] | null;
-  models: string[] | null;
-  projects: NodeProjectEntry[] | null;
-  satellite: SatelliteView[];
-  checkedAt: string | null;
-}
-
-const routeLabel = (route: NodeRoute) => {
-  switch (route.kind) {
-    case 'direct': return new URL(route.url).host;
-    case 'ssh': return `${route.destination} → 127.0.0.1:${route.port}`;
-    case 'forward': return 'SSH';
-    case 'relay': return `relay ${new URL(route.relayUrl).host}`;
-  }
-};
-
 const isRelay = (route: NodeRoute) => route.kind === 'relay';
-export const publicKind = (kind: NodeRoute['kind']) => (kind === 'forward' ? 'ssh' : kind);
 
 export function createNodesHost({ registry, hubIdentity, controlDirectory, installSpec, relayClient, relay: givenRelay, forward = null, headstart, now = Date.now, logger = console, isBlocked, satelliteView = (node, status) => satelliteViewsOf(bindingsOf(node), status) }: {
   installSpec: () => string;
@@ -365,6 +331,7 @@ export function createNodesHost({ registry, hubIdentity, controlDirectory, insta
       routes: node.routes.map((route) => ({ kind: publicKind(route.kind), label: routeLabel(route), url: route.kind === 'direct' ? route.url : null })),
       auto: node.auto,
       agents: node.agents,
+      showInSidebar: node.showInSidebar !== false,
       addedAt: node.addedAt,
       lastSeenAt: node.lastSeenAt,
       last: node.last,
@@ -539,6 +506,12 @@ export function createNodesHost({ registry, hubIdentity, controlDirectory, insta
   const setAuto = (nodeId: string, auto: boolean) => updateKnown(nodeId, (node) => ({ ...node, auto }));
 
   const setAgents = (nodeId: string, agents: boolean) => updateKnown(nodeId, (node) => ({ ...node, agents }));
+
+  const setShowInSidebar = async (nodeId: string, showInSidebar: boolean) => {
+    const updated = await updateKnown(nodeId, (node) => ({ ...node, showInSidebar }));
+    if (updated) changed(nodeId, true);
+    return updated;
+  };
 
   const extensionChatPermissions = async (nodeId: string) =>
     (await registry.list()).find((node) => node.id === nodeId)?.extensionChatPermissions ?? {};
@@ -785,7 +758,7 @@ export function createNodesHost({ registry, hubIdentity, controlDirectory, insta
   };
 
   return {
-    start, list, add, link, retry, rename, setAuto, setAgents, remove, close, checkReach, confirmDraft,
+    start, list, add, link, retry, rename, setAuto, setAgents, setShowInSidebar, remove, close, checkReach, confirmDraft,
     extensionChatPermissions, setExtensionChatPermission,
     known: readKnown,
     isKnown: async (nodeId: string) => (await readKnown()).some((entry) => entry.id === nodeId),

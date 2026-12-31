@@ -183,6 +183,7 @@ const renderMatchedRemoteSession = async () => {
       serverId: null,
       state: 'complete',
       conflicts: 0,
+      showInSidebar: true,
       reach: 'online',
       route: 'direct',
       slots: null,

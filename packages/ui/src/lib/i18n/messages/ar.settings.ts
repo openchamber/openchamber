@@ -65,6 +65,8 @@ export const settingsDict = {
   "settings.machines.autoInfo": "يمكن للاختيار التلقائي اختيار هذا الجهاز لجلسة جديدة بناءً على الموارد المتاحة.",
   "settings.machines.agents": "يمكن للوكلاء استخدام هذا الجهاز",
   "settings.machines.agentsInfo": "يمكن لوكلاء OpenChamber هذا بدء جلسات ووكلاء سير العمل هناك.",
+  "settings.machines.showInSidebar": "إظهار في الشريط الجانبي",
+  "settings.machines.showInSidebarInfo": "إظهار جلسات ومشاريع هذا الجهاز في الشريط الجانبي.",
   'settings.machines.retry': "إعادة المحاولة",
   'settings.machines.open': "فتح في نافذة مستقلة",
   'settings.machines.remove': "إزالة",
