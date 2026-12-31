@@ -52,6 +52,11 @@ describe('tunnel authentication lifecycle', () => {
     expect(auth.getTunnelSessionFromRequest(sessionRequest)).toMatchObject({
       tunnelId: 'tunnel-1', mode: 'managed-remote', expiresAt: 61_000,
     });
+    const [summary] = auth.listTunnelSessions();
+    expect(summary).toMatchObject({ tunnelId: 'tunnel-1', status: 'active' });
+    expect(summary.id).toEqual(expect.any(String));
+    expect(summary).not.toHaveProperty('sessionId');
+    expect(JSON.stringify(summary)).not.toContain(decodeURIComponent(cookie.split(';')[0].split('=')[1]));
     expect(exchange()).toEqual({ ok: false, reason: 'expired' });
     expect(auth.getBootstrapStatus()).toEqual({ hasBootstrapToken: false, bootstrapExpiresAt: null });
     expect(auth.revokeTunnelArtifacts('tunnel-1')).toEqual({

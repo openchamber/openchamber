@@ -18,6 +18,7 @@ interface BootstrapRecord {
 
 export interface TunnelSession {
   sessionId: string;
+  id: string;
   tunnelId: string;
   mode: string | null;
   publicUrl: string | null;
@@ -37,7 +38,7 @@ interface ConnectRateLimitRecord {
   lockedUntil: number | null;
 }
 
-export interface TunnelSessionSummary extends Omit<TunnelSession, 'revokedReason' | 'expiredAt' | 'isAuthorized' | 'account'> {
+export interface TunnelSessionSummary extends Omit<TunnelSession, 'sessionId' | 'revokedReason' | 'expiredAt' | 'isAuthorized' | 'account'> {
   status: 'active' | 'inactive';
   inactiveReason: string | null;
 }
@@ -658,6 +659,7 @@ export const createTunnelAuth = ({ authenticateHubBearer, subscribeClientRevoked
     const expiresAt = createdAt + sessionTtlMs;
     tunnelSessions.set(sessionId, {
       sessionId,
+      id: crypto.randomUUID(),
       tunnelId,
       mode: activeTunnelMode,
       publicUrl: activeTunnelPublicUrl,
@@ -701,7 +703,7 @@ export const createTunnelAuth = ({ authenticateHubBearer, subscribeClientRevoked
       const inactiveReason = record.revokedAt ? (record.revokedReason || 'revoked') : (isExpired ? 'expired' : 'inactive');
 
       sessions.push({
-        sessionId: record.sessionId,
+        id: record.id,
         tunnelId: record.tunnelId,
         mode: record.mode,
         publicUrl: record.publicUrl,
