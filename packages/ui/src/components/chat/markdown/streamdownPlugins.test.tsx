@@ -99,6 +99,47 @@ describe('Streamdown processing policy', () => {
     const source = `- item\n\n  \`\`\`text\n  \\[\n  \`\`\`\n\n${Array.from({ length: 20 }, (_, i) => `P${i}`).join('\n\n')}\n\n\\]\n`;
     expect(parseMarkdownBlocksWithMath(source)).toHaveLength(22);
   });
+  test('keeps each dollar equation in its own block when code or prose mentions the delimiter (#9928)', () => {
+    const first = '$$\na\n=\nb_1 + b_2\n$$\n\n';
+    const prose = 'Following paragraph with $x$.\n\n';
+    const last = '$$\nc = d\n$$\n';
+    for (const intro of [
+      'Mentioning `$$` in inline code flips parity.\n\n',
+      'A longer span ``a ` $$`` counts too.\n\n',
+      '```sh\necho $$\n```\n\n',
+      '~~~\n$$\n~~~\n\n',
+      '- item\n\n  ```\n  $$\n  ```\n\n',
+      '<details>\n\n```\n$$\n```\n\n</details>\n\n',
+      'It costs $$ in prose.\n\n',
+      '\\[\nunclosed\n\n',
+    ]) {
+      const source = intro + first + prose + last;
+      const blocks = parseMarkdownBlocksWithMath(source);
+      expect(blocks.join('')).toBe(source);
+      expect(blocks.slice(-3)).toEqual([first, prose, last]);
+    }
+    const source = `Mentioning \`$$\` in inline code flips parity.\n\n${first}${prose}${last}`;
+    expect(parseMarkdownBlocksWithMath(source)).toHaveLength(4);
+    const result = render(source, false, false, false, true);
+    expect(Array.from(result.querySelectorAll('.katex-display annotation')).map(node => node.textContent)).toEqual(['a\n=\nb_1 + b_2', 'c = d']);
+    expect(Array.from(result.querySelectorAll('p')).map(node => node.textContent?.startsWith('Following paragraph'))).toEqual([false, true]);
+  });
+  test('code inside an open dollar equation does not close it, and other dollar layouts keep their blocks', () => {
+    for (const equation of [
+      '$$\na `$$` b\n=\nc\n$$\n\n',
+      '$$\na\n\n```\n$$\n```\n\nb\n$$\n\n',
+      '$$\na\n\nb $$\n\n',
+      '$$\na\n\nb\n$$, where\n\n',
+      'Thus $$\na\n=\nb\n$$\n\n',
+      '- item\n$$\na\n\nb\n$$\n\n',
+      '$$\n\\[\n\n$$\n\n',
+    ]) expect(parseMarkdownBlocksWithMath(`${equation}After\n\nEnd`)).toEqual([equation, 'After\n\n', 'End']);
+    for (const equations of ['\\[\n- b\n\\]\n\\[\n\n# h\n\\]', 'x ` y\n\\[\nx ` y\n\n# h\n\\]']) {
+      expect(parseMarkdownBlocksWithMath(equations)).toEqual([equations]);
+    }
+    expect(parseMarkdownBlocksWithMath('Before\n\n$$\na\n\nb')).toEqual(['Before\n\n', '$$\na\n\nb']);
+    expect(parseMarkdownBlocksWithMath('Before\r\n\r\n$$\r\na\r\n\r\nb\r\n$$\r\n\r\nAfter')).toEqual(['Before\n\n', '$$\na\n\nb\n$$\n\n', 'After']);
+  });
   test('keeps an unclosed bracket line in its paragraph', () => {
     const result = render('text\n\\[\nnext');
     expect(result.querySelectorAll('p')).toHaveLength(1);
