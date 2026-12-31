@@ -42,6 +42,7 @@ export interface StatusInput {
 export interface FoundPull { repo: DiscoveryRepository; pr: DiscoveryPull; defaultBranch: string | null; resolvedRemoteName: string | null }
 export interface FindBranchPrInput {
   octokit: Octokit; target: RemoteCandidate; branch: string; sourceCandidates: RemoteCandidate[];
+  extraSourceCandidates?: RemoteCandidate[];
   force?: boolean; coverage?: { authoritative: boolean } | null; includeHistory?: boolean;
 }
 export interface ReferenceRepo { owner: string; repo: string; source: 'origin' | 'upstream'; directory?: string }

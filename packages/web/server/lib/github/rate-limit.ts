@@ -70,10 +70,6 @@ export const isGitHubRateLimitError = (error: GitHubEnvelope['data']) => {
   return message.includes('rate limit');
 };
 
-// GitHub's REST search has its own 30/min bucket, far smaller than core and
-// GraphQL. Its exhaustion only disables the search fallback (per-repo disable
-// in pr-status.ts); pausing the whole host would fail PR lists and board reads
-// that would succeed.
 const isExhaustedSearchBucket = (error: GitHubEnvelope['data']) => {
   const headers = field(field(error, 'response'), 'headers');
   const remaining = headerValue(headers, 'x-ratelimit-remaining');

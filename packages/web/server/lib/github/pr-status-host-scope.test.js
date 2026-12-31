@@ -111,6 +111,69 @@ describe('resolveGitHubPrStatus host scoping', () => {
     expect(result.pr?.number).toBe(8);
   });
 
+  test('the search fallback scopes its query to the checkout network repositories', async () => {
+    const failingList = mock(async ({ head }) => {
+      if (head) return { data: [] };
+      throw Object.assign(new Error('unavailable'), { status: 502 });
+    });
+    const queries = [];
+    const search = async ({ q }) => {
+      queries.push(q);
+      return { data: { items: [] } };
+    };
+    await resolveWith({
+      requestHost: 'github.com',
+      octokit: {
+        openChamberCacheIdentity: 'search-scope-account',
+        rest: { repos: { get: reposGet }, pulls: { list: failingList }, search: { issuesAndPullRequests: search } },
+      },
+    });
+
+    expect(queries.some((q) => q === 'repo:acme/app is:pr state:open head:feature')).toBe(true);
+  });
+
+  test('a fork tracking remote resolves the PR before the search fallback is needed', async () => {
+    git(tempDir, 'config', 'user.name', 'Test User');
+    git(tempDir, 'config', 'user.email', 'test@example.com');
+    writeFileSync(join(tempDir, 'status.txt'), 'base\n');
+    git(tempDir, 'add', 'status.txt');
+    git(tempDir, 'commit', '-m', 'base');
+    git(tempDir, 'checkout', '-B', 'feature');
+    git(tempDir, 'remote', 'add', 'fork', 'https://github.com/gaojunran/app');
+    git(tempDir, 'update-ref', 'refs/remotes/fork/feature', 'HEAD');
+    git(tempDir, 'config', 'branch.feature.remote', 'fork');
+    git(tempDir, 'config', 'branch.feature.merge', 'refs/heads/feature');
+    const forkPr = {
+      number: 9628, state: 'open', head: { ref: 'feature', label: 'gaojunran:feature', user: { login: 'gaojunran' }, repo: { owner: { login: 'gaojunran' }, name: 'app' } },
+    };
+    const queries = [];
+    const list = mock(async (options) => {
+      if (options.head) queries.push(options.head);
+      if (!options.head && options.owner === 'acme' && options.per_page === 100) {
+        return { data: new Array(100).fill(null).map((_, index) => ({ number: index, state: 'open', head: { ref: 'other' } })) };
+      }
+      return { data: options.head === 'gaojunran:feature' && options.owner === 'acme' ? [forkPr] : [] };
+    });
+    const search = mock(async () => {
+      throw new Error('search fallback should not be called');
+    });
+    const result = await resolveWith({
+      requestHost: 'github.com',
+      octokit: {
+        openChamberCacheIdentity: 'fork-tracking-account',
+        rest: {
+          repos: { get: async ({ owner }) => ({ data: owner === 'gaojunran' ? { default_branch: 'main', parent: { owner: { login: 'acme' }, name: 'app' } } : { default_branch: 'main' } }) },
+          pulls: { list },
+          search: { issuesAndPullRequests: search },
+        },
+      },
+    });
+
+    expect(result.pr?.number).toBe(9628);
+    expect(queries).toContain('gaojunran:feature');
+    expect(search).not.toHaveBeenCalled();
+  });
+
   test('uses the route-passed request host when the explicit remote does not resolve', async () => {
     // The explicit remote fails to resolve (the route got repo: null for it —
     // a host it never authenticated with), leaving only a lower-ranked remote
