@@ -113,9 +113,11 @@ preferences are inputs to these owners.
 - Attachment and reference callbacks retain the draft they started with.
   Completion after a switch updates that draft's saved state, never whichever
   composer now owns focus. References that fail to load leave no empty chip.
-- File intake reserves a citation before inserting its text, follows converted
-  filenames, and cites rejected files only after successful attachment. Sends
-  and queue writes wait for current intake to settle.
+- File intake reserves image names before inserting citations and follows
+  converted filenames. Each pending citation follows edits so a failed read
+  removes only its own insertion. Switching chats cancels the remaining images
+  in the pick before the outgoing draft is saved, even if the user returns
+  before a read finishes. Sends and queue writes wait for intake to settle.
 - Attaching inserts after a selection and never replaces it: attached, dropped
   and pasted files, mentions dropped from Files, and linked references. Opening
   a saved draft selects all of its text, so replacing the selection wiped the
