@@ -1,4 +1,4 @@
-import type { GitDirectoriesCompleteness, GitDirectoriesListing } from '@/lib/gitDirectories';
+import type { GitDirectoriesCompleteness, GitDirectoriesEntry, GitDirectoriesListing } from '@/lib/gitDirectories';
 
 export type NestedRepoDiscovery = string[] | null | 'unsupported';
 
@@ -14,6 +14,11 @@ export const selectNestedRepos = (state: NestedRepoDiscoveryState, root: string)
 export const selectNestedReposCompleteness = (state: NestedRepoDiscoveryState, root: string): GitDirectoriesCompleteness | null => {
   const entry = state.nestedReposByRoot.get(root);
   return entry && entry !== 'unsupported' ? entry.completeness : null;
+};
+
+export const selectNestedRepoEntries = (state: NestedRepoDiscoveryState, root: string): ReadonlyMap<string, GitDirectoriesEntry> | undefined => {
+  const entry = state.nestedReposByRoot.get(root);
+  return entry && entry !== 'unsupported' ? entry.entries : undefined;
 };
 
 type NestedRepoSelectionState = NestedRepoDiscoveryState & {

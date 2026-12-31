@@ -29,7 +29,7 @@ export const PullRequestView: React.FC = () => {
   const { t } = useI18n();
   const { git, sourceControl } = useRuntimeAPIs();
   const currentDirectory = useEffectiveDirectory();
-  const { rootIsGitRepo, gitDirectory, nestedRepos, repositoryOptions, unreadable } = useNestedGitDirectory(currentDirectory ?? null, { recheckOnOpen: true });
+  const { rootIsGitRepo, gitDirectory, nestedRepos, repositoryOptions, repositoryEntries, unreadable } = useNestedGitDirectory(currentDirectory ?? null, { recheckOnOpen: true });
   const status = useGitStatus(gitDirectory ?? null);
   const branches = useGitBranches(gitDirectory ?? null);
   const isGitRepo = useIsGitRepo(gitDirectory ?? null);
@@ -202,6 +202,7 @@ export const PullRequestView: React.FC = () => {
               if (currentDirectory) selectNestedRepo(currentDirectory, repository);
             }}
             repositoryRoot={currentDirectory ?? undefined}
+            repositoryEntries={repositoryEntries}
           />
         </div>
       ) : null}

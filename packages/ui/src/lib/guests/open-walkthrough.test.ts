@@ -179,7 +179,7 @@ describe('readWalkthroughRepository', () => {
   });
 
   test('under a folder that is no repository it reads the repository the view would auto-select', async () => {
-    useGitStore.setState({ nestedReposByRoot: new Map([['/work', { repositories: ['/work/.tools', '/work/app'], completeness: 'complete' as const }]]) });
+    useGitStore.setState({ nestedReposByRoot: new Map([['/work', { repositories: ['/work/.tools', '/work/app'], completeness: 'complete' as const, entries: new Map() }]]) });
     const git = fakeGit({ repositories: { '/work/app': true }, status: { '/work/app': status('feature') }, branches: { '/work/app': ['feature', 'main'] } });
     expect(await readWalkthroughRepository(git, sourceControl, '/work')).toMatchObject({ directory: '/work/app', autoSelected: true, branch: 'feature' });
     useGitStore.setState({ nestedReposByRoot: new Map([['/work', null]]) });
@@ -187,7 +187,7 @@ describe('readWalkthroughRepository', () => {
   });
 
   test('under such a folder a checkout known as failed neither hides a usable one nor stays failed once it recovers', async () => {
-    useGitStore.setState({ nestedReposByRoot: new Map([['/work', { repositories: ['/work/gone', '/work/locked', '/work/app'], completeness: 'complete' as const }]]) });
+    useGitStore.setState({ nestedReposByRoot: new Map([['/work', { repositories: ['/work/gone', '/work/locked', '/work/app'], completeness: 'complete' as const, entries: new Map() }]]) });
     const failing = {
       ...fakeGit({ repositories: { '/work/app': true }, status: { '/work/app': status('feature') }, branches: { '/work/app': ['feature', 'main'] } }),
       checkIsGitRepository: async (directory: string) => {
@@ -199,7 +199,7 @@ describe('readWalkthroughRepository', () => {
     await useGitStore.getState().fetchStatus('/work/locked', failing);
     expect(await readWalkthroughRepository(failing, sourceControl, '/work')).toMatchObject({ directory: '/work/app', autoSelected: true, branch: 'feature' });
 
-    useGitStore.setState({ nestedReposByRoot: new Map([['/work', { repositories: ['/work/locked'], completeness: 'complete' as const }]]) });
+    useGitStore.setState({ nestedReposByRoot: new Map([['/work', { repositories: ['/work/locked'], completeness: 'complete' as const, entries: new Map() }]]) });
     await expect(readWalkthroughRepository(failing, sourceControl, '/work')).rejects.toThrow();
     const recovered = fakeGit({ repositories: { '/work/locked': true }, status: { '/work/locked': status('fix') }, branches: { '/work/locked': ['fix', 'main'] } });
     expect(await readWalkthroughRepository(recovered, sourceControl, '/work')).toMatchObject({ directory: '/work/locked', autoSelected: true, branch: 'fix' });

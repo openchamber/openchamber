@@ -78,7 +78,7 @@ export const DiffView: React.FC<DiffViewProps> = ({
     const rootDirectory = targetDirectory ?? panelDirectory;
     const runtimeKey = useGitStore((state) => state.runtimeKey);
     const {
-        gitDirectory: nestedGitDirectory, rootIsGitRepo, nestedRepos, repositoryOptions, repositoriesKnown,
+        gitDirectory: nestedGitDirectory, rootIsGitRepo, nestedRepos, repositoryOptions, repositoryEntries, repositoriesKnown,
         unreadable,
     } = useNestedGitDirectory(rootDirectory ?? null, { enabled: visible, recheckOnOpen: true });
     const effectiveDirectory = nestedGitDirectory ?? rootDirectory;
@@ -628,6 +628,7 @@ export const DiffView: React.FC<DiffViewProps> = ({
                                 if (rootDirectory) selectNestedRepo(rootDirectory, repository);
                             }}
                             repositoryRoot={rootDirectory ?? undefined}
+                            repositoryEntries={repositoryEntries}
                         />
                     ) : null}
                     {!isMobile && !foreign && (

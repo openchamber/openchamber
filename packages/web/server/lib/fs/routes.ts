@@ -1546,10 +1546,7 @@ export const registerFsRoutes = (app: Application, dependencies: FsRouteDependen
 
       return res.json({
         path: resolved.resolved,
-        repositories: repositories.map((repoPath) => ({
-          path: repoPath,
-          name: path.basename(repoPath),
-        })),
+        repositories: repositories.map((entry) => ({ path: entry.path, name: path.basename(entry.path), kind: entry.kind, lastActivity: entry.lastActivity })),
         complete,
       });
     } catch (error) {

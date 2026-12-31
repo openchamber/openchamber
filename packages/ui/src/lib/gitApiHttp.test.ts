@@ -449,16 +449,27 @@ test('nested repository discovery scopes the workspace to the requested root and
     if (url.searchParams.get('directory') !== root) {
       return Response.json({ error: 'Path is outside of active workspace' }, { status: 400 });
     }
-    return Response.json({ repositories: repositories.map((path) => ({ path })), complete });
+    return Response.json({
+      repositories: repositories.map((path, index) => ({
+        path,
+        kind: index === 0 ? 'submodule' : 'nested',
+        lastActivity: index === 0 ? 1700000000000 : null,
+      })),
+      complete,
+    });
   }, previousFetch);
   try {
+    const entries = new Map([
+      [repositories[0]!, { path: repositories[0]!, kind: 'submodule' as const, lastActivity: 1700000000000 }],
+      [repositories[1]!, { path: repositories[1]!, kind: 'nested' as const, lastActivity: null }],
+    ]);
     complete = true;
-    expect(await listGitDirectories(root)).toEqual({ repositories, completeness: 'complete' });
+    expect(await listGitDirectories(root)).toEqual({ repositories, completeness: 'complete', entries });
     complete = false;
-    expect(await listGitDirectories(root)).toEqual({ repositories, completeness: 'incomplete' });
+    expect(await listGitDirectories(root)).toEqual({ repositories, completeness: 'incomplete', entries });
     // An older server answers without the field: that is neither of the two.
     complete = undefined;
-    expect(await listGitDirectories(root)).toEqual({ repositories, completeness: 'unknown' });
+    expect(await listGitDirectories(root)).toEqual({ repositories, completeness: 'unknown', entries });
   } finally {
     restoreMocks();
   }

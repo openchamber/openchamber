@@ -415,7 +415,11 @@ operation contracts belong to the runtime APIs and source-control modules.
   text when a single nested repository is active inside a non-repository root.
   A project that is one repository at its root shows neither. The commit box
   and Revert all name a repository only when several are listed in the working
-  changes view.
+  changes view. The picker nests repositories under the repository that holds
+  them (`buildRepositoryTree` in `packages/ui/src/lib/nestedRepositories.ts`),
+  marks the project root, nested repository and submodule with distinct icons,
+  draws one vertical guide line per ancestor level beside each indented row,
+  and orders siblings by most recent activity before name.
 - The question before a file is discarded names its repository when several
   are listed (`revertFileQuestion`); two repositories can hold the same path.
 - With repositories listed, Revert all reverts the active repository only.

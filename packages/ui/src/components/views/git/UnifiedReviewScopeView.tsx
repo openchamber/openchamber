@@ -8,6 +8,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import { Icon } from '@/components/icon/Icon';
 import { BranchComparisonSelector } from './BranchComparisonSelector';
 import { NestedRepoPicker } from './NestedRepoPicker';
+import type { GitDirectoriesEntry } from '@/lib/gitDirectories';
 import { PullRequestListPanel } from './PullRequestListPanel';
 import { isSelectedPullRequest } from './pullRequestSelection';
 import { GIT_PANEL_REVIEW_MENU_STEP, REVIEW_SCOPE_TOOLBAR_FIT } from './gitPanelHeaderFit';
@@ -64,6 +65,7 @@ interface UnifiedReviewScopeViewProps {
   rootDirectory: string | undefined;
   effectiveDirectory: string | undefined;
   repositoryOptions?: string[];
+  repositoryEntries?: ReadonlyMap<string, GitDirectoriesEntry>;
   repositoryName?: string | null;
   onSelectRepository?: (directory: string) => void;
   activeDiffScope: Exclude<DiffScope, 'working' | 'staged' | 'all'>;
@@ -92,8 +94,7 @@ export const UnifiedReviewScopeView: React.FC<UnifiedReviewScopeViewProps> = ({
   isWide,
   rootDirectory,
   effectiveDirectory,
-  repositoryOptions,
-  repositoryName,
+  repositoryOptions, repositoryEntries, repositoryName,
   onSelectRepository,
   activeDiffScope,
   onScopeChange,
@@ -676,7 +677,7 @@ export const UnifiedReviewScopeView: React.FC<UnifiedReviewScopeViewProps> = ({
               repositories={repositoryOptions}
               selectedRepository={effectiveDirectory ?? null}
               onSelectRepository={onSelectRepository}
-              repositoryRoot={rootDirectory}
+              repositoryRoot={rootDirectory} repositoryEntries={repositoryEntries}
             />
           ) : repositoryName ? (
             <span dir="ltr" data-git-header-repository="" className="min-w-0 shrink-[100] truncate typography-ui-label text-muted-foreground">{repositoryName}</span>
