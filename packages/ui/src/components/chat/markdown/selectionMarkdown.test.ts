@@ -121,6 +121,44 @@ test('a selection across list items stays a list', () => {
   expect(getMarkdownSelectionText(range)).toBe('- one\n- beta');
 });
 
+test('a selection ending at the start of the next list item copies no empty marker', () => {
+  const root = render('<p>Steps:</p><ol><li>One</li><li>Two</li></ol>');
+  const item = root.querySelector('li');
+  if (!item) throw new Error('Missing list item');
+  const range = selectionOf(textIn(root, 'p'), 0, item, 0);
+
+  expect(getMarkdownSelectionText(range)).toBe('Steps:');
+  expect(getMarkdownSelectionText(range, 'plain')).toBe('Steps:');
+});
+
+test('an empty list item writes no marker and later numbers stay true', () => {
+  const root = render('<ol><li>One</li><li></li><li>Three</li></ol><ul><li><input type="checkbox"></li><li>next</li></ul>');
+
+  expect(serializeRenderedMarkdown(root)).toContain('1. One\n3. Three');
+  expect(serializeRenderedMarkdown(root)).toContain('[ ]');
+  expect(serializeRenderedMarkdown(root)).not.toContain('2. ');
+});
+
+test('rich copy drops boundary-cloned empty list items and lists', () => {
+  const copy = document.createElement('div');
+  copy.innerHTML = '<p>Steps:</p><ol><li></li></ol><ul><li>keep</li><li></li></ul>';
+  normalizeMarkdownCopyContent(copy);
+
+  expect(copy.querySelector('ol')).toBeNull();
+  expect(copy.querySelectorAll('li')).toHaveLength(1);
+  expect(copy.textContent).toBe('Steps:keep');
+});
+
+test('rich copy keeps later item numbers true when an empty item is dropped', () => {
+  const copy = document.createElement('div');
+  copy.innerHTML = '<ol start="2"><li></li><li>Two</li><li></li><li>Four</li></ol>';
+  normalizeMarkdownCopyContent(copy);
+
+  const items = Array.from(copy.querySelectorAll('li'));
+  expect(items.map((item) => item.textContent)).toEqual(['Two', 'Four']);
+  expect(items.map((item) => item.getAttribute('value'))).toEqual(['3', '5']);
+});
+
 test('part of one list item copies as its text, without the list marker', () => {
   const root = render('<ol><li><p>first</p></li><li><p><strong>Second</strong> item. This time the model</p></li></ol>');
   const item = root.querySelector('li:nth-child(2) p')?.lastChild;
