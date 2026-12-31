@@ -1,10 +1,14 @@
 import { z } from 'zod';
 import type { MobileAppActions } from '@/apps/mobileAppContext';
 import type { RuntimeAPIs } from '@/lib/api/types';
-import { getDirectoryForFilePath, isFilePathWithinDirectory, normalizeFilePath, toAbsoluteFilePath } from '@/lib/path-utils';
-import { toolDescription } from '@/lib/opencode/tools';
+import type { useI18n } from '@/lib/i18n';
+import { pathOnUpstreamOf } from '@/lib/locations/location';
+import { getDirectoryForFilePath, isFilePathWithinDirectory, toAbsoluteFilePath } from '@/lib/path-utils';
+import { getToolMetadata } from '@/lib/toolHelpers';
+import { isSkillTool, normalizeToolName, toolDescription } from '@/lib/opencode/tools';
 import { useUIStore } from '@/stores/useUIStore';
 import type { TurnActivityRecord } from '../../lib/turns/types';
+import { isSkillFilePath, parseSkillCall, resolveSkillFilePath } from '../../work-status/loadedSkills';
 
 const optionalString = z.string().optional();
 const optionalNumber = z.number().optional();
@@ -27,14 +31,6 @@ export const getToolFilePath = (activity: TurnActivityRecord): string | null => 
     return nonBlank(optionalString.safeParse(path).data);
 };
 
-export const getToolSkillMetadata = (activity: TurnActivityRecord) => {
-    const part = activity.part;
-    const metadata = part.type === 'tool' && 'metadata' in part.state ? part.state.metadata : undefined;
-    const directory = nonBlank(optionalString.safeParse(metadata?.directory).data)
-        ?? nonBlank(optionalString.safeParse(metadata?.dir).data);
-    return { directory, name: nonBlank(optionalString.safeParse(metadata?.name).data) };
-};
-
 export const getToolReadOffset = (activity: TurnActivityRecord): number | undefined => {
     if (activity.part.type !== 'tool') return undefined;
     const { state } = activity.part;
@@ -47,10 +43,44 @@ export const getToolReadOffset = (activity: TurnActivityRecord): number | undefi
     return offset !== undefined && offset > 0 ? Math.floor(offset) : undefined;
 };
 
-export const resolveSkillFilePath = (skillPathOrDir: string): string => {
-    const path = normalizeFilePath(skillPathOrDir);
-    return path && !path.toLowerCase().endsWith('/skill.md') ? `${path}/SKILL.md` : path;
-};
+export type ToolSkill = { name: string; id: string; path: string };
+
+export type SkillEntry = { name: string; path?: string; settings?: string; offset?: number };
+
+export const getStaticToolTitle = (tool: string, skills: readonly SkillEntry[], t: ReturnType<typeof useI18n>['t']): string =>
+    skills.length && normalizeToolName(tool) === 'read' ? t('chat.tool.readSkill') : getToolMetadata(tool).displayName;
+
+export function getToolSkillEntries(
+    tool: string,
+    activities: readonly TurnActivityRecord[],
+    skills: readonly ToolSkill[] | undefined,
+): SkillEntry[] {
+    const entries: SkillEntry[] = [];
+    const read = normalizeToolName(tool) === 'read';
+    if (!read && !isSkillTool(tool)) return entries;
+    for (const activity of activities) {
+        if (activity.part.type !== 'tool') continue;
+        if (read) {
+            const path = getToolFilePath(activity);
+            const name = path?.match(/(?:^|[\\/])skills[\\/]([^\\/]+)[\\/]SKILL\.md$/i)?.[1];
+            if (!name || !path || !isSkillFilePath(path)) return [];
+            if (!entries.some((entry) => entry.path === path)) entries.push({ name, path, offset: getToolReadOffset(activity) });
+            continue;
+        }
+        const { state } = activity.part;
+        const metadata = 'metadata' in state ? state.metadata : undefined;
+        const { id, name: label, directory, inputPath } = parseSkillCall(state.input, metadata);
+        const skill = (id ? skills?.find((entry) => entry.id === id) : undefined)
+            ?? (label ? skills?.find((entry) => entry.name === label) : undefined);
+        const name = label ?? skill?.name ?? id;
+        if (!name) continue;
+        const path = resolveSkillFilePath(skill?.path?.trim() || directory || inputPath);
+        if (!entries.some((entry) => entry.name === name && entry.path === path)) {
+            entries.push({ name, path, settings: skill?.name });
+        }
+    }
+    return entries;
+}
 
 const SHORT_DESCRIPTION_MAX = 50;
 
@@ -74,7 +104,7 @@ export const openStaticToolFile = (
     filePath: string,
     offset?: number,
 ): void => {
-    const absolutePath = toAbsoluteFilePath(currentDirectory, filePath);
+    const absolutePath = pathOnUpstreamOf(currentDirectory, toAbsoluteFilePath(currentDirectory, filePath));
     if (!absolutePath) return;
     if (runtime?.editor) {
         void runtime.editor.openFile(absolutePath, offset);
@@ -94,7 +124,7 @@ export const openStaticToolFile = (
 };
 
 export const openStaticToolImage = (currentDirectory: string, filePath: string): void => {
-    const absolutePath = toAbsoluteFilePath(currentDirectory, filePath);
+    const absolutePath = pathOnUpstreamOf(currentDirectory, toAbsoluteFilePath(currentDirectory, filePath));
     if (!absolutePath) return;
     const contextDirectory = isFilePathWithinDirectory(absolutePath, currentDirectory)
         ? getDirectoryForFilePath(currentDirectory, absolutePath)

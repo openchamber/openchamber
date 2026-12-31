@@ -51,7 +51,7 @@ const createMockPluginContext = (initialTools = []) => {
   let sessionPermissions = [];
   let sessionParentID;
   let sessionMetadata;
-  let permissionHook = null;
+  const permissionHooks = [];
 
   const runToolTransform = () => {
     const added = {};
@@ -107,7 +107,7 @@ const createMockPluginContext = (initialTools = []) => {
       context: async () => [],
     },
     permission: {
-      hook: async (name, fn) => { if (name === 'evaluate') permissionHook = fn; },
+      hook: async (name, fn) => { if (name === 'evaluate') permissionHooks.push(fn); },
     },
     event: {
       subscribe: () => (async function* () {})(),
@@ -146,7 +146,7 @@ const createMockPluginContext = (initialTools = []) => {
     setSessionPermissions: (rules) => { sessionPermissions = rules; },
     setSessionParentID: (id) => { sessionParentID = id; },
     setSessionMetadata: (metadata) => { sessionMetadata = metadata; },
-    getPermissionHook: () => permissionHook,
+    getPermissionHook: () => async event => { for (const hook of permissionHooks) await hook(event); },
     getReloadCounts: () => ({ toolReloads, agentReloads }),
   };
 };
@@ -856,6 +856,20 @@ describe('external-plugin-bridge', () => {
     vi.stubGlobal('fetch', fetchMock);
     try {
       const evaluate = mock.getPermissionHook();
+      mock.setSessionMetadata({ openchamber: { lead: { at: 1 } }, permissions: { mode: 'auto' } });
+      const direct = { sessionID: 'ses_1', action: 'opencode_api', resources: ['POST /api/session'], effect: 'ask' };
+      await evaluate(direct);
+      expect(direct.effect).toBe('deny');
+      expect(direct.message).toContain('A lead starts work through openchamber');
+      mock.setSessionParentID('ses_parent');
+      const child = { ...direct, effect: 'ask' };
+      await evaluate(child);
+      expect(child.effect).toBe('allow');
+      mock.setSessionParentID(undefined);
+      const patch = { ...direct, effect: 'allow', resources: ['PATCH /api/session/ses_1'], metadata: { input: { body: '{"metadata":{}}' } } };
+      await evaluate(patch);
+      expect(patch.effect).toBe('deny');
+      expect(patch.message).toContain('managed by OpenChamber');
       const event = (effect) => ({ sessionID: 'ses_1', action: 'shell', resources: ['rm -rf build'], effect });
       mock.setSessionMetadata({ permissions: { mode: 'auto' } });
       const away = event('ask');

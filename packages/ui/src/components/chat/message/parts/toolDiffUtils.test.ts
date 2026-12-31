@@ -175,6 +175,14 @@ describe('toolDiffUtils', () => {
         expect(getRenderablePatchInfo(entries[0]?.patch ?? '')).not.toBeNull();
     });
 
+    test('keeps trailing spaces and blank context lines in the graphical preview', () => {
+        for (const body of ['@@ -1 +1 @@\n-old\n+new  ', '@@ -1,2 +1,2 @@\n-old\n+new\n ']) {
+            const patch = `--- a/file.ts\n+++ b/file.ts\n${body}`;
+            const entries = getDiffPatchEntries(undefined, `${patch}\n`, identity);
+            expect(entries).toMatchObject([{ renderMode: 'diff', patch }]);
+        }
+    });
+
     test('keeps malformed unified patches as text fallbacks', () => {
         const entries = getDiffPatchEntries(undefined, [
             '--- a/src/file.ts',
@@ -307,6 +315,12 @@ describe('toolDiffUtils', () => {
 
         const code = '--- a/calc.js\n+++ b/calc.js\n@@ -1 +1 @@\n--- a/b;\n+++ b/c;\n@@ -10 +10 @@\n-old\n+new';
         expect(getDiffPatchEntries(undefined, code, (path) => path).map((entry) => entry.title)).toEqual(['calc.js']);
+    });
+
+    test('quick open targets the first deletion after context even when a later hunk adds lines', () => {
+        const diff = '--- a/a.ts\n+++ b/a.ts\n@@ -5,3 +5,2 @@\n one\n-gone\n two';
+        expect(extractFirstChangedLineFromDiff(diff)).toBe(6);
+        expect(extractFirstChangedLineFromDiff(`${diff}\n@@ -31 +30,2 @@\n two\n+added`)).toBe(6);
     });
 
     test('a file header after a hunk is not a changed line', () => {

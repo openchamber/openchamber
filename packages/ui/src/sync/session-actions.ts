@@ -88,7 +88,7 @@ import { noteSessionMoveEvent, requestSessionMove } from "./session-move-confirm
 import { promoteRestoredSessionOrdering } from "./session-ordering"
 import { normalizePath } from "@/lib/pathNormalization"
 import { createOptimisticRollbackPatch, createOptimisticUserMessage, isUnechoedOptimistic, mergeMessages, shouldMarkBusyFromIdle } from "./optimistic"
-import { trackPromptInFlight } from "./prompts-in-flight"
+import { trackPromptAdmission, type OptimisticConfirmInput } from "./prompt-admission"
 import { messagesBefore, messagesFrom } from "./message-ordering"
 import { deleteChatDirectory } from "@/lib/chatDirectories"
 import { createChatDraftIdentity, type ChatDraftIdentity } from "@/lib/chatDraftPersistence"
@@ -108,8 +108,7 @@ let _childStores: ChildStoreManager | null = null
 let _getDirectory: () => string = () => ""
 let _enqueueSessionMaterialization: ((directory: string, sessionID: string, messageID: string) => void) | null = null
 type OptimisticAddInput = { sessionID: string; directory?: string | null; message: Message; parts: Part[] }
-type OptimisticRemoveInput = { sessionID: string; directory?: string | null; messageID: string }
-type OptimisticConfirmInput = OptimisticRemoveInput
+type OptimisticRemoveInput = OptimisticConfirmInput
 
 let _optimisticAdd: ((input: OptimisticAddInput) => void) | null = null
 let _optimisticRemove: ((input: OptimisticRemoveInput) => void) | null = null
@@ -1683,7 +1682,10 @@ export async function optimisticSend(input: Pick<SendMessageOptions, "messageIds
       }
     : undefined
 
-  const releasePrompt = trackPromptInFlight(input.sessionId, markedBusyFromIdle)
+  const { releasePrompt, admit, confirmTail } = trackPromptAdmission({
+    input, markedBusyFromIdle, isSendRuntimeCurrent, store, messageID, targetDirectory, optimisticIDs,
+    currentAdmit: () => _optimisticAdmit, confirm: optimisticConfirm,
+  })
   let requestSent = false
   const background = watchAppBackground()
   try {
@@ -1691,8 +1693,7 @@ export async function optimisticSend(input: Pick<SendMessageOptions, "messageIds
     assertRuntimeUnchanged()
     requestSent = true
     await input.send(messageID, context, commitRevert)
-    for (const id of optimisticIDs) _optimisticAdmit?.({ sessionID: input.sessionId, directory: targetDirectory, messageID: id })
-    releasePrompt(true)
+    admit()
   } catch (error) {
     const status = getErrorStatus(error)
     const ambiguousFailure = requestSent && isAmbiguousSendFailure(error)
@@ -1702,8 +1703,7 @@ export async function optimisticSend(input: Pick<SendMessageOptions, "messageIds
 
     if (confirmation && isSendRuntimeCurrent()) {
       if (confirmation.kind === "tail") {
-        materializeConfirmedSendRecords(store, input.sessionId, optimisticIDs, confirmation.records)
-        for (const id of optimisticIDs) optimisticConfirm?.({ sessionID: input.sessionId, directory: targetDirectory, messageID: id })
+        confirmTail(confirmation.records)
       } else {
         const rows = store.getState().message[input.sessionId] ?? []
         for (const id of optimisticIDs) {
@@ -1776,33 +1776,6 @@ export async function optimisticSend(input: Pick<SendMessageOptions, "messageIds
     releasePrompt()
   }
 }
-
-function materializeConfirmedSendRecords(
-  store: DirectoryStoreApi,
-  sessionId: string,
-  optimisticIDs: readonly string[],
-  records: Array<{ info: Message; parts: Part[] }>,
-): void {
-  const optimistic = new Set(optimisticIDs)
-  const confirmed = new Map(records.map((record) => [record.info.id, record.info]))
-  store.setState((state) => {
-    const currentMessages = state.message[sessionId]
-    const message = { ...state.message }
-    const part = { ...state.part }
-    if (currentMessages) {
-      message[sessionId] = currentMessages.flatMap((info) => optimistic.has(info.id) ? confirmed.get(info.id) ?? [] : [info])
-    }
-    for (const optimisticID of optimisticIDs) delete part[optimisticID]
-
-    const materialized = materializeSessionSnapshots(
-      { ...state, message, part },
-      sessionId,
-      records,
-    )
-    return { message: materialized.message, part: materialized.part }
-  })
-}
-
 
 export async function abortCurrentOperation(sessionId: string, options?: { resume?: boolean }): Promise<void> {
   const { directory } = dirStoreForSession(sessionId)

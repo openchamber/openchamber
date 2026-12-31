@@ -179,7 +179,7 @@ export const MobileSessionSwitcher: React.FC<{
   if (!shouldRender) return null;
 
   return (
-    <div ref={wrapperRef} className="oc-side-safe-area fixed inset-x-0 bottom-0 top-[calc(var(--oc-safe-area-top,0px)+var(--oc-header-height,56px))] z-30 pointer-events-none">
+    <div ref={wrapperRef} className="oc-side-safe-area fixed inset-x-0 bottom-0 top-[calc(var(--oc-mobile-header-top,0px)+var(--oc-mobile-header-height))] z-30 pointer-events-none">
       <div
         ref={panelRef}
         role="dialog"
@@ -191,7 +191,7 @@ export const MobileSessionSwitcher: React.FC<{
         )}
         style={{
           animation: `${isExiting ? 'session-switcher-out' : 'session-switcher-in'} ${isExiting ? 140 : 170}ms cubic-bezier(0.32, 0.72, 0, 1) forwards`,
-          maxHeight: 'min(72dvh, calc(100dvh - var(--oc-safe-area-top, 0px) - var(--oc-header-height, 56px) - 1rem))',
+          maxHeight: 'min(72dvh, calc(100dvh - var(--oc-mobile-header-top, 0px) - var(--oc-mobile-header-height) - 1rem))',
           ...(isPopover
             ? {
                 top: 8,

@@ -391,6 +391,19 @@ export const createScheduledTaskService = (dependencies: ScheduledTaskServiceDep
 
   const status = async () => scheduledTasksRuntime.getStatus();
 
+  const projectOfTask = async (taskId: string) => {
+    const ids = (await listProjects()).map(project => project.id);
+    if (chatsScope) ids.push(chatsScope.id);
+    const matches = await Promise.all(ids.map(async id => {
+      const tasks = await projectConfigRuntime.listScheduledTasks(id);
+      return tasks.some(task => task.id === taskId) ? id : null;
+    }));
+    const [project, other] = matches.filter(id => id !== null);
+    if (other) throw new OpenChamberControlError('Several projects have this taskId. Choose projectId.', 409);
+    if (!project) throw new OpenChamberControlError(`Scheduled task not found: ${taskId}`, 404, { code: 'task_not_found' });
+    return project;
+  };
+
   const counts = async (): Promise<Record<string, number>> => {
     const ids = (await listProjects()).map((project) => project.id);
     if (chatsScope) ids.push(chatsScope.id);
@@ -409,6 +422,7 @@ export const createScheduledTaskService = (dependencies: ScheduledTaskServiceDep
   return {
     assertPeerAccess,
     listProjects,
+    projectOfTask,
     resolveProjectID,
     resolveExecutionDirectory,
     list,

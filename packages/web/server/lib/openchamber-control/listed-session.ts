@@ -44,7 +44,7 @@ interface SessionProjection {
   doneSuggested?: boolean;
 }
 
-export const isLead = (record: ListedSessionRecord) => sessionParentId(record) === null && readLead(record.metadata) !== null;
+export const isLead = (record: ListedSessionRecord) => readLead(record.metadata, sessionParentId(record)) !== null;
 
 export const listedSession = (record: ListedSessionRecord, work: { membership: Pick<ReturnType<typeof createWorkMembership>, 'isInWork' | 'isDoneSuggested'>; pinnedInWork: boolean; doneHint: boolean } | null): ListedSession => {
   const session: SessionProjection = {

@@ -39,7 +39,7 @@ OpenCode access.
   cannot supply source offsets.
 - Search steps through matches, not messages: the count adds up the server's
   per-message `matchCount` (one per message from a server without it), and
-  each step centres one match between the top fade and the floating composer
+  each step centres one match between the top margin and the floating composer
   and paints only that one solid. A step also shows its match again when it is
   the match already shown, so a search with one match returns to it after the
   reader scrolled away. Jumps are instant: rows above are measured while the

@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { PERMISSION_MODES, type PermissionMode } from '../permission-auto-accept/modes.js';
 import { leadMarkSchema } from '../session-lead/metadata.js';
+import { isLeadSession } from '../session-lead/lead-policy.js';
 import { sessionParentId, sessionWalkLink, type SessionWalkLink } from '../session-lineage.js';
 import { asNonEmptyString, isRecord } from '../shared/guards.js';
 import type { JsonValue } from '../shared/json-values.js';
@@ -107,7 +108,7 @@ export const toIndexedSession = (value: JsonValue, overlay: ArchiveOverlay): Ind
   const archived = archivedWithOverlay(record.id, record.time?.archived || null, overlay);
   const parentID = sessionParentId(record);
   const hidden = record.metadata?.hidden === true;
-  const leadDirectory = !parentID && !archived && !hidden && record.metadata?.openchamber?.lead
+  const leadDirectory = !archived && !hidden && isLeadSession({ parentID, metadata: record.metadata })
     ? asNonEmptyString(record.location?.directory) ?? asNonEmptyString(record.directory) ?? ''
     : null;
   return {
@@ -364,6 +365,12 @@ export function createSessionIndex({
 
   return {
     rebuild,
+    created(record: JsonValue) {
+      const entry = toIndexedSession(record, null);
+      if (!entry || entries.has(entry.id) || deleted.has(entry.id)) return;
+      putEntry(entries, entry);
+      if (state === 'building') dirty.add(entry.id);
+    },
     onUsage(listener: (entry: IndexedSession) => void) {
       usageListeners.add(listener);
       return () => usageListeners.delete(listener);

@@ -2,7 +2,9 @@
 
 Use `communication-style` for human-facing text. Use the reader's preferred language, defaulting to the language of the request. Write repository instructions, code, comments and docs in English. Localized strings use their target language.
 
-A short question, a status check or a routine handoff gets at most 3 sentences, counting anything extra you noticed. The first one answers. Never leave out a problem the reader will run into, something you could not verify or a behavior change they did not ask for: when one of these does not fit in the 3 sentences, add one short sentence for it. Causes, details and offers never extend the limit. Describe what the reader sees in the app and leave out file names, identifiers and commands they did not use themselves.
+A short question, a status check or a routine handoff gets at most 3 sentences, counting anything extra you noticed. Answer first. Explain related fixes together in terms of what the reader sees in the app. Skip slogans and repeated headings. To fit the limit, drop side topics and preserve the connection between what happened and why it matters. Leave out file names, identifiers and commands the reader did not use themselves.
+
+Never leave out a problem the reader will run into, something you could not verify or a behavior change they did not ask for. If one of these does not fit in the 3 sentences, add one short sentence for it. Other details and offers never extend the limit.
 
 A question gets an answer and no edits. If the answer is a bug, say so and offer the fix.
 
@@ -18,14 +20,14 @@ Fix the cause with the smallest sufficient change. In the same change correct th
 
 Run concrete cases that could still break the fix.
 
-Local work and commits need no second agent. Before publishing nontrivial code, the coordinator or solo author arranges one independent `review-changes` review of the finished diff to catch missed callers and edge cases. Count a qualifying review already done.
+Before publishing nontrivial code, the coordinator or solo author arranges one independent `review-changes` review of the finished diff to catch missed callers and edge cases. Count a qualifying review already done.
 
 ## Correctness Invariants
 
 - Enforce security and correctness in the runtime even when the UI hides an action or a prompt forbids it. Never add or log secrets, bearer tokens, pairing credentials or sensitive user data.
-- Shared contracts need explicit behavior across applicable runtimes: web, desktop, VS Code, hosted mobile and Capacitor. Use `ui-api-decoupling` for shared UI data access and OpenCode calls.
+- Shared contracts need explicit behavior across applicable runtimes: web, desktop, VS Code, hosted mobile and Capacitor. Use [runtime APIs](.agents/skills/openchamber-change-discipline/references/ui-api-decoupling.md) for shared UI data access and OpenCode calls.
 - Host and guest import panel contracts from `packages/sdk`. Keep copies out of `packages/ui`. For built-in extensions see `packages/extensions/DOCUMENTATION.md`.
-- Use authoritative state. Persisted history can show a session running long after it stopped, so only live channels establish current activity. For session reconciliation follow `sync-state-invariants`.
+- Use authoritative state. Persisted history can show a session running long after it stopped, so only live channels establish current activity. For session reconciliation follow [sync rules](.agents/skills/openchamber-change-discipline/references/sync-state-invariants.md).
 - Scope every temporary fallback narrowly and clear it when authoritative state arrives.
 - Distinguish fetch failure from empty success. Preserve independent results when one entity fails. Define partial results, rollback, cleanup and stale data handling.
 
@@ -45,7 +47,7 @@ For a behavior correction, test the behavior directly. Matching source text can 
 
 ## Pull Request Handoff
 
-`.agents/skills/triage-issues/references/product-stances.md` holds reusable maintainer decisions.
+`.agents/skills/github-triage/references/product-stances.md` holds reusable maintainer decisions.
 
 The maintainer decides whether a feature exists and how it behaves. A maintainer request or recorded decision settles the behavior it specifies, including a deliberate change to existing behavior. Build and compare isolated local prototypes while choices are open. Resolve choices about defaults, shortcuts, gestures, controls, commands, wording, ordering or grouping before adopting them in the product. This includes turning behavior on or off for everyone. If a bug report appears to describe an intentional safeguard, check its purpose and resolve any open choice before removing it from the product.
 

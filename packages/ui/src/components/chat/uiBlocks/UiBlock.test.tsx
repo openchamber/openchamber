@@ -81,6 +81,7 @@ const draw = (source: string, submit?: (answer: Answer) => Promise<void>) => ren
 type ReplySubmit = NonNullable<Extract<React.ComponentProps<typeof UiBlock>['host'], { kind: 'reply' }>['submit']>;
 const drawReply = (source: string, submit: ReplySubmit) => render(source, { kind: 'reply', submit, answered: null });
 const buttons = () => [...host.querySelectorAll('button')].map((button) => button.textContent);
+
 const option = (label: string) => [...host.querySelectorAll('span')].find((element) => element.textContent === label);
 const send = () => [...host.querySelectorAll('button')].find((button) => button.textContent === 'Send');
 const press = async (label: string) => {
@@ -128,6 +129,25 @@ test('a small change on top of a large total keeps its sign and magnitude', asyn
   await draw('root = Stack([Waterfall("Base",100000000000000,[{label:"Extra",delta:1}],"Final")])');
   expect(host.textContent).toContain('+1');
   expect(host.textContent).toContain('100 000 000 000 001');
+});
+
+test('a completed reply displays the full Chinese callout and step title', async () => {
+  await loadMarkdownRendererModule();
+  await draw('root = Stack([Callout("整条线上只有"包裹真名"带平台信息, ...")])');
+  expect(host.textContent).toContain('整条线上只有"包裹真名"带平台信息, ...');
+  await draw('root = Stack([Steps([{"title:"创建 ConnectedPlayer",markdown:"检查连接归属"}])])');
+  expect(host.textContent).toContain('创建 ConnectedPlayer');
+  expect(host.textContent).toContain('检查连接归属');
+});
+
+test('finished chat replies draw recovered charts and the full step title', async () => {
+  await loadMarkdownRendererModule();
+  await draw('root = BarChart(series: Series("Sales",[6,3]), labels: ["Jan","Feb"])');
+  expect(host.textContent).toContain('Jan');
+  expect(host.textContent).toContain('Feb');
+  await draw('root = Stack([Card("Deploy", Steps([{title:"Run "build" first"}], direction:"row"))])');
+  expect(host.textContent).toContain('Deploy');
+  expect(host.textContent).toContain('Run "build" first');
 });
 
 test('a history cell keeps the readings for copying and preserves Markdown in ordinary cells', async () => {
@@ -438,10 +458,13 @@ test('a quote hint is drawn in the interface language with a literal escape, and
   expect(host.textContent).toContain(hint);
   expect(hint).toContain('\\"');
   expect(reported).toEqual([[STRAY_QUOTE_ERROR]]);
-  await show('reply', 'root = Stack([Text("Press "Save" now"), Badge("draft", "info")])', { kind: 'reply', submit: null, answered: null });
+  await show('reply', 'root = Stack([Text("Keep, "Drop" now"), Badge("draft", "info")])', { kind: 'reply', submit: null, answered: null });
   expect(host.textContent).toContain('draft');
   expect(host.textContent).toContain(hint);
   expect(host.textContent).not.toContain(STRAY_QUOTE_ERROR);
+  await show('chart', 'root = Stack([BarChart(["Team "A" today","B"],[Series("Sales",[6,3])])])', { kind: 'reply', submit: null, answered: null });
+  expect(host.textContent).toContain('Team "A" today');
+  expect(host.textContent).not.toContain(hint);
 });
 
 test('an unused definition does not stop the block from drawing and is named under it', async () => {

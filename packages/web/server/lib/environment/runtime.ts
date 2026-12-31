@@ -6,6 +6,7 @@ import type { spawn as spawnProcess } from 'node:child_process';
 import { primaryWorktreeRootFromGitDir } from '../git/repository-root.js';
 import { isUserAction } from './refresh-scope.js';
 import { overlayEnvironment, parseEnvironmentOutput } from './variables.js';
+import { stripUiPasswordEnv } from '../ui-auth/password-env.js';
 import type { EnvironmentVariables, ProcessEnvironment } from './variables.js';
 import type { EnvironmentStore } from './store.js';
 
@@ -226,6 +227,7 @@ export const createEnvironmentRuntime = ({
     const generation = generationOf(projectId);
     const run = (async () => {
       const env = overlayEnvironment(commandBaseEnv(), readUserVariables());
+      stripUiPasswordEnv(env);
       const outcome = await runCommand({ spawn, command, cwd: root, env, timeoutMs: commandTimeoutMs });
       const variables = outcome.ok ? parseEnvironmentOutput(outcome.stdout, env) : null;
       const status: ProjectEnvironmentStatus = outcome.ok
@@ -286,6 +288,7 @@ export const createEnvironmentRuntime = ({
       const current = readProjectEntry(target.projectId);
       if (!current.agents || isEnterpriseMode() || current.command !== entry.command) return null;
       const variables = { ...fromCommand, ...current.variables };
+      stripUiPasswordEnv(variables);
       return Object.keys(variables).length > 0 ? variables : null;
     } catch (error) {
       warnOnce(`[environment] project variables not applied to an agent command: ${error instanceof Error ? error.message : 'unknown error'}`);

@@ -7,6 +7,7 @@ import { captureArtifacts } from './artifacts.js';
 import { sendMessage } from './messaging.js';
 import { claim, create, remember } from './queue.js';
 import { createPoolStore } from './store.js';
+import { createPoolRuntime } from './runtime.js';
 
 const model = 'provider/approved';
 const goal = { title: 'Release', goal: 'Test release', approvedModels: [model] };
@@ -23,6 +24,33 @@ afterEach(async () => {
   await rm(dir, { recursive: true, force: true });
 });
 
+it('recovers readable titles from old bodies, summaries, queue rows and individual details', () => {
+  const pool = create('owner', dir, { goal: 'Transfer projects between machines; preserve history.', approvedModels: [model], tasks: [
+    { key: 'move', brief: 'Task 1: move: Transfer the project files, preserving permissions.' },
+    { key: 'test', brief: 'Check transfer results.', title: 'Verify project history' },
+  ] });
+  store.transaction(save => save(pool));
+  const db = openOrchestrator(dir);
+  try {
+    db.run(`UPDATE pools SET body=json_remove(body,'$.title','$.tasks[0].title'), summary=json_remove(summary,'$.title')`);
+    db.run(`UPDATE pool_schedule SET plan=json_set(plan,'$.version',4), queue=json_set(queue,'$[0].title','Task 1')`);
+  } finally { db.close(); }
+  const titles = ['Transfer the project files', 'Verify project history'];
+  expect(store.owned('owner', true)[0].title).toBe('Transfer projects between machines');
+  expect(store.get(pool.poolId).tasks.map(t => t.title)).toEqual(titles);
+  expect(store.details('owner', pool.poolId).tasks.map(t => t.title)).toEqual(titles);
+  expect(store.details('owner', pool.poolId, 'move').title).toBe(titles[0]);
+});
+
+it('derives task titles without ids, numbered labels or cut words', () => {
+  const pool = create('owner', dir, { ...goal, tasks: [
+    { key: 'check', title: 'check', brief: 'ses_ab12 Перевірити перенесення проєкту. Додати звіт.' },
+    { key: 'b', title: 'taSK12', brief: 'Build a portable package for the desktop application including documentation.' },
+    { key: 'c', title: ' ', brief: 'Check Node.js support!' },
+  ] });
+  expect(pool.tasks.map(t => t.title)).toEqual(['Перевірити перенесення проєкту', 'Build a portable package for the desktop application', 'Check Node.js support']);
+});
+
 it('recovers dependencies and spend from the body of a squad with an older queue index', async () => {
   const fixture = JSON.parse(await readFile(new URL('./stored-pool.fixture.json', import.meta.url), 'utf8'));
   const { id, owner } = fixture.pools[0];
@@ -34,6 +62,7 @@ it('recovers dependencies and spend from the body of a squad with an older queue
     }
   } finally { db.close(); }
   expect(store.owned(owner)[0].poolId).toBe(id);
+  expect(store.owned(owner, true)[0]).toMatchObject({ updatedAt: expect.any(Number), issues: expect.any(Number) });
   expect(store.plans()[0].workers[0].resources).toEqual(['checkout']);
   const queue = store.details(owner, id, undefined, 'verify');
   expect(queue.tasks[0].spent.missing).toBe(true);
@@ -114,8 +143,8 @@ it('keeps reports private to task details and waits for a passing verifier', () 
     history: [{ ...interval, report: { ...report, knowledge: ['private'] } }] });
   store.transaction(save => save(pool));
   store.close();
-  expect(store.owned('owner')[0]).toMatchObject({ title: 'Release', accepted: 1, outcome: 'fail', summary: 'Test failed' });
-  expect(store.owned('owner')[0].followUps).toEqual([{ key: 'build', followUp }]);
+  expect(store.owned('owner')[0]).toMatchObject({ title: 'Release', accepted: 1, issues: 1, outcome: 'fail', summary: 'Test failed' });
+  expect(store.owned('owner')[0].followUps).toEqual([{ key: 'build', title: 'Build', followUp }]);
   const { tasks, details } = store.details('owner', pool.poolId, undefined, 'test');
   expect(tasks[2].waiting).toEqual(['test']);
   expect(tasks[1]).toMatchObject({ title: 'Tests', worker: 'qa', verifies: 'build', accepted: false, spent, outcome: 'fail' });
@@ -197,4 +226,38 @@ it('commits artifact bytes with the report and scopes reads to its owner and tas
   expect(read('owner', task.key).base64).toBe(captured[0]);
   expect(current.updates[0].summary).toBe('Tests ran');
   expect(current.updates[0]).not.toHaveProperty('knowledge');
+});
+
+it('reads a squad saved with area maps, budgets and landing, and runs a task stopped at its budget again', () => {
+  const pool = create('owner', dir, { ...goal, tasks: [{ key: 'build', brief: 'Build' }] });
+  claim(pool);
+  store.transaction(save => save(pool));
+  const db = openOrchestrator(dir);
+  try {
+    db.run(`UPDATE pools SET body=json_set(body,'$.tasks[0].area',json('["ui"]'),'$.tasks[0].budget',json('{"tokens":5}'),
+      '$.tasks[0].overBudget',2,'$.tasks[0].landing',json('{"id":"l","open":true}'),
+      '$.tasks[0].attempt.warnedAt',1,'$.tasks[0].attempt.resolution',json('{"decision":"limit","reason":"Spent"}'))`);
+  } finally { db.close(); }
+  const reopened = createPoolStore(dir);
+  try {
+    const [task] = reopened.get(pool.poolId).tasks;
+    expect(task.attempt.resolution).toEqual({ decision: 'retry', reason: 'Spent' });
+    for (const field of ['area', 'budget', 'overBudget', 'landing']) expect(task).not.toHaveProperty(field);
+    expect(reopened.active()).toHaveLength(1);
+    expect(reopened.details('owner', pool.poolId, undefined, 'build').details.key).toBe('build');
+  } finally { reopened.close(); }
+});
+
+it('keeps readable squads on the board when one stored record cannot be read', () => {
+  const good = create('owner', dir, { goal: 'Ship the installer', approvedModels: [model], tasks: [{ key: 'pack', brief: 'Pack it.' }] });
+  const broken = create('owner', dir, { goal: 'Move the settings', approvedModels: [model], tasks: [{ key: 'move', brief: 'Move it.' }] });
+  store.transaction(save => { save(good); save(broken); });
+  const db = openOrchestrator(dir);
+  try { db.run(`UPDATE pools SET body=json_set(body,'$.limit',99) WHERE id=?`, [broken.poolId]); } finally { db.close(); }
+  const runtime = createPoolRuntime({ dataDir: dir, changed() {}, machines: () => null, local: {} });
+  try {
+    const read = runtime.squads('owner');
+    expect(read.squads.map(({ pool }) => pool.poolId)).toEqual([good.poolId]);
+    expect(read.unread).toEqual(['Move the settings']);
+  } finally { runtime.shutdown(); }
 });

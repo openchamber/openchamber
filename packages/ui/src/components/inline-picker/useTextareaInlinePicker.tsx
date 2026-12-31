@@ -44,7 +44,8 @@ export function useTextareaInlinePicker(
     }, [field]),
     caretCoords: React.useCallback((position: number) => (field ? textareaCaretCoords(field, position) : null), [field]),
     getBounds: React.useCallback(() => field?.getBoundingClientRect() ?? null, [field]),
-    portalTarget: React.useCallback(() => field?.closest('[data-slot="dialog-content"], [role="dialog"]') ?? null, [field]),
+    portalTarget: React.useCallback(() => field?.closest('[data-inline-picker-host]')
+      ?? field?.closest('[data-slot="dialog-content"], [role="dialog"]') ?? null, [field]),
     rightToLeft: field ? isRightToLeft(field) : false,
   });
 

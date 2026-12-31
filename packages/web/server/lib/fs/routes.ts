@@ -23,8 +23,8 @@ import {
   createContentSearchRuntime,
 } from './content-search.js';
 import { isString } from '../shared/guards.js';
-import nodeFsPromises from 'node:fs/promises';
-import nodePath from 'node:path';
+import type nodeFsPromises from 'node:fs/promises';
+import type nodePath from 'node:path';
 import type nodeOs from 'node:os';
 import type { spawn as nodeSpawn } from 'node:child_process';
 import { spawnGit, type StartGit } from '../git-process/index.js';
@@ -108,7 +108,6 @@ interface WorkspaceContextOptions extends Omit<WorkspacePathOptions, 'baseDirect
 
 interface PreviewRoot { base: string; readRoot: string }
 interface DirectoryStatResult { path: string; isDirectory: boolean; realPath?: string; fileId?: string }
-const OUTSIDE_FILE_GRANT_TTL_MS = 10 * 60 * 1000;
 
 const PREVIEW_GRANT_IDLE_TTL_MS = 10 * 60 * 1000;
 const PREVIEW_GRANT_MAX_ENTRIES = 256;
@@ -161,29 +160,6 @@ const isOsPermissionError = (error: unknown): error is { code: 'EACCES' | 'EPERM
 const sendOsPermissionDenied = (res: Response, message: string) => (
   res.status(403).json({ error: message, reason: 'os-permission' })
 );
-
-export const mintOutsideFileGrant = async (targetPath: string, {
-  fsPromises = nodeFsPromises,
-  crypto = globalThis.crypto,
-}: {
-  fsPromises?: Pick<typeof nodeFsPromises, 'realpath' | 'stat'>;
-  crypto?: Pick<Crypto, 'randomUUID'>;
-} = {}) => {
-  const raw = targetPath.trim();
-  if (!raw) {
-    throw new Error('Path is required');
-  }
-  const canonicalPath = await fsPromises.realpath(raw);
-  const stats = await fsPromises.stat(canonicalPath);
-  if (!stats.isFile()) {
-    throw new Error('Outside file grants require a file path');
-  }
-  return {
-    path: canonicalPath,
-    outsideFileGrant: crypto.randomUUID(),
-    expiresAt: Date.now() + OUTSIDE_FILE_GRANT_TTL_MS,
-  };
-};
 
 const foldedPath = (value: string) => value.normalize('NFC').toLowerCase();
 

@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 
-import { composerTailInsetFor, recordComposerSlotHeight, resolveComposerTailInset, settleWorkingTailInset, workingTailInset } from './composerTailInset';
+import { composerTailInsetFor, recordComposerSlotHeight, recordRestedModelLine, resolveComposerTailInset, settleWorkingTailInset, workingTailInset } from './composerTailInset';
 
 describe('resolveComposerTailInset', () => {
     test('a resting composer reserves its height plus the gap', () => {
@@ -52,7 +52,51 @@ describe('recordComposerSlotHeight', () => {
     });
 });
 
+describe('a phone composer whose closed box hides the model line', () => {
+    const closed = 64;
+    const closedWithLine = 100;
+    const open = 152;
+
+    test('open, it keeps the transcript end as far away as a composer that always shows the line', () => {
+        // SAFETY: the column is only a WeakMap key here, so any object stands in for it.
+        const column = {} as HTMLElement;
+        // SAFETY: a WeakMap key too.
+        const always = {} as HTMLElement;
+        recordRestedModelLine(column);
+        expect(recordComposerSlotHeight(column, closed)).toEqual({ tailInset: 144, grown: false });
+        recordComposerSlotHeight(always, closedWithLine);
+        for (const height of [closedWithLine, open, 188, 260]) {
+            const expected = recordComposerSlotHeight(always, height).tailInset;
+            expect(recordComposerSlotHeight(column, height).tailInset).toBe(expected);
+            expect(recordComposerSlotHeight(column, height, false).tailInset).toBe(expected);
+            expect(composerTailInsetFor(column, height)).toBe(expected);
+        }
+        expect(recordComposerSlotHeight(column, closed).tailInset).toBe(144);
+    });
+
+    test('the open and close motion moves the transcript by what the inset changes', () => {
+        // SAFETY: the column is only a WeakMap key here, so any object stands in for it.
+        const column = {} as HTMLElement;
+        recordRestedModelLine(column);
+        const before = recordComposerSlotHeight(column, closed).tailInset;
+        const after = recordComposerSlotHeight(column, open).tailInset;
+        expect(composerTailInsetFor(column, open) - composerTailInsetFor(column, closed)).toBe(after - before);
+    });
+});
+
 describe('workingTailInset', () => {
+    test('the morph predicts the end move that closing the composer publishes during a turn', () => {
+        // SAFETY: the column is only a WeakMap key here, so any object stands in for it.
+        const column = {} as HTMLElement;
+        const publish = (height: number) => workingTailInset(column, recordComposerSlotHeight(column, height).tailInset, height, true);
+        publish(100);
+        settleWorkingTailInset(column);
+        const open = publish(148);
+        const predicted = composerTailInsetFor(column, 148) - composerTailInsetFor(column, 100);
+        expect(predicted).toBe(48);
+        expect(open - publish(100)).toBe(predicted);
+    });
+
     test('a send from a grown composer does not raise the end before the composer shrinks', () => {
         // SAFETY: the column is only a WeakMap key here, so any object stands in for it.
         const column = {} as HTMLElement;
@@ -82,7 +126,8 @@ describe('workingTailInset', () => {
         expect(workingTailInset(column, idle.tailInset, 160, true)).toBe(240);
         // Typing while the persistent strip is visible still uses the growth allowance.
         expect(recordComposerSlotHeight(column, 208, true, 32)).toEqual({ tailInset: 240, grown: true });
-        // Mobile morph prediction matches the published tail inset with the persistent strip.
+        // With no turn running, the morph's prediction matches the published inset.
+        workingTailInset(column, idle.tailInset, 160, false);
         expect(composerTailInsetFor(column, 208) - composerTailInsetFor(column, 160)).toBe(0);
         // Dropping the persistent strip restores the base resting height.
         expect(recordComposerSlotHeight(column, 128, true, 0)).toEqual({ tailInset: 208, grown: false });

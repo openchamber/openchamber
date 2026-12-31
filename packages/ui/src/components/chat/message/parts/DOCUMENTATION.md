@@ -17,8 +17,7 @@ Use this doc when you ask an agent to change tool/header/description behavior.
 - `ProgressiveGroup.tsx`
   - Contains `StaticToolRow`, the compact one-line row of a navigation tool.
     The file keeps the name of the grouped Activity block it used to hold.
-  - Contains static tool short description logic (`getToolShortDescription`).
-  - If you want to change how `read/grep/perplexity/webfetch/...` look in compact mode, edit here.
+  - Both renderers use `staticToolDetails.ts` for file targets, offsets and skill labels.
 
 - `ToolPart.tsx`
   - The entry of expandable tool rows (shell/edit/write/question/subagent + fallback). It only composes: it picks the row for the call (`BackgroundShellToolPartContent`, `SubagentToolPartContent`, `ShellToolPartContent` or `ToolPartContent`) and wraps it in `ToolPartErrorBoundary`.
@@ -39,6 +38,15 @@ Use this doc when you ask an agent to change tool/header/description behavior.
 - `toolPresentation.tsx`
   - Shared icon mapping for tool names (`getToolIcon`).
   - Used by `ProgressiveGroup.tsx`, `toolRow/ToolPartContent.tsx`, and `ToolOutputDialog.tsx`.
+  - A direct call matches the full name first, with dots read as underscores, so
+    `github.search` keeps the git icon. Only then does the last segment count,
+    and only when it names a real tool (`isKnownTool`): `runtime.read:2` is a
+    read, `notion.search` is not a file search. A Code Mode call passes
+    `scriptCall` and matches its full name alone, because there the part before
+    the dot is the tool's namespace and not a provider prefix.
+  - Row titles use `toolRowName`: `runtime.list_dir:2` reads "List dir". Tools
+    of the `opencode` namespace keep the raw name, since the last segment of
+    `opencode.session.rename` no longer identifies them.
   - Takes an optional extension rule (below) whose `icon` wins when the sprite carries it.
 
 - Tool names, per-tool input/metadata fields, and the row description are owned by `@/lib/opencode/tools`. Branch on its predicates (`isShellTool`, `isSubagentTool`, `isFileChangeTool`, ...) instead of comparing tool names here; v2 has no `state.title`, so a row's description comes from `toolDescription(tool, input, metadata)`. Every v2 built-in answers from its own input before its result lands: `patch` from the `*** Update File:` headers of its text until `metadata.files` arrives, `skill` from its `id`, and the `opencode.*` namespace tools (`session_rename`, `session_move`, `models`) from their title, directory or search; `getToolMetadata` resolves a namespaced name by its last segment.
@@ -362,7 +370,7 @@ use native `data-streamdown` markers.
 #### Why Markdown consumers use the lazy wrapper
 
 `markdownRendererLoader.ts` dynamically imports the renderer and its imports,
-including Streamdown, KaTeX and beautiful-mermaid with ELK.
+including Streamdown, KaTeX, Pele and the ASCII renderer with ELK.
 The web and mobile entry points start that import at boot without making the
 first render wait for it.
 Components take `MarkdownRenderer`, `SimpleMarkdownRenderer` or
@@ -452,8 +460,8 @@ tree, so the markup and its stylesheet are always the same version.
 
 #### Why Mermaid retains synchronous rendering and a separate viewer
 
-Completed Mermaid fences use beautiful-mermaid's synchronous renderer with the
-original 100-entry LRU, keyed by source and SVG/ASCII mode. Screen SVGs reference
+Completed Mermaid fences use Pele for SVG and beautiful-mermaid for ASCII with a
+100-entry LRU keyed by source, layout width and mode. Screen SVGs reference
 semantic CSS colors, so theme changes preserve geometry and the viewer's current
 viewBox. Downloads and offline rendering resolve those palette references to
 concrete theme colors on the original SVG, never the panned live DOM. Incomplete
@@ -931,7 +939,17 @@ native, unusable-patch and long-diagnostic cases.
   same-runtime credential renewal. Reconnection also checks the URL resolver
   identity because hidden providers can miss endpoint events.
 
-- `read` and `skill` are **static navigation tools** and render via `StaticToolRow`.
+- `read` and `skill` use compact navigation rows until a failure. A failed call
+  expands to show `state.error` even when the full result is unavailable.
+  Look up skill IDs and names separately in the transcript directory's catalog.
+  When the catalog has no path, Load Skill uses the metadata directory, then
+  `path`, `filePath` or `file_path` from the input. A folder implies `SKILL.md`;
+  a Markdown file opens directly. With no target, the skill stays plain text.
+  An input path under `~` gives no target: the home folder is the session
+  machine's. Files of a session on another machine open on that machine.
+  Reading `skills/<name>/SKILL.md` shows the book, “Read Skill” and the short
+  name. A custom tool title still wins. Opening the file preserves the read
+  offset. Work Status counts only loads, never reads.
   A `read` of an image adds a fullscreen icon after the title, placed and
   styled like the open icon of the edit rows; it opens the image with the files zone expanded beside the chat
   (`openContextFile` with `expanded`). Only web and desktop show it: VS Code
@@ -941,7 +959,8 @@ native, unusable-patch and long-diagnostic cases.
   - The row keeps the tool's name as its title. Once the envelope says the action succeeded, the description is the action's verb from the i18n map (`OPENCHAMBER_ACTION_VERB_KEYS`, "Remembered · Uses bun"); a running, failed, or unreadable call keeps the action's own name (`memory.save`), except that a call still running inside a script already has its verb. An action whose effect depends on its arguments or answer gets a label that is true for each case (`workflow.advance`, `folder.move`, `secret.run`). A history page leaves results out (`toolContentShells.ts`), so the row reads the action and outcome the server kept in the shell marker; without them every reloaded row fell back to `memory.save` until opened.
   - The expanded row draws the action's own view (`OpenChamberToolOutput.tsx`) when `hasOpenChamberView` finds a successful action it knows with the data that view reads; anything else keeps the neutral JSON views, so a changed answer never leaves the row empty. A failed call shows its error message as text. "Show the raw answer" switches to the JSON views.
   - A `browser.capture` view draws the saved screenshot through `GeneratedImages`; the image grant route allows it because the call's own result names it.
-  - A `lead.digest` write shows the changes in that call. Its result gives question and track IDs and a news count, so the view reads the input for the changed items. Reads and writes from before question cards carry the digest in the result and show that instead.
+  - `lead.brief` accepts file details alone and still reads the full text and individual work updates from older transcripts.
+  - A `lead.digest` write returns question IDs. The view reads the changed questions and suggestions from the call. Only historical writes that returned a news count show news from the input, since newer servers ignore that field. Reads and writes from before question cards carry the digest in the result.
   - What the call named (a pull request or issue, a page, a session) is a text row that brightens on hover, with no fill. A web address opens through `ChatExternalLink`, where a link in the chat's text goes: an issue or pull request in the Tracker, a page in the browser panel, as the link settings say. A session opens through the column's `openSession`, so a pinned chat opens it inside itself.
   - Each view ends with one row of quiet text actions (`QuietAction`: muted text that brightens on hover, no fill and no padding, so its icon lines up with the content and no negative margin pushes it out of the row's scroll box, which clips it): where to open what the call made ("Open in Memory", "Open Scheduled tasks"), then "Show the raw answer". An open action shows only where a panel opens beside the chat, never on a phone or in VS Code, and not for an entry the agent saved into or listed from another project, since the panel shows the chat's project.
   - Code Mode reports a call as completed even when the action failed. `script-calls.ts` checks the call's own versioned OpenChamber report and action before using a success verb. For one call a matching result envelope can confirm the action too. A bare `true` confirms nothing. `session.send` shows the target session and prompt from the input even if the script discarded the answer.
@@ -1048,7 +1067,20 @@ native, unusable-patch and long-diagnostic cases.
 - Tool-row title selection never opens a file or toggles the row. Nested buttons
   retain Enter and Space. Header quick-open and expanded file actions resolve
   their first changed line from the same patch.
-- Per-file totals win over a raw diff in a tool row's counts. A raw diff counts
+- A completed `edit` without diff metadata can carry its patch in `state.output`.
+  `lib/toolChanges.ts` checks for a complete single-file unified diff within
+  the preview limits before the renderer can repair loose hunk ranges. The row,
+  open actions and turn summary use the same result and the input file path.
+  VS Code receives the original patch because the preview normalizes line
+  endings and rewrites hunk headers. Only blank context lines that lost their
+  space get it back, since the editor's parser skips empty lines.
+  File mode lines, extra trailing newlines and those blank lines are valid. An
+  empty last line never completes a hunk, because it can be the final newline
+  of a cut patch.
+  The unchanged gaps between hunks must agree on both sides. Incomplete,
+  explicitly truncated or oversized output stays available as text without inferred counts.
+  That text keeps diff highlighting. Only output over the preview limits is shown plain and capped.
+- Per-file totals win over a raw metadata diff in a tool row's counts. A metadata diff counts
   every visible change once, even in a fragment shorter or longer than its hunk
   ranges. Code starting with `--` or `++` looks like a file header there, so the
   ranges only decide which of the two a line pair is; they never limit the count.
@@ -1154,8 +1186,8 @@ icon service. A globe represents sites without an icon.
 
 If task is: "change text shown near Read or Skill in compact mode":
 
-1. Edit `ProgressiveGroup.tsx` -> `getToolShortDescription(activity)`.
-2. Update the branch that handles `read` or `skill` in `StaticToolRow`.
+1. Check `getToolFilePath` and `getToolSkillEntries` in `staticToolDetails.ts`.
+2. Keep `StaticToolRow` and `engine/native/tools/staticToolRow.ts` in sync.
 3. Keep all other tool header/output behavior in `ToolPart.tsx` and `toolRow/`.
 4. Keep icon changes (if any) in `toolPresentation.tsx`.
 

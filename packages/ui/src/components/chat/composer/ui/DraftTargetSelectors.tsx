@@ -224,7 +224,7 @@ function DraftTargetSelectorsView(props: DraftTargetProps) {
         handleProjectChange(projectId);
     };
 
-    const pickAuto = useAutoMachineTarget(normalizePath(selectedProject.path), onDirectoryChange);
+    const machineState = useAutoMachineTarget(Boolean(onMachineChange && machineOptions.some(option => !option.isLocal && !option.unavailable)), selectedProject.kind === 'chat' ? null : normalizePath(selectedProject.path), onDirectoryChange);
 
     const handleMachineChange = (machineId: string) => {
         onMachineChange?.(machineId);
@@ -246,7 +246,8 @@ function DraftTargetSelectorsView(props: DraftTargetProps) {
                         setOpenPicker(open ? 'machine' : null);
                     }}
                     onSelect={handleMachineChange}
-                    onAuto={selectedProject.kind === 'chat' ? undefined : pickAuto}
+                    state={machineState}
+                    onAuto={selectedProject.kind === 'chat' ? undefined : machineState.pick}
                     onKeyDown={handlePickerKeyDown}
                     finalFocus={getFinalFocus}
                 />
@@ -557,7 +558,7 @@ export function MobileDraftTargetSheets(
 
     const [branchQuery, setBranchQuery] = React.useState('');
     const orderedProjects = useProjectsInSidebarOrder(projects, openPicker === 'project');
-    const pickAuto = useAutoMachineTarget(normalizePath(selectedProject.path), onDirectoryChange);
+    const machineState = useAutoMachineTarget(Boolean(onMachineChange && machineOptions.some(option => !option.isLocal && !option.unavailable)), selectedProject.kind === 'chat' ? null : normalizePath(selectedProject.path), onDirectoryChange);
     const {
         selectedMachineValue,
         selectedMachineOption,
@@ -587,7 +588,8 @@ export function MobileDraftTargetSheets(
                     options={machineOptions}
                     selectedValue={selectedMachineValue}
                     onSelect={onMachineChange}
-                    onAuto={selectedProject.kind === 'chat' ? undefined : pickAuto}
+                    state={machineState}
+                    onAuto={selectedProject.kind === 'chat' ? undefined : machineState.pick}
                 />
             ) : null}
             <ProjectPickerSheet

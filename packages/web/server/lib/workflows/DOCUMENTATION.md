@@ -177,7 +177,9 @@ workflow in `../session-knowledge/runtime.js` (`WORKFLOW_GUIDANCE`).
    `{ source: 'openchamber-workflow', runId, name, state }`, goes into the
    proposing session. A completed or failed run wakes it (`resume: true`); a
    declined or stopped one does not, because the user is the one who acted,
-   and neither does a triggered run (*Triggers*).
+   and neither does a triggered run (*Triggers*). For a lead, run results
+   stay on the board. A run ending checks the same one-time last-stop alarm
+   as a child finishing. A round that needs a decision still asks directly.
 
 `workflow.status` and `workflow.result` read a run's progress and any agent's
 full answer by key or session id; the agent can only reach runs its own
@@ -208,20 +210,17 @@ independent review when required by the repository.
 
 `agent(prompt, { target })` takes the target the agent tool's `session.create`
 takes, parsed by the same `parseWorkTarget` (`../nodes/delegation.ts`):
-`{ kind: 'node', node: '<id or name>' }`, `{ kind: 'auto' }`, or
+`{ kind: 'node', node: '<id or name>' }` or
 `{ kind: 'local' }`, which is the default. The router
 (`createWorkflowAgentRouter`) resolves it when the agent starts, through the
 hub's port (`../nodes/workflow-agents.ts`): the folder is the machine's
-project with the run folder's repository identity, and auto machine selection tries the same
-candidates as `session.create` does, this computer included. The placement is
+project with the run folder's repository identity. The placement is
 saved in the agent record as `node: { nodeId, name, directory }`, where
 `directory` is the machine's directory key; every later call for that agent
 (`followUp`, `attach`, `interrupt`, `readUsage`, `sessionGone`) is routed by
 that key, and a local agent's calls never leave this server. An agent that
 names `forkFrom` runs where the agent it forks ran, and refuses a `target`.
-The run records whether auto machine selection chose the placement separately
-from the machine key, so the agent's status can also report automatic placement
-on this computer.
+Unsupported targets fail before a session starts. Change the target in the saved workflow’s `agent()` call.
 
 On the machine, `../node-self/workflow-agents.ts` runs the machine's own
 `createWorkflowAgentSessions` with the hub as remote owner
@@ -264,17 +263,11 @@ or whose owner turned off this hub's agents, writes a failed turn under the
 same outbox ID. An already saved result wins; a disconnected machine stays
 pending.
 
-Every machine agent starts with `requireSlot`. A machine with no free slot
-answers `no_free_slot`; the router then tries the next Auto candidate, and
-when none is free waits ten seconds and asks again, until the run stops.
-Before falling back to this computer, the router clears the saved machine
-placement so later calls still go to the local session.
+`requireSlot` keeps older machines compatible. After `no_free_slot`, retry the named machine until stopped.
 The run's concurrency limit applies separately to each machine and to this
-computer. A refused start releases its permit before waiting for a machine
-slot, so a full machine cannot stall agents placed elsewhere.
-A machine agent stays queued while it waits for a slot and charges the
-run-wide start budget when the machine answers with its session; a local
-agent charges it when it begins making its session.
+computer. A refused start releases its permit before retrying. The run-wide
+start budget counts a remote agent when the machine returns its session
+and a local agent when it begins creating its session.
 
 Known residuals (double faults this code does not cover):
 
@@ -618,8 +611,8 @@ delivery-id header of a `generic` sender.
   the call with no fork and no prompt, and a run stopped during the read
   never forks. Everything after that — answers, schema follow-ups, stop,
   resume — works as for a fresh agent.
-- `parallel(tasks)` starts every task at once (the agent slots do the
-  queueing) and waits for all of them, takes at most 4096, and turns a task
+- `parallel(tasks)` starts every task at once (the run’s concurrency limit
+  queues agents) and waits for all of them, takes at most 4096, and turns a task
   that throws into null with a log line. `pipeline(items, ...stages)` runs each
   item through the stages on its own, each stage called as
   `(previous, item, index)`, with no wait between stages; a stage that throws
@@ -627,7 +620,7 @@ delivery-id header of a `generic` sender.
 - An agent with a phase moves `currentPhase` there when it starts, and a phase
   not in `meta.phases` joins `phases`, so a pipeline that files agents under
   phases shows its progress like a script that calls `phase()`.
-- The agent limit counts agents when they start (after their slot), so calls
+- The agent limit counts agents when they start, so calls
   still queued when a run stopped do not use up the limit for its resume.
 - An answer the answer tool accepted stands even if the agent's turn then
   ends in an error; only a stop of the run discards it.
@@ -738,6 +731,13 @@ delivery-id header of a `generic` sender.
   event is missed, such as across a reconnect of the event hub. An unknown
   status is never taken as the turn being over. Every squad worker waits for
   running background jobs (`../pools/DOCUMENTATION.md`), even after reporting.
+  The worker's own machine follows `waitingOn` or the jobs seen at idle.
+  If a job ends without a new turn, it gives the worker one check-in after
+  30 seconds. The job snapshot and message ID use the idle record of the
+  turn that submitted `waiting`. A reconnect retries the same check-in.
+  A later turn without a report cannot renew it. Once the jobs end, that
+  turn goes to the squad as a missing result. A failed job read leaves
+  the wait undecided.
   A wait without a run id reads `poolId` from the
   session's metadata.
 - An agent whose parent session cannot be read does not start, so it never runs

@@ -1711,7 +1711,7 @@ const dispatchDeepLink = (link) => {
           log.info('[electron] connect pairing deep-link declined by user');
           return;
         }
-        queueHostAction({ type: 'pairing', link: link.raw.trim() });
+        queueHostAction({ type: 'pairing', link: pairing.link });
       });
       return;
     }

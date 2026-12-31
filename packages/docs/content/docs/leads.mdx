@@ -29,7 +29,7 @@ Switch to **Activity** above the conversation to see background work, including 
 
 ## Follow the work in Overview
 
-Select **Open overview** above the conversation. The number beside it counts questions waiting for you.
+Select **Open overview** above the conversation. The number beside it counts questions waiting for you. On a phone, a pushpin with its own number opens the chat's pinned items.
 
 - **Active tasks** lists tasks still under way, and **Completed tasks** lists finished ones. Select a task, such as "Server routes", to see what changed, the results and related decisions. Return to **Overview** (or **Summary** on the phone) to see the rest.
 - **Agents** in a task lists the sessions that worked on it. Select one to read the conversation. The **Subagents** tab gives you a view across the lead's sessions.
@@ -54,7 +54,7 @@ Describe what you need in Chat. For most jobs, giving the lead the outcome is en
 - **Direct assignment**: "Fix the login timeout and show me the test that proves it." The session reports back automatically. If it's waiting for a check to finish, the lead can carry on with other work.
 - **Watch**: "Group routine reports every ten minutes, but bring up failures and decisions right away." A batch includes the last result. If you ask for interventions only, ordinary completions stay in Activity without waking the lead. Say when it should review them.
 - **Wait**: "Let me know once the build is ready for testing." For a condition it can check with a script, OpenChamber checks without calling a model each time. It wakes the lead once when the condition holds, the check fails or the wait expires.
-- **Squad**: "Keep a squad of three working through this queue, with one reviewer." Ask explicitly for a squad, a standing group of agents, and agree on models and roles. Agents take available tasks as dependencies clear. Open the Squad in Overview to see tasks and what's holding them up.
+- **Squad**: "Have a squad fix the import errors and verify the fix independently. Ask me before changing the file format." Agree on models and tell the lead what the squad can decide. A coordinator assigns work, answers questions and arranges checks. Open the squad in Overview to see whether it met the goal, what it checked and what remains. The tasks appear below the result. You can also specify the tasks yourself.
 - **[Workflow](/workflows/)**: "Review each package independently, then compare the findings." Use a workflow for a large batch of similar jobs. Agree on the plan and models for each phase. **For leads** under **Start runs without my approval** skips the separate confirmation click.
 
 ## Hand a session to a lead
@@ -63,7 +63,9 @@ Open the session's sidebar menu, pick **Hand to a lead** and choose the lead. On
 
 ## Get a strategic review
 
-Open **Settings** in Overview and turn on **Strategic review** for this lead. It's off by default. Every three hours of active work, the lead's model takes a fresh look at the brief, decisions and evidence without the conversation history. This uses additional model calls. The lead weighs the advice against the work so far. Turning it off pauses the clock and cancels a review in progress.
+Open **Settings** in Overview and turn on **Strategic review** for this lead. It's off by default. After every 3 hours the team is active, a fresh session of the lead's model checks how the work is organized and sends new advice to the lead. This uses additional model calls. If the brief is empty, the review waits for the lead to write it. Turning the switch off pauses the clock and cancels a review in progress.
+
+Open **Strategic review** beside **Brief** to read the latest review, even after you turn the switch off. Each suggestion explains what to change, why and how to check the result. You can open a cited session from its report. Advice goes privately to the lead and stays out of Chat.
 
 ## Leads that sleep
 

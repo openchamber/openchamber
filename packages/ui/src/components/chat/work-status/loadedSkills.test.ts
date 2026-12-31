@@ -8,8 +8,8 @@ const assistant = (id: string): AssistantMessage => ({
   id, sessionID, role: 'assistant', time: { created: 1 }, agent: 'build', providerID: 'p', modelID: 'm',
 });
 
-const skillCall = (messageID: string, callID: string, state: ToolState): Part => ({
-  id: `${messageID}:${callID}`, sessionID, messageID, type: 'tool', callID, tool: 'skill', state,
+const skillCall = (messageID: string, callID: string, state: ToolState, tool = 'skill'): Part => ({
+  id: `${messageID}:${callID}`, sessionID, messageID, type: 'tool', callID, tool, state,
 });
 
 const completed = (id: string, metadata: Record<string, string>): ToolState => ({
@@ -17,6 +17,55 @@ const completed = (id: string, metadata: Record<string, string>): ToolState => (
 });
 
 describe('selectLoadedSkills', () => {
+  test('only a completed skill call activates a skill, even when a read targets SKILL.md', () => {
+    expect(selectLoadedSkills([assistant('a')], { a: [
+      ...['read', 'antigravity.read', 'runtime.read:2'].map((tool) => skillCall('a', tool, {
+        ...completed('other', {}), input: { id: 'other', path: '/repo/skills/other/SKILL.md' },
+      }, tool)),
+      skillCall('a', 'load', completed('review', {}), 'runtime.skill:2'),
+    ] })).toEqual([{ id: 'review', name: 'review', directory: undefined }]);
+  });
+
+  test('a provider can report a file or directory in the skill input', () => {
+    const file = '/repo/skills/design/SKILL.md';
+    for (const [key, value, expected] of [
+      ['path', file, file],
+      ['filePath', '/repo/skills/design/', file],
+      ['file_path', 'C:\\repo\\skills\\design\\Guide.MD', 'C:/repo/skills/design/Guide.MD'],
+    ] as const) {
+      const [skill] = selectLoadedSkills([assistant('a')], { a: [skillCall('a', 'load', {
+        ...completed('design', {}), input: { id: 'design', name: 'Design', [key]: value },
+      }, 'antigravity.skill')] });
+      expect(skill.name).toBe('Design');
+      expect(resolveLoadedSkillTarget(skill, [])).toEqual({ kind: 'file', path: expected });
+    }
+  });
+
+  test('only identified loads count, and a missing catalog path falls back to the session directory', () => {
+    const skills = selectLoadedSkills([assistant('a')], { a: [
+      skillCall('a', 'anonymous', { ...completed('design', {}), input: { name: 'Design', path: 'other' } }),
+      skillCall('a', 'load', { ...completed('design', {}), input: { id: 'design', name: 'Design', path: 'skills/design' } }),
+    ] });
+    expect(skills).toHaveLength(1);
+    expect(resolveLoadedSkillTarget(skills[0], [{ id: 'design', name: 'Design', path: '' }], '/worktree'))
+      .toEqual({ kind: 'file', path: '/worktree/skills/design/SKILL.md' });
+  });
+
+  test('installed files and metadata take precedence over input, and virtual paths stay in Settings', () => {
+    const load = (path: string | number, metadata: Record<string, string> = {}) => selectLoadedSkills([assistant('a')], {
+      a: [skillCall('a', 'load', { ...completed('demo', metadata), input: { id: 'demo', path } })],
+    })[0];
+    const skill = load('/input', { directory: '/metadata' });
+    expect(resolveLoadedSkillTarget(skill, [])).toEqual({ kind: 'file', path: '/metadata/SKILL.md' });
+    expect(resolveLoadedSkillTarget(skill, [{ id: 'demo', name: 'Demo', path: '/installed.md' }]))
+      .toEqual({ kind: 'file', path: '/installed.md' });
+    expect(resolveLoadedSkillTarget(skill, [{ id: 'demo', name: 'Demo', path: '<built-in>' }]))
+      .toEqual({ kind: 'settings', name: 'Demo' });
+    for (const path of ['skill://demo', '<built-in>', ' ', 42, '~', '~/.agents/skills/demo', '~\\skills\\demo']) {
+      expect(resolveLoadedSkillTarget(load(path), [])).toEqual({ kind: 'settings', name: 'demo' });
+    }
+  });
+
   test('lists each skill once, where it first loaded, from every way a skill loads', () => {
     const messages: Message[] = [
       { id: 'u1', sessionID, role: 'user', time: { created: 1 }, skills: [{ id: 'attached', name: 'attached' }] },
@@ -71,6 +120,14 @@ describe('resolveLoadedSkillTarget', () => {
 
   test('an installed skill file opens by its path', () => {
     expect(resolveLoadedSkillTarget({ id: 'demo', name: 'demo' }, installed)).toEqual({ kind: 'file', path: '/p/.opencode/skills/demo/SKILL.md' });
+  });
+
+  test('a skill of a session on another machine opens on that machine', () => {
+    const root = '/nodes/a1b2c3d4e5f6';
+    const file = `${root}/home/u/skills/demo/SKILL.md`;
+    for (const inputPath of ['/home/u/skills/demo', 'skills/demo', file]) {
+      expect(resolveLoadedSkillTarget({ id: 'demo', name: 'demo', inputPath }, [], `${root}/home/u`)).toEqual({ kind: 'file', path: file });
+    }
   });
 
   test('a built-in skill opens in Settings under its installed name', () => {

@@ -2,6 +2,8 @@ import React from 'react';
 import { useRevertBarHidden } from '@/sync/revert-bar-visibility';
 import type { Part } from '@/lib/opencode/model';
 import { Icon } from '@/components/icon/Icon';
+import { ActivityItem } from './composer/ui/SessionActivity';
+import { useSessionActivity } from './composer/ui/activityDisclosure';
 import { Button, ButtonFeedback } from '@/components/ui/button';
 import { toast } from '@/components/ui';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
@@ -66,6 +68,7 @@ export const RevertedMessagesStrip: React.FC<RevertedMessagesStripProps> = React
     }, [descriptorOf, noTextContent, revertedState, t]);
 
     const takenBack = useRevertBarHidden(sessionId, revertedState.revertMessageID);
+    const activity = useSessionActivity();
 
     if (!sessionId || !revertedState.revertMessageID || items.length === 0 || takenBack) return null;
 
@@ -106,13 +109,23 @@ export const RevertedMessagesStrip: React.FC<RevertedMessagesStripProps> = React
         </Tooltip>
     );
 
+    if (activity && items.length > 1) return (
+        <ActivityItem kind="reverted" icon="arrow-go-back" label={t('chat.revertPopover.staged', { count: items.length })}
+            count={items.length} title={t('chat.revertPopover.title')} quick={restoreButton} groupAction={restoreButton}>
+            <div className="px-3 pb-1 typography-meta">
+                {items.map(item => <div key={item.id} dir="auto" className="truncate py-1">{item.text}</div>)}
+            </div>
+        </ActivityItem>
+    );
     if (items.length === 1) {
         return (
+            <ActivityItem kind="reverted" icon="arrow-go-back" label={t('chat.revertPopover.staged', { count: 1 })} count={1} quick={restoreButton}>
             <div role="group" className={`${ROW_CLASS} border-b border-edge`} aria-label={t('chat.revertPopover.title')}>
                 <Icon name="arrow-go-back" className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
                 <span className="min-w-0 flex-1 truncate typography-meta text-muted-foreground">{items[0].text}</span>
                 {restoreButton}
             </div>
+            </ActivityItem>
         );
     }
 

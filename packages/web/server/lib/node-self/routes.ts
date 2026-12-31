@@ -73,9 +73,9 @@ const refusedResult = (entry: OutboxEntry): OutboxEntry[] => {
   return [{ ...entry, text: '', metadata: { ...entry.metadata, state: 'error', outcome } }];
 };
 
-export function registerNodeSelfRoutes(app: Application, { readStatus, readProjects, readSidebar, chatsRoots = () => [], isActiveClientToken, hubOf, agentsOff, outbox, writeSlotSetting, writeIcon }: {
+export function registerNodeSelfRoutes(app: Application, { readStatus, readProjects, readSidebar, chatsRoots = () => [], isActiveClientToken, hubOf, agentsOff, outbox, writeIcon }: {
   writeIcon: (icon: MachineIcon) => Promise<void>;
-  readStatus: () => Promise<NodeStatus>;
+  readStatus: (confirm?: boolean) => Promise<NodeStatus>;
   readProjects: () => Promise<NodeProject[]>;
   readSidebar: () => Promise<NodeSidebar>;
   chatsRoots?: () => readonly string[];
@@ -83,7 +83,6 @@ export function registerNodeSelfRoutes(app: Application, { readStatus, readProje
   hubOf: (req: Request) => Promise<HubCaller | null>;
   agentsOff: ReadAgentsOff;
   outbox: DispatchOutboxStore;
-  writeSlotSetting: (total: number) => Promise<void>;
 }) {
   const refusesBearer = async (req: Request, res: Response) => {
     const token = getBearerTokenFromRequest(req);
@@ -109,7 +108,7 @@ export function registerNodeSelfRoutes(app: Application, { readStatus, readProje
     if (await refusesBearer(req, res)) return;
     try {
       res.setHeader('Cache-Control', 'no-store');
-      res.json(await readStatus());
+      res.json(await readStatus(req.query.confirm === '1'));
     } catch (error) {
       res.status(500).json({ error: error instanceof Error ? error.message : 'The status could not be read' });
     }
@@ -160,10 +159,9 @@ export function registerNodeSelfRoutes(app: Application, { readStatus, readProje
   app.put(`${NODE_SELF_ROUTE}/slots`, express.json({ limit: '4kb' }), (req, res) => asHub(req, res, async () => {
     const parsed = slotsSchema.safeParse(req.body);
     if (!parsed.success) {
-      res.status(400).json({ error: 'Slots are a whole number from 1 to 64', code: 'invalid_request' });
+      res.status(400).json({ error: 'Expected a whole number from 1 to 64', code: 'invalid_request' });
       return;
     }
-    await writeSlotSetting(parsed.data.total);
     res.json({ slots: (await readStatus()).slots });
   }));
 }

@@ -74,6 +74,7 @@ import { sidebarSectionsI18n } from './sidebar-sections.i18n';
 import { worktreeArchiveI18n } from './worktree-archive.i18n';
 import { operatorChildrenI18n } from './operator-children.i18n';
 import { leadI18n } from './lead.i18n';
+import { leadBoardI18n } from './leadBoard.i18n';
 import { squadI18n } from './squad.i18n';
 import { syncedItemsI18n } from './synced-items.i18n';
 import { omniSearchI18n } from './omni-search.i18n';
@@ -120,6 +121,15 @@ import { tooltipsPanelI18n } from './tooltips-panel.i18n';
 import { tooltipsChatI18n } from './tooltips-chat.i18n';
 
 export const dict = {
+  'chat.activity.title': 'Session activity',
+  'chat.activity.titleMore': 'Session activity, {count} more',
+  'chat.activity.status': 'Status details',
+  'chat.activity.permission': 'Permission',
+  'chat.activity.question': 'Question',
+  'chat.activity.queue': '{count} queued',
+  'chat.activity.jobs': '{count} running',
+  'chat.activity.done': 'Looks done',
+  'chat.activity.review': 'Ready for review',
   'agents.builtin.build': 'Build',
   'agents.builtin.plan': 'Plan',
   'agents.builtin.general': 'General',
@@ -320,6 +330,7 @@ export const dict = {
   ...worktreeArchiveI18n.en,
   ...operatorChildrenI18n.en,
   ...leadI18n.en,
+  ...leadBoardI18n.en,
   ...squadI18n.en,
   ...syncedItemsI18n.en,
   ...omniSearchI18n.en,
@@ -497,8 +508,6 @@ export const dict = {
   'mobile.menu.instances': 'Machines',
   'mobile.menu.update': 'Update',
   'mobile.menu.settings': 'Settings',
-  'mobile.sessions.empty.noProjectsTitle': 'No projects yet',
-  'mobile.sessions.empty.noProjectsDescription': 'Add a project to start chatting with your code.',
   'mobile.sessions.newChat': 'New chat',
   'mobile.sessions.editOrder': 'Reorder projects',
   'mobile.sessions.doneEditing': 'Done',
@@ -745,8 +754,7 @@ export const dict = {
   'sessions.sidebar.footer.actions.updateApp': 'Update app',
   'sessions.sidebar.empty.noSessions.title': 'No sessions yet',
   'sessions.sidebar.empty.noSessions.description': 'Create your first session to start coding.',
-  'sessions.sidebar.empty.noProjects.title': 'No projects yet',
-  'sessions.sidebar.empty.noProjects.description': 'Add a project to start coding.',
+  'sessions.sidebar.empty.noProjects.description': 'Choose a folder with your code.',
   'sessions.sidebar.empty.noMatches.title': 'No matching sessions',
   'sessions.sidebar.empty.noMatches.description': 'Try a different title or branch.',
   'sessions.sidebar.activity.chatsTitle': 'Chats',
@@ -1964,6 +1972,9 @@ export const dict = {
   'chat.prWatch.status.failed': 'a check failed',
   'chat.prWatch.status.waking': 'waking the agent',
   'chat.prWatch.actions.stop': 'Stop watching',
+  'chat.prWatch.status.open': 'no check results',
+  'chat.prWatch.status.unknown': 'waiting for the first result',
+  'chat.prWatch.actions.stopOne': 'Stop watching {reference}',
   'chat.prWatch.actions.stopAll': 'Stop all',
   'chat.prWatch.toast.stopFailed': 'Could not reach the server to stop watching. Try again.',
   'chat.extensionWait.title': 'Waiting on {title}',
@@ -3555,6 +3566,7 @@ export const dict = {
   'chat.permissionCard.summary.grep': "Search file contents",
   'chat.permissionCard.summary.webfetch': "Open a web page",
   'chat.permissionCard.summary.websearch': "Search the web",
+  'chat.tool.readSkill': 'Read Skill',
   'chat.permissionCard.summary.skill': "Load a skill",
   'chat.permissionCard.summary.tool': "Use {tool}",
   'chat.permissionCard.summary.inPath': "in {path}",

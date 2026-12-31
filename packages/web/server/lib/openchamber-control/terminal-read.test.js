@@ -44,7 +44,8 @@ describe('terminal.list', () => {
   it('lists the session folder by default and an explicit directory instead', async () => {
     const { action, runtime } = setup();
 
-    await expect(action('terminal.list', {}, '/repo')).resolves.toEqual({ terminals: [terminal] });
+    await expect(action('terminal.list', {}, '/repo')).resolves.toEqual({ terminals: [{ ...terminal, terminalId: 'term-1' }] });
+    await expect(action('terminal.read', { terminalId: 'term-1' }, '/repo')).resolves.toEqual(terminal);
     expect(runtime.listTerminals).toHaveBeenCalledWith({ directory: '/repo' });
 
     await action('terminal.list', { directory: '  /elsewhere  ' }, '/repo');

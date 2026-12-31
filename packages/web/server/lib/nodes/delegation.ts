@@ -2,6 +2,7 @@ import { z } from 'zod';
 
 import type { JsonObject } from '../event-stream/contracts.js';
 import { isJsonObject } from '../event-stream/guards.js';
+import { isString } from '../shared/guards.js';
 import { OpenChamberControlError } from '../openchamber-control/error.js';
 import type { ControlInput } from '../openchamber-control/contracts.js';
 import type { Delegations } from './delegations.js';
@@ -12,8 +13,10 @@ import { nodeKeyOf, parseNodeKey } from './paths.js';
 import type { NodeRecord, NodeRoute } from './registry.js';
 import { parseJsonOrNull, readAnswerText, type StreamAnswer, type StreamRequest } from './transport.js';
 
-export type WorkTarget = { kind: 'local' } | { kind: 'node'; node: string } | { kind: 'auto' };
-export type ResolvedTarget = { kind: 'local' } | { kind: 'node'; nodeId: string; name: string; chosenBy: 'caller' | 'auto' };
+import { rejectAutomaticTarget } from './agent-target.js';
+
+export type WorkTarget = { kind: 'local' } | { kind: 'node'; node: string };
+export type ResolvedTarget = { kind: 'local' } | { kind: 'node'; nodeId: string; name: string; chosenBy: 'caller' };
 
 const targetSchema = z.object({ kind: z.string() }).passthrough();
 const nodeTargetSchema = z.object({ kind: z.literal('node'), node: z.string().trim().min(1) });
@@ -21,14 +24,15 @@ const nodeTargetSchema = z.object({ kind: z.literal('node'), node: z.string().tr
 export const parseWorkTarget = (value: ControlInput['target']): WorkTarget | null => {
   if (value === undefined || value === null) return null;
   const parsed = targetSchema.safeParse(value);
-  if (!parsed.success) throw new OpenChamberControlError('target is an object: { kind: "local" }, { kind: "node", node: "<machine id or name>" } or { kind: "auto" }', 400);
-  if (parsed.data.kind === 'local' || parsed.data.kind === 'auto') return { kind: parsed.data.kind };
+  rejectAutomaticTarget(value);
+  if (!parsed.success) throw new OpenChamberControlError('target is an object: { kind: "local" } or { kind: "node", node: "<machine id or name>" }', 400);
+  if (parsed.data.kind === 'local') return { kind: parsed.data.kind };
   if (parsed.data.kind === 'node') {
     const node = nodeTargetSchema.safeParse(value);
     if (!node.success) throw new OpenChamberControlError('target { kind: "node" } names the machine: { kind: "node", node: "<machine id or name>" }; machines.list lists them', 400);
     return node.data;
   }
-  throw new OpenChamberControlError(`target.kind ${JSON.stringify(parsed.data.kind)} is unknown: use local, node or auto`, 400);
+  throw new OpenChamberControlError(`target.kind ${JSON.stringify(parsed.data.kind)} is unknown: use local or node`, 400);
 };
 
 const CONTROL_TIMEOUT_MS = 120_000;
@@ -48,7 +52,7 @@ const forwardedCreateSchema = z.object({
   goalTokenBudget: z.number().optional().catch(undefined),
 });
 
-type MachineCreateInput = z.infer<typeof forwardedCreateSchema> & { directory: string; requireSlot?: true; remoteOwner?: { sessionId: string; ownWork?: false; returnResult?: false; chosenByAuto?: true } };
+type MachineCreateInput = z.infer<typeof forwardedCreateSchema> & { directory: string; remoteOwner?: { sessionId: string; ownWork?: false; returnResult?: false; authority?: string; teamRules?: string } };
 
 export const RESULT_PENDING_NOTE = 'The session runs on that machine in the background. Its answer will be delivered to you automatically as a message when its turn ends, and you will continue from there; every later answer of it comes the same way until it is archived. Do not poll, sleep, or call session.messages to wait for it; carry on with other work or end your turn.';
 export const RESULT_NOT_SCHEDULED = { status: 'not-scheduled', note: 'The machine did not dispatch the prompt, so no answer is scheduled for this request.' } as const;
@@ -160,14 +164,13 @@ export function createDelegation({ host, delegations, readIdentity, holderOf, is
     return (holderOf(sessionId) ?? nodeId) !== nodeId || delegations.nodeOf(sessionId) !== null;
   };
 
-  const start = async ({ node, chosenBy, parentSessionId, input, contextDirectory, owned, requireSlot }: {
+  const start = async ({ node, parentSessionId, input, contextDirectory, owned, bindWake }: {
+    bindWake?: ((item: string) => void) | undefined;
     node: NodeRecord;
-    chosenBy: 'caller' | 'auto';
     parentSessionId: string | null;
     input: ControlInput;
     contextDirectory: string | null;
     owned: boolean;
-    requireSlot: boolean;
   }) => {
     const hasPrompt = z.string().trim().min(1).safeParse(input.prompt).success;
     const returnResult = input.returnResult === true || (owned && input.returnResult === undefined && hasPrompt);
@@ -175,17 +178,17 @@ export function createDelegation({ host, delegations, readIdentity, holderOf, is
     if (returnResult && !hasPrompt) throw new OpenChamberControlError('returnResult on another machine requires prompt', 400);
     const directory = await folderOn(node, input, contextDirectory);
     const forwarded: MachineCreateInput = { ...forwardedCreateSchema.parse(input), directory };
-    if (requireSlot) forwarded.requireSlot = true;
     if ((owned || returnResult) && parentSessionId) {
       forwarded.remoteOwner = { sessionId: parentSessionId };
+      if (owned && isString(input.authority)) forwarded.remoteOwner.authority = input.authority;
+      if (owned && input.teamRules) forwarded.remoteOwner.teamRules = input.teamRules;
       if (!owned) forwarded.remoteOwner.ownWork = false;
       if (!returnResult) forwarded.remoteOwner.returnResult = false;
-      if (chosenBy === 'auto') forwarded.remoteOwner.chosenByAuto = true;
     }
     await delegations.load();
     const created = createdSchema.safeParse(await control(node.id, 'session.create', forwarded));
     if (!created.success) throw new OpenChamberControlError(`${node.name} answered the new session in a shape this hub does not read`, 502);
-    const target: ResolvedTarget = { kind: 'node', nodeId: node.id, name: node.name, chosenBy };
+    const target: ResolvedTarget = { kind: 'node', nodeId: node.id, name: node.name, chosenBy: 'caller' };
     const answer = { ...created.data, directory: nodeKeyOf(node.id, created.data.directory), workDirectory: created.data.directory, target };
     const started = { partial: true, partialAction: 'session-created', sessionId: created.data.sessionId, directory: answer.directory };
     if (await isKnownSession(node.id, created.data.sessionId)) {
@@ -199,6 +202,7 @@ export function createDelegation({ host, delegations, readIdentity, holderOf, is
     if (!scheduled) record.returnResult = false;
     if (forwarded.title) record.title = forwarded.title;
     try {
+      if (scheduled) bindWake?.(`${node.id}:${created.data.sessionId}`);
       await delegations.add(record);
     } catch (error) {
       throw new OpenChamberControlError(`The session started on ${node.name}, but this hub could not record it, so it will not nest under you: ${error instanceof Error ? error.message : String(error)}`, 500, started);

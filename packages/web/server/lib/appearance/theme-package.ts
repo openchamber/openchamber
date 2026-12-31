@@ -3,6 +3,7 @@ import type fs from 'node:fs/promises';
 import type nodePath from 'node:path';
 import { z } from 'zod';
 import type { JsonValue } from '../shared/json-values.js';
+import { stripImageMetadata } from './image-metadata.js';
 import { openZipArchive, writeStoredZip } from './theme-archive.js';
 import { BACKGROUND_IMAGE, FONT_FILE, THEME_FONT_SLOTS, themeBackgroundImage, withThemeBackgroundImage, type ThemeAssetKind, type ThemeFontFiles } from './theme-assets.js';
 
@@ -10,7 +11,9 @@ export const THEME_PACKAGE_MAX_BYTES = 48 * 1024 * 1024;
 const PACKAGE_LIMITS = { maxFileBytes: 16 * 1024 * 1024, maxTotalBytes: THEME_PACKAGE_MAX_BYTES, maxEntries: 16 };
 const THEME_ID = /^[a-z0-9][a-z0-9._-]{0,79}$/i;
 const PACKAGE_ASSET = (id: string) => new RegExp(`^${id.replace(/[.]/g, '\\.')}-(?:background|ui|code)-[0-9a-f]{8}\\.(?:png|jpe?g|webp|woff2?|ttf|otf)$`, 'i');
-const DOWNLOAD_HOST = /(?:^|\.)openchamber\.dev$/;
+const DOWNLOAD_SITE = 'openchamber.dev';
+const DOWNLOAD_API = 'api.openchamber.dev';
+const PUBLISHED_PACKAGE = /^\/v1\/gallery\/themes\/[a-f0-9-]{36}\/(?:install|download)\.octheme$/;
 const fileErrorSchema = z.object({ code: z.string() });
 
 export class ThemePackageError extends Error {
@@ -232,7 +235,8 @@ export const createThemePackages = <Listed extends ListedTheme>({ fsPromises, pa
       } catch {
         throw new ThemePackageError('source', 400);
       }
-      if (url.protocol !== 'https:' || !DOWNLOAD_HOST.test(url.hostname) || url.port || url.username || url.password) throw new ThemePackageError('source', 400);
+      const published = url.hostname === DOWNLOAD_SITE || (url.hostname === DOWNLOAD_API && PUBLISHED_PACKAGE.test(url.pathname));
+      if (url.protocol !== 'https:' || !published || url.port || url.username || url.password) throw new ThemePackageError('source', 400);
       return url;
     };
     let url = trusted(value);
@@ -289,7 +293,8 @@ export const createThemePackages = <Listed extends ListedTheme>({ fsPromises, pa
       if (files.some((file) => file.name === name)) return true;
       const asset = await readAsset(name, kind);
       if (!asset) return false;
-      files.push({ name, data: asset.bytes });
+      const data = kind === BACKGROUND_IMAGE ? Buffer.from(stripImageMetadata(asset.bytes)) : asset.bytes;
+      files.push({ name, data });
       return true;
     };
     const backgroundImage = themeBackgroundImage(theme);

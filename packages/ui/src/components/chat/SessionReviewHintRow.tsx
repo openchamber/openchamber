@@ -1,5 +1,6 @@
 import React from 'react';
 import { Icon } from '@/components/icon/Icon';
+import { ActivityItem } from './composer/ui/SessionActivity';
 import { Button } from '@/components/ui/button';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useI18n } from '@/lib/i18n';
@@ -31,10 +32,8 @@ export const SessionReviewHintRow: React.FC<SessionReviewHintRowProps> = React.m
     openContextSurface(directory, 'walkthrough');
   };
 
-  return (
-    <div className="flex oc-composer-row items-center gap-2 border-b border-edge ps-3 pe-1.5">
-      <Icon name="file-edit" className="size-3.5 shrink-0 text-muted-foreground" />
-      <span className="min-w-0 flex-1 truncate typography-meta text-muted-foreground">{t('chat.work.reviewHint.text')}</span>
+  const actions = (
+    <>
       <Tooltip>
         <TooltipTrigger asChild>
           <Button
@@ -65,7 +64,16 @@ export const SessionReviewHintRow: React.FC<SessionReviewHintRowProps> = React.m
         </TooltipTrigger>
         <TooltipContent side="top" sideOffset={6}>{t('contextTooltips.chat.walkthrough')}</TooltipContent>
       </Tooltip>
-    </div>
+    </>
+  );
+  return (
+    <ActivityItem kind="offer" icon="file-edit" label={t('chat.activity.review')} title={t('chat.work.reviewHint.text')} quick={actions}>
+      <div className="flex oc-composer-row items-center gap-2 border-b border-edge ps-3 pe-1.5">
+        <Icon name="file-edit" className="size-3.5 shrink-0 text-muted-foreground" />
+        <span className="min-w-0 flex-1 truncate typography-meta text-muted-foreground">{t('chat.work.reviewHint.text')}</span>
+        <div className="oc-row-actions contents">{actions}</div>
+      </div>
+    </ActivityItem>
   );
 });
 

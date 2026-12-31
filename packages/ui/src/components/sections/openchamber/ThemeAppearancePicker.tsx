@@ -15,6 +15,10 @@ import {
 } from '../shared/SettingsSection';
 import { ThemeImportButton } from './ThemeImportButton';
 import { useThemePackageInstaller } from './useThemePackageInstaller';
+import { useThemeGalleryPublisher } from './useThemeGalleryPublisher';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import { useManagedByText } from '@/hooks/useManagedByText';
+import { useEnterpriseMode } from '@/stores/useEnterprisePolicyStore';
 import { downloadThemePackage, isThemePackageFile } from '@/lib/theme/themePackage';
 import { saveFile } from '@/components/chat/message/parts/saveFile';
 import { ThemeSchematic, type ThemeSchematicLayout } from './ThemeSchematic';
@@ -56,6 +60,7 @@ export function ThemeAppearancePicker() {
   const { t, direction } = useI18n();
   const { isMobile } = useDeviceInfo();
   const installer = useThemePackageInstaller();
+  const publisher = useThemeGalleryPublisher();
   const [dropping, setDropping] = React.useState(false);
   const dropHandlers = {
     onDragOver: (event: React.DragEvent) => {
@@ -187,6 +192,7 @@ export function ThemeAppearancePicker() {
         headerAction={<ThemeImportButton installer={installer} />}
       >
         {installer.dialog}
+        {publisher.dialog}
         <div className="relative space-y-3" {...dropHandlers}>
           {dropping ? (
             <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center rounded-[var(--oc-radius-tile)] border border-dashed border-primary bg-background px-4 text-center typography-ui-label text-foreground">
@@ -237,6 +243,7 @@ export function ThemeAppearancePicker() {
             touch={isMobile}
             onSelect={selectTheme}
             onPreview={setPreviewId}
+            onPublish={publisher.publish}
           />
         </div>
       </SettingsSection>
@@ -252,10 +259,13 @@ interface ThemeListProps {
   touch: boolean;
   onSelect: (theme: Theme) => void;
   onPreview: (id: string | null) => void;
+  onPublish: (id: string, name: string) => void;
 }
 
-function ThemeList({ themes, emptyText, selectedId, ariaLabel, touch, onSelect, onPreview }: ThemeListProps) {
+function ThemeList({ themes, emptyText, selectedId, ariaLabel, touch, onSelect, onPreview, onPublish }: ThemeListProps) {
   const { t } = useI18n();
+  const publishingBlocked = useEnterpriseMode();
+  const managedBy = useManagedByText();
   const { deleteImportedTheme, customThemeIds } = useThemeSystem();
   const [deletingId, setDeletingId] = React.useState<string | null>(null);
   const [focusedId, setFocusedId] = React.useState<string | null>(null);
@@ -431,6 +441,28 @@ function ThemeList({ themes, emptyText, selectedId, ariaLabel, touch, onSelect, 
                 >
                   <Icon name="download" className="size-4" />
                 </Button>
+              ) : null}
+              {deletable ? (
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      tabIndex={-1}
+                      className={cn('size-6', publishingBlocked && 'cursor-default opacity-50')}
+                      aria-disabled={publishingBlocked || undefined}
+                      aria-label={t('settings.themePackage.publish.label', { name: label })}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        if (publishingBlocked) toast.info(managedBy);
+                        else onPublish(id, label);
+                      }}
+                    >
+                      <Icon name="upload-cloud-2" className="size-4" />
+                    </Button>
+                  </TooltipTrigger>
+                  <TooltipContent>{publishingBlocked ? managedBy : t('settings.themePackage.publish.label', { name: label })}</TooltipContent>
+                </Tooltip>
               ) : null}
               {deletable ? (
                 <Button

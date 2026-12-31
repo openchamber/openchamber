@@ -13,6 +13,16 @@ import { POOL_REPORT, createFakeOpenCode } from '../workflows/agent-session.test
 
 const goal = { goal: 'Inspect the release', approvedModels: ['provider/approved'] };
 
+it('keeps omitted fields on an attempted verifier and updates only inherited models', () => {
+  const pool = create('owner', '/project', { ...goal, tasks: [
+    { key: 'a', brief: 'Author' }, { key: 'b', brief: 'Check', role: 'verify', resources: ['cli'], verifies: 'a' },
+  ] });
+  pool.tasks[1].attempts = 1;
+  mutate(pool, 'squad.configure', { tasks: [{ key: 'b', brief: 'New check' }], approvedModels: ['provider/new'] });
+  expect(pool.tasks[1]).toMatchObject({ role: 'verify', verifies: 'a', resources: ['cli'], brief: 'New check' });
+  expect(pool.roles.every(r => r.model === 'provider/new')).toBe(true);
+});
+
 it('scopes the queue and evidence to one owner and retains machine routing after settlement', async () => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'pool-'));
   const store = createPoolStore(dir);
@@ -67,7 +77,9 @@ it('keeps complete facts past 512, preserves first provenance and pages from the
     const { poolId } = pool;
     const recent = store.latest(poolId);
     expect(recent.newest).toBe(524);
-    expect(recent.facts.map(f => f.text)).toEqual(knowledge.slice(-recent.facts.length));
+    expect(recent.facts.length).toBeGreaterThan(3);
+    expect(recent.facts.map(f => f.text.slice(0, 800))).toEqual(knowledge.slice(-recent.facts.length).map(text => text.slice(0, 800)));
+    expect(JSON.stringify(recent.facts).length).toBeLessThan(5100);
     const next = claim(pool, new Map(), () => recent);
     expect(next.attempt.prompt).toContain(JSON.stringify(recent));
     const one = store.page(poolId, knowledgeInput.parse({ query: 'FIRST', limit: 20 }));
@@ -178,7 +190,7 @@ it('keeps a committed reservation and model across reload and rolls back a rejec
     expect(second.latest(pool.poolId).facts).toEqual([]);
     expect(restored.tasks[0].attempt.fence).toBe(attempt.fence);
     expect(claim(restored, new Map([["checkout", { poolId: pool.poolId, key: "a" }]]))).toBeUndefined();
-    expect(projection(restored).running).toBe(1);
+    expect(projection(restored).running).toBe(0);
     expect(() => mutate(restored, 'squad.configure', { roles: [{ name: 'execute', model: 'other/model' }] })).toThrow(/not approved/);
   } finally {
     first.close();
@@ -292,13 +304,13 @@ it('holds the claim and its resources while the worker waits for its command, un
   opencode.state.jobs = [opencode.job()];
   opencode.endTurn('Waiting for the tests');
   await opencode.turnHeld();
-  expect(await act('squad.status')).toMatchObject({ running: 1, free: 1, tasks: [{ state: 'running', resources: ['checkout'] }] });
-  expect(open('ses_owner')).toMatchObject([{ running: 1, free: 1 }]);
+  expect(await act('squad.status')).toMatchObject({ running: 0, limit: 8, tasks: [{ state: 'running', resources: ['checkout'] }] });
+  expect(open('ses_owner')).toMatchObject([{ running: 0, limit: 8 }]);
   expect(open('ses_other')).toEqual([]);
   Object.assign(opencode.state, { cancelFails: true, removeFails: true });
   await act('squad.stop');
   await vi.waitFor(() => expect(opencode.state.removed.length).toBeGreaterThan(1));
-  expect(await act('squad.status')).toMatchObject({ state: 'stopping', running: 1 });
+  expect(await act('squad.status')).toMatchObject({ state: 'stopping', running: 0 });
   opencode.state.cancelFails = false;
   await vi.waitFor(async () => expect(await act('squad.status')).toMatchObject({ state: 'stopped', tasks: [{ state: 'cancelled' }] }));
   expect(open('ses_owner')).toEqual([]);

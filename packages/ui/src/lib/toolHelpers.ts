@@ -117,6 +117,8 @@ const TOOL_METADATA: Record<string, ToolMetadata> = {
     }
   };
 
+export const isKnownTool = (name: string): boolean => Object.hasOwn(TOOL_METADATA, name) || name === 'generate_video';
+
 function formatUnknownToolDisplayName(toolName: string): string {
   return toolName
     .trim()
@@ -386,6 +388,7 @@ export function getLanguageFromExtension(filePath: string): string | null {
     'sum': 'text',
 
     'rs': 'rust',
+    'blood': 'blood',
 
     'swift': 'swift',
 

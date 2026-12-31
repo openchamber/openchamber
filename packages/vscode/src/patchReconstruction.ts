@@ -95,27 +95,33 @@ export const isFileDeletionPatch = (patch: string): boolean => {
 };
 
 export const reconstructOriginalContentFromPatch = (modifiedContent: string, patch: string): string | null => {
-  const hunks = parseUnifiedDiffHunks(patch);
+  const preserveLineEndings = patch.includes('\r\n') && /^@@ [^\r\n]*\n/m.test(patch);
+  const hunks = parseUnifiedDiffHunks(patch, preserveLineEndings);
   if (hunks.length === 0) {
     return null;
   }
 
-  const lines = modifiedContent.split('\n');
-  const prefix = detectStrippedIndent(lines.map((line) => line.replace(/\r$/, '')), hunks) ?? '';
+  const eol = !preserveLineEndings && modifiedContent.includes('\r\n') ? '\r\n' : '\n';
+  const lines = modifiedContent.split(eol);
+  const endsWithNewline = lines.at(-1) === '';
+  if (endsWithNewline) lines.pop();
+  const prefix = detectStrippedIndent(lines, hunks) ?? '';
   for (let index = hunks.length - 1; index >= 0; index -= 1) {
     const hunk = hunks[index];
     if (!hunk) {
       continue;
     }
-    const startIndex = Math.max(0, hunk.newStart - 1);
     const replaceCount = hunk.newLines.length;
+    const startIndex = replaceCount === 0 ? hunk.newStart : Math.max(0, hunk.newStart - 1);
     const oldLines = prefix
       ? hunk.oldLines.map((line) => (isBlank(line) ? line : prefix + line))
       : hunk.oldLines;
     lines.splice(startIndex, replaceCount, ...oldLines);
   }
 
-  return lines.join('\n');
+  const last = hunks[hunks.length - 1];
+  if (lines.length && !last.oldEndsWithoutNewline && (last.newEndsWithoutNewline || endsWithNewline)) lines.push('');
+  return lines.join(eol);
 };
 
 const joinLines = (lines: string[], endsWithoutNewline: boolean): string =>

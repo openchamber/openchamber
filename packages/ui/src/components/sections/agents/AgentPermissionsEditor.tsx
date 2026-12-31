@@ -42,11 +42,13 @@ import {
 import type { WriteAgent } from './useAgentOverride';
 
 
+const KEY_WORDS = new Map([['opencode', 'OpenCode'], ['openchamber', 'OpenChamber'], ['api', 'API']]);
+
 const formatKeyLabel = (key: string): string =>
   key
     .split(/[_-]/)
     .filter(Boolean)
-    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+    .map((part) => KEY_WORDS.get(part) ?? part.charAt(0).toUpperCase() + part.slice(1))
     .join(' ');
 
 const PATTERN_HINT_ACTIONS: ReadonlySet<string> = new Set([
@@ -60,6 +62,7 @@ const PATTERN_HINT_ACTIONS: ReadonlySet<string> = new Set([
   'skill',
   'subagent',
   'external_directory',
+  'opencode_api',
 ]);
 
 const EMPTY_KEY: KeyState = { effect: null, patterns: [] };

@@ -225,8 +225,7 @@ test('picker confirmation keeps its source draft when context resolves after A t
     await act(async () => selectSession('session-a'));
     await act(async () => { await new Promise((resolve) => requestAnimationFrame(resolve)); });
     const view = composerView(container);
-    // A reopened draft comes back selected; End puts the caret after its text.
-    await act(async () => view.dispatch({ selection: { anchor: view.state.doc.length } }));
+    // A reopened draft comes back with the caret after its text, so typing goes on from there.
     await act(async () => view.dispatch(view.state.replaceSelection('please review')));
     expect(view.state.doc.toString()).toBe(`${issue.url} please review`);
   });

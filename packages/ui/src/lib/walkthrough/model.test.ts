@@ -1,6 +1,7 @@
 import { describe, expect, test as it } from 'bun:test';
 import { buildWalkthroughView, groupHunksByFile, mergeRunPatch, summarizeHunkFiles, walkthroughFileIdentity, walkthroughLegacyPaths } from './model';
 import type { WalkthroughHunk, WalkthroughResult } from './types';
+import { resolveCitation } from './story';
 
 const hunk = (id: string, path: string, overrides: Partial<WalkthroughHunk> = {}): WalkthroughHunk => ({
   id,
@@ -110,6 +111,16 @@ describe('a routine note saved under git\'s text for a file', () => {
 });
 
 describe('groupHunksByFile', () => {
+  it('keeps citations in diff order when the review starts with the later edit', () => {
+    const item = result({ hunks: [hunk('a', 'color.ts'), hunk('b', 'color.ts', { newStart: 100 })] });
+    item.walkthrough!.chapters[0].stops[0].hunkIds = ['b', 'a'];
+    const view = buildWalkthroughView(item)!;
+    expect(resolveCitation(['h2', 'h1'], { h1: 'a', h2: 'b' }, view.hunksById)?.map(h => h.newStart)).toEqual([1, 100]);
+  });
+  it('keeps staged and working versions of the same line in separate runs', () => {
+    const runs = groupHunksByFile([hunk('a', 'color.ts', { scope: 'staged' }), hunk('b', 'color.ts', { scope: 'working' })]);
+    expect(runs.map(run => run.hunks.map(entry => entry.id))).toEqual([['a'], ['b']]);
+  });
   it('coalesces consecutive hunks from the same file only', () => {
     const runs = groupHunksByFile([
       hunk('a', 'src/a.ts'),

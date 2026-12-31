@@ -1,9 +1,9 @@
 import { POOL_CALL_NAMES_HOOK } from './pool-call-names.js';
 import { SUBAGENT_CONTEXT_HOOK } from '../dispatch-results/subagent-context.js';
 import { LEAD_COMPACTION_HOOK } from '../session-lead/agent-tool-plugin.js';
+import { LEAD_POLICY_HOOK } from '../session-lead/lead-policy.js';
 import { REPORT_TOOL, WORKFLOW_ANSWER_TOOL } from '../openchamber-control/actions.js';
 import { toolNamespaces } from './card-tools.js';
-import { INTERIM_NOTE_HOOK } from './interim-note.js';
 import { SQUAD_REPORT_HOOK } from './gated-tools.js';
 import { MODEL_REQUEST_HOOKS } from '../opencode/model-request-hooks.js';
 import {
@@ -94,7 +94,8 @@ ${allEntries.image}      }`,
     `      if (enabled.workflow) {\n${allEntries.workflow}      }`,
   ];
 
-  const hooksSetup = `    const gateControlTools = async (draft) => {
+  const hooksSetup = `${LEAD_POLICY_HOOK}
+    const gateControlTools = async (draft) => {
       const gated = ${JSON.stringify([WORKFLOW_ANSWER_TOOL, REPORT_TOOL])}.filter((name) => draft.tools && Object.hasOwn(draft.tools, name))
       if (gated.length === 0) return
       const session = await ctx.session.get({ sessionID: draft.sessionID }).catch(() => null)
@@ -110,7 +111,7 @@ ${allEntries.image}      }`,
         if (resolveConnection()?.tools.knowledge) notePlanSaves(draft)
       })
       await ctx.session.hook(name, gateControlTools)
-    }${INTERIM_NOTE_HOOK}
+    }
     await ctx.session.hook("prompt", (event) => {
       if (!resolveConnection()) return
       if (isAgentPrompt(event.metadata)) return

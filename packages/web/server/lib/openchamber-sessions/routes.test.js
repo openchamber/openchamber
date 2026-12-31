@@ -1677,7 +1677,7 @@ describe('openchamber session routes', () => {
     const released = vi.fn();
     const unregister = vi.fn(async () => undefined);
     const children = createRemoteChildren({
-      reserveSlot: async () => ({ bind: () => {}, release: released }),
+      trackStart: async () => ({ bind: () => {}, release: released }),
       register: async () => ({ id: 'dispatch-test' }),
       unregister,
     });
@@ -2628,7 +2628,7 @@ describe('openchamber session routes', () => {
 
     it.each([
       { sender: 'ses_root', restores: true, reports: true },
-      { sender: 'ses_root', returnResult: false, restores: true, reports: false },
+      { sender: 'ses_root', returnResult: false, restores: true, reports: true },
       { sender: 'ses_other', restores: false, reports: false },
     ])('resumes an archived ownWork child only for its owner: %j', async ({ sender, returnResult, restores, reports }) => {
       const worker = {
@@ -2680,6 +2680,15 @@ describe('openchamber session routes', () => {
       expect(response.body).toMatchObject({ action: 'send', sessionId: 'ses_root', promptDispatched: true });
       expect(restoredIds()).toEqual(['ses_root']);
     });
+  });
+
+  it('binds the wake to the new fork before dispatch and skips the prompt if binding fails', async () => {
+    const { sessionService } = createApp();
+    const payload = { directory: '/repo/app', prompt: 'Carry on', model: 'openai/gpt-5.5', agent: 'build' };
+    const bind = vi.fn(() => { throw new Error('Could not save wake'); });
+    await expect(sessionService.fork('ses_source', payload, bind)).rejects.toThrow('Could not save wake');
+    expect(bind).toHaveBeenCalledWith('ses_fork');
+    expect(sessionPromptMock).not.toHaveBeenCalled();
   });
 
   it('forks from a message, dispatches the prompt, and emits the new session', async () => {

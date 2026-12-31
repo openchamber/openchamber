@@ -7,6 +7,7 @@ import type { poolStatus } from './status.js';
 
 const readMore = 'Read full reports and evidence with squad.result and squad:{key,attempt?}. For pages use squad:{after:0,limit:5} and continue with the returned after while hasMore.';
 export const resultInput = z.strictObject({
+  all: z.literal(true).optional(),
   key: z.string().min(1).max(96).optional(), attempt: z.number().int().positive().optional(),
   after: z.number().int().nonnegative().optional(), limit: z.number().int().min(1).max(200).optional(),
 }).refine(q => !q.attempt || (q.key && q.after === undefined && q.limit === undefined), 'Use attempt with a task key and no pagination');
@@ -16,7 +17,8 @@ function evidenceFor(item: Item, attempt?: number) {
   if (attempt && !history && (attempt !== item.attempts || item.attempt)) throw new OpenChamberControlError('No report for this attempt', 404);
   const report = history ? history.report : item;
   return { key: item.key, attempt: attempt ?? item.attempts, outcome: history ? history.outcome : item.outcome,
-    summary: report?.summary, evidence: report?.evidence, findings: report?.findings, artifacts: report?.artifacts };
+    summary: report?.summary, evidence: report?.evidence, findings: report?.findings, artifacts: report?.artifacts,
+    closedByOwner: history ? undefined : item.closed };
 }
 
 export function taskInputs(pool: Pool, item: Item) {
@@ -50,7 +52,7 @@ export function resultLabel(task: Item) {
     if (task.outcome === 'fail') return 'completed, negative verdict';
     if (task.outcome === 'partial') return 'completed, partial result';
   }
-  return `${task.outcome ?? task.state}${task.accepted === false ? ', unaccepted' : ''}`;
+  return `${task.outcome ?? task.state}${task.closed ? ', closed by the owner' : task.accepted === false ? ', unaccepted' : ''}`;
 }
 
 export function completionNote(pool: Pool) {
@@ -86,7 +88,7 @@ function page<T>(rows: T[], after = 0, limit = 200) {
 
 type TaskStatus = ReturnType<typeof poolStatus>['tasks'][number];
 function fullTask(item: Item, status: TaskStatus) {
-  const { attempt, machine: _machine, ...task } = item;
+  const { attempt, machine: _machine, resources: _resources, ...task } = item;
   return { ...task, ...status, brief: item.brief, acceptance: item.acceptance, summary: item.summary,
     question: item.question, progress: attempt?.updates?.at(-1), truncated: false };
 }
@@ -112,7 +114,7 @@ export function taskResults(pool: Pool, statuses: TaskStatus[], query: z.infer<t
     const record = evidenceFor(item, attempt);
     const row = item.history?.find(entry => entry.attempt === attempt);
     const selected = row ? {
-      title: task.title, role: task.role, brief: task.brief, acceptance: task.acceptance,
+      title: task.title, role: task.role, brief: task.brief, authority: task.authority, acceptance: task.acceptance,
       attempts: item.attempts, worker: row.worker, model: row.model, machine: row.machine, sessionId: row.sessionId,
       startedAt: row.startedAt, finishedAt: row.finishedAt, spent: row.spent, context: row.context, history: [row], ...record,
       waitingFor: undefined,

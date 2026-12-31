@@ -34,6 +34,12 @@ export interface WalkthroughStop {
   observations?: WalkthroughObservation[];
 }
 
+export interface WalkthroughEdge {
+  from: string;
+  to: string;
+  when: string;
+}
+
 export interface WalkthroughChapter {
   id: string;
   title: string;
@@ -48,6 +54,9 @@ export interface WalkthroughRoutineNote {
 }
 
 export interface Walkthrough {
+  story?: string;
+  references?: Record<string, string>;
+  diagram?: WalkthroughEdge[];
   title: string;
   focus: string;
   chapters: WalkthroughChapter[];

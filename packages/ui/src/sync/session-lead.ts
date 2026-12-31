@@ -1,5 +1,6 @@
 import { z } from "zod"
 
+import { isVSCodeRuntime } from "@/lib/desktop"
 import { nodeIdOfLocation, spaceIdOfLocation } from "@/lib/locations/location"
 import { opencodeClient } from "@/lib/opencode/client"
 import { ascendingId } from "@/lib/opencode/ids"
@@ -52,8 +53,9 @@ export async function sendLeadReply(sessionId: string, directory: string, reply:
   const isCurrentVisit = captureRuntimeInstance()
   const answered = reply.answers.flatMap(({ id, at }) => (id && at !== undefined ? [answeredQuestionKey({ id, at })] : []))
   const messageId = ascendingId("msg")
+  const keepsQueue = !isVSCodeRuntime()
   try {
-    await postLeadAction("lead.answer", { sessionId, messageId, add: answered, reply }, directory, isCurrentVisit)
+    if (keepsQueue) await postLeadAction("lead.answer", { sessionId, messageId, add: answered, reply }, directory, isCurrentVisit)
     if (!isCurrentVisit()) throw new Error("Runtime changed before sending the answer")
     await commitStagedRevert(sessionId, directory)
     if (!isCurrentVisit()) throw new Error("Runtime changed before sending the answer")
@@ -66,7 +68,7 @@ export async function sendLeadReply(sessionId: string, directory: string, reply:
       metadata: { [LEAD_ANSWER_METADATA_KEY]: reply },
     })
   } catch (error) {
-    if (isCurrentVisit()) {
+    if (keepsQueue && isCurrentVisit()) {
       const reconcile = async () => {
         const response = await requestLeadAction("lead.answer", { sessionId, messageId, remove: answered }, directory, isCurrentVisit).catch(() => null)
         if (!response || response.status >= 500) return null
@@ -82,7 +84,7 @@ export async function sendLeadReply(sessionId: string, directory: string, reply:
     }
     throw error
   }
-  if (isCurrentVisit()) await postLeadAction("lead.answer", { sessionId, messageId, confirm: true }, directory, isCurrentVisit).catch(() => undefined)
+  if (keepsQueue && isCurrentVisit()) await postLeadAction("lead.answer", { sessionId, messageId, confirm: true }, directory, isCurrentVisit).catch(() => undefined)
 }
 
 function retryAnswerRollback(nodeId: string | null, spaceId: string | null, reconcile: () => Promise<boolean | null>) {

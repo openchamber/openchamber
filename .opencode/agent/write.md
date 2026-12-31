@@ -25,7 +25,7 @@ permissions:
 ## Where things go
 
 - **Product docs** live in `packages/docs/content/docs/*.mdx` (English, the source of truth). Every page has `title` and `description` frontmatter and a place in `packages/docs/sidebar.config.json`; follow `packages/docs/CONTRIBUTING.md` for pages, sections, and translations. Translations under `content/docs/<locale>/` mirror the English filenames and are written in that language. Read prose edits in context. Run `bun run docs:validate` for changes to MDX structure, navigation, links or locale coverage.
-- **UI strings** belong to `locale-ui-patterns`: load it and follow its rules for keys, catalogs, and every locale.
+- For **UI strings**, follow `openchamber-ui-guidance` and its localization reference for keys, catalogs, and every locale.
 - **Release notes** go only to `changelog/unreleased.md`, and only when the maintainer asked for the changelog; then follow the `update-changelog` skill.
 - **Comments, posts, and messages for someone to send** come back as text in your report, each in a code block ready to copy, written as the maintainer.
 

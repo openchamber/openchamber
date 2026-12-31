@@ -1,3 +1,5 @@
+import { MachineStateLine } from '@/components/machine-work/MachineStateLine';
+import { useMachineList } from '@/hooks/useMachineList';
 import { MachineIcon } from '@/components/icon/MachineIcon';
 import { openMachineWorkDialog } from '@/components/machine-work/machineWorkDialogState';
 import { useMachines } from '@/hooks/useMachines';
@@ -15,6 +17,7 @@ export function SessionMachineMoveItems({ Item, directory, source, projectLabel,
 }) {
   const { t } = useI18n();
   const machines = useMachines();
+  const { activityFor } = useMachineList();
   const nodes = useNodesStore((state) => state.nodes);
   const holding = new Set(nodeProjectsOn(nodes, directory).map(({ node }) => node.id));
   const section = t('machineWork.move.otherMachines');
@@ -24,7 +27,7 @@ export function SessionMachineMoveItems({ Item, directory, source, projectLabel,
       {source && (
         <Item onClick={() => openMachineWorkDialog({ kind: 'move-session', sessionId, title, source, machineId: 'local' })}>
           <MachineIcon nodeId={null} className="me-1 h-4 w-4" />
-          {t('settings.machines.thisComputer')}
+          <span>{t('settings.machines.thisComputer')}<MachineStateLine activity={activityFor(null)} /></span>
         </Item>
       )}
       {machines.filter((machine) => machine.id !== source).map((machine) => {
@@ -40,7 +43,9 @@ export function SessionMachineMoveItems({ Item, directory, source, projectLabel,
             }
           }}>
             <MachineIcon nodeId={machine.id} className="me-1 h-4 w-4" />
-            <span dir="auto" className="min-w-0 truncate">{machine.name || t('sessions.sidebar.grouping.machineUnnamed')}</span>
+            <span dir="auto" className="min-w-0 truncate">{machine.name || t('sessions.sidebar.grouping.machineUnnamed')}
+              <MachineStateLine activity={unavailable ? undefined : activityFor(machine.id)} />
+            </span>
             {unavailable || missing ? <span className="ms-auto shrink-0 typography-micro text-muted-foreground">
               {[missing ? t('machineWork.move.projectMissing') : null, unavailable ? t('machineWork.picker.offline') : null].filter(Boolean).join(' · ')}
             </span> : null}

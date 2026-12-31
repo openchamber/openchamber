@@ -53,7 +53,7 @@ The standard table's `/issues/update` edits an issue's title and body (`PATCH /i
 
 ## Enterprise mode
 
-Gitea is a new destination for a token and for what the user writes into a pull request, issue or comment, all at an origin the user entered. GitLab instances are not gated by enterprise mode, and Gitea follows the same rule: a user-initiated action toward a service the user connected is outside the mode today (`enterprise-boundary` skill). Whether enterprise mode should gate self-hosted source-control providers, or pin allowed instances, is an open product question for the maintainer, and it applies to GitLab equally.
+Gitea is a new destination for a token and for what the user writes into a pull request, issue or comment, all at an origin the user entered. GitLab instances are not gated by enterprise mode, and Gitea follows the same rule: a user-initiated action toward a service the user connected is outside the mode today (`security-boundaries` skill). Whether enterprise mode should gate self-hosted source-control providers, or pin allowed instances, is an open product question for the maintainer, and it applies to GitLab equally.
 
 ## Verified against live instances
 

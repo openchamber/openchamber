@@ -98,14 +98,11 @@ Como máximo traballan 8 axentes á vez, e unha execución inicia como máximo 2
 
 ## Executar axentes noutras máquinas
 
-Primeiro [engade a máquina](/gl/remote-instances/) e [prepara alí o proxecto do workflow](/gl/projects-on-machines/). No script, nomea a máquina tal como aparece en **Axustes → Máquinas**, ou usa a selección automática de máquina para escoller a máquina apta con máis prazas libres para axentes. Este ordenador tamén pode ser apto.
+Primeiro [engade a máquina](/gl/remote-instances/) e [prepara alí o proxecto do workflow](/gl/projects-on-machines/). No script, nomea a máquina tal como aparece en **Axustes → Máquinas**.
 
 ```js
 const readme = await agent('Summarize README.md.', {
   target: { kind: 'node', node: 'studio' },
-})
-const license = await agent('Summarize LICENSE.', {
-  target: { kind: 'auto' },
 })
 ```
 

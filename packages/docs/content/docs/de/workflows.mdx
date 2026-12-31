@@ -98,14 +98,11 @@ Höchstens 8 Agenten arbeiten gleichzeitig, und ein Lauf startet über alle sein
 
 ## Agenten auf anderen Rechnern starten
 
-[Füge den Rechner hinzu](/de/remote-instances/) und [richte das Projekt dort ein](/de/projects-on-machines/). Gib im Skript `agent(prompt, { target: { kind: 'node', node: 'studio' } })` mit dem Namen aus **Maschinen** an. Mit `target: { kind: 'auto' }` wählt OpenChamber den geeigneten Rechner mit den meisten freien Agentenplätzen. Auch dieser Computer kommt infrage. Das ist die **Automatische Maschinenwahl**.
+[Füge den Rechner hinzu](/de/remote-instances/) und [richte das Projekt dort ein](/de/projects-on-machines/). Gib im Skript `agent(prompt, { target: { kind: 'node', node: 'studio' } })` mit dem Namen aus **Maschinen** an.
 
 ```js
 const readme = await agent('Summarize README.md.', {
   target: { kind: 'node', node: 'studio' },
-})
-const license = await agent('Summarize LICENSE.', {
-  target: { kind: 'auto' },
 })
 ```
 

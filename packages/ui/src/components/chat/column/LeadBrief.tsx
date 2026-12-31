@@ -11,7 +11,19 @@ const responseSchema = z.object({ sessionId: z.string(), brief: z.string().nulla
 
 export function LeadBrief({ sessionId, directory }: { sessionId: string; directory: string }) {
   const { t } = useI18n();
-  const [content, setContent] = React.useState<string | null>();
+  return <LeadDocument sessionId={sessionId} directory={directory} action="lead.readBrief" schema={responseSchema}
+    label={t('lead.brief')} error={t('filesView.error.readFileFailed')}>
+    {({ brief }) => brief?.trim() ? <SimpleMarkdownRenderer content={brief} enableFileReferences={false} />
+      : <p className="text-muted-foreground">{t('chat.toolPart.openchamber.lead.briefEmpty')}</p>}
+  </LeadDocument>;
+}
+
+export function LeadDocument<T extends { sessionId: string }>({ sessionId, directory, action, schema, label, error, children }: {
+  sessionId: string; directory: string; action: 'lead.readBrief' | 'lead.readReview'; schema: z.ZodType<T>;
+  label: string; error: string; children: (data: T) => React.ReactNode;
+}) {
+  const { t } = useI18n();
+  const [content, setContent] = React.useState<T>();
   const [failed, setFailed] = React.useState(false);
   const request = React.useRef<AbortController | null>(null);
   const abort = React.useCallback(() => request.current?.abort(), []);
@@ -22,28 +34,27 @@ export function LeadBrief({ sessionId, directory }: { sessionId: string; directo
     try {
       const response = await runtimeFetch('/api/openchamber/control', {
         method: 'POST', signal, directory, headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ action: 'lead.readBrief', input: { sessionId } }),
+        body: JSON.stringify({ action, input: { sessionId } }),
       });
-      if (!response.ok) throw new Error(`Brief: ${response.status}`);
-      const data = responseSchema.parse(await response.json());
+      if (!response.ok) throw new Error(`${action}: ${response.status}`);
+      const data = schema.parse(await response.json());
       if (data.sessionId !== sessionId) throw new Error('Unexpected lead');
       if (signal.aborted) return;
-      setContent(data.brief);
+      setContent(data);
       setFailed(false);
     } catch {
       if (!signal.aborted) setFailed(true);
     }
-  }, [sessionId, directory]);
-  const reload = useLeadReads(sessionId, directory, useLeadVisible(), read, abort, 'lead-brief-changed');
+  }, [sessionId, directory, action, schema]);
+  const reload = useLeadReads(sessionId, directory, useLeadVisible(), read, abort,
+    action === 'lead.readBrief' ? 'lead-brief-changed' : 'lead-overview-changed');
   return (
-    <article data-lead-document="" aria-label={t('lead.brief')} className="typography-ui">
+    <article data-lead-document="" aria-label={label} className="typography-ui">
       {failed ? <div role="status" className="flex items-center gap-2 text-muted-foreground">
-        {t('filesView.error.readFileFailed')}
+        {error}
         <Button size="xs" variant="outline" onClick={reload}>{t('contextPanel.preview.actions.retry')}</Button>
       </div> : null}
-      {content?.trim() ? <SimpleMarkdownRenderer content={content} enableFileReferences={false} />
-        : failed ? null : content === undefined ? <Spinner className="size-4" />
-          : <p className="text-muted-foreground">{t('chat.toolPart.openchamber.lead.briefEmpty')}</p>}
+      {content ? children(content) : failed ? null : <Spinner className="size-4" />}
     </article>
   );
 }

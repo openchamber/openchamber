@@ -44,6 +44,7 @@ import { UnreviewedFilesToggle } from '../UnreviewedFilesToggle';
 import { WalkthroughBlocker } from './WalkthroughBlocker';
 import { WalkthroughStages } from './WalkthroughStages';
 import { WalkthroughStream } from './WalkthroughStream';
+import { ReadingMode, WalkthroughStory } from './WalkthroughStory';
 import { WalkthroughToc } from './WalkthroughToc';
 import {
   WalkthroughBanners,
@@ -57,6 +58,7 @@ import {
 } from './WalkthroughControls';
 import { MENU_GROUP_LABEL_CLASS, openWalkthroughGuide } from './walkthroughAction';
 import { useWalkthroughReview } from './useWalkthroughReview';
+import { useWalkthroughPublish } from './useWalkthroughPublish';
 import { WALKTHROUGH_HEADER_FIT, WALKTHROUGH_HEADER_PICKER_ATTRIBUTE } from './walkthroughHeaderFit';
 import { useWalkthroughReviewedFiles } from './useWalkthroughReviewedFiles';
 import { useToolbarFit } from '@/components/views/useDiffToolbarFit';
@@ -266,6 +268,7 @@ export const WalkthroughView = ({ directory: rootDirectory, visible = true }: Wa
     revision: JSON.stringify([sourceRevision, prPushRevision]),
   });
   const { view } = review;
+  const publication = useWalkthroughPublish(directory, target, review);
   const [unreviewedOnly, setUnreviewedOnly] = useState(false);
   const walkthroughState = useWalkthroughReviewedFiles({
     directory,
@@ -275,10 +278,10 @@ export const WalkthroughView = ({ directory: rootDirectory, visible = true }: Wa
   });
 
   const findInWalkthrough = useWalkthroughFind({
-    view,
+    view: review.story ? null : view,
     hiddenPaths: unreviewedOnly ? walkthroughState.reviewedPaths : undefined,
     renderSideBySide,
-    visible,
+    visible: visible && !review.story,
     rootRef,
     selectStop: review.handleSelectStop,
     markStopActive: review.handleActiveStopChange,
@@ -323,6 +326,7 @@ export const WalkthroughView = ({ directory: rootDirectory, visible = true }: Wa
 
   return (
     <ChangeRequestReviewContext.Provider value={changeRequestReview}>
+    {publication.dialog}
     <div ref={rootRef} data-find-surface="" className="flex h-full min-h-0 flex-col">
       <ContextPanelHeaderToolbar>
       <header
@@ -495,14 +499,14 @@ export const WalkthroughView = ({ directory: rootDirectory, visible = true }: Wa
             </TooltipContent>
           </Tooltip>
 
-          <WalkthroughExportMenu review={review} className="walkthrough-header__option" />
+          <WalkthroughExportMenu review={review} onPublish={publication.open} className="walkthrough-header__option" />
           {headerOffersGeneration && (
             <>
               <WalkthroughLanguagePicker review={review} className="walkthrough-header__option max-w-40" />
               <WalkthroughModelPicker review={review} className="walkthrough-header__option walkthrough-header__model h-7 min-w-0 max-w-48" />
             </>
           )}
-          {view && (
+          {view && !review.story && (
             <>
               <Tooltip>
                 <TooltipTrigger asChild>
@@ -549,7 +553,7 @@ export const WalkthroughView = ({ directory: rootDirectory, visible = true }: Wa
               labelClassName="walkthrough-header__label"
             />
           )}
-          {view && <UnreviewedFilesToggle compact enabled={unreviewedOnly} onChange={setUnreviewedOnly} />}
+          {view && !review.story && <UnreviewedFilesToggle compact enabled={unreviewedOnly} onChange={setUnreviewedOnly} />}
           <Popover.Root open={moreOpen} onOpenChange={setMoreOpen}>
             <Tooltip disabled={moreOpen}>
               <TooltipTrigger asChild>
@@ -573,14 +577,15 @@ export const WalkthroughView = ({ directory: rootDirectory, visible = true }: Wa
               <Popover.Positioner side="bottom" align="end" sideOffset={4} className="z-50">
                 <Popover.Popup
                   aria-label={t('walkthrough.options.title')}
-                  className={cn(dropdownMenuPopupClass, 'w-64 max-w-[calc(100vw-2rem)] p-3')}
+                  className={cn(dropdownMenuPopupClass, 'w-64 max-w-[calc(100vw-2rem)] max-h-[var(--available-height)] overflow-y-auto p-2.5')}
                 >
                   <WalkthroughOptions
                     review={review}
+                    onPublish={publication.open}
                     hasView={Boolean(view)}
                     onOpenChanges={isPrScope && selectedPr ? openChanges : undefined}
                     allStopsCollapsed={walkthroughState.allStopsCollapsed}
-                    onToggleAllStopsCollapsed={walkthroughState.toggleAllStopsCollapsed}
+                    onToggleAllStopsCollapsed={review.story ? undefined : walkthroughState.toggleAllStopsCollapsed}
                     onActed={() => setMoreOpen(false)}
                   />
                   <GlassRedrawGuard />
@@ -594,7 +599,10 @@ export const WalkthroughView = ({ directory: rootDirectory, visible = true }: Wa
 
       {!prDiffUnavailable && <WalkthroughBanners review={review} view={view} />}
 
-      <div className={cn('flex min-h-0 flex-1', showToc ? 'flex-row' : 'flex-col')}>
+      {view && !review.showStages && !review.blocked && !prDiffUnavailable && (view.walkthrough.story
+        ? <ReadingMode story={review.story} selectStory={review.selectStory} />
+        : <p className="typography-meta px-4 py-2 text-muted-foreground">{t('walkthrough.oldStory')}</p>)}
+      <div className={cn('flex min-h-0 flex-1', showToc && !review.story ? 'flex-row' : 'flex-col')}>
         {prDiffUnavailable ? (
           <ChangeRequestDiffUnavailable provider={prComparison.provider} className="p-8" />
         ) : prNeedsSelection ? (
@@ -633,6 +641,9 @@ export const WalkthroughView = ({ directory: rootDirectory, visible = true }: Wa
           <div className="flex flex-1 flex-col items-center justify-center gap-3 p-8">
             <WalkthroughStages progress={review.stageProgress} />
           </div>
+        ) : view && review.story ? (
+          <WalkthroughStory key={JSON.stringify([directory, target, review.entry.result?.generatedAt])}
+            view={view} questions={review.questions} directory={directory} commentOrigin={commentOrigin} />
         ) : view ? (
           <>
             {showToc && (
@@ -678,6 +689,7 @@ export const WalkthroughView = ({ directory: rootDirectory, visible = true }: Wa
                 />
               )}
               <WalkthroughStream
+                key={JSON.stringify([directory, target, review.entry.result?.generatedAt])}
                 view={view}
                 unreviewedOnly={unreviewedOnly}
                 allFilesReviewed={walkthroughState.totalFileCount > 0 && walkthroughState.reviewedPaths.size === walkthroughState.totalFileCount}

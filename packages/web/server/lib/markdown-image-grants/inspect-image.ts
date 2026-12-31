@@ -24,6 +24,13 @@ const isWithin = (target: string, root: string, path: LocalImageInspectionOption
   return relative === '' || (!/^\.\.(?:[\\/]|$)/.test(relative) && !path.isAbsolute(relative));
 };
 
+const networkServer = (target: string) => /^[\\/]{2,}(?![\\/])(?!wsl(?:\$|\.localhost)(?:[\\/](?![\\/.])|$))([^\\/]+)/i.exec(target)?.[1]?.toLowerCase();
+
+const isForeignNetworkPath = (target: string, root: string) => {
+  const server = networkServer(target);
+  return server !== undefined && (server === '?' || server === '.' || server !== networkServer(root));
+};
+
 const parseFileSource = (source: string) => {
   if (/^file:\/\//i.test(source)) {
     try {
@@ -67,6 +74,7 @@ export const inspectLocalImage = async ({ source, directory, fsPromises, path }:
   if (!parsed) return { status: 'error' };
   const sourcePath = path.isAbsolute(parsed) ? parsed : path.resolve(directory, parsed);
   const workspaceRoot = path.resolve(directory);
+  if (isForeignNetworkPath(sourcePath, workspaceRoot)) return { status: 'error' };
   const outsideWorkspace = !isWithin(path.resolve(sourcePath), workspaceRoot, path);
 
   try {

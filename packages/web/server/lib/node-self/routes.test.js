@@ -92,13 +92,12 @@ describe('what a machine answers a hub about the results it holds', () => {
     expect(listed.body.entries[0].metadata.wait).toEqual(wait);
   });
 
-  it('sets its agent slots only for a hub and only to a whole number from 1 to 64', async () => {
+  it('accepts a valid legacy update only from a hub without writing it', async () => {
     const { app, writeSlotSetting } = await createApp();
     await request(app).put('/api/openchamber/node/slots').send({ total: 3 }).expect(403);
     await request(app).put('/api/openchamber/node/slots').set('authorization', 'Bearer oc_client_a').send({ total: 0 }).expect(400);
     await request(app).put('/api/openchamber/node/slots').set('authorization', 'Bearer oc_client_a').send({ total: 3 }).expect(200);
-    expect(writeSlotSetting).toHaveBeenCalledTimes(1);
-    expect(writeSlotSetting).toHaveBeenCalledWith(3);
+    expect(writeSlotSetting).not.toHaveBeenCalled();
   });
 
   it('serves pages bounded by UTF-8 bytes and ack count in insertion order', async () => {
@@ -199,7 +198,7 @@ describe('a hub whose agents the owner of this machine turned off', () => {
     expect(sessions.readUsage).not.toHaveBeenCalled();
     const leadAction = (route, action) => request(app).post(route).set('authorization', 'Bearer oc_client_a')
       .send({ action, input: { sessionId: 'ses_lead' } });
-    for (const action of ['lead.overview', 'lead.readBrief', 'lead.refreshOverview', 'lead.strategy', 'lead.poolDetails', 'lead.answer', 'lead.avatar']) {
+    for (const action of ['lead.overview', 'lead.readBrief', 'lead.readReview', 'lead.refreshOverview', 'lead.strategy', 'lead.poolDetails', 'lead.answer', 'lead.avatar', 'lead.boardView']) {
       await leadAction('/API/OpenChamber/Control/', action).expect(200);
     }
     await leadAction('/api/openchamber/control', 'lead.handover').expect(403);
@@ -207,7 +206,7 @@ describe('a hub whose agents the owner of this machine turned off', () => {
     await leadAction('/api/openchamber/control', 'lead.team').expect(403);
     await leadAction('/api/openchamber/node/agent-action', 'lead.answer').expect(403);
     expect(execute.mock.calls.map(([action]) => action)).toEqual([
-      'lead.overview', 'lead.readBrief', 'lead.refreshOverview', 'lead.strategy', 'lead.poolDetails', 'lead.answer', 'lead.avatar',
+      'lead.overview', 'lead.readBrief', 'lead.readReview', 'lead.refreshOverview', 'lead.strategy', 'lead.poolDetails', 'lead.answer', 'lead.avatar', 'lead.boardView',
     ]);
     await request(app).get('/api/openchamber/node/status').set('authorization', 'Bearer oc_client_a').expect(200);
     await request(app).get('/api/openchamber/node/projects').set('authorization', 'Bearer oc_client_a').expect(200);

@@ -12,6 +12,7 @@ import { cn } from '@/lib/utils';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import { useDirectoryStore } from '@/stores/useDirectoryStore';
 import { useProjectsStore } from '@/stores/useProjectsStore';
+import { useProjectListConfirmed } from '@/hooks/useProjectListConfirmed';
 import { useConfigStore } from '@/stores/useConfigStore';
 import { useUIStore } from '@/stores/useUIStore';
 import { guardGuestPageLeave } from '@/lib/guests/page-dirty';
@@ -344,11 +345,12 @@ const SessionSidebarComponent: React.FC<SessionSidebarProps> = ({
   const alwaysShowSidebarActions = mobileVariant || isTablet;
 
 
+  const projectListConfirmed = useProjectListConfirmed();
   const hasNoProjects = projects.length === 0;
-  const emptyState = React.useMemo(() => (hasNoProjects ? (
+  const projectListPending = hasNoProjects && !isVSCode && !projectListConfirmed;
+  const emptyState = React.useMemo(() => (projectListPending ? null : hasNoProjects ? (
     <div className="flex flex-col items-center py-6 text-center text-muted-foreground">
-      <p className="typography-ui-label font-medium">{t('sessions.sidebar.empty.noProjects.title')}</p>
-      <p className="typography-meta mt-1">{t('sessions.sidebar.empty.noProjects.description')}</p>
+      <p className="typography-meta">{t('sessions.sidebar.empty.noProjects.description')}</p>
       <Button variant="outline" size="sm" className="mt-3" onClick={() => sessionEvents.requestDirectoryDialog()}>
         <Icon name="folder-add" className="size-4" />
         {t('sessions.sidebar.header.actions.addProject')}
@@ -359,7 +361,7 @@ const SessionSidebarComponent: React.FC<SessionSidebarProps> = ({
       <p className="typography-ui-label font-medium">{t('sessions.sidebar.empty.noSessions.title')}</p>
       <p className="typography-meta mt-1">{t('sessions.sidebar.empty.noSessions.description')}</p>
     </div>
-  )), [t, hasNoProjects]);
+  )), [t, hasNoProjects, projectListPending]);
 
   const editingProject = React.useMemo(
     () => projects.find((project) => project.id === editingProjectDialogId) ?? null,
