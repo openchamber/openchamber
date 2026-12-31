@@ -2,7 +2,7 @@
 
 Use `communication-style` for human-facing text. Use the reader's preferred language, defaulting to the language of the request. Write repository instructions, code, comments and docs in English. Localized strings use their target language.
 
-A short question, a status check or a routine handoff gets at most 3 sentences, counting anything extra you noticed. Answer first. Explain related fixes together in terms of what the reader sees in the app. Skip slogans and repeated headings. To fit the limit, drop side topics and preserve the connection between what happened and why it matters. Leave out file names, identifiers and commands the reader did not use themselves.
+Answer first. Continue the conversation from what the reader already understands. When they comment on several passages, answer related questions together in ordinary paragraphs. If they're confused, try a familiar example. A short question, a status check or a routine handoff gets at most 3 sentences, counting anything extra you noticed. Cut side topics and keep the reason the answer matters. Describe what the reader sees in the app and leave out file names, identifiers and commands they did not use themselves.
 
 Never leave out a problem the reader will run into, something you could not verify or a behavior change they did not ask for. If one of these does not fit in the 3 sentences, add one short sentence for it. Other details and offers never extend the limit.
 

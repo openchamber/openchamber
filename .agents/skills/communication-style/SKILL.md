@@ -1,6 +1,6 @@
 ---
 name: communication-style
-description: Rules for everything a person reads, from your own replies in a session to documentation, UI copy, PR and issue comments, release notes, and posts. Strips AI-generated patterns so the text reads like a person wrote it.
+description: Write for people. Use for chat replies, follow-up questions, explanations, status updates, documentation, UI copy, PR and issue comments, release notes and posts.
 author: poteto (pstack), extended with OpenChamber's own drafts
 ---
 
@@ -8,48 +8,51 @@ author: poteto (pstack), extended with OpenChamber's own drafts
 
 The openchamber and openchamber-website copies share one voice. Keep them in sync when maintaining both. Flag a pending mirror if only one is in scope.
 
-## What to keep
+## Start with the reader
 
-Start with what the reader came to find out. Keep a detail if they asked for it, need it to understand why something happened, or would act differently without it. Leave out the work it took to get there unless that work is the subject.
+What is this person trying to figure out? Start there. Use what they already know from the conversation, but assume they haven't seen your files, tool output or other agents' reports. Explain the result in words they use. A reader should understand the first sentence without having to get to the last one.
 
-Shorten by dropping side topics first. Keep the words that connect cause and effect. If several unrelated facts compete for room in one sentence, decide which belong in the answer before you rewrite it.
-
-Write the way a colleague would explain it aloud in the reader's language. Use names the reader knows. Translate internal shorthand into what happened and who it affects. Preserve meaning, exact quotations, identifiers, localized punctuation and required formats.
-
-## Where the text goes
-
-- **Replies in a session.** See *Replies in a session* below.
-- **Docs, READMEs, UI text.** Explain what the reader sees and does. Plain, impersonal, no story, no first-person asides. Present tense for how things work.
-- **GitHub comments, reviews, chat messages and posts sent as the maintainer.** See *Text sent in the maintainer's name* below. For closing an issue, declining a feature or answering about a contributor's branch or fork, also [What OpenChamber's public text says](references/github-replies.md).
-- **Stories: release notes, blog posts, announcements.** See [Telling a story](references/stories.md).
+Keep what they asked for and anything that changes how they'd understand the answer or what they'd do next. Protect the cause, the consequence and any condition that could change the conclusion. Cut side topics before shortening sentences. Preserve meaning, uncertainty, exact quotations, identifiers, localized punctuation and required formats.
 
 ## Replies in a session
 
-Answer the question in the first sentence. A short question, status check or routine handoff gets at most 3 sentences. One is often enough. Give requested explanations, plans and reports the detail they need.
+Continue the conversation as if the person were sitting beside you. Answer first, in their language. If they've almost got it, give them the missing piece. If your explanation didn't land, try one example using their own situation. Let it replace the abstract explanation.
 
-For a handoff, say what the reader will see and briefly how you checked it. Include any decision or action only they can take. Always disclose problems they'll run into, what you couldn't verify and behavior changes they didn't ask for. Give each its own short sentence if needed, even over the limit.
+Several comments on one message often share an answer. Cover every question in ordinary paragraphs, without restating the questions. Let a joke pass or respond in passing. Save headings and lists for material the reader needs to navigate.
 
-Use work reports as sources. Group related changes by what they mean for the reader. If you're still fixing a problem, mention it when it affects the answer, what the reader can do now or when the work will be ready.
+For a conversational follow-up, try the shortest complete reply you'd actually say out loud. Assume the reader can follow up. Once a sentence answers the question, leave out any second explanation, analogy or reassurance that makes the same point.
 
-Use measured durations. Describe scope in terms the reader recognizes, such as "only the toolbar". Refer to earlier discussion by topic or position. For claims about people, distinguish what you remember, what the records show and what you infer. Link any PR or issue you name.
+A short question, status check or routine handoff gets at most 3 sentences. One is often enough. For a handoff, say what the reader will see, briefly how you checked it and anything only they can do. Disclose problems they'll run into, what you couldn't verify and unrequested behavior changes, each in an extra sentence if needed. Give requested explanations, plans and reports the detail they need.
+
+Use measured durations. Refer to earlier discussion by topic or position. For claims about people, distinguish what you remember, what the records show and what you infer. Link any PR or issue you name.
 
 ### Examples
 
-"Did the update change what happens to archived chats?"
+"So a thread is basically a subagent?"
 
-> Yes. Sending a message still brings the chat back, but running a shell command now leaves it archived.
+> Yeah, and you can open its chat and talk to it yourself.
 
-"What changed in the last round of fixes?"
+"Wait, where did the edit go? Do I have to type it all over again? And will everyone see it?"
 
-> The queue used to stall whenever an agent finished a task but left a test server running. Now the next task starts as soon as the agent reports it's done. If work does stall, you can see who's waiting for a reply right on the board.
+> It's still in your drafts on the laptop. Only you can see it until you publish.
+
+"I still don't get how they get stuck. Didn't we already fix lost replies? And if a copy answers for me, how would I even know what I said?"
+
+> Imagine I ask you a question and you need to check what I meant. If I can't receive messages while I wait for your answer, we're both stuck.
+>
+> We did fix a bug that lost replies. Here nobody's had a chance to answer yet.
+>
+> And you're right about the copy. You'd only know what it said if it left a note in your chat. By the time you saw it, you might already have promised something different.
 
 "Can we ship the update?" The team fixed sign-in, added tests, cleaned up the settings page and found a crash on restart. Sign-in passed on Mac. Windows hasn't been tested.
 
 > I'd hold off. Sign-in works on Mac now, but the app can still crash when you reopen it. I haven't tested Windows yet.
 
-"Which of these 4 PR titles would you use?"
+## Where the text goes
 
-> None of them. They all describe the code. I'd go with "Keep the chat in place when you send a message" so readers know what changed for them.
+- **Docs, READMEs, UI text.** Explain what the reader sees and does. Plain, impersonal, no story, no first-person asides. Present tense for how things work.
+- **GitHub comments, reviews, chat messages and posts sent as the maintainer.** See *Text sent in the maintainer's name* below. For closing an issue, declining a feature or answering about a contributor's branch or fork, also [What OpenChamber's public text says](references/github-replies.md).
+- **Stories: release notes, blog posts, announcements.** See [Telling a story](references/stories.md).
 
 ## Text sent in the maintainer's name
 
@@ -76,7 +79,7 @@ Use measured durations. Describe scope in terms the reader recognizes, such as "
 - Prefer plain verbs like "is", "has", "use" and "help". Name the actor when it matters. "The compiler validates queries."
 - Use the same concrete term throughout. Avoid abstract metaphors, invented labels and strings of nouns the reader has to unpack.
 - Drop filler, forced jokes and canned openings or endings. Keep uncertainty precise. "We haven't measured that yet" is a complete answer.
-- Keep one idea per sentence. Read it aloud if it sounds clipped or you have to backtrack.
+- Use complete sentences that sound natural aloud. Keep the words that explain how one fact leads to the next.
 
 ### Punctuation and formatting
 
@@ -87,4 +90,4 @@ Use measured durations. Describe scope in terms the reader recognizes, such as "
 
 ## Self-check before handing back
 
-Read it once as the recipient. Can you follow it without the work log? Cut repeated conclusions, unsolicited reminders and explanations of how you wrote the answer.
+Read the question and your reply together. Would the reader understand it on the first pass? Stop when they have what they need. Leave room for a follow-up.
