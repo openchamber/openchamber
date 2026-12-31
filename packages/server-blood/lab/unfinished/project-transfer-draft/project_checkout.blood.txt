@@ -1,0 +1,118 @@
+namespace server
+
+// Only the receiving launcher can select a Git endpoint. The hub cannot
+// supply credentials, a branch, a command, or a destination parent.
+priv fn checkout_authorized(config: Access, origin: str) -> bool needs { std.sys.Fs, std.os.Libc } {
+    let home = config.git_live.home
+    std.os.target() is .Linux && config.git_writes && !config.local_spaces &&
+        !home.is_empty() && home.starts_with("${config.root}/") && separate(home, config.profile.path) &&
+        fetch_endpoint(origin) && config.git_live.url == origin && git_current(config)
+}
+
+priv fn checkout_parent(home: str) -> Option<ocfiles.Root> needs { std.sys.Fs, std.os.Libc } {
+    if directory(home).is_empty() { return .None }
+    let dir = std.os.DirFd.open_dir_nofollow(home) ?? return .None
+    defer dir.close_quiet()
+    let uid = std.os.current_euid() ?? return .None
+    let st = dir.fstatat(".", std.os.AT_SYMLINK_NOFOLLOW) ?? return .None
+    if std.sys.stat_uid(st) != uid || (std.sys.stat_mode(st) & 0o022) != 0 { return .None }
+    let path = "$home/projects"
+    if repo_missing(path) { dir.mkdir_at_bytes(std.bytes.of_str("projects"), 0o700) ?? return .None }
+    let projects = dir.open_dir_at_nofollow("projects") ?? return .None
+    defer projects.close_quiet()
+    let current = projects.fstatat(".", std.os.AT_SYMLINK_NOFOLLOW) ?? return .None
+    if std.sys.stat_uid(current) != uid || (std.sys.stat_mode(current) & 0o022) != 0 { return .None }
+    let pin = ocfiles.Root.pin(path)?
+    if pin.dev != std.sys.stat_dev(current) || pin.inode != std.sys.stat_ino(current) { return .None }
+    .Some(move pin)
+}
+
+priv fn checkout_target(parent: str, identity: str) -> Option<str> needs { std.sys.Fs, std.os.Libc } {
+    let parts = identity.split("/")
+    let name = parts[parts.len() - 1]
+    if name.is_empty() || name.len() > 253 || name == "." || name.ends_with(".") || name.eq_ignore_ascii_case(".git") { return .None }
+    for i in 1..=5 {
+        let leaf = if i == 1 { name.clone() } else { "$name-$i" }
+        if repo_missing("$parent/$leaf") { return .Some(leaf) }
+    }
+    .None
+}
+
+// The first request plans a name so file selections can be checked and
+// sealed before anything is cloned. Recompute it on execution. Publication
+// never replaces a concurrent writer, even after the last check.
+priv fn checkout_receive(req: http.Request, meta: http.RequestMeta, config: Access,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>, reader: std.sync.Mutex<ocsettings.Reader>) -> http.Response
+    needs { FetchNative, occapabilities.Idna, ocpairing.Native, ocsatellite.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let denied = problem(403, "Project clone not authorized")
+    let failed = problem(409, "Could not clone this repository")
+    let peer = hub(req, config) ?? return denied
+    let body = std.json.Value.parse_bytes(req.body_bytes()) ?? return denied
+    let origin = field_text(body, "origin")
+    if !answer_unique(body) || !checkout_authorized(config, origin) { return denied }
+    let identity = ocsatellite.identity_of(origin) ?? return denied
+    let parent = checkout_parent(config.git_live.home) ?? return denied
+    let name = checkout_target(parent.path, identity) ?? return failed
+    let destination = "${parent.path}/$name"
+    let response = json(200, "{\"directory\":${std.json.encode(destination)},\"identity\":${std.json.encode(identity)}}")
+    if body.len() == 1 { return response }
+    if body.len() != 2 || field_text(body, "directory") != destination { return denied }
+    let source = folder_pin(parent.path) ?? return denied
+    let profile = folder_pin(config.profile.path) ?? return denied
+    provide { std.mem.Arena } {
+        let dir = std.ffi.CStr.from_str(parent.path) ?? return denied
+        let url = std.ffi.CStr.from_str(origin) ?? return denied
+        let leaf = std.ffi.CStr.from_str(name) ?? return denied
+        let job = FetchNative.project_start(dir, parent.dev, parent.inode, url)
+        if job == 0 { return failed }
+        let cancel: i32 = 0
+        while FetchNative.project_ready(job, cancel) == 0 {
+            std.sys.Clock.sleep(NATIVE_WAIT)
+            if !call_live(pages, meta) { cancel = 1 }
+        }
+        let ok = cancel == 0 && call_live(pages, meta) && machine_action_guard(req, config).is_none() &&
+            checkout_authorized(config, origin) && parent.current() && folder_pin(parent.path) == .Some(source.clone())
+        let result = FetchNative.project_finish(job, leaf, if ok { 1 } else { 0 })
+        if !ok { return denied }
+        if result != 1 { return failed }
+    }
+    let checkout = folder_pin(destination) ?? return failed
+    let git = folder_pin("$destination/.git") ?? return failed
+    let approval = CloneApproval { profile, source, origin, client: peer.client_id.clone(), server: config.server_id.clone() }
+    let record = CloneRecord { approval, checkout, git }
+    if !parent.current() || machine_action_guard(req, config).is_some() ||
+        !clone_create_once(config, "${clone_record_name(record.checkout)}.network", std.json.encode(record)) { return failed }
+    let scope = project_scoped(config, destination)
+    let saved = reader.with { mut state => session_project(scope, mut state, destination, false, true) }
+    let .Ok(row) = saved else { return failed }
+    if field_text(row, "path") != destination { return failed }
+    response
+}
+
+// A settings entry alone cannot make another checkout a transfer target.
+priv fn checkout_copies(config: Access, peer: ocpairing.Hub) -> Vec<ProjectSubfolder>
+    needs { std.sys.Fs, std.os.Libc } {
+    let out: Vec<ProjectSubfolder> = []
+    let origin = config.git_live.url
+    if !checkout_authorized(config, origin) { return out }
+    let parent = "${config.git_live.home}/projects"
+    let source = folder_pin(parent) ?? return out
+    let profile = folder_pin(config.profile.path) ?? return out
+    let rows = limit_settings(config).get("projects") ?? return out
+    let dir = std.os.DirFd.open_dir_nofollow(config.profile.path) ?? return out
+    defer dir.close_quiet()
+    for i in 0..rows.len() {
+        let path = field_text(rows.at_view(i) ?? continue, "path")
+        if !clone_location(parent, path) || (std.path.parent(path) ?? "") != parent { continue }
+        let checkout = folder_pin(path) ?? continue
+        let raw = result_raw(dir, "${clone_record_name(checkout)}.network") ?? continue
+        let record = std.json.decode<CloneRecord>(raw) ?? continue
+        let approval = record.approval
+        if record.checkout != checkout || approval.client != peer.client_id || approval.server != config.server_id ||
+            approval.source != source || approval.profile != profile || approval.origin != origin ||
+            folder_pin("$path/.git") != .Some(record.git.clone()) || refusal(config, path, false).is_some() { continue }
+        let pin = ocfiles.Root.pin(path) ?? continue
+        out.push(ProjectSubfolder { directory: path, dev: pin.dev, inode: pin.inode, origin: origin.clone() })
+    }
+    out
+}

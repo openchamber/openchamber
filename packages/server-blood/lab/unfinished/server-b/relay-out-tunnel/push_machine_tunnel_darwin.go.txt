@@ -1,0 +1,34 @@
+package main
+
+import (
+	"net"
+	"os"
+	"syscall"
+)
+
+// An unnamed pair has no address, so no other process can connect to it.
+// macOS cannot set close-on-exec in the same call.
+func tunnelPair() (int, net.Conn, error) {
+	syscall.ForkLock.RLock()
+	pair, err := syscall.Socketpair(syscall.AF_UNIX, syscall.SOCK_STREAM, 0)
+	if err == nil {
+		syscall.CloseOnExec(pair[0])
+		syscall.CloseOnExec(pair[1])
+	}
+	syscall.ForkLock.RUnlock()
+	if err != nil {
+		return -1, nil, err
+	}
+	// Blood writes to its end without MSG_NOSIGNAL here.
+	for _, fd := range pair {
+		syscall.SetsockoptInt(fd, syscall.SOL_SOCKET, syscall.SO_NOSIGPIPE, 1)
+	}
+	file := os.NewFile(uintptr(pair[1]), "machine-tunnel")
+	conn, err := net.FileConn(file)
+	file.Close()
+	if err != nil {
+		syscall.Close(pair[0])
+		return -1, nil, err
+	}
+	return pair[0], conn, nil
+}

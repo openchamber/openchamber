@@ -1,0 +1,57 @@
+package main
+
+import (
+	"net"
+	"net/netip"
+	"time"
+
+	"golang.org/x/sys/windows"
+)
+
+// Windows has no socket pairs. This listener lives for one connection and
+// keeps only the one whose source port belongs to the socket made here. Any
+// other process that connects meanwhile is closed unread, and the port is
+// gone before the first byte.
+func tunnelPair() (int, net.Conn, error) {
+	listener, err := net.ListenTCP("tcp4", net.TCPAddrFromAddrPort(netip.MustParseAddrPort("127.0.0.1:0")))
+	if err != nil {
+		return -1, nil, err
+	}
+	defer listener.Close()
+	listener.SetDeadline(time.Now().Add(5 * time.Second))
+	socket, err := windows.WSASocket(windows.AF_INET, windows.SOCK_STREAM, windows.IPPROTO_TCP, nil, 0,
+		windows.WSA_FLAG_OVERLAPPED|windows.WSA_FLAG_NO_HANDLE_INHERIT)
+	if err != nil {
+		return -1, nil, err
+	}
+	ours, err := connectPair(socket, listener.Addr().(*net.TCPAddr))
+	for err == nil {
+		var conn *net.TCPConn
+		if conn, err = listener.AcceptTCP(); err != nil {
+			break
+		}
+		if conn.RemoteAddr().(*net.TCPAddr).AddrPort() == ours && int64(socket) <= 1<<31-1 {
+			return int(socket), conn, nil
+		}
+		conn.Close()
+	}
+	windows.Closesocket(socket)
+	return -1, nil, err
+}
+
+func connectPair(socket windows.Handle, to *net.TCPAddr) (netip.AddrPort, error) {
+	target := &windows.SockaddrInet4{Port: to.Port, Addr: [4]byte{127, 0, 0, 1}}
+	if err := windows.Connect(socket, target); err != nil {
+		return netip.AddrPort{}, err
+	}
+	windows.SetsockoptInt(socket, windows.IPPROTO_TCP, windows.TCP_NODELAY, 1)
+	name, err := windows.Getsockname(socket)
+	if err != nil {
+		return netip.AddrPort{}, err
+	}
+	local, ok := name.(*windows.SockaddrInet4)
+	if !ok {
+		return netip.AddrPort{}, errTunnelClosed
+	}
+	return netip.AddrPortFrom(netip.AddrFrom4(local.Addr), uint16(local.Port)), nil
+}

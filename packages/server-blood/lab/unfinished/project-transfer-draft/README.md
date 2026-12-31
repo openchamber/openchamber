@@ -1,0 +1,1 @@
+A draft of sending projects between machines from 30 December, copied as it is with `.txt` added: nobody has compared it with the newer code of the same files in `server/`, so it is not known whether anything in it is still missing there.

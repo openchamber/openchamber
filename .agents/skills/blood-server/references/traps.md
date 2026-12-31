@@ -8,6 +8,10 @@ Read when a build or test fails for a reason the code does not show.
 - `provide { http.ClientFetch(...) }` is not allowed in a closure. Put it in a named function and call that.
 - `std.json.Value.get` fails with `NotFound`, `get_view` returns an option.
 - A forked lane cannot use the process environment. The error is `worker_violation` at the outermost call in `main.blood`, far from the cause. Pass `std.sys.Env.Fixed(so_cli_env())` into the fork.
+- An `extern service` cannot be mocked by a layer or provided outside main and test roots.
+- Host layers such as `std.sys.SystemEnv` cannot be provided in ordinary functions. Read what you need at startup.
+- Files used only with an account go in `distribution/account-files.txt`, with stubs in `without_account.blood`.
+- New C symbols must be admitted in `server/package.blood`.
 - `route-ids.mjs` needs a literal number in each `b.add` call. A constant stops code generation.
 - Any `warning` from `lint server` stops packaging, `advice` does not.
 
@@ -17,6 +21,8 @@ Read when a build or test fails for a reason the code does not show.
 - A handler that is never registered compiles. Look for `*_routes(mut b: http.RouterBuilder)` functions without a caller.
 - A setting missing from `instance_option` in `ocsettings` is refused, and the whole save fails with it.
 - A folder inside the profile fails `valid_profile`. Worktrees pass only through `checkout_pin` or `git_primary`. Forgetting this turns every Git write in a worktree into 403.
+- A key that arrived over Relay is trusted only with the proof header the server itself made at startup. Never accept that header from a direct request.
+- Check a phone and another machine separately. The first may do more than the second.
 
 ## Starting a server by hand
 

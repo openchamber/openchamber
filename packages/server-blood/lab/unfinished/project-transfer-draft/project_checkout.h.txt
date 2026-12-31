@@ -1,0 +1,109 @@
+// Included by git_fetch.c. A clone has its own RPC and never takes the
+// repository writer's cancellation slot. Only Blood can publish the result
+// after rechecking the initiating hub, policy and the parent directory.
+#ifdef __linux__
+#include <ftw.h>
+#include <stdio.h>
+#include <unistd.h>
+#include <errno.h>
+
+typedef struct {
+    pthread_t thread;
+    Session session;
+    const char *url;
+    int parent, temp, ready, success;
+    char stage[96], work[96];
+} ProjectCheckout;
+
+static int project_discard(const char *p, const struct stat *st, int type, struct FTW *info) {
+    (void)st; (void)type; (void)info;
+    return remove(p);
+}
+
+static void project_release(ProjectCheckout *c) {
+    if (c->temp >= 0) {
+        nftw(c->work, project_discard, 16, FTW_DEPTH | FTW_PHYS);
+        close(c->temp);
+    }
+    if (c->stage[0]) rmdir(c->stage);
+    if (c->parent >= 0) close(c->parent);
+    free(c);
+}
+
+static int project_progress(const git_indexer_progress *p, void *payload) {
+    (void)payload;
+    return p->received_bytes > 128u*1024*1024 || p->total_objects > 1000000 ? -1 : 0;
+}
+
+static void *project_checkout(void *arg) {
+    ProjectCheckout *c = arg;
+    if (git_libgit2_init() >= 0) {
+        git_clone_options opts;
+        git_repository *repo = NULL;
+        if (!git_clone_options_init(&opts, GIT_CLONE_OPTIONS_VERSION)) {
+            opts.local = GIT_CLONE_NO_LOCAL;
+            opts.checkout_opts.disable_filters = 1;
+            opts.fetch_opts.follow_redirects = GIT_REMOTE_REDIRECT_NONE;
+            opts.fetch_opts.proxy_opts.type = GIT_PROXY_NONE;
+            opts.fetch_opts.callbacks.transport = connect_fetch;
+            opts.fetch_opts.callbacks.transfer_progress = project_progress;
+            opts.fetch_opts.callbacks.payload = &c->session;
+            c->success = !git_clone(&repo, c->url, c->work, &opts);
+        }
+        git_repository_free(repo);
+        git_libgit2_shutdown();
+    }
+    __atomic_store_n(&c->ready, 1, __ATOMIC_RELEASE);
+    return NULL;
+}
+
+uint64_t ocfetch_project_start(const char *parent, uint64_t dev, uint64_t ino, const char *url) {
+    ProjectCheckout *c = calloc(1, sizeof(*c));
+    if (!c) return 0;
+    c->temp = -1;
+    c->parent = open(parent, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    struct stat st;
+    if (c->parent < 0 || fstat(c->parent, &st) || st.st_dev != dev || st.st_ino != ino ||
+        st.st_uid != geteuid() || (st.st_mode & 0022)) goto fail;
+    snprintf(c->stage, sizeof c->stage, "/proc/self/fd/%d/.oc-project-XXXXXX", c->parent);
+    if (!mkdtemp(c->stage)) { c->stage[0] = 0; goto fail; }
+    c->temp = open(c->stage, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (c->temp < 0) goto fail;
+    snprintf(c->work, sizeof c->work, "/proc/self/fd/%d/checkout", c->temp);
+    c->url = url;
+    c->session.handle = oc_rpc_open((char *)url);
+    if (!pthread_create(&c->thread, NULL, project_checkout, c)) return (uintptr_t)c;
+    oc_rpc_end(c->session.handle);
+fail:
+    project_release(c);
+    return 0;
+}
+
+int32_t ocfetch_project_ready(uint64_t id, int32_t cancel) {
+    ProjectCheckout *c = (void *)(uintptr_t)id;
+    if (cancel) oc_rpc_cancel(c->session.handle);
+    return __atomic_load_n(&c->ready, __ATOMIC_ACQUIRE);
+}
+
+int32_t ocfetch_project_finish(uint64_t id, const char *name, int32_t publish) {
+    ProjectCheckout *c = (void *)(uintptr_t)id;
+    pthread_join(c->thread, NULL);
+    oc_rpc_end(c->session.handle);
+    int rc = 0;
+    if (publish && c->success && *name && !strchr(name, '/') && strcmp(name, ".") && strcmp(name, "..")) {
+        if (!renameat2(c->temp, "checkout", c->parent, name, RENAME_NOREPLACE)) rc = 1;
+        else if (errno == EEXIST) rc = 2;
+    }
+    project_release(c);
+    return rc;
+}
+#else
+uint64_t ocfetch_project_start(const char *parent, uint64_t dev, uint64_t ino, const char *url) {
+    (void)parent; (void)dev; (void)ino; (void)url;
+    return 0;
+}
+int32_t ocfetch_project_ready(uint64_t id, int32_t cancel) { (void)id; (void)cancel; return 1; }
+int32_t ocfetch_project_finish(uint64_t id, const char *name, int32_t publish) {
+    (void)id; (void)name; (void)publish; return 0;
+}
+#endif

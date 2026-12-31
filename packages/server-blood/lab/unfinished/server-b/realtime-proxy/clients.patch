@@ -1,0 +1,228 @@
+--- a/packages/electron/main.mjs
++++ b/packages/electron/main.mjs
+@@ -1298,6 +1298,10 @@
+     desktopUpdater: localDesktopUpdater,
+     desktopSshForward: openSshForwardForHub,
+   });
++  if (handle.setRuntimeConfig) {
++    state.pushServerHostState = () => handle.setRuntimeConfig(localRuntimeConfig()).catch((error) => log.warn('[electron] could not describe the window machine:', error?.message || error));
++    void state.pushServerHostState();
++  }
+   await mutateSettingsRoot((root) => {
+     root.desktopLocalPort = handle.getPort();
+   }).catch((error) => log.warn('[electron] could not save the local server port:', error));
+--- a/packages/electron/server-service/blood.mjs
++++ b/packages/electron/server-service/blood.mjs
+@@ -68,7 +68,7 @@
+     OPENCHAMBER_LOCAL_DIRECTORY: directory,
+     OPENCHAMBER_LOCAL_DIST: path.join(root, 'dist'),
+     OPENCHAMBER_LOCAL_TOKEN: windowChannel ? `oc_client_desktop_${randomBytes(32).toString('base64url')}` : desktopClientToken,
+-    ...(windowChannel && { OPENCHAMBER_LOCAL_DESKTOP_CHANNEL: '3' }),
++    ...(windowChannel && { OPENCHAMBER_LOCAL_DESKTOP_CHANNEL: '4' }),
+     ...(onDesktopNotification && { OPENCHAMBER_DESKTOP_NOTIFY: 'true' }),
+     OPENCHAMBER_LOCAL_UI_PASSWORD: uiPassword || '',
+     ...(lanActive && { OPENCHAMBER_DESKTOP_LAN_ACCESS_ACTIVE: 'true' }),
+@@ -96,7 +96,14 @@
+   return env;
+ }
+ 
+-function windowChannel(socket, { onDesktopNotification, onWindowTrusted }) {
++/** The machine of the window as Blood reads it: one line that never leaves this private channel. */
++function runtimeFrame({ apiBaseUrl = '', requestHeaders = {}, serverId = '' } = {}) {
++  const frame = `${JSON.stringify({ apiBaseUrl, requestHeaders, serverId })}\n`;
++  // Blood closes the channel above 64 KiB. Without a machine it only refuses the realtime proxy.
++  return Buffer.byteLength(frame) > 60_000 ? '{}\n' : frame;
++}
++
++export function windowChannel(socket, { onDesktopNotification, onWindowTrusted }) {
+   let pending;
+   let buffer = '';
+   const fail = () => {
+@@ -112,7 +119,7 @@
+       if (buffer[0] === '1') {
+         if (!pending) return fail();
+         buffer = buffer.slice(1);
+-        onWindowTrusted?.();
++        if (pending.trusts) onWindowTrusted?.();
+         pending.resolve();
+         pending = null;
+         continue;
+@@ -136,20 +143,41 @@
+       }
+     }
+   });
+-  return async (token) => {
+-    requireBloodWindow(token);
+-    if (pending || socket.destroyed) throw new Error('Blood desktop channel unavailable');
++  const write = async (frame, trusts) => {
++    if (socket.destroyed) throw new Error('Blood desktop channel unavailable');
+     const timer = setTimeout(fail, 4000);
+     try {
+       await new Promise((resolve, reject) => {
+-        pending = { resolve, reject };
+-        socket.write(token);
++        pending = { resolve, reject, trusts };
++        socket.write(frame);
+       });
+     } finally {
+       clearTimeout(timer);
+       pending = null;
+     }
+   };
++  // Blood answers each frame before it reads the next one.
++  let turn = Promise.resolve();
++  const send = (frame, trusts) => {
++    const sent = turn.then(() => write(frame, trusts));
++    turn = sent.catch(() => {});
++    return sent;
++  };
++  let described = '';
++  return {
++    trust: async (token) => {
++      requireBloodWindow(token);
++      // A new window starts without a machine.
++      described = '';
++      await send(token, true);
++    },
++    describe: async (runtimeConfig) => {
++      const frame = runtimeFrame(runtimeConfig);
++      if (frame === described) return;
++      described = frame;
++      await send(frame, false);
++    },
++  };
+ }
+ 
+ export async function startDesktopBlood(launch, options) {
+@@ -192,13 +220,18 @@
+     fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
+     if (!fs.lstatSync(directory).isDirectory()) throw new Error('Invalid desktop workspace');
+   }
++  let channel;
+   const config = {
+     binary, root, bundled, directory: fs.realpathSync(directory), profile: path.dirname(settingsPath),
+     version: appVersion, ipc: {}, startTimeoutMs: 25000, nativeVoice: true,
+-    windowChannel: options.service || options.onDesktopNotification ? (socket) => windowChannel(socket, options) : undefined,
++    windowChannel: options.service || options.onDesktopNotification ? (socket) => {
++      channel = windowChannel(socket, options);
++      return channel.trust;
++    } : undefined,
+   };
+   const child = await launchBloodChild(config, options, desktopEnvironment);
+-  return withDesktopWork(child, options.desktopClientToken, options.signal);
++  const setRuntimeConfig = async (runtimeConfig) => channel?.describe(runtimeConfig);
++  return withDesktopWork({ ...child, setRuntimeConfig }, options.desktopClientToken, options.signal);
+ }
+ 
+ export function withDesktopWork(child, initialToken, signal) {
+--- a/packages/electron/server-service/blood.test.mjs
++++ b/packages/electron/server-service/blood.test.mjs
+@@ -1,6 +1,7 @@
+ import assert from 'node:assert/strict';
++import { duplexPair } from 'node:stream';
+ import test from 'node:test';
+-import { desktopShellEnvironment } from './blood.mjs';
++import { desktopShellEnvironment, windowChannel } from './blood.mjs';
+ 
+ test('AppImage terminals use the login path without the mount or relative search paths', () => {
+   const env = desktopShellEnvironment({
+@@ -22,3 +23,23 @@
+     PATHEXT: '.EXE;.CMD',
+   });
+ });
++
++test('the window channel describes the machine in turn and only a token trusts a window', async () => {
++  const [near, far] = duplexPair();
++  const seen = [];
++  let trusted = 0;
++  far.setEncoding('utf8');
++  far.on('data', (frame) => { seen.push(frame); setImmediate(() => far.write('1')); });
++  const channel = windowChannel(near, { onWindowTrusted: () => { trusted += 1; } });
++  const token = `oc_client_desktop_${'a'.repeat(43)}`;
++  const machine = { apiBaseUrl: 'https://box.example', requestHeaders: { 'X-Gate': 'gate' }, serverId: 'box' };
++  await Promise.all([channel.trust(token), channel.describe(machine), channel.describe(machine)]);
++  assert.deepEqual(seen, [token, `${JSON.stringify(machine)}\n`]);
++  assert.equal(trusted, 1);
++  await channel.trust(token);
++  await channel.describe(machine);
++  await channel.describe({ ...machine, requestHeaders: { 'X-Gate': 'g'.repeat(70_000) } });
++  assert.deepEqual(seen.slice(3), [`${JSON.stringify(machine)}\n`, '{}\n']);
++  await assert.rejects(channel.trust('invalid'), /token/);
++  near.destroy();
++});
+--- a/packages/electron/server-service/service.mjs
++++ b/packages/electron/server-service/service.mjs
+@@ -178,7 +178,10 @@
+   setHostState: ({ focused, runtimeConfig }, main) => {
+     if (launch.bloodRoot && (!main || main !== windowMain)) return false;
+     hostState.focused = focused === true;
+-    if (runtimeConfig) hostState.runtimeConfig = runtimeConfig;
++    if (runtimeConfig) {
++      hostState.runtimeConfig = runtimeConfig;
++      if (launch.bloodRoot) void handle?.setRuntimeConfig(runtimeConfig).catch((error) => log.warn('[service] could not describe the window machine:', error?.message || error));
++    }
+     return true;
+   },
+   mintOutsideFileGrant: ({ filePath, scopes }) => requireHandle().mintOutsideFileGrant(filePath, scopes),
+--- a/packages/ui/src/lib/runtime-auth.test.ts
++++ b/packages/ui/src/lib/runtime-auth.test.ts
+@@ -288,6 +288,28 @@
+     }
+   });
+ 
++  test('asks the local server with its own token, not the token of the machine in the window', async () => {
++    const previousFetch = globalThis.fetch;
++    const previousWindow = globalThis.window;
++    const asked: string[] = [];
++    try {
++      clearRuntimeUrlAuthToken();
++      setRuntimeBearerToken('remote-machine-token');
++      const invoke = async (command: string) => (command === 'desktop_local_client_token_get' ? 'local-window-token' : null);
++      Object.assign(globalThis, { window: { ...previousWindow, __OPENCHAMBER_DESKTOP__: { invoke } } });
++      globalThis.fetch = stubFetch((_input, init) => {
++        asked.push(new Headers(init?.headers).get('authorization') ?? '');
++        return Promise.resolve(Response.json({ token: 'key', expiresAt: Date.now() + 60_000 }));
++      });
++      await refreshLocalRuntimeUrlAuthToken('http://127.0.0.1:3001');
++      expect(asked).toEqual(['Bearer local-window-token']);
++    } finally {
++      globalThis.fetch = previousFetch;
++      Object.assign(globalThis, { window: previousWindow });
++      clearRuntimeUrlAuthToken();
++    }
++  });
++
+   test('rejects a local mint that completes after switching origins', async () => {
+     const previousFetch = globalThis.fetch;
+     let resolveA!: (response: Response) => void;
+--- a/packages/ui/src/lib/runtime-auth.ts
++++ b/packages/ui/src/lib/runtime-auth.ts
+@@ -1,6 +1,7 @@
+ import { getActiveRelayTunnel } from '@/lib/relay/runtime-tunnel';
+ import { confirmRuntimeServer, expectedRuntimeServer, expectRuntimeServer, isOtherRuntimeServer, isRuntimeServerConfirmed } from '@/lib/runtime-server-identity';
+ import { afterDelay } from '@/lib/timing/afterDelay';
++import { getDesktopBridge } from '@/lib/desktopWindowControls';
+ import { z } from 'zod';
+ 
+ type RuntimeAuthCredential =
+@@ -604,6 +605,12 @@
+   });
+ };
+ 
++// A window on another machine holds that machine's token, so its own server's is asked for here.
++const localServerHeaders = async (): Promise<Record<string, string>> => {
++  const token = await getDesktopBridge()?.invoke?.('desktop_local_client_token_get').catch(() => null);
++  return typeof token === 'string' && token ? { Authorization: `Bearer ${token}` } : {};
++};
++
+ const mintLocalRuntimeUrlAuthToken = (localOrigin: string): Promise<string> => {
+   const origin = normalizeOrigin(localOrigin);
+   if (!origin) return Promise.reject(new Error('Local runtime URL auth origin was invalid'));
+@@ -614,6 +621,7 @@
+   const refreshPromise = (async () => {
+     const response = await fetch(buildAuthUrl(origin, '/auth/url-token'), {
+       method: 'POST',
++      headers: await localServerHeaders(),
+       credentials: 'include',
+     });
+     if (!response.ok) {

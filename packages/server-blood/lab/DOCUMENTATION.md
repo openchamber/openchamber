@@ -9,6 +9,7 @@ Tools to continue the move from `packages/web` to the Blood server on any Linux 
 | `stand.mjs` | Start the Blood server or the old backend with a disposable profile and print curl commands |
 | `routes/old-server.tsv` | The measure of the work: every route of the old server, in 14 groups, read from the running server |
 | `routes/old-events.tsv` | Event names in the old source |
+| `routes/compared.tsv` | Last comparison of both servers, route by route |
 | `old-routes.mjs` | Writes the route list of a running old server |
 | `probe.mjs` | Ask a running stand the routes of one group, or all of them |
 | `compare.mjs` | Compare two probe results |

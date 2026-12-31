@@ -20,13 +20,13 @@ bun run test:blood domains/ocsettings
 bun run build:blood
 ```
 
-Then follow "Compare the two backends" in `../DOCUMENTATION.md`. On an empty container with 8 cores under load the setup took 5 minutes and the server build 6.
+Then follow "Compare the two backends" in `../DOCUMENTATION.md`. In an empty Ubuntu 24.04 container a clone of this branch took 2 minutes to set up and 3 minutes to build.
 
 ## What is known
 
-A first run over 1146 routes, on a tree from the evening of 31 December before the last server changes: 608 gave the same status and JSON shape, 359 another status, 179 another shape. Repeat it before planning, it takes a few minutes.
+A run over 1146 routes with the server built from commit `018436c1ea` on an empty machine: 646 gave the same status and JSON shape, 322 another status, 178 another shape. The rows are in `../routes/compared.tsv`.
 
-An answer that differs is a place to look, not always a defect: the probe sends an empty body and made-up IDs. Start with the rows where one side answers 403 or 404. `compare.mjs` writes the full table when you give it a third argument.
+An answer that differs is a place to look, not always a defect: the probe sends an empty body and made-up IDs. Start with the rows where one side answers 403 or 404. In 81 rows the old server answers 400 to the empty body while Blood answers 401 or 403, although the request was signed in. Those say that Blood refuses the caller earlier, so check whether the same caller can use the route at all.
 
 `packages/web` stays in the branch as the specification until every group is done.
 

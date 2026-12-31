@@ -1,0 +1,1108 @@
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"crypto/ecdh"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/sha1"
+	"crypto/sha256"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/base64"
+	"encoding/binary"
+	"encoding/json"
+	"encoding/pem"
+	"fmt"
+	"hash"
+	"io"
+	"math/big"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"runtime"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"syscall"
+	"testing"
+	"time"
+)
+
+const tunnelToken = "oc_client_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+
+// The registry and the system roots belong to the process, so each test runs
+// in its own with a certificate made for it.
+func tunnelProcess(t *testing.T) bool {
+	t.Helper()
+	if os.Getenv("OC_TUNNEL_TEST") == t.Name() {
+		return true
+	}
+	dir := t.TempDir()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	pushCheck(t, err)
+	template := &x509.Certificate{SerialNumber: big.NewInt(1), NotBefore: time.Now().Add(-time.Minute), NotAfter: time.Now().Add(time.Hour),
+		IPAddresses: []net.IP{net.IPv4(127, 0, 0, 1)}}
+	der, err := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
+	pushCheck(t, err)
+	raw, err := x509.MarshalPKCS8PrivateKey(key)
+	pushCheck(t, err)
+	pushCheck(t, os.WriteFile(dir+"/cert.pem", pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0600))
+	pushCheck(t, os.WriteFile(dir+"/key.pem", pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: raw}), 0600))
+	cmd := exec.Command(os.Args[0], "-test.run", "^"+t.Name()+"$", "-test.v", "-test.count=1")
+	cmd.Env = append(os.Environ(), "OC_TUNNEL_TEST="+t.Name(), "SSL_CERT_FILE="+dir+"/cert.pem", "OC_TUNNEL_KEY="+dir+"/key.pem")
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	t.Logf("%s", out)
+	return false
+}
+
+// A broker that joins clients to one host and can misbehave.
+type tunnelRelay struct {
+	t         *testing.T
+	secure    *httptest.Server
+	plain     *httptest.Server
+	host      func(id string) net.Conn
+	dials     atomic.Int32
+	refuse    atomic.Int32
+	silent    atomic.Bool
+	drop      atomic.Int32
+	hellos    atomic.Int32
+	rate      atomic.Int64
+	delay     atomic.Int64
+	mu        sync.Mutex
+	control   net.Conn
+	legs      map[string]chan net.Conn
+	clients   map[net.Conn]bool
+	joined    chan struct{}
+	joinsOnce sync.Once
+}
+
+func relayMessage(op byte, data []byte) []byte {
+	head := []byte{0x80 | op, byte(len(data))}
+	if len(data) > 65535 {
+		head = binary.BigEndian.AppendUint64([]byte{0x80 | op, 127}, uint64(len(data)))
+	} else if len(data) > 125 {
+		head = binary.BigEndian.AppendUint16([]byte{0x80 | op, 126}, uint16(len(data)))
+	}
+	return append(head, data...)
+}
+
+func (r *tunnelRelay) join(to net.Conn, from *bufio.Reader, up bool) {
+	defer to.Close()
+	for {
+		op, data, err := readTunnelMessage(from, 1<<20, true)
+		if err != nil {
+			return
+		}
+		if up && op == 1 {
+			r.hellos.Add(1)
+			if r.drop.Add(-1) >= 0 {
+				continue
+			}
+		}
+		if rate := r.rate.Load(); rate > 0 {
+			time.Sleep(time.Duration(int64(len(data)) * int64(time.Second) / rate))
+		}
+		time.Sleep(time.Duration(r.delay.Load()))
+		if _, err := to.Write(relayMessage(op, data)); err != nil {
+			return
+		}
+	}
+}
+
+func (r *tunnelRelay) ServeHTTP(w http.ResponseWriter, req *http.Request) {
+	conn, rw, err := w.(http.Hijacker).Hijack()
+	if err != nil {
+		return
+	}
+	defer conn.Close()
+	sum := sha1.Sum([]byte(req.Header.Get("Sec-WebSocket-Key") + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"))
+	fmt.Fprintf(conn, "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: %s\r\n\r\n", base64.StdEncoding.EncodeToString(sum[:]))
+	switch q := req.URL.Query(); q.Get("role") {
+	case "host-control":
+		r.mu.Lock()
+		r.control = conn
+		r.mu.Unlock()
+		r.joinsOnce.Do(func() { close(r.joined) })
+		io.Copy(io.Discard, rw)
+	case "host-data":
+		r.mu.Lock()
+		leg := r.legs[q.Get("connectionId")]
+		r.mu.Unlock()
+		if leg != nil {
+			done := make(chan struct{})
+			leg <- &hostLeg{conn, rw.Reader, done}
+			<-done
+		}
+	default:
+		r.dials.Add(1)
+		if code := r.refuse.Load(); code != 0 {
+			conn.Write(relayMessage(8, binary.BigEndian.AppendUint16(nil, uint16(code))))
+			return
+		}
+		if r.silent.Load() {
+			io.Copy(io.Discard, rw)
+			return
+		}
+		id := rand.Text()
+		r.mu.Lock()
+		r.clients[conn] = true
+		r.mu.Unlock()
+		defer func() {
+			r.mu.Lock()
+			delete(r.clients, conn)
+			r.mu.Unlock()
+		}()
+		var far net.Conn
+		if r.host != nil {
+			far = r.host(id)
+		} else {
+			leg := make(chan net.Conn, 1)
+			r.mu.Lock()
+			r.legs[id] = leg
+			control := r.control
+			r.mu.Unlock()
+			control.Write(relayMessage(1, []byte(`{"type":"connected","connectionId":"`+id+`"}`)))
+			select {
+			case far = <-leg:
+			case <-time.After(10 * time.Second):
+				return
+			}
+			defer func() {
+				control.Write(relayMessage(1, []byte(`{"type":"disconnected","connectionId":"`+id+`"}`)))
+			}()
+		}
+		defer far.Close()
+		go r.join(conn, bufio.NewReaderSize(far, 65536), false)
+		r.join(far, rw.Reader, true)
+	}
+}
+
+type hostLeg struct {
+	net.Conn
+	r    *bufio.Reader
+	done chan struct{}
+}
+
+func (l *hostLeg) Read(p []byte) (int, error) { return l.r.Read(p) }
+func (l *hostLeg) Close() error {
+	defer func() { recover() }()
+	close(l.done)
+	return l.Conn.Close()
+}
+
+func (r *tunnelRelay) cut() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for conn := range r.clients {
+		conn.Close()
+	}
+}
+
+type tunnelStand struct {
+	t      *testing.T
+	relay  *tunnelRelay
+	route  tunnelRoute
+	server string
+	policy string
+}
+
+// The far side is this build's host. OC_TUNNEL_HOST names another one: the
+// bundled host of main, or the address of an old Blood.
+func newTunnelStand(t *testing.T, handler http.HandlerFunc) *tunnelStand {
+	t.Helper()
+	t.Setenv("OPENCHAMBER_RUNTIME", "")
+	machine := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/health" {
+			if r.Header.Get("Authorization") != "" {
+				t.Error("the key left before the machine was known")
+			}
+			w.Header().Set("Content-Type", "application/json")
+			io.WriteString(w, `{"status":"ok","serverId":"srv-far"}`)
+			return
+		}
+		handler(w, r)
+	}))
+	t.Cleanup(func() { machine.CloseClientConnections(); machine.Close() })
+	_, port, _ := net.SplitHostPort(machine.Listener.Addr().String())
+	key, err := ecdh.P256().GenerateKey(rand.Reader)
+	pushCheck(t, err)
+	r := &tunnelRelay{t: t, legs: map[string]chan net.Conn{}, clients: map[net.Conn]bool{}, joined: make(chan struct{})}
+	r.secure = httptest.NewUnstartedServer(r)
+	cert, err := tls.LoadX509KeyPair(os.Getenv("SSL_CERT_FILE"), os.Getenv("OC_TUNNEL_KEY"))
+	pushCheck(t, err)
+	r.secure.TLS = &tls.Config{Certificates: []tls.Certificate{cert}}
+	r.secure.StartTLS()
+	r.plain = httptest.NewServer(r)
+	t.Cleanup(func() {
+		machineTunnels.Lock()
+		for _, tunnel := range machineTunnels.active {
+			tunnel.retire(errTunnelClosed)
+		}
+		machineTunnels.Unlock()
+		r.cut()
+	})
+	point := key.PublicKey().Bytes()
+	jwk := map[string]string{"kty": "EC", "crv": "P-256", "x": url64.EncodeToString(point[1:33]), "y": url64.EncodeToString(point[33:])}
+	id := sha256.Sum256(point)
+	stand := &tunnelStand{t: t, relay: r, server: "srv-far", policy: "absent",
+		route: tunnelRoute{RelayURL: "wss" + strings.TrimPrefix(r.secure.URL, "https") + "/ws", ServerID: url64.EncodeToString(id[:]), HostEncPubJwk: jwk}}
+	far := os.Getenv("OC_TUNNEL_HOST")
+	if far == "" {
+		r.host = tunnelHost(t, port, key)
+		return stand
+	}
+	private := map[string]string{"d": url64.EncodeToString(key.Bytes())}
+	for name, value := range jwk {
+		private[name] = value
+	}
+	local, _ := strconv.Atoi(port)
+	config, _ := json.Marshal(map[string]any{"relayUrl": "ws" + strings.TrimPrefix(r.plain.URL, "http") + "/ws", "port": local, "serverId": stand.route.ServerID, "jwk": private})
+	args := strings.Fields(far)
+	cmd := exec.Command(args[0], args[1:]...)
+	cmd.Env = append(os.Environ(), "OC_HOST="+string(config))
+	cmd.Stderr = os.Stderr
+	in, _ := cmd.StdinPipe()
+	out, _ := cmd.StdoutPipe()
+	pushCheck(t, cmd.Start())
+	t.Cleanup(func() { in.Close(); cmd.Process.Kill(); cmd.Wait() })
+	lines := bufio.NewReader(out)
+	for {
+		line, err := lines.ReadString('\n')
+		pushCheck(t, err)
+		if address, ok := strings.CutPrefix(strings.TrimSpace(line), "listening "); ok {
+			r.host = func(string) net.Conn {
+				conn, err := net.Dial("tcp", address)
+				if err != nil {
+					t.Error(err)
+				}
+				return conn
+			}
+			return stand
+		}
+		if strings.TrimSpace(line) == "ready" {
+			<-r.joined
+			return stand
+		}
+	}
+}
+
+func (s *tunnelStand) call(op string, fields map[string]any) map[string]any {
+	s.t.Helper()
+	body, _ := json.Marshal(fields)
+	key, _ := fields["key"].(string)
+	data, err := relayCall(-1, relayFrame{Op: op, ServerID: s.server, Content: s.policy, Message: "1.0.0", Key: key, Body: body})
+	if err != nil {
+		return nil
+	}
+	var out map[string]any
+	pushCheck(s.t, json.Unmarshal(data, &out))
+	return out
+}
+
+func (s *tunnelStand) dial(limit time.Duration) (net.Conn, string) {
+	s.t.Helper()
+	out := s.call("machine-dial", map[string]any{"route": s.route, "timeoutMs": limit.Milliseconds()})
+	fd, ok := out["fd"].(float64)
+	if !ok {
+		s.t.Fatal("not dialled", out)
+	}
+	file := os.NewFile(uintptr(fd), "blood")
+	defer file.Close()
+	conn, err := net.FileConn(file)
+	pushCheck(s.t, err)
+	return conn, out["id"].(string)
+}
+
+// An ordinary HTTP client on the descriptor. The id names the outcome.
+func (s *tunnelStand) send(ctx context.Context, limit time.Duration, method, path string, body io.Reader) (*http.Response, string, error) {
+	conn, id := s.dial(limit)
+	client := &http.Transport{DisableCompression: true, DisableKeepAlives: true,
+		DialContext: func(context.Context, string, string) (net.Conn, error) { return conn, nil }}
+	req, err := http.NewRequestWithContext(ctx, method, "http://machine"+path, body)
+	pushCheck(s.t, err)
+	req.Header.Set("Authorization", "Bearer "+tunnelToken)
+	req.Header.Set("X-OpenChamber-Relay-Proof", "forged")
+	req.Header.Set("X-OpenCode-Directory", "%2Fwork%20tree")
+	req.Header.Set("X-OpenCode-Directory-Encoding", "uri")
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	res, err := client.RoundTrip(req)
+	return res, id, err
+}
+
+func (s *tunnelStand) result(id string) (code string, sent bool) {
+	s.t.Helper()
+	for range 3000 {
+		body := s.call("machine-result", map[string]any{"key": id})
+		if body["done"] == true {
+			return body["error"].(string), body["sent"].(bool)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	s.t.Fatal("the outcome never settled")
+	return
+}
+
+func (s *tunnelStand) get(path string) (int, string) {
+	s.t.Helper()
+	res, id, err := s.send(s.t.Context(), 15*time.Second, "GET", path, nil)
+	if err != nil {
+		code, sent := s.result(id)
+		s.t.Fatal(path, err, code, sent)
+	}
+	defer res.Body.Close()
+	data, err := io.ReadAll(res.Body)
+	pushCheck(s.t, err)
+	return res.StatusCode, string(data)
+}
+
+func streamEvents(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "text/event-stream")
+	for n := 0; ; n++ {
+		fmt.Fprintf(w, "data: {\"n\":%d}\n\n", n)
+		w.(http.Flusher).Flush()
+		select {
+		case <-r.Context().Done():
+			return
+		case <-time.After(5 * time.Millisecond):
+		}
+	}
+}
+
+// Opens the machine's events and counts them until the test ends.
+func (s *tunnelStand) events(path string) *atomic.Int64 {
+	s.t.Helper()
+	res, _, err := s.send(s.t.Context(), 0, "GET", path, nil)
+	pushCheck(s.t, err)
+	if res.StatusCode != 200 || res.Header.Get("Content-Type") != "text/event-stream" {
+		s.t.Fatal("events refused", res.StatusCode)
+	}
+	var count atomic.Int64
+	go func() {
+		lines := bufio.NewScanner(res.Body)
+		for lines.Scan() {
+			if want := fmt.Sprintf(`data: {"n":%d}`, count.Load()); lines.Text() == want {
+				count.Add(1)
+			} else if lines.Text() != "" {
+				s.t.Error("events out of order", lines.Text())
+				return
+			}
+		}
+		count.Store(-1)
+	}()
+	return &count
+}
+
+func TestMachineTunnelParallel(t *testing.T) {
+	if !tunnelProcess(t) {
+		return
+	}
+	stand := newTunnelStand(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer "+tunnelToken || r.Header.Get("X-OpenChamber-Relay-Proof") == "forged" ||
+			r.Header.Get("X-OpenCode-Directory") != "%2Fwork%20tree" {
+			t.Error("lost the key or let a service header through")
+		}
+		switch r.URL.Path {
+		case "/api/event":
+			if r.Header.Get("X-OpenChamber-Deltas") != "visible" {
+				t.Error("lost the delta mark")
+			}
+			streamEvents(w, r)
+		case "/api/session/ses_a/interrupt":
+			w.WriteHeader(204)
+		case "/api/missing":
+			http.Error(w, "gone", 404)
+		case "/api/large":
+			w.Header().Set("Content-Type", "application/json")
+			io.WriteString(w, `"`+strings.Repeat("large ", 50000)+`"`)
+		default:
+			data, _ := io.ReadAll(r.Body)
+			w.Header().Set("Content-Type", "application/json")
+			w.Header().Set("X-Seen", r.Method+" "+r.RequestURI)
+			w.Write(data)
+		}
+	})
+	// An old Blood knows only a list of routes and has its own test.
+	events := stand.events("/api/event?origin=own")
+	var wait sync.WaitGroup
+	for i := range 60 {
+		wait.Go(func() {
+			path := fmt.Sprintf("/api/any/%%D1%%87%d?q=%d&q=x%%2Fy", i, i)
+			text := `"` + strings.Repeat(string(rune('a'+i%26)), i*4000) + `"`
+			res, id, err := stand.send(t.Context(), 15*time.Second, "PUT", path, strings.NewReader(text))
+			if err != nil {
+				code, _ := stand.result(id)
+				t.Error(err, code)
+				return
+			}
+			defer res.Body.Close()
+			data, err := io.ReadAll(res.Body)
+			if err != nil || res.StatusCode != 200 || string(data) != text || res.Header.Get("X-Seen") != "PUT "+path {
+				t.Error("a parallel answer was mixed up", i, res.StatusCode, len(data), res.Header.Get("X-Seen"), err)
+			}
+		})
+	}
+	wait.Wait()
+	if status, data := stand.get("/api/missing"); status != 404 || data != "gone\n" {
+		t.Error("lost a refusal", status, data)
+	}
+	if _, data := stand.get("/api/large"); len(data) != 300002 {
+		t.Error("a compressed answer changed", len(data))
+	}
+	res, _, err := stand.send(t.Context(), time.Second, "POST", "/api/session/ses_a/interrupt", nil)
+	if err != nil || res.StatusCode != 204 {
+		t.Error("Stop failed next to open events", err)
+	}
+	seen := events.Load()
+	time.Sleep(200 * time.Millisecond)
+	if seen < 5 || events.Load() <= seen {
+		t.Error("events stood still", seen, events.Load())
+	}
+	if n := stand.relay.dials.Load(); n != 1 {
+		t.Error("the machine did not share one tunnel", n)
+	}
+	// The older calls use the same tunnel.
+	out := stand.call("machine", map[string]any{"route": stand.route, "method": "POST", "path": "/api/old", "token": tunnelToken,
+		"directory": "%2Fwork%20tree", "data": map[string]any{"a": 1}})
+	if out["status"] != 200.0 || fmt.Sprint(out["data"]) != "map[a:1]" || stand.relay.dials.Load() != 1 {
+		t.Error("the older call broke", out)
+	}
+	if out := stand.call("machine", map[string]any{"route": stand.route, "method": "GET", "path": "/api/old", "token": tunnelToken, "directory": "%2Fwork%20tree"}); out != nil {
+		t.Error("an empty answer passed for success", out)
+	}
+}
+
+func echoSocket(t *testing.T, w http.ResponseWriter, r *http.Request, ended chan<- string) {
+	conn, rw, err := w.(http.Hijacker).Hijack()
+	if err != nil {
+		t.Error(err)
+		return
+	}
+	defer conn.Close()
+	sum := sha1.Sum([]byte(r.Header.Get("Sec-WebSocket-Key") + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"))
+	fmt.Fprintf(conn, "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: %s\r\n", base64.StdEncoding.EncodeToString(sum[:]))
+	if name, _, _ := strings.Cut(r.Header.Get("Sec-WebSocket-Protocol"), ","); name != "" {
+		fmt.Fprintf(conn, "Sec-WebSocket-Protocol: %s\r\n", name)
+	}
+	io.WriteString(conn, "\r\n")
+	for {
+		op, data, err := readTunnelMessage(rw.Reader, 1<<24, true)
+		if err != nil {
+			ended <- "lost"
+			return
+		}
+		switch {
+		case op == 8:
+			ended <- fmt.Sprintf("closed %d %s", binary.BigEndian.Uint16(data), data[2:])
+			conn.Write(relayMessage(8, data))
+			return
+		case string(data) == "leave":
+			conn.Write(relayMessage(8, append([]byte{0x0f, 0xa1}, "shell ended"...)))
+		case op == 1 || op == 2:
+			conn.Write(relayMessage(op, data))
+		}
+	}
+}
+
+func (s *tunnelStand) socket(path string) (net.Conn, *bufio.Reader, string, *http.Response) {
+	s.t.Helper()
+	conn, id := s.dial(0)
+	fmt.Fprintf(conn, "GET %s HTTP/1.1\r\nHost: machine\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\n"+
+		"Sec-WebSocket-Key: AAAAAAAAAAAAAAAAAAAAAA==\r\nSec-WebSocket-Protocol: one, two\r\nAuthorization: Bearer %s\r\n\r\n", path, tunnelToken)
+	r := bufio.NewReader(conn)
+	res, err := http.ReadResponse(r, nil)
+	if err != nil {
+		return conn, nil, id, nil
+	}
+	return conn, r, id, res
+}
+
+func maskedMessage(op byte, data []byte) []byte {
+	var frame bytes.Buffer
+	head := relayMessage(op, data)
+	size := len(head) - len(data)
+	head[1] |= 0x80
+	frame.Write(head[:size])
+	frame.Write([]byte{1, 2, 3, 4})
+	for i, b := range data {
+		frame.WriteByte(b ^ byte(i%4+1))
+	}
+	return frame.Bytes()
+}
+
+func TestMachineTunnelSocket(t *testing.T) {
+	if !tunnelProcess(t) {
+		return
+	}
+	ended := make(chan string, 8)
+	stand := newTunnelStand(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/auth/url-token":
+			if r.Method != "POST" || r.Header.Get("Authorization") != "Bearer "+tunnelToken {
+				t.Error("the socket token was asked without the key")
+			}
+			w.Header().Set("Content-Type", "application/json")
+			io.WriteString(w, `{"token":"short+lived"}`)
+		case "/api/terminal/ws":
+			if r.URL.Query().Get("oc_url_token") != "short+lived" || r.URL.Query().Get("cols") != "80" {
+				w.WriteHeader(401)
+				return
+			}
+			echoSocket(t, w, r, ended)
+		default:
+			w.WriteHeader(404)
+		}
+	})
+	conn, r, _, res := stand.socket("/api/terminal/ws?cols=80")
+	if res == nil || res.StatusCode != 101 || res.Header.Get("Sec-WebSocket-Accept") != "ICX+Yqv66kxgM0FcWaLWlFLwTAI=" || res.Header.Get("Sec-WebSocket-Protocol") != "one" {
+		t.Fatal("the terminal did not open", res)
+	}
+	big := bytes.Repeat([]byte("термінал "), 20000)
+	for _, message := range [][]byte{[]byte("ls\r"), {}, big} {
+		for _, op := range []byte{1, 2} {
+			conn.Write(maskedMessage(op, message))
+			got, data, err := readTunnelMessage(r, 1<<24, false)
+			if err != nil || got != op || !bytes.Equal(data, message) {
+				t.Fatal("the terminal changed a message", op, got, len(message), len(data), err)
+			}
+		}
+	}
+	conn.Write(maskedMessage(9, []byte("beat")))
+	if op, data, err := readTunnelMessage(r, 1<<20, false); err != nil || op != 10 || string(data) != "beat" {
+		t.Fatal("ping unanswered", op, err)
+	}
+	conn.Write(maskedMessage(1, []byte("leave")))
+	if op, data, err := readTunnelMessage(r, 1<<20, false); err != nil || op != 8 || string(data) != "\x0f\xa1shell ended" {
+		t.Fatal("lost why the shell ended", op, string(data), err)
+	}
+	if _, _, err := readTunnelMessage(r, 1<<20, false); err == nil {
+		t.Fatal("the descriptor stayed open")
+	}
+	<-ended
+
+	conn, _, _, _ = stand.socket("/api/terminal/ws?cols=80")
+	conn.Write(maskedMessage(8, append([]byte{0x03, 0xe9}, "tab closed"...)))
+	if got := <-ended; got != "closed 1001 tab closed" {
+		t.Error("the close changed on the way", got)
+	}
+	conn, _, _, _ = stand.socket("/api/terminal/ws?cols=80")
+	conn.Close()
+	select {
+	case <-ended:
+	case <-time.After(3 * time.Second):
+		t.Error("the terminal outlived its descriptor")
+	}
+	_, _, id, res := stand.socket("/api/terminal/ws?cols=1")
+	if code, _ := stand.result(id); res != nil || code != "node_socket_refused" {
+		t.Error("a refused socket opened", code)
+	}
+	if stand.relay.dials.Load() != 1 {
+		t.Error("sockets left the shared tunnel", stand.relay.dials.Load())
+	}
+}
+
+type patterned struct {
+	left int64
+	sum  hash.Hash
+	seed uint32
+}
+
+func (p *patterned) Read(b []byte) (int, error) {
+	if p.left == 0 {
+		return 0, io.EOF
+	}
+	b = b[:min(int64(len(b)), p.left)]
+	for rest := b; len(rest) > 0; {
+		block := sha256.Sum256(binary.BigEndian.AppendUint32(nil, p.seed))
+		p.seed++
+		piece := rest[:min(len(rest), 4096)]
+		for len(piece) > 0 {
+			piece = piece[copy(piece, block[:]):]
+		}
+		rest = rest[min(len(rest), 4096):]
+	}
+	p.sum.Write(b)
+	p.left -= int64(len(b))
+	return len(b), nil
+}
+
+func TestMachineTunnelFiles(t *testing.T) {
+	if !tunnelProcess(t) {
+		return
+	}
+	const size = 120 << 20
+	stand := newTunnelStand(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/fs/raw" {
+			w.Header().Set("Content-Type", "application/octet-stream")
+			source := &patterned{left: size, sum: sha256.New(), seed: 7}
+			io.Copy(w, source)
+			return
+		}
+		sum := sha256.New()
+		n, err := io.Copy(sum, r.Body)
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprintf(w, `"%d %x %v"`, n, sum.Sum(nil), err)
+	})
+	want := &patterned{left: size, sum: sha256.New(), seed: 7}
+	io.Copy(io.Discard, want)
+	stand.get("/api/warm")
+	var peak atomic.Uint64
+	watch := make(chan struct{})
+	go func() {
+		for {
+			var m runtime.MemStats
+			runtime.ReadMemStats(&m)
+			peak.Store(max(peak.Load(), m.HeapInuse))
+			select {
+			case <-watch:
+				return
+			case <-time.After(20 * time.Millisecond):
+			}
+		}
+	}()
+	started := time.Now()
+	res, id, err := stand.send(t.Context(), 0, "GET", "/api/fs/raw", nil)
+	pushCheck(t, err)
+	sum := sha256.New()
+	n, err := io.Copy(sum, res.Body)
+	if err != nil || n != size || !bytes.Equal(sum.Sum(nil), want.sum.Sum(nil)) {
+		code, _ := stand.result(id)
+		t.Fatal("the download changed", n, err, code)
+	}
+	down := time.Since(started)
+	started = time.Now()
+	source := &patterned{left: size, sum: sha256.New(), seed: 7}
+	res, id, err = stand.send(t.Context(), 0, "POST", "/api/fs/upload", source)
+	if err != nil {
+		code, _ := stand.result(id)
+		t.Fatal(err, code)
+	}
+	data, _ := io.ReadAll(res.Body)
+	if string(data) != fmt.Sprintf(`"%d %x <nil>"`, size, want.sum.Sum(nil)) {
+		t.Fatal("the upload changed", string(data))
+	}
+	close(watch)
+	t.Logf("120 MiB down %v, up %v, heap peak %d MiB", down.Round(time.Millisecond), time.Since(started).Round(time.Millisecond), peak.Load()>>20)
+	if peak.Load() > 96<<20 {
+		t.Error("a file was held in memory", peak.Load()>>20)
+	}
+}
+
+func TestMachineTunnelSlowRelay(t *testing.T) {
+	if !tunnelProcess(t) {
+		return
+	}
+	stand := newTunnelStand(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/fs/raw" {
+			w.Header().Set("Content-Type", "application/octet-stream")
+			io.Copy(w, &patterned{left: 40 << 20, sum: sha256.New()})
+			return
+		}
+		n, _ := io.Copy(io.Discard, r.Body)
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprint(w, n)
+	})
+	// Nobody reads this file. It must neither stop the others nor pile up.
+	idle, id, err := stand.send(t.Context(), 0, "GET", "/api/fs/raw", nil)
+	pushCheck(t, err)
+	if code, _ := stand.result(id); code != "node_answer_too_large" {
+		t.Error("an unread file was kept", code)
+	}
+	if n, err := io.Copy(io.Discard, idle.Body); err == nil {
+		t.Error("a cut file looks whole", n)
+	}
+	stand.relay.rate.Store(4 << 20)
+	uploaded := make(chan error, 1)
+	go func() {
+		res, _, err := stand.send(t.Context(), 0, "POST", "/api/fs/upload", &patterned{left: 12 << 20, sum: sha256.New()})
+		if err == nil {
+			data, _ := io.ReadAll(res.Body)
+			if string(data) != strconv.Itoa(12<<20) {
+				err = fmt.Errorf("uploaded %s", data)
+			}
+		}
+		uploaded <- err
+	}()
+	time.Sleep(300 * time.Millisecond)
+	worst := time.Duration(0)
+	for range 5 {
+		started := time.Now()
+		stand.get("/api/small")
+		worst = max(worst, time.Since(started))
+	}
+	select {
+	case err := <-uploaded:
+		t.Error("the relay was not slow", err)
+	default:
+	}
+	t.Logf("a small request next to a slow upload took at most %v", worst.Round(time.Millisecond))
+	if worst > 3*time.Second {
+		t.Error("an upload held up everything else", worst)
+	}
+	pushCheck(t, <-uploaded)
+	if stand.relay.dials.Load() != 1 {
+		t.Error("the tunnel broke", stand.relay.dials.Load())
+	}
+}
+
+func TestMachineTunnelReconnect(t *testing.T) {
+	if !tunnelProcess(t) {
+		return
+	}
+	var writes atomic.Int32
+	arrived, hold := make(chan struct{}, 4), make(chan struct{})
+	stand := newTunnelStand(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == "POST" {
+			writes.Add(1)
+			io.Copy(io.Discard, r.Body)
+			arrived <- struct{}{}
+			<-hold
+		}
+		if r.URL.Path == "/api/event" {
+			streamEvents(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		io.WriteString(w, `{}`)
+	})
+	events := stand.events("/api/event")
+	failed := make(chan string, 1)
+	go func() {
+		res, id, err := stand.send(t.Context(), 0, "POST", "/api/session/ses_a/prompt", strings.NewReader(`{}`))
+		if err == nil {
+			failed <- fmt.Sprint("answered ", res.StatusCode)
+			return
+		}
+		code, sent := stand.result(id)
+		failed <- fmt.Sprint(code, " ", sent)
+	}()
+	<-arrived
+	stand.relay.cut()
+	if got := <-failed; got != "node_unreachable true" {
+		t.Error("a lost reply was reported as", got)
+	}
+	started := time.Now()
+	stand.get("/api/after")
+	t.Logf("reconnected after %v", time.Since(started).Round(time.Millisecond))
+	close(hold)
+	time.Sleep(200 * time.Millisecond)
+	if writes.Load() != 1 {
+		t.Error("the write was repeated", writes.Load())
+	}
+	if events.Load() != -1 {
+		t.Error("the old events did not end")
+	}
+	if stand.relay.dials.Load() != 2 {
+		t.Error("unexpected dials", stand.relay.dials.Load())
+	}
+	// A closed relay ends in an error, and nothing was sent.
+	stand.relay.silent.Store(true)
+	stand.relay.cut()
+	time.Sleep(300 * time.Millisecond)
+	tunnelTimes.reach = time.Second
+	_, id, err := stand.send(t.Context(), 0, "POST", "/api/session/ses_a/prompt", strings.NewReader(`{}`))
+	if code, sent := stand.result(id); err == nil || code != "node_unreachable" || sent {
+		t.Error("an unreachable machine", err, code, sent)
+	}
+}
+
+func TestMachineTunnelCancel(t *testing.T) {
+	if !tunnelProcess(t) {
+		return
+	}
+	started, stopped := make(chan string, 4), make(chan string, 4)
+	stand := newTunnelStand(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/quick" {
+			w.Header().Set("Content-Type", "application/json")
+			io.WriteString(w, `{}`)
+			return
+		}
+		if r.URL.Path == "/api/event" {
+			w.Header().Set("Content-Type", "text/event-stream")
+			io.WriteString(w, "data: {}\n\n")
+			w.(http.Flusher).Flush()
+		} else {
+			io.Copy(io.Discard, r.Body)
+		}
+		started <- r.URL.Path
+		<-r.Context().Done()
+		stopped <- r.URL.Path
+	})
+	for _, path := range []string{"/api/event", "/api/slow"} {
+		ctx, cancel := context.WithCancel(t.Context())
+		go stand.send(ctx, 0, "POST", path, strings.NewReader(`{}`))
+		<-started
+		// The response body of the client ends with its context as well.
+		cancel()
+		if path == "/api/event" {
+			stand.call("machine-hangup", nil)
+		}
+		select {
+		case got := <-stopped:
+			if got != path {
+				t.Error("stopped another request", got)
+			}
+		case <-time.After(3 * time.Second):
+			t.Fatal("the machine kept working on", path)
+		}
+	}
+	// A frozen machine ends in an error on time, without an HTTP answer.
+	from := time.Now()
+	_, id, err := stand.send(t.Context(), 500*time.Millisecond, "GET", "/api/frozen", nil)
+	code, sent := stand.result(id)
+	if err == nil || code != "node_unreachable" || !sent || time.Since(from) > 3*time.Second {
+		t.Error("a frozen machine", err, code, sent, time.Since(from))
+	}
+	<-started
+	<-stopped
+	stand.get("/api/quick")
+	// The caller left while the tunnel was still connecting.
+	stand.call("machine-hangup", nil)
+	stand.relay.delay.Store(int64(300 * time.Millisecond))
+	conn, id := stand.dial(0)
+	io.WriteString(conn, "POST /api/late HTTP/1.1\r\nHost: machine\r\nContent-Length: 2\r\n\r\n{}")
+	time.Sleep(50 * time.Millisecond)
+	conn.Close()
+	if code, sent := stand.result(id); code == "" || sent {
+		t.Error("an abandoned request", code, sent)
+	}
+	stand.get("/api/quick")
+	select {
+	case path := <-started:
+		t.Error("an abandoned request was sent", path)
+	default:
+	}
+}
+
+func TestMachineTunnelIdentity(t *testing.T) {
+	if !tunnelProcess(t) {
+		return
+	}
+	stand := newTunnelStand(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		io.WriteString(w, `{}`)
+	})
+	var asked atomic.Int32
+	stand.get("/api/right")
+	right := stand.server
+	stand.server = "srv-other"
+	_, id, err := stand.send(t.Context(), time.Second, "GET", "/api/wrong", nil)
+	if code, sent := stand.result(id); err == nil || code != "server_mismatch" || sent {
+		t.Error("another machine received the key", code, sent)
+	}
+	if stand.relay.dials.Load() < 2 {
+		t.Error("two machines shared a tunnel")
+	}
+	stand.server = right
+	stand.get("/api/right")
+	// The same address with another encryption key is another machine.
+	key, _ := ecdh.P256().GenerateKey(rand.Reader)
+	point := key.PublicKey().Bytes()
+	route := stand.route
+	stand.route.HostEncPubJwk = map[string]string{"kty": "EC", "crv": "P-256", "x": url64.EncodeToString(point[1:33]), "y": url64.EncodeToString(point[33:])}
+	tunnelTimes.reach = 2 * time.Second
+	_, id, err = stand.send(t.Context(), time.Second, "GET", "/api/wrong", nil)
+	if _, sent := stand.result(id); err == nil || sent || asked.Load() != 0 {
+		t.Error("a machine with another key was trusted")
+	}
+	stand.route = route
+	for _, bad := range []string{"http://127.0.0.1/ws", "wss://127.0.0.1:1/ws#x", "", "file:///etc/passwd"} {
+		stand.route.RelayURL = bad
+		if out := stand.call("machine-dial", map[string]any{"route": stand.route}); out["error"] != "invalid_route" {
+			t.Error("accepted", bad, out)
+		}
+	}
+}
+
+func TestMachineTunnelPolicy(t *testing.T) {
+	if !tunnelProcess(t) {
+		return
+	}
+	const path = "/etc/openchamber/policy.json"
+	if _, err := os.Stat(path); err == nil || os.MkdirAll("/etc/openchamber", 0755) != nil {
+		t.Skip("needs the isolated system directory of check.sh")
+	}
+	defer os.Remove(path)
+	stand := newTunnelStand(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/event" {
+			streamEvents(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		io.WriteString(w, `{}`)
+	})
+	events := stand.events("/api/event")
+	dials := stand.relay.dials.Load()
+	doc := []byte(`{"enterpriseMode":true}`)
+	pushCheck(t, os.WriteFile(path, doc, 0644))
+	if out := stand.call("machine-dial", map[string]any{"route": stand.route}); out["error"] != "relay_not_allowed" {
+		t.Error("dialled under a policy that was not checked", out)
+	}
+	time.Sleep(2500 * time.Millisecond)
+	if events.Load() != -1 {
+		t.Error("open events outlived the policy")
+	}
+	if stand.relay.dials.Load() != dials {
+		t.Error("the relay was dialled after the policy changed")
+	}
+	// Blood checked the new policy and allowed this relay.
+	sum := sha256.Sum256(doc)
+	stand.policy = url64.EncodeToString(sum[:])
+	stand.get("/api/allowed")
+}
+
+func TestMachineTunnelPairing(t *testing.T) {
+	if !tunnelProcess(t) {
+		return
+	}
+	var redeemed atomic.Int32
+	stand := newTunnelStand(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/client-auth/pairing/redeem" {
+			redeemed.Add(1)
+			time.Sleep(6 * time.Second)
+			w.Header().Set("Content-Type", "application/json")
+			io.WriteString(w, `{"token":"granted"}`)
+			return
+		}
+		<-r.Context().Done()
+	})
+	pair := map[string]any{"route": stand.route, "method": "POST", "path": "/api/client-auth/pairing/redeem", "data": map[string]string{"code": "once"}}
+	stand.relay.delay.Store(int64(200 * time.Millisecond))
+	started := time.Now()
+	out := stand.call("machine", pair)
+	t.Logf("paired after %v", time.Since(started).Round(100*time.Millisecond))
+	if out["status"] != 200.0 || redeemed.Load() != 1 {
+		t.Error("a slow machine kept a grant this side does not know", out, redeemed.Load())
+	}
+	// The wait still ends.
+	pair["timeoutMs"] = 1000
+	if out := stand.call("machine", pair); out != nil || redeemed.Load() != 2 {
+		t.Error("an unanswered code", out, redeemed.Load())
+	}
+}
+
+func TestMachineTunnelLife(t *testing.T) {
+	if !tunnelProcess(t) {
+		return
+	}
+	tunnelTimes.idle, tunnelTimes.hold = 400*time.Millisecond, 700*time.Millisecond
+	tunnelTimes.ping, tunnelTimes.pong = 200*time.Millisecond, 3*time.Second
+	stand := newTunnelStand(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/quiet" {
+			time.Sleep(1200 * time.Millisecond)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		io.WriteString(w, `{}`)
+	})
+	dials := func(want int32, why string) {
+		t.Helper()
+		if got := stand.relay.dials.Load(); got != want {
+			t.Error(why, got)
+		}
+	}
+	live := func() int {
+		machineTunnels.Lock()
+		defer machineTunnels.Unlock()
+		return len(machineTunnels.active)
+	}
+	stand.relay.drop.Store(1)
+	stand.get("/api/first")
+	dials(1, "a lost hello was not repeated")
+	stand.get("/api/quiet")
+	dials(1, "silence with answered pings ended the tunnel")
+	time.Sleep(800 * time.Millisecond)
+	if live() != 0 {
+		t.Error("an idle tunnel stayed")
+	}
+	stand.relay.refuse.Store(4029)
+	before := stand.relay.dials.Load()
+	for range 3 {
+		_, id, err := stand.send(t.Context(), time.Second, "GET", "/api/refused", nil)
+		if code, sent := stand.result(id); err == nil || code != "node_unreachable" || sent {
+			t.Error("a full relay", code, sent)
+		}
+	}
+	dials(before+1, "a refusing relay was asked again")
+	stand.relay.refuse.Store(0)
+	stand.call("machine-wake", nil)
+	stand.get("/api/woken")
+	dials(before+2, "waking did not dial once")
+	stand.call("machine-hangup", nil)
+	if live() != 0 {
+		t.Error("the tunnel survived unpairing")
+	}
+	for i := range 40 {
+		stand.get("/api/one/" + strconv.Itoa(i))
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for runtime.NumGoroutine() > 40 && time.Now().Before(deadline) {
+		time.Sleep(50 * time.Millisecond)
+	}
+	if n := runtime.NumGoroutine(); n > 40 {
+		t.Error("requests left goroutines behind", n)
+	}
+}
+
+// No other process may reach a descriptor: not by address, not by inheritance.
+func TestMachineTunnelPrivate(t *testing.T) {
+	if !tunnelProcess(t) {
+		return
+	}
+	stand := newTunnelStand(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		io.WriteString(w, `{}`)
+	})
+	sockets := func() (tcp, named int) {
+		for _, name := range []string{"/proc/self/net/tcp", "/proc/self/net/tcp6", "/proc/self/net/unix"} {
+			data, _ := os.ReadFile(name)
+			for line := range strings.Lines(string(data)) {
+				fields := strings.Fields(line)
+				if len(fields) > 3 && fields[3] == "0A" {
+					tcp++
+				}
+				if strings.HasSuffix(name, "unix") && len(fields) > 7 && fields[0] != "Num" {
+					named++
+				}
+			}
+		}
+		return
+	}
+	tcp, named := sockets()
+	out := stand.call("machine-dial", map[string]any{"route": stand.route})
+	fd := int(out["fd"].(float64))
+	defer syscall.Close(fd)
+	if a, b := sockets(); a != tcp || b != named {
+		t.Error("dialling opened an address", a-tcp, b-named)
+	}
+	// Blood starts its children itself, past Go's own descriptor handling.
+	flags, _, errno := syscall.Syscall(syscall.SYS_FCNTL, uintptr(fd), syscall.F_GETFD, 0)
+	if errno != 0 || flags&syscall.FD_CLOEXEC == 0 {
+		t.Error("children inherit the descriptor", errno)
+	}
+	if file, err := os.OpenFile(fmt.Sprintf("/proc/%d/fd/%d", os.Getpid(), fd), os.O_RDWR, 0); err == nil {
+		file.Close()
+		t.Error("the descriptor opens through /proc")
+	}
+}
+
+func tunnelHost(t *testing.T, port string, key *ecdh.PrivateKey) func(string) net.Conn {
+	local, err := newRelayLocal(port, strings.Repeat("p", 43))
+	pushCheck(t, err)
+	host := &relayControl{local: local, policy: "absent", encryption: key}
+	return func(id string) net.Conn {
+		near, far := net.Pipe()
+		go host.dataSession(context.Background(), far, id)
+		return near
+	}
+}

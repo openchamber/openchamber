@@ -1,0 +1,413 @@
+package main
+
+import "C"
+
+import (
+	"bytes"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/json"
+	"encoding/json/jsontext"
+	"io"
+	"net/http"
+	"os"
+	"reflect"
+	"runtime"
+	"strings"
+	"time"
+	"unsafe"
+
+	"ocplace/plat"
+)
+
+const pushIdentityFile = "relay-identity.json"
+const pushRelayOrigin = "https://api.openchamber.dev"
+
+func pushJWK(key *ecdsa.PrivateKey) map[string]string {
+	point, err := key.PublicKey.Bytes()
+	if err != nil {
+		return nil
+	}
+	return map[string]string{"crv": "P-256", "kty": "EC", "x": url64.EncodeToString(point[1:33]), "y": url64.EncodeToString(point[33:])}
+}
+
+func relayRead(root *os.Root, name string) (map[string]json.RawMessage, error) {
+	f, err := plat.RelayFile(root, name)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil || !info.Mode().IsRegular() || info.Size() > 1<<20 || !plat.RelayOwner(f, info, name == pushIdentityFile || name == "session-moves.json") {
+		return nil, badPush
+	}
+	data, err := io.ReadAll(io.LimitReader(f, info.Size()+1))
+	var obj map[string]json.RawMessage
+	if err != nil || int64(len(data)) != info.Size() || !jsontext.Value(data).IsValid() || json.Unmarshal(data, &obj) != nil || obj == nil {
+		return nil, badPush
+	}
+	return obj, nil
+}
+
+func relayWrite(root *os.Root, dir int, name string, before, after map[string]json.RawMessage) error {
+	data, err := json.Marshal(after)
+	if err != nil || len(data) > 1<<20 {
+		return badPush
+	}
+	tmp := ".push-identity-" + rand.Text()
+	// Windows ignores the mode passed to os.Root.OpenFile. The platform
+	// creator assigns the private ACL before writing any key material.
+	fd, err := plat.Openat(dir, tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY|plat.Safe, 0600)
+	if err != nil {
+		return err
+	}
+	f := os.NewFile(uintptr(fd), tmp)
+	defer root.Remove(tmp)
+	if _, err = f.Write(data); err == nil {
+		err = f.Sync()
+	}
+	if f.Close() != nil || err != nil {
+		return badPush
+	}
+	if before == nil {
+		if root.Link(tmp, name) != nil || root.Remove(tmp) != nil {
+			return badPush
+		}
+	} else {
+		current, err := relayRead(root, name)
+		if err != nil || !reflect.DeepEqual(current, before) || root.Rename(tmp, name) != nil {
+			return badPush
+		}
+	}
+	return plat.Sync(dir)
+}
+
+func relaySigningKey(dir int, in relayFrame) (*ecdsa.PrivateKey, error) {
+	root, err := plat.Root(dir)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	if in.Op != "bind" && in.Op != "recover" && in.Op != "host-reset" && in.Op != "host-prepare" {
+		obj, err := relayRead(root, pushIdentityFile)
+		if err != nil {
+			return nil, err
+		}
+		return relayPair(obj["signingKey"])
+	}
+	// All registrations hold the profile push lock. Coordinate settings
+	// changes with web and native writers as well.
+	const lockName = "settings.json.lock"
+	lock, err := root.OpenFile(lockName, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if err != nil {
+		return nil, err
+	}
+	defer lock.Close()
+	defer func() {
+		a, e := lock.Stat()
+		b, f := root.Lstat(lockName)
+		if e == nil && f == nil && os.SameFile(a, b) {
+			root.Remove(lockName)
+		}
+	}()
+	obj, err := relayRead(root, pushIdentityFile)
+	if err != nil && !os.IsNotExist(err) {
+		return nil, err
+	}
+	settings, err := relayRead(root, "settings.json")
+	if err != nil && !os.IsNotExist(err) {
+		return nil, err
+	}
+	store := make(map[string]json.RawMessage)
+	for k, v := range obj {
+		store[k] = v
+	}
+	clean := make(map[string]json.RawMessage)
+	for k, v := range settings {
+		clean[k] = v
+	}
+	for legacy, field := range map[string]string{"relaySigningKey": "signingKey", "relayEncryptionKey": "encryptionKey"} {
+		if in.Op == "host-reset" {
+			// A partial reset must never resurrect a legacy key.
+			if settings[legacy] != nil {
+				return nil, badPush
+			}
+			delete(store, field)
+			continue
+		}
+		existing := obj[field]
+		if existing != nil {
+			if _, err := relayPair(existing); err != nil {
+				return nil, err
+			}
+		}
+		if raw := settings[legacy]; raw != nil {
+			key, err := relayPair(raw)
+			if err != nil {
+				return nil, err
+			}
+			if existing == nil {
+				store[field] = raw
+			} else if prior, _ := relayPair(existing); !prior.Equal(key) {
+				return nil, badPush
+			}
+			delete(clean, legacy)
+		}
+	}
+	for _, field := range []string{"signingKey", "encryptionKey"} {
+		if store[field] != nil {
+			continue
+		}
+		// Windows binds its local machine identity before serving peer routes.
+		// Existing signing-only profiles need the delivery key at that point.
+		if in.Op == "recover" || (in.Op == "bind" && runtime.GOOS != "windows") {
+			if field == "encryptionKey" {
+				continue
+			}
+			if in.Op != "bind" || obj != nil || store["encryptionKey"] != nil || in.ServerID != "" {
+				return nil, badPush
+			}
+		} else if field == "signingKey" && in.Op != "host-reset" && (obj != nil || store["encryptionKey"] != nil || in.ServerID != "") {
+			return nil, badPush
+		}
+		key, e := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+		if e != nil {
+			return nil, e
+		}
+		raw, e := key.Bytes()
+		if e != nil {
+			return nil, e
+		}
+		defer clear(raw)
+		priv := pushJWK(key)
+		priv["d"] = url64.EncodeToString(raw)
+		store[field], e = json.Marshal(map[string]any{"privateJwk": priv, "publicJwk": pushJWK(key)})
+		if e != nil {
+			return nil, e
+		}
+	}
+	key, err := relayPair(store["signingKey"])
+	if err != nil || in.ServerID != "" && relayIdentity(key) != in.ServerID {
+		return nil, badPush
+	}
+	if len(store) != len(obj) || in.Op == "host-reset" {
+		if err := relayWrite(root, dir, pushIdentityFile, obj, store); err != nil {
+			return nil, err
+		}
+	}
+	if len(clean) != len(settings) {
+		// Read back the durable copy before deleting either legacy slot.
+		saved, err := relayRead(root, pushIdentityFile)
+		if err != nil || plat.Sync(dir) != nil {
+			return nil, badPush
+		}
+		for _, field := range []string{"signingKey", "encryptionKey"} {
+			if store[field] != nil {
+				want, _ := relayPair(store[field])
+				got, err := relayPair(saved[field])
+				if err != nil || !want.Equal(got) {
+					return nil, badPush
+				}
+			}
+		}
+		if err := relayWrite(root, dir, "settings.json", settings, clean); err != nil {
+			return nil, err
+		}
+	}
+	return key, nil
+}
+
+func relayPair(data json.RawMessage) (*ecdsa.PrivateKey, error) {
+	var pair map[string]map[string]json.RawMessage
+	var d string
+	if json.Unmarshal(data, &pair) != nil || pair["publicJwk"]["d"] != nil || json.Unmarshal(pair["privateJwk"]["d"], &d) != nil {
+		return nil, badPush
+	}
+	raw, err := url64.Strict().DecodeString(d)
+	if err != nil {
+		return nil, badPush
+	}
+	defer clear(raw)
+	key, err := ecdsa.ParseRawPrivateKey(elliptic.P256(), raw)
+	if err != nil {
+		return nil, err
+	}
+	for k, v := range pushJWK(key) {
+		var s string
+		if json.Unmarshal(pair["privateJwk"][k], &s) != nil || s != v || json.Unmarshal(pair["publicJwk"][k], &s) != nil || s != v {
+			return nil, badPush
+		}
+	}
+	return key, nil
+}
+
+func relayIdentity(key *ecdsa.PrivateKey) string {
+	canonical, _ := json.Marshal(pushJWK(key))
+	sum := sha256.Sum256(canonical)
+	return url64.EncodeToString(sum[:])
+}
+
+type relayFrame struct {
+	Op, Message, Key, Content, Path, ServerID string
+	// Secret of this process. Never log, return or store it.
+	RelayProof string
+	Body       json.RawMessage
+	DeadlineAt int64
+}
+
+func relayPost(in relayFrame) ([]byte, error) {
+	switch in.Path {
+	case "/v1/push/register-token", "/v1/push/unregister-token", "/v1/push/send", "/v1/push/clear":
+	default:
+		return nil, badPush
+	}
+	req, err := http.NewRequest(http.MethodPost, pushRelayOrigin+in.Path, bytes.NewReader(in.Body))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	client := pushHTTPS(req.URL.Hostname())
+	client.Timeout = 15 * time.Second
+	if in.DeadlineAt > 0 {
+		left := time.Until(time.UnixMilli(in.DeadlineAt))
+		if left <= 0 {
+			return nil, badPush
+		}
+		if left < client.Timeout {
+			client.Timeout = left
+		}
+	}
+	res, err := client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer res.Body.Close()
+	if res.StatusCode < 200 || res.StatusCode >= 300 {
+		return nil, badPush
+	}
+	data, err := io.ReadAll(io.LimitReader(res.Body, 65537))
+	if err != nil || len(data) > 65536 || !json.Valid(data) {
+		return nil, badPush
+	}
+	if in.Path == "/v1/push/register-token" || in.Path == "/v1/push/unregister-token" {
+		var ack struct {
+			OK    bool
+			Error json.RawMessage
+		}
+		if json.Unmarshal(data, &ack) != nil || !ack.OK || ack.Error != nil {
+			return nil, badPush
+		}
+		return []byte(`{"bound":true}`), nil
+	}
+	return data, nil
+}
+
+func relayCall(dir int, in relayFrame) ([]byte, error) {
+	if in.Op == "machine-events-open" || in.Op == "machine-events-read" || in.Op == "machine-events-close" {
+		return machineEventsCall(in)
+	}
+	if in.Op == "machine" {
+		return machineRelay(in)
+	}
+	if strings.HasPrefix(in.Op, "machine-") {
+		return machineTunnelCall(in)
+	}
+	// Publication uses a pinned profile descriptor, not a push subscription.
+	// The signing identity was prepared under the lock before network I/O.
+	if in.Op == "publication" {
+		return publicationRelay(dir, in)
+	}
+	if in.Op == "host-stop" || in.Op == "host-status" {
+		return controlStatus(in)
+	}
+	if _, ok := pushLocks.Load(dir); !ok {
+		return nil, badPush
+	}
+	if strings.HasPrefix(in.Op, "project-") {
+		return projectTransfer(dir, in)
+	}
+	if strings.HasPrefix(in.Op, "move-peer-") {
+		return movePeer(dir, in)
+	}
+	if strings.HasPrefix(in.Op, "move-owner-") {
+		return moveOwner(dir, in)
+	}
+	if strings.HasPrefix(in.Op, "host-") {
+		return controlChange(dir, in)
+	}
+	if strings.TrimSpace(os.Getenv("OPENCHAMBER_PUSH_RELAY_DISABLED")) == "true" {
+		if in.Op == "mode" {
+			return []byte(`{"direct":true}`), nil
+		}
+		return nil, badPush
+	}
+	if target := strings.TrimSpace(os.Getenv("OPENCHAMBER_PUSH_RELAY_URL")); target != "" && target != pushRelayOrigin+"/v1/push/send" {
+		return nil, badPush
+	}
+	switch in.Op {
+	case "mode":
+		return json.Marshal(map[string]string{"env": strings.ToLower(strings.TrimSpace(os.Getenv("OPENCHAMBER_APNS_ENVIRONMENT")))})
+	case "seal":
+		key, err := base64.StdEncoding.Strict().DecodeString(in.Key)
+		if err != nil || len(key) != 32 {
+			return nil, badPush
+		}
+		nonce := make([]byte, 12)
+		if _, err = rand.Read(nonce); err != nil {
+			return nil, err
+		}
+		sealed, err := encryptPush(key, nonce, []byte(in.Content))
+		if err != nil {
+			return nil, err
+		}
+		return json.Marshal(map[string]string{"enc": "v1." + base64.StdEncoding.EncodeToString(append(nonce, sealed...))})
+	}
+	key, err := relaySigningKey(dir, in)
+	if err != nil {
+		return nil, err
+	}
+	id := relayIdentity(key)
+	if in.Op == "bind" || in.Op == "recover" || in.Op == "identity" {
+		return json.Marshal(map[string]string{"id": id})
+	}
+	if id != in.ServerID {
+		return nil, badPush
+	}
+	if in.Op == "post" {
+		return relayPost(in)
+	}
+	if in.Op != "sign" {
+		return nil, badPush
+	}
+	return relaySignature(key, in.Message)
+}
+
+func relaySignature(key *ecdsa.PrivateKey, message string) ([]byte, error) {
+	hash := sha256.Sum256([]byte(message))
+	r, s, err := ecdsa.Sign(rand.Reader, key, hash[:])
+	if err != nil {
+		return nil, err
+	}
+	var sig [64]byte
+	r.FillBytes(sig[:32])
+	s.FillBytes(sig[32:])
+	jwk := pushJWK(key)
+	jwk["sig"] = url64.EncodeToString(sig[:])
+	return json.Marshal(jwk)
+}
+
+//export ocpush_relay
+func ocpush_relay(fd C.int, request *C.char, out *C.uchar, size C.ulonglong) C.int {
+	var in relayFrame
+	if json.Unmarshal([]byte(C.GoString(request)), &in) != nil {
+		return -1
+	}
+	data, err := relayCall(int(fd), in)
+	if err != nil || len(data) > int(size) {
+		return -1
+	}
+	return C.int(copy(unsafe.Slice((*byte)(unsafe.Pointer(out)), int(size)), data))
+}

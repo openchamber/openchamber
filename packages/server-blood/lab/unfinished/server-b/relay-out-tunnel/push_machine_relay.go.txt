@@ -1,0 +1,197 @@
+package main
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/json"
+	"encoding/json/jsontext"
+	"io"
+	"strings"
+	"sync"
+	"time"
+)
+
+const (
+	pairingPath        = "/api/client-auth/pairing/redeem"
+	machineControlPath = "/api/openchamber/events"
+)
+
+type machineRequestBody struct {
+	Route                          tunnelRoute
+	Method, Path, Token, Directory string
+	Data                           json.RawMessage
+	TimeoutMs                      *int64
+}
+
+func (request machineRequestBody) headers(accept string) map[string]string {
+	headers := map[string]string{"accept": accept}
+	if request.Token != "" {
+		headers["authorization"] = "Bearer " + request.Token
+	}
+	if request.Directory != "" {
+		headers["x-opencode-directory"] = request.Directory
+		headers["x-opencode-directory-encoding"] = "uri"
+	}
+	if len(request.Data) != 0 {
+		headers["content-type"] = "application/json"
+	}
+	return headers
+}
+
+// One JSON request with a JSON answer. Any failure is an error here, never an
+// empty success.
+func machineRelay(in relayFrame) ([]byte, error) {
+	var request machineRequestBody
+	if !jsontext.Value(in.Body).IsValid() || json.Unmarshal(in.Body, &request) != nil {
+		return nil, badPush
+	}
+	// main gives reads and pairing 15 s. Sending a message can wait for the
+	// machine to choose a model.
+	usual := 15 * time.Second
+	if request.Method != "GET" && request.Path != pairingPath {
+		usual = 60 * time.Second
+	}
+	limit, ok := machineLimit(request.TimeoutMs, usual)
+	if !ok {
+		return nil, badPush
+	}
+	t, release, err := acquireTunnel(in, request.Route)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	ctx := t.ctx
+	ch, free, err := t.lease(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer free()
+	if limit > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeoutCause(ctx, limit, errTunnelTimeout)
+		defer cancel()
+	}
+	out := tunnelRequest{method: request.Method, target: request.Path, headers: request.headers("application/json")}
+	if len(request.Data) != 0 {
+		out.body = strings.NewReader(string(request.Data))
+	}
+	answer, err := ch.fetch(ctx, out)
+	if err != nil {
+		return nil, err
+	}
+	defer answer.stream.close(errTunnelCaller)
+	stop := context.AfterFunc(ctx, func() { answer.stream.close(context.Cause(ctx)) })
+	defer stop()
+	data, err := io.ReadAll(io.LimitReader(answer.body, 1<<20+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(data) > 1<<20 {
+		return nil, errTunnelTooLarge
+	}
+	if !jsontext.Value(data).IsValid() {
+		if answer.status < 400 && (answer.status != 204 || len(data) != 0) {
+			return nil, errTunnelAnswer
+		}
+		data = []byte("null")
+	}
+	return json.Marshal(map[string]any{"status": answer.status, "data": json.RawMessage(data)})
+}
+
+// A subscription is one request in the machine's tunnel. Only the opaque
+// handle crosses the bridge after opening.
+type machineEvents struct {
+	cancel context.CancelFunc
+	chunks chan []byte
+	server string
+}
+
+var machineStreams = struct {
+	sync.Mutex
+	active map[string]*machineEvents
+}{active: make(map[string]*machineEvents)}
+
+func machineEventsCall(in relayFrame) ([]byte, error) {
+	machineStreams.Lock()
+	defer machineStreams.Unlock()
+	if in.Op == "machine-events-open" {
+		if len(machineStreams.active) >= 64 || in.ServerID == "" || !controlAllowed(in.Content) {
+			return nil, badPush
+		}
+		id := rand.Text()
+		ctx, cancel := context.WithCancel(context.Background())
+		stream := &machineEvents{cancel, make(chan []byte, 16), in.ServerID}
+		machineStreams.active[id] = stream
+		go func() {
+			defer cancel()
+			defer close(stream.chunks)
+			stream.run(ctx, in)
+		}()
+		return json.Marshal(map[string]string{"id": id})
+	}
+	stream := machineStreams.active[in.Key]
+	if stream == nil || stream.server != in.ServerID {
+		return nil, badPush
+	}
+	if in.Op == "machine-events-close" {
+		delete(machineStreams.active, in.Key)
+		stream.cancel()
+		return []byte(`{}`), nil
+	}
+	select {
+	case data, ok := <-stream.chunks:
+		if !ok {
+			return nil, badPush
+		}
+		return json.Marshal(map[string][]byte{"data": data})
+	default:
+		return []byte(`{}`), nil
+	}
+}
+
+func (e *machineEvents) run(ctx context.Context, in relayFrame) {
+	var request machineRequestBody
+	if json.Unmarshal(in.Body, &request) != nil || request.Path != "/api/event" && request.Path != machineControlPath {
+		return
+	}
+	t, release, err := acquireTunnel(in, request.Route)
+	if err != nil {
+		return
+	}
+	defer release()
+	ch, free, err := t.lease(ctx)
+	if err != nil {
+		return
+	}
+	defer free()
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	// The machine beats at least every 30 s.
+	silence := time.AfterFunc(15*time.Second, cancel)
+	defer silence.Stop()
+	answer, err := ch.fetch(ctx, tunnelRequest{method: "GET", target: request.Path + "?origin=own", headers: request.headers("text/event-stream")})
+	if err != nil {
+		return
+	}
+	defer answer.stream.close(errTunnelCaller)
+	stop := context.AfterFunc(ctx, func() { answer.stream.close(errTunnelCaller) })
+	defer stop()
+	if answer.status != 200 || strings.Split(answer.headers["content-type"], ";")[0] != "text/event-stream" {
+		return
+	}
+	for {
+		silence.Reset(45 * time.Second)
+		piece := make([]byte, tunnelChunk)
+		n, err := answer.body.Read(piece)
+		if n > 0 {
+			select {
+			case e.chunks <- piece[:n]:
+			case <-ctx.Done():
+				return
+			}
+		}
+		if err != nil {
+			return
+		}
+	}
+}

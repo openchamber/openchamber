@@ -1,0 +1,802 @@
+--- a/packages/server-blood/server/agent_login_tests.blood
++++ b/packages/server-blood/server/agent_login_tests.blood
+@@ -26,7 +26,7 @@
+             http.ClientStubCtrl.on_get("/health",200,"{\"serverId\":\"$holder\"}")
+             http.ClientStubCtrl.on_get("/api/one",200,"{}")
+             let book = machine_book(config) ?? fail std.NotFound {}
+-            let peer = MachinePeer { id:CREATE_NODE,server_id:"server-peer-b-identity",client_id:"client-b",port:5001,token:CREATE_TOKEN }
++            let peer = MachinePeer { id:CREATE_NODE,server_id:"server-peer-b-identity",client_id:"client-b",base:"http://127.0.0.1:5001",token:CREATE_TOKEN }
+             let own = holder == peer.server_id
+             let link = AgentLink { machine:AgentMachine { book,id:CREATE_NODE,name:"B" },peer,capabilities:[] }
+             let answer = agent_send(config,link,"/api/one",.None)
+--- a/packages/server-blood/server/agent_machine.blood
++++ b/packages/server-blood/server/agent_machine.blood
+@@ -131,12 +131,8 @@
+     }
+     let lost = agent_issue(503,"The machine did not answer in time","node_unreachable")
+     let peer = link.peer
+-    if peer.port == 0 {
+-        let .Some(answer) = machine_request(config,peer.port,peer.relay,peer.server_id,peer.token,path,body) else { return .Err(lost) }
+-        return agent_answer(answer.status,answer.data)
+-    }
+-    if !machine_answers(peer.port,peer.server_id) { return .Err(agent_issue(503,"A different OpenChamber answers on this route now","server_mismatch")) }
+-    let url = "http://127.0.0.1:${peer.port}$path"
++    if !machine_answers(peer.base,peer.server_id) { return .Err(agent_issue(503,"A different OpenChamber answers on this route now","server_mismatch")) }
++    let url = "${peer.base}$path"
+     let request = if body is .Some(data) { http.ClientRequest.post(url).with_json_body(data) } else { http.ClientRequest.get(url) }
+     let .Ok(signed) = try request.with_header("Authorization","Bearer ${peer.token}") else { return .Err(lost) }
+     let .Ok(reply) = try http.Client.execute(signed.with_max_response_bytes(8388608).with_timeout(http.ClientTimeout { total_ms:120000 })) else { return .Err(lost) }
+--- a/packages/server-blood/server/agent_return.blood
++++ b/packages/server-blood/server/agent_return.blood
+@@ -157,12 +157,8 @@
+     let lost = agent_issue(503,"The machine did not answer in time","node_unreachable")
+     if !dispatch_allowed(config) || !machine_current(config,link.machine.book) { return .Err(lost) }
+     let peer = link.peer
+-    if peer.port == 0 {
+-        let .Some(answer) = machine_request(config,peer.port,peer.relay,peer.server_id,peer.token,path,body) else { return .Err(lost) }
+-        return agent_answer(answer.status,answer.data)
+-    }
+-    if !machine_answers(peer.port,peer.server_id) { return .Err(agent_issue(503,"A different OpenChamber answers on this route now","server_mismatch")) }
+-    let url = "http://127.0.0.1:${peer.port}$path"
++    if !machine_answers(peer.base,peer.server_id) { return .Err(agent_issue(503,"A different OpenChamber answers on this route now","server_mismatch")) }
++    let url = "${peer.base}$path"
+     let request = if body is .Some(data) { http.ClientRequest.post(url).with_json_body(data) } else { http.ClientRequest.get(url) }
+     let .Ok(signed) = try request.with_header("Authorization","Bearer ${peer.token}") else { return .Err(lost) }
+     let .Ok(reply) = try http.Client.execute(signed.with_max_response_bytes(8388608).with_timeout(http.ClientTimeout { total_ms:ms })) else { return .Err(lost) }
+--- a/packages/server-blood/server/agent_return_login_tests.blood
++++ b/packages/server-blood/server/agent_return_login_tests.blood
+@@ -24,7 +24,7 @@
+             http.ClientStubCtrl.on_get("/health",200,"{\"serverId\":\"$holder\"}")
+             http.ClientStubCtrl.on_get("/api/one",200,"{}")
+             let book = machine_book(config) ?? fail std.NotFound {}
+-            let peer = MachinePeer { id:CREATE_NODE,server_id:"server-peer-b-identity",client_id:"client-b",port:5001,token:CREATE_TOKEN }
++            let peer = MachinePeer { id:CREATE_NODE,server_id:"server-peer-b-identity",client_id:"client-b",base:"http://127.0.0.1:5001",token:CREATE_TOKEN }
+             let own = holder == peer.server_id
+             let link = AgentLink { machine:AgentMachine { book,id:CREATE_NODE,name:"B" },peer,capabilities:[] }
+             for answer in [return_send(config,link,"/api/one",.None,1000)] {
+--- a/packages/server-blood/server/machine_exchange.blood
++++ b/packages/server-blood/server/machine_exchange.blood
+@@ -52,7 +52,7 @@
+     }
+     for i in 0..routes.len() {
+         let route = routes.at_view(i) ?? continue
+-        if field_text(route,"type") != "relay" || !field_text(route,"relayUrl").starts_with("wss://127.0.0.1:") { continue }
++        if field_text(route,"type") != "relay" || !machine_relay_url(field_text(route,"relayUrl")) { continue }
+         let relay = std.json.object()
+         relay.push("kind",.Str("relay"))
+         for key in ["relayUrl","serverId","hostEncPubJwk"] { relay.push(key.clone(),route.get(key) ?? return .None) }
+@@ -132,19 +132,22 @@
+     json(403, r#"{"code":"access_not_withdrawn","error":"The machine did not confirm the invitation, and its access could not be withdrawn. If that machine lists this computer under its paired devices, remove it there."}"#)
+ }
+ 
++priv fn machine_invited(config: Access, invite: MachineInvite) -> Option<str> needs { occapabilities.Idna, std.sys.Fs } {
++    machine_base(config,invite.relay,invite.server,invite.port)
++}
++
+ // Ask who answers before a pairing secret or an issued token is sent.
+ priv fn machine_expected(config: Access, invite: MachineInvite) -> bool
+     needs { PushDisk, occapabilities.Idna, std.sys.Fs, http.Client } {
+-    if invite.port != 0 { return machine_identity(invite.port,false,ENROLL_MS) == .Some(invite.server.clone()) }
+-    let reply = machine_deliver(config,0,invite.relay,invite.server,"","/health",.None) ?? return false
+-    reply.status == 200 && field_text(reply.data,"serverId") == invite.server
++    machine_identity(machine_invited(config,invite) ?? return false,false,ENROLL_MS) == .Some(invite.server.clone())
+ }
+ 
+ // Take back access that the machine issued but this computer will not keep.
+ priv fn machine_withdraw(config: Access, invite: MachineInvite, client: str, token: str) -> bool
+     needs { PushDisk, occapabilities.Idna, std.sys.Fs, http.Client } {
+     if client.is_empty() || !safe_id(client) || token.is_empty() || !machine_expected(config,invite) { return false }
+-    let reply = machine_deliver(config,invite.port,invite.relay,invite.server,token,"/api/client-auth/clients/$client",.None,true,false,"",ENROLL_MS) ?? return false
++    let base = machine_invited(config,invite) ?? return false
++    let reply = machine_deliver(base,token,"/api/client-auth/clients/$client",.None,true,false,"",ENROLL_MS) ?? return false
+     reply.status == 200 || reply.status == 404
+ }
+ 
+@@ -179,7 +182,8 @@
+     } else { payload.push("label", .Str(server_label())) }
+     let path = if pairing { "/api/client-auth/pairing/redeem" } else { "/api/client-auth/clients/hub-exchange" }
+     if !call_live(pages, meta) || !machine_current(config, book) { return .None }
+-    let .Some(reply) = machine_deliver(config,invite.port,invite.relay,invite.server,invite.device,path,.Some(payload.finish().encode()),false,false,"",ENROLL_MS) else {
++    let base = machine_invited(config,invite) ?? return .None
++    let .Some(reply) = machine_deliver(base,invite.device,path,.Some(payload.finish().encode()),false,false,"",ENROLL_MS) else {
+         left = true
+         return .None
+     }
+@@ -199,7 +203,7 @@
+     let _ = fields.remove("hubLink")
+     let url = "http://127.0.0.1:${invite.port}"
+     let routes: Vec<std.json.Value> = []
+-    if invite.port == 0 { routes.push(invite.relay.clone()) }
++    if invite.relay.is_object() { routes.push(invite.relay.clone()) }
+     else { routes.push(std.json.Value.parse("{\"kind\":\"direct\",\"url\":\"$url\"}") ?? return .None) }
+     let old = previous.get("routes") ?? .Null
+     for i in 0..old.len() {
+--- a/packages/server-blood/server/machine_icon.blood
++++ b/packages/server-blood/server/machine_icon.blood
+@@ -121,7 +121,7 @@
+     let peer = machine_probe(config,book,id,mut seen) ?? return .Some(failed)
+     if !machine_current(config,book) { return .Some(problem(409,"Machine registry changed")) }
+     let body = "{\"icon\":${std.json.encode(icon)}}"
+-    let reply = machine_request(config,peer.port,peer.relay,peer.server_id,peer.token,MACHINE_ICON,.Some(body)) ?? return .Some(failed)
++    let reply = machine_request(peer.base,peer.relay,peer.server_id,peer.token,MACHINE_ICON,.Some(body)) ?? return .Some(failed)
+     if reply.status != 200 || field_text(reply.data,"icon") != icon { return .Some(failed) }
+     .None
+ }
+--- a/packages/server-blood/server/machine_link.blood
++++ b/packages/server-blood/server/machine_link.blood
+@@ -6,7 +6,8 @@
+     id: str,
+     server_id: str,
+     client_id: str,
+-    port: u16,
++    // Where its requests go: a direct address or a Relay tunnel.
++    base: str,
+     relay: std.json.Value = .Null,
+     token: str,
+     status: std.json.Value = .Null,
+@@ -64,39 +65,38 @@
+     .Some(n.to_u16())
+ }
+ 
+-priv fn machine_http(port: u16, token: str, path: str, body: Option<str>, polling: bool = false, wait: u64 = 0) -> Option<http.ClientResponse>
++priv fn machine_http(base: str, token: str, path: str, body: Option<str>, polling: bool = false, wait: u64 = 0) -> Option<http.ClientResponse>
+     needs { http.Client } {
+-    let url = "http://127.0.0.1:$port$path"
++    let url = "$base$path"
+     let req = if body is .Some(data) {
+         let write = if path == MACHINE_ICON { http.ClientRequest.put(url) } else { http.ClientRequest.post(url) }
+         write.with_json_body(data)
+     } else { http.ClientRequest.get(url) }
+     if !token.is_empty() { req = req.with_header("Authorization", "Bearer $token") ?? return .None }
+     let transfer = path == "/api/openchamber/node/projects/clone" || path == "/api/openchamber/node/projects/files/sealed-copy"
+-    // A Windows action must verify the live peer and fetch project metadata.
+-    // Use the enrollment and file-key budget, not the sampler's short timeout.
+-    let timeout: u64 = if wait != 0 { wait } else if transfer { 60000 } else if !polling && std.os.target() is .Windows { 15000 } else { 1500 }
++    // Only the sampler gives up early. An action has the time main gives it.
++    let timeout: u64 = if wait != 0 { wait } else if transfer { 60000 } else if polling { 1500 } else { 15000 }
+     try http.Client.execute(req.with_max_response_bytes(1048576).with_timeout(http.ClientTimeout { total_ms: timeout }))
+ }
+ 
+ // A verified machine can be held through several slow requests, and another
+ // server may take its forwarded SSH port meanwhile. Ask again before the token.
+-priv fn machine_answers(port: u16, server: str, polling: bool = false) -> bool needs { http.Client } {
+-    (machine_identity(port,polling) ?? return false) == server
++priv fn machine_answers(base: str, server: str, polling: bool = false, wait: u64 = 0) -> bool needs { http.Client } {
++    (machine_identity(base,polling,wait) ?? return false) == server
+ }
+ 
+ priv fn machine_json(peer: MachinePeer, path: str, body: Option<str>) -> Option<std.json.Value>
+     needs { http.Client } {
+-    if peer.port == 0 || !machine_answers(peer.port,peer.server_id) { return .None }
+-    let reply = machine_http(peer.port, peer.token, path, body)?
++    if !machine_answers(peer.base,peer.server_id) { return .None }
++    let reply = machine_http(peer.base, peer.token, path, body)?
+     if reply.status < 200 || reply.status >= 300 { return .None }
+     let doc = std.json.Value.parse_bytes(reply.body) ?? return .None
+     if !answer_unique(doc) { return .None }
+     .Some(move doc)
+ }
+ 
+-priv fn machine_identity(port: u16, polling: bool = false, wait: u64 = 0) -> Option<str> needs { http.Client } {
+-    let reply = machine_http(port, "", "/health", .None, polling, wait)?
++priv fn machine_identity(base: str, polling: bool = false, wait: u64 = 0) -> Option<str> needs { http.Client } {
++    let reply = machine_http(base, "", "/health", .None, polling, wait)?
+     if reply.status != 200 { return .None }
+     let health = std.json.Value.parse_bytes(reply.body) ?? return .None
+     let id = field_text(health, "serverId")
+@@ -109,46 +109,28 @@
+     data: std.json.Value,
+ }
+ 
+-priv fn machine_request(config: Access, port: u16, relay: std.json.Value, server: str, token: str, path: str,
++priv fn machine_request(base: str, route: std.json.Value, server: str, token: str, path: str,
+     body: Option<str>, deleting: bool = false, polling: bool = false, directory: str = "", method: str = "") -> Option<MachineAnswer>
+-    needs { PushDisk, std.sys.Fs, occapabilities.Idna, http.Client } {
+-    if port != 0 && !machine_answers(port,server,polling) { return .None }
+-    machine_deliver(config,port,relay,server,token,path,body,deleting,polling,directory,0,method)
+-}
+-
+-// For the probe and enrollment, which have just asked the port themselves. Relay checks the name
+-// inside its own encrypted channel.
+-priv fn machine_deliver(config: Access, port: u16, relay: std.json.Value, server: str, token: str, path: str,
+-    body: Option<str>, deleting: bool = false, polling: bool = false, directory: str = "", wait: u64 = 0, method: str = "") -> Option<MachineAnswer>
+-    needs { PushDisk, std.sys.Fs, occapabilities.Idna, http.Client } {
+-    if port != 0 {
+-        if !method.is_empty() { return node_session_deliver(port,token,path,body,directory,method) }
+-        let reply = if deleting {
+-            let request = http.ClientRequest.delete("http://127.0.0.1:$port$path").with_header("Authorization","Bearer $token") ?? return .None
+-            http.Client.execute(request.with_max_response_bytes(1048576).with_timeout(http.ClientTimeout { total_ms: if wait != 0 { wait } else { 1500 } })) ?? return .None
+-        } else { machine_http(port,token,path,body,polling,wait)? }
+-        return .Some(MachineAnswer { status: reply.status.to_u64(), data: std.json.Value.parse_bytes(reply.body) ?? .Null })
+-    }
+-    let url = field_text(relay,"relayUrl")
+-    let policy = config.policy?.relay(config.relay_pin)
+-    if !url.starts_with("wss://127.0.0.1:") || (policy.enterprise && policy.url.is_none()) ||
+-        (policy.url ?? url.clone()) != url { return .None }
+-    let frame = machine_frame(relay,token,path,body,deleting,directory,method)?
+-    let fields = relay_input("",server,relay_revision(),config.version)
+-    let result = relay_call(-1,"machine",push_change(fields,"body",frame))
+-    .Some(MachineAnswer { status: (result.get("status") ?? .Null).as_u64()?, data: result.get("data") ?? return .None })
+-}
+-
+-priv fn machine_frame(relay: std.json.Value, token: str, path: str, body: Option<str>, deleting: bool, directory: str, method: str) -> Option<std.json.Value> {
+-    let request = std.json.object()
+-    request.push("route",relay)
+-    request.push("path",.Str(path.clone()))
+-    request.push("token",.Str(token.clone()))
+-    if !directory.is_empty() { request.push("directory",.Str(ocproxy.encode_directory(directory,false))) }
+-    request.push("method",.Str(if !method.is_empty() { method.clone() } else if deleting { "DELETE" } else if path == MACHINE_ICON { "PUT" }
+-        else if body.is_some() { "POST" } else { "GET" }))
+-    if body is .Some(data) { request.push("data",std.json.Value.parse(data) ?? return .None) }
+-    .Some(request.finish())
++    needs { http.Client } {
++    let wait = if polling && machine_relayed(route) { RELAY_PROBE_MS } else { 0 }
++    if !machine_answers(base,server,polling,wait) { return .None }
++    machine_deliver(base,token,path,body,deleting,polling,directory,wait,method)
++}
++
++// For the probe and enrollment, which have just asked the port themselves.
++priv fn machine_deliver(base: str, token: str, path: str, body: Option<str>, deleting: bool = false, polling: bool = false,
++    directory: str = "", wait: u64 = 0, method: str = "") -> Option<MachineAnswer> needs { http.Client } {
++    if !method.is_empty() { return node_session_deliver(base,token,path,body,directory,method) }
++    let reply = if deleting {
++        let request = http.ClientRequest.delete("$base$path").with_header("Authorization","Bearer $token") ?? return .None
++        http.Client.execute(request.with_max_response_bytes(1048576).with_timeout(http.ClientTimeout { total_ms: if wait != 0 { wait } else { 15000 } })) ?? return .None
++    } else { machine_http(base,token,path,body,polling,wait)? }
++    .Some(MachineAnswer { status: reply.status.to_u64(), data: std.json.Value.parse_bytes(reply.body) ?? .Null })
++}
++
++priv fn machine_budget(limit: u64, short: u64) -> u64 needs { std.sys.Clock } {
++    if limit == 0 { return short }
++    machine_left(limit) ?? 1
+ }
+ 
+ // Without confirm, a nonzero `until` gives each request the time left instead
+@@ -166,13 +148,17 @@
+     let routes = row.get("routes") ?? return .None
+     let start = std.sys.Clock.now()
+     for i in 0..routes.len() {
+-        if std.sys.Clock.now() - start > 3000000000 || (confirm && std.sys.Clock.now() >= until) { break }
++        if confirm && std.sys.Clock.now() >= until { break }
+         let route = routes.at_view(i) ?? continue
++        let relayed = machine_relayed(route)
++        // Slow direct addresses must not use up the turn of Relay, which comes last.
++        if !relayed && std.sys.Clock.now() - start > 3000000000 { continue }
+         if (route.get("headers") ?? .Null).len() != 0 { continue }
+         let kind = field_text(route, "kind")
+         if confirm && route.encode() != selected { continue }
+-        let wait = if confirm || until == 0 { 0 } else { machine_left(until) ?? break }
+-        if kind == "relay" && !field_text(route,"relayUrl").starts_with("wss://127.0.0.1:") { continue }
++        if until != 0 && machine_left(until).is_none() { break }
++        let limit = if relayed && until == 0 { std.sys.Clock.now() + RELAY_PROBE_MS * 1000000 } else if confirm && !relayed { 0 } else { until }
++        let short: u64 = if !polling && std.os.target() is .Windows { 15000 } else { 1500 }
+         let url = if kind == "forward" && config.embedded_forward {
+             let host = field_text(route, "hostId")
+             if host.trim().is_empty() || host.len() > 200 { continue }
+@@ -181,11 +167,12 @@
+             let result = embedded_call("forward",host) ?? continue
+             let n = result.as_u64() ?? continue
+             "http://127.0.0.1:$n"
+-        } else if kind == "direct" { field_text(route, "url") } else if kind == "relay" { "" } else { continue }
+-        let port: u16 = if kind == "relay" { 0 } else { machine_port(url,config) ?? continue }
++        } else if kind == "direct" { field_text(route, "url") } else if relayed { "" } else { continue }
++        let direct: u16 = if relayed { 0 } else { machine_port(url,config) ?? continue }
+         seen.error_code = .Some("node_unreachable")
+         seen.error = .Some("The machine did not answer")
+-        if port != 0 && (machine_identity(port,polling,wait) ?? continue) != server {
++        let base = machine_base(config,route,server,direct) ?? continue
++        if (machine_identity(base,polling,machine_budget(limit,short)) ?? continue) != server {
+             seen.error_code = .Some("server_mismatch")
+             seen.error = .Some("A different OpenChamber answers on this route now")
+             continue
+@@ -193,7 +180,7 @@
+         if !machine_current(config, book) { return .None }
+         if confirm && std.sys.Clock.now() >= until { return .None }
+         let endpoint = if confirm { "/api/openchamber/node/status?confirm=1" } else { "/api/openchamber/node/status" }
+-        let reply = machine_deliver(config,port,route,server,token,endpoint,.None,false,polling,"",wait) ?? continue
++        let reply = machine_deliver(base,token,endpoint,.None,false,polling,"",machine_budget(limit,short)) ?? continue
+         if reply.status == 404 {
+             seen.reach = .NeedsUpdate
+             seen.route = .Some(kind.clone())
+@@ -229,10 +216,10 @@
+         let cpu = (resources.get("cpuLoad") ?? .Null).as_f64() ?? -1.0
+         if cpu >= 0.0 { seen.resources.cpuLoad = .Some(cpu) }
+         let reports = std.json.decode<Vec<ocnodes.Report>>(std.json.encode(status.get("satellite") ?? .Null)) ?? []
+-        let peer = MachinePeer { id: id.clone(), server_id: server.clone(), client_id: client.clone(), port, relay: route.to_owned(), token: token.clone(), status }
++        let peer = MachinePeer { id: id.clone(), server_id: server.clone(), client_id: client.clone(), base: base.clone(), relay: route.to_owned(), token: token.clone(), status }
+         if !machine_current(config, book) { return .None }
+         if confirm && std.sys.Clock.now() >= until { return .None }
+-        let answer = machine_deliver(config,port,route,server,token,"/api/client-auth/clients",.None,false,polling,"",wait)?
++        let answer = machine_deliver(base,token,"/api/client-auth/clients",.None,false,polling,"",machine_budget(limit,short))?
+         if answer.status != 200 || !answer_unique(answer.data) { return .None }
+         let clients = answer.data.get("clients") ?? return .None
+         if !clients.is_array() || clients.len() != 1 { return .None }
+@@ -399,7 +386,7 @@
+         let seen = machine_seen(id)
+         if machine_probe(config,book,id,mut seen,true) is .Some(peer) {
+             if !safe_id(peer.client_id) || !call_live(pages,meta) || !machine_current(config,book) { return conflict }
+-            if machine_request(config,peer.port,peer.relay,peer.server_id,peer.token,"/api/client-auth/clients/${peer.client_id}",.None,true) is .Some(reply) {
++            if machine_request(peer.base,peer.relay,peer.server_id,peer.token,"/api/client-auth/clients/${peer.client_id}",.None,true) is .Some(reply) {
+                 revoked = reply.status == 200 || reply.status == 404
+             }
+         }
+@@ -410,6 +397,7 @@
+     book.credentials = std.json.Value.parse(std.json.encode(credentials)) ?? return conflict
+     book.rows = move rows
+     if !call_live(pages,meta) || !machine_publish(config,book) { return conflict }
++    machine_hangup(field_text(entry,"serverId"))
+     json(200,"{\"removed\":true,\"revoked\":${std.json.encode(revoked)}}")
+ }
+ 
+@@ -500,7 +488,7 @@
+         let api = field_text(window, "apiUrl")
+         let url = if api.is_empty() { field_text(window, "url") } else { api }
+         if host.is_empty() || window.get_view("ssh").is_some() || window.get_view("relay").is_some() ||
+-            machine_port(url, config) != .Some(peer.port) { return false }
++            peer.base != "http://127.0.0.1:${machine_port(url, config) ?? return false}" { return false }
+         for old in merged { if field_text(old, "hostId") == host { return false } }
+         merged.push(window.clone())
+     }
+--- a/packages/server-blood/server/machine_login_tests.blood
++++ b/packages/server-blood/server/machine_login_tests.blood
+@@ -11,10 +11,10 @@
+             http.ClientStubCtrl.on_get("/api/one",200,"{}")
+             http.ClientStubCtrl.on_post("/api/openchamber/node/session-move/v3",200,"{}")
+             let config = Access { root:"/work",port:4321,token:"owner",upstream:4099,upstream_auth:"Basic fixture",managed:true }
+-            let peer = MachinePeer { id:CREATE_NODE,server_id:"server-peer-b-identity",client_id:"client-b",port:5001,token:CREATE_TOKEN }
++            let peer = MachinePeer { id:CREATE_NODE,server_id:"server-peer-b-identity",client_id:"client-b",base:"http://127.0.0.1:5001",token:CREATE_TOKEN }
+             let own = holder == peer.server_id
+             assert(machine_json(peer,"/api/one",.None).is_some() == own)
+-            assert(machine_request(config,peer.port,.Null,peer.server_id,peer.token,"/api/one",.None).is_some() == own)
++            assert(machine_request(peer.base,.Null,peer.server_id,peer.token,"/api/one",.None).is_some() == own)
+             assert((move_owner_exchange(-1,peer,config,"{}") == "{}") == own)
+             let sent: u64 = 0
+             for call in http.ClientStubCtrl.requests() {
+--- a/packages/server-blood/server/machine_reports.blood
++++ b/packages/server-blood/server/machine_reports.blood
+@@ -25,7 +25,7 @@
+ // project report can supply an identity for automatic selection.
+ priv fn machine_folders(config: Access, peer: MachinePeer, mut seen: ocnodes.Observation)
+     needs { PushDisk, std.sys.Fs, occapabilities.Idna, http.Client } {
+-    let response = machine_request(config,peer.port,peer.relay,peer.server_id,peer.token,
++    let response = machine_request(peer.base,peer.relay,peer.server_id,peer.token,
+         "/api/openchamber/node/projects",.None,false,true) ?? return
+     if response.status != 200 || !answer_unique(response.data) { return }
+     let projects = response.data.get("projects") ?? return
+--- a/packages/server-blood/server/main.blood
++++ b/packages/server-blood/server/main.blood
+@@ -740,7 +740,7 @@
+                 provide { ocorchestrator.Native } { orchestrator_stop(move db, timer) }
+                 let _ = timer.into_inner()
+             }
+-            provide { GuestFiles, AutomationVM, ocorchestrator.Native, ocsquad.Files, ocgitdiff.Native, ocgitlog.Native, ocgitrange.Native, ocgitlive.Native, ImageData, TunnelIO, BranchRead, FetchNative, ocrepo.Native, ocgitrefs.Locks, IndexProcess, ocpasskey.Native, ocuisecret.Native, http.LiteralLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } {
++            provide { GuestFiles, AutomationVM, ocorchestrator.Native, ocsquad.Files, ocgitdiff.Native, ocgitlog.Native, ocgitrange.Native, ocgitlive.Native, ImageData, TunnelIO, BranchRead, FetchNative, ocrepo.Native, ocgitrefs.Locks, IndexProcess, ocpasskey.Native, ocuisecret.Native, MachineLinesHeld, MachineNet, http.LiteralLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }), MachineTunnel, MachineClient } {
+                 if config.managed && (!ready(config) || !alive(children)) {
+                     std.sys.Stdio.eprintln("OpenCode readiness failed")
+                     return 1
+--- a/packages/server-blood/server/node_events.blood
++++ b/packages/server-blood/server/node_events.blood
+@@ -188,6 +188,7 @@
+ 
+ priv struct NodeConnection {
+     core: http.ClientReactorCore,
++    base: str,
+     handles: Vec<http.BodyHandle>,
+ }
+ 
+@@ -198,23 +199,13 @@
+     id: str,
+     root: str,
+     binding: str,
+-    relay: str = "",
+-    server: str = "",
+     direct: Vec<NodeConnection>,
+     input: std.bytes.Bytes = std.bytes.Bytes.new(),
+     since: u64 = 0,
+     permanent: bool = false,
+ }
+ 
+-priv fn node_event_token(read: NodeRead) -> std.json.Value {
+-    let input = std.json.object()
+-    input.push("key",.Str(read.relay.clone()))
+-    input.push("serverId",.Str(read.server.clone()))
+-    input.finish()
+-}
+-
+-priv fn node_event_close(move read: NodeRead) needs { PushDisk, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+-    if !read.relay.is_empty() { let _ = relay_call(-1,"machine-events-close",node_event_token(read)) }
++priv fn node_event_close(move read: NodeRead) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+     read.direct.drain_with { move connection =>
+         connection.handles.drain_with { move body => let _ = connection.core.submit_close(move body,true,std.sys.Clock.now()) }
+         connection.core.shutdown()
+@@ -231,27 +222,14 @@
+     let peer = machine_probe(config,book,id,mut seen,false,true)?
+     let root = field_text(peer.status,"projectRoot")
+     if (!control && (root.is_empty() || node_local_path(id,root) != .Some(root.clone()))) || !machine_current(config,book) { return .None }
+-    if peer.port == 0 {
+-        let url = field_text(peer.relay,"relayUrl")
+-        let policy = config.policy?.relay(config.relay_pin)
+-        if !url.starts_with("wss://127.0.0.1:") || (policy.enterprise && policy.url.is_none()) ||
+-            (policy.url ?? url.clone()) != url { return .None }
+-        let request = std.json.object()
+-        request.push("route",peer.relay.clone())
+-        request.push("token",.Str(peer.token.clone()))
+-        request.push("path",.Str(path.clone()))
+-        let input = relay_input("",peer.server_id,relay_revision(),config.version)
+-        let result = relay_call(-1,"machine-events-open",push_change(input,"body",request.finish()))
+-        let relay = field_text(result,"id")
+-        if relay.is_empty() { return .None }
+-        return .Some(NodeRead { key:key.clone(),control,id:id.clone(),root,binding,relay,server:peer.server_id.clone(),
+-            direct:Vec.new_linear<NodeConnection>() })
+-    }
+-    let request = http.ClientRequest.get("http://127.0.0.1:${peer.port}$path?origin=own")
++    let relayed = machine_relayed(peer.relay)
++    // The address only fills the request: MachineLine connects to the machine.
++    let request = http.ClientRequest.get("${if relayed { "http://127.0.0.1:1" } else { peer.base }}$path?origin=own")
+     request = request.with_header("Authorization","Bearer ${peer.token}") ?? return .None
+     request = request.with_header("accept","text/event-stream") ?? return .None
+     request = request.with_header("accept-encoding","identity") ?? return .None
+-    request = request.with_timeout(http.ClientTimeout { connect_ms:1000,headers_ms:5000,idle_ms:45000,total_ms:0 })
++    if relayed && !control { request = request.with_header("x-openchamber-deltas","visible") ?? return .None }
++    request = request.with_timeout(http.ClientTimeout { connect_ms:1000,headers_ms:if relayed { RELAY_PROBE_MS } else { 5000 },idle_ms:45000,total_ms:0 })
+         .with_max_response_bytes(1073741824)
+     let core = http.ClientReactorCore.open(http.ClientReactorConfig.default().with_allow_http(true).with_allow_private_ips(true)) ?? return .None
+     let prepared: Option<http.PreparedOpen> = try core.config().prepare_request(move request,.None,["127.0.0.1"])
+@@ -261,7 +239,7 @@
+     }
+     let _ = core.submit_open(move prep,std.sys.Clock.now())
+     let direct = Vec.new_linear<NodeConnection>()
+-    direct.push_linear(NodeConnection { core:move core,handles:Vec.new_linear<http.BodyHandle>() })
++    direct.push_linear(NodeConnection { core:move core,base:if relayed { peer.base.clone() } else { "" },handles:Vec.new_linear<http.BodyHandle>() })
+     .Some(NodeRead { key:key.clone(),control,id:id.clone(),root,binding,direct:move direct })
+ }
+ 
+@@ -322,18 +300,10 @@
+ 
+ priv fn node_event_read(mut read: NodeRead, config: Access, book: MachineBook, pages: std.sync.Shared<std.sync.Mutex<Pages>>, now: u64) -> bool
+     needs { http.Client, PushDisk, occapabilities.Idna, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Fs, std.os.Libc } {
+-    if !read.relay.is_empty() {
+-        let frame = relay_call(-1,"machine-events-read",node_event_token(read))
+-        if !frame.is_object() { return false }
+-        let data = field_text(frame,"data")
+-        if data.is_empty() { return true }
+-        let bytes = std.enc.base64_decode_vec(data,.Standard) ?? return false
+-        if read.since == 0 { read.since = now }
+-        return node_event_bytes(mut read,config,book,pages,bytes)
+-    }
+     let connection = read.direct.pop_linear() ?? return false
+     defer read.direct.push_linear(move connection)
+-    let _ = connection.core.poll_once(.Some(0)) ?? return false
++    if connection.base.is_empty() { let _ = connection.core.poll_once(.Some(0)) ?? return false }
++    else { provide { MachineTunnel, MachineLine(connection.base) } { let _ = connection.core.poll_once(.Some(0)) ?? return false } }
+     let batch = connection.core.take_events()
+     let ok = true
+     batch.drain_with { move event =>
+--- a/packages/server-blood/server/node_oauth.blood
++++ b/packages/server-blood/server/node_oauth.blood
+@@ -468,13 +468,7 @@
+     }
+     let id = folder[7..19].clone()
+     let settings = folder[19..folder.len()] == "@settings"
+-    let root = if folder.len() == 19 || settings { "" } else { folder[19..folder.len()].clone() }
+-    if root == "/nodes" || root.starts_with("/nodes/") || root.contains("\\") || root.contains("//") {
+-        return .Reply(transit())
+-    }
+-    if root.len() >= 4 && root.byte(2) == 58 && root.byte(3) == 47 {
+-        root = root[1..root.len()].clone()
+-    }
++    let root = if folder.len() == 19 || settings { "" } else { node_local_path(id,folder) ?? return .Reply(transit()) }
+     let integration = req.param(0) ?? ""
+     let attempt = req.param(1) ?? ""
+     if (oauth_route(req.route_id) || req.route_id == 2202) && !oauth_integration(integration) {
+@@ -512,24 +506,7 @@
+     let denied = problem(403, "Machine not authorized")
+     let book = machine_book(config) ?? return .Reply(denied)
+     let peer = verified_machine(config, id) ?? return .Reply(denied)
+-    if peer.port == 0 {
+-        if node_background(req.route_id) || req.route_id == 184 { return node_relay_background(req,config,book,peer,root,path) }
+-        if !creating { return .Reply(problem(503, "Direct connection required")) }
+-        let body = std.json.Value.parse_bytes(req.body_bytes()) ?? return .Reply(problem(400,"Invalid JSON"))
+-        let wire = node_create_body(folder,root,body) ?? return .Reply(problem(403,"Directory not authorized"))
+-        if wire.len() > 65536 { return .Reply(problem(413,"Request too large")) }
+-        if root.is_empty() || !machine_current(config,book) { return .Reply(denied) }
+-        let result = machine_request(config,0,peer.relay,peer.server_id,peer.token,path,.Some(wire),false,false,root)
+-            ?? return .Reply(problem(502,"Machine unavailable"))
+-        if !machine_current(config,book) { return .Reply(denied) }
+-        if result.status == 200 || result.status == 201 {
+-            if !result.data.is_object() { return .Reply(problem(502,"Invalid machine answer")) }
+-            return .Reply(json(result.status.to_u16(),node_answer(id,result.data).encode()))
+-        }
+-        if result.status >= 400 && result.status <= 599 { return .Reply(json(result.status.to_u16(),result.data.encode())) }
+-        return .Reply(problem(502,"Machine unavailable"))
+-    }
+-    let url = "http://127.0.0.1:${peer.port}$path"
++    let url = "${peer.base}$path"
+     let request = if creating {
+         let body = std.json.Value.parse_bytes(req.body_bytes()) ?? return .Reply(problem(400,"Invalid JSON"))
+         let wire = node_create_body(folder,root,body) ?? return .Reply(problem(403,"Directory not authorized"))
+--- a/packages/server-blood/server/node_relay.blood
++++ b/packages/server-blood/server/node_relay.blood
+@@ -4,33 +4,134 @@
+     req.route_id == 191 && req.method() == .Get && (std.text.from_utf8_slice(req.query()) ?? "") == "confirm=1"
+ }
+ 
+-priv fn node_relay_background(req: http.Request, config: Access, book: MachineBook, peer: MachinePeer, root: str, path: str) -> http.Outcome
+-    needs { PushDisk, std.sys.Fs, std.os.Libc, occapabilities.Idna, http.Client } {
+-    let watch = node_watch(req.route_id)
+-    let body: Option<str> = .None
+-    if watch {
+-        if !session_project_json(req) { return .Reply(problem(415,"Expected application/json")) }
+-        let doc = std.json.Value.parse_bytes(req.body_bytes()) ?? return .Reply(problem(400,"Invalid JSON"))
+-        let _ = node_watch_path(doc) ?? return .Reply(problem(403,"Path outside authorized directory"))
+-        let wire = doc.encode()
+-        if wire.len() > 32768 { return .Reply(problem(413,"Request too large")) }
+-        body = .Some(wire)
+-    }
+-    if !machine_current(config,book) { return .Reply(transit()) }
+-    let reply = machine_request(config,0,peer.relay,peer.server_id,peer.token,path,body,req.method() == .Delete,false,root)
+-        ?? return .Reply(problem(502,"Machine unavailable"))
+-    if !machine_current(config,book) { return .Reply(transit()) }
+-    if watch && reply.status == 204 { return .Reply(http.Response.text(204,"")) }
+-    if reply.status >= 400 && reply.status <= 599 { return .Reply(json(reply.status.to_u16(),reply.data.encode())) }
+-    if reply.status != 200 { return .Reply(problem(502,"Invalid machine answer")) }
+-    let answer = reply.data.clone()
+-    if req.route_id == 1780 {
+-        answer = node_rows(peer.id,node_keyed(peer.id,reply.data,"path"),"repositories")
+-    } else if req.route_id == 110 {
+-        answer = node_rows(peer.id,reply.data,"sessions")
+-        if reply.data.get_view("session") is .Some(row) {
+-            answer = fork_replace(answer,"session",node_keyed(peer.id,row,"directory"))
++// One status round over Relay may take this long, as in a first connection.
++priv const RELAY_PROBE_MS: u64 = 15000
++
++// Not a real host name: without MachineClient such a request cannot leave.
++priv const RELAY_BASE: str = "http://machine.invalid/"
++
++priv fn machine_relayed(route: std.json.Value) -> bool { field_text(route,"kind") == "relay" }
++
++priv fn machine_relay_url(url: str) -> bool { url.starts_with("wss://127.0.0.1:") }
++
++/// The only choice between a direct address and Relay. Requests, streams and
++/// sockets put their path after this base, so none of them has a Relay case
++/// or a list of routes. The base of a Relay machine names its public key and
++/// carries no secret.
++priv fn machine_base(config: Access, route: std.json.Value, server: str, port: u16 = 0) -> Option<str>
++    needs { std.sys.Fs, occapabilities.Idna } {
++    if !machine_relayed(route) { return if port == 0 { .None } else { .Some("http://127.0.0.1:$port") } }
++    let url = field_text(route,"relayUrl")
++    let policy = config.policy?.relay(config.relay_pin)
++    if !machine_relay_url(url) || server.is_empty() || (policy.enterprise && policy.url.is_none()) ||
++        (policy.url ?? url.clone()) != url { return .None }
++    let line = std.json.object()
++    for key in ["relayUrl","serverId","hostEncPubJwk"] { line.push(key.clone(),route.get(key) ?? return .None) }
++    let body = std.json.object()
++    body.push("route",line.finish())
++    // Blood's own limits apply. Closing the connection ends the request there too.
++    body.push("timeoutMs",std.json.Value.from_u64(0))
++    let fields = push_change(relay_input("",server,relay_revision(),config.version),"body",body.finish())
++    .Some("$RELAY_BASE${std.enc.base64_str(std.bytes.of_str(fields.encode()),.UrlNoPad)}")
++}
++
++/// One private connection to the machine a line names, or -1.
++priv service MachineDial { fn dial(line: std.json.Value) -> i32; }
++
++priv layer MachineTunnel: MachineDial needs { PushDisk } {
++    fn dial(line: std.json.Value) -> i32 {
++        let fd = (relay_call(-1,"machine-dial",line).get("fd") ?? .Null).as_u64() ?? return -1
++        if fd < 3 || fd > 2147483647 { -1 } else { fd.to_i32() }
++    }
++}
++
++priv fn machine_connect(base: str) -> std.os.Fd needs { MachineDial } fails { std.sys.IoError } {
++    let refused = std.sys.io_of(std.os.ECONNREFUSED,"")
++    if !base.starts_with(RELAY_BASE) { fail refused }
++    let raw = std.enc.base64_decode_vec(base[RELAY_BASE.len()..base.len()],.UrlNoPad) ?? fail refused
++    let fd = MachineDial.dial(std.json.Value.parse_bytes(raw) ?? fail refused)
++    if fd < 0 { fail refused }
++    std.os.from_raw(fd)
++}
++
++/// Ends every request, stream and socket still open to a removed machine.
++priv fn machine_hangup(server: str) needs { PushDisk } {
++    if server.is_empty() { return }
++    let fields = std.json.object()
++    fields.push("serverId",.Str(server.clone()))
++    let _ = relay_call(-1,"machine-hangup",fields.finish())
++}
++
++/// Connects to the machine whatever address the client dials.
++priv layer MachineLine(base: str): std.sys.Net needs { std.sys.Net, std.os.Libc, MachineDial } {
++    fn connect(_addr: std.sys.SocketAddr, _timeout: Option<std.os.Timespec>) -> std.os.Fd fails { std.sys.IoError } {
++        machine_connect(base)?
++    }
++    fn connect_start(_addr: std.sys.SocketAddr) -> std.os.TcpConnectStart fails { std.sys.IoError } {
++        let fd = machine_connect(base)?
++        std.sys.Net.set_nonblocking(fd,true) catch { error => { std.os.close_quiet(move fd); fail error } }
++        std.os.TcpConnectStart.Connected { fd: move fd }
++    }
++    ..
++}
++
++// Connections opened for a request the shared client is about to send. The
++// key is random, so no other request can name one, and each is taken once.
++priv shareable service MachineLines {
++    fn put(fd: i32) -> Option<std.sys.SocketAddr>;
++    fn take(addr: std.sys.SocketAddr) -> i32;
++}
++
++priv layer MachineLinesHeld: MachineLines needs { std.sys.Random } {
++    let held: std.sync.Mutex<Map<std.sys.SocketAddr,i32>> = std.sync.Mutex.new(Map.new())
++    fn put(fd: i32) -> Option<std.sys.SocketAddr> {
++        let raw = std.sys.Random.bytes(6) ?? return .None
++        // 240.0.0.0/4 is reserved, so an address that is not held leads nowhere.
++        let octets: [u8; 4] = [raw[0] | 240,raw[1],raw[2],raw[3]]
++        let port = (raw[4].to_u16() * 256 + raw[5].to_u16()) | 1
++        let addr = std.sys.SocketAddr.v4(std.sys.Ipv4Addr.from_octets(octets),port)
++        held.with { mut m =>
++            if m.contains(addr) { return .None }
++            m.insert(addr,fd)
++            .Some(addr)
++        }
++    }
++    fn take(addr: std.sys.SocketAddr) -> i32 { held.with { mut m => m.remove(addr) ?? -1 } }
++}
++
++priv fn machine_line_held(addr: std.sys.SocketAddr) -> bool {
++    match addr { .V4 { ip, .. } => ip.octets()[0] >= 240, .V6 { .. } => false }
++}
++
++priv layer MachineNet: std.sys.Net needs { std.sys.Net, MachineLines } {
++    fn connect(addr: std.sys.SocketAddr, timeout: Option<std.os.Timespec>) -> std.os.Fd fails { std.sys.IoError } {
++        if !machine_line_held(addr) { return std.sys.Net.connect(addr,timeout)? }
++        let fd = MachineLines.take(addr)
++        if fd < 0 { fail std.sys.io_of(std.os.ECONNREFUSED,"") }
++        std.os.from_raw(fd)
++    }
++    ..
++}
++
++/// The server's one client, with paired machines behind Relay in its reach.
++priv layer MachineClient: http.Client needs { http.Client, std.os.Libc, MachineLines, MachineDial } {
++    fn open(req: http.ClientRequest) -> http.OpenedResponse fails { http.ClientError } {
++        if !req.url.starts_with(RELAY_BASE) { return http.Client.open(req)? }
++        let lost = http.ClientError.Request { method: req.method, url: RELAY_BASE.clone(), kind: .Connect { detail: "machine unreachable" } }
++        let cut = req.url.find_from("/",RELAY_BASE.len()) ?? fail lost
++        let fd = std.os.into_raw(machine_connect(req.url[0..cut]) ?? fail lost)
++        let .Some(addr) = MachineLines.put(fd) else {
++            std.os.close_quiet(std.os.from_raw(fd))
++            fail lost
++        }
++        // Not taken when the client gives up before it connects.
++        defer {
++            let left = MachineLines.take(addr)
++            if left >= 0 { std.os.close_quiet(std.os.from_raw(left)) }
+         }
++        let next = req.clone()
++        next.url = "http://${std.text.show(addr)}${req.url[cut..req.url.len()]}"
++        http.Client.open(next)?
+     }
+-    .Reply(json(200,answer.encode()))
++    ..
+ }
+--- a/packages/server-blood/server/node_session_move.blood
++++ b/packages/server-blood/server/node_session_move.blood
+@@ -44,7 +44,6 @@
+ 
+ priv fn move_owner_exchange(dir: i32, peer: MachinePeer, config: Access, wire: str) -> str
+     needs { PushDisk, http.Client, occapabilities.Idna, std.sys.Fs, std.os.Libc } {
+-    if peer.port == 0 { return "" }
+     if wire.is_empty() {
+         let proof = machine_json(peer, "/api/openchamber/node/projects/files/key", .None) ?? return ""
+         let fields = std.json.object()
+@@ -53,8 +52,8 @@
+         if relay_call(dir, "project-verify", fields.finish()).is_null() || !project_pin_key(config, peer, proof) { return "" }
+         return proof.encode()
+     }
+-    if !machine_answers(peer.port,peer.server_id) { return "" }
+-    let request = http.ClientRequest.post("http://127.0.0.1:${peer.port}/api/openchamber/node/session-move/v3").with_json_body(wire)
++    if !machine_answers(peer.base,peer.server_id) { return "" }
++    let request = http.ClientRequest.post("${peer.base}/api/openchamber/node/session-move/v3").with_json_body(wire)
+     request = request.with_header("Authorization", "Bearer ${peer.token}") ?? return ""
+     let reply = http.Client.execute(request.with_max_response_bytes(MOVE_WIRE_BYTES).with_timeout(http.ClientTimeout { total_ms: 60000 })) ?? return ""
+     if reply.status != 200 { return "" }
+--- a/packages/server-blood/server/node_session_write.blood
++++ b/packages/server-blood/server/node_session_write.blood
+@@ -107,9 +107,9 @@
+ 
+ // Called by machine_request, which has just checked who listens on the port.
+ // Choosing a model for a message can take longer than other machine calls.
+-priv fn node_session_deliver(port: u16, token: str, path: str, body: Option<str>, directory: str, method: str) -> Option<MachineAnswer>
++priv fn node_session_deliver(base: str, token: str, path: str, body: Option<str>, directory: str, method: str) -> Option<MachineAnswer>
+     needs { http.Client } {
+-    let url = "http://127.0.0.1:$port$path"
++    let url = "$base$path"
+     let call = if method == "DELETE" { http.ClientRequest.delete(url) } else if method == "PUT" { http.ClientRequest.put(url) }
+         else { http.ClientRequest.post(url) }
+     if body is .Some(text) { call = call.with_json_body(text) }
+@@ -145,7 +145,7 @@
+     let peer = verified_machine(config, id) ?? return .Reply(denied)
+     if !machine_current(config, book) { return .Reply(denied) }
+     let method = if req.method() == .Delete { "DELETE" } else if req.method() == .Put { "PUT" } else { "POST" }
+-    let reply = machine_request(config, peer.port, peer.relay, peer.server_id, peer.token, path, body, false, false, root, method)
++    let reply = machine_request(peer.base, peer.relay, peer.server_id, peer.token, path, body, false, false, root, method)
+         ?? return .Reply(node_session_lost())
+     let status = reply.status
+     if !machine_current(config, book) { return .Reply(denied) }
+--- a/packages/server-blood/server/node_session_write_tests.blood
++++ b/packages/server-blood/server/node_session_write_tests.blood
+@@ -76,7 +76,7 @@
+     }
+ }
+ 
+-test "every chat write reaches the chosen machine once, directly and through Relay" {
++test "every chat write reaches the chosen machine once" {
+     if !(std.os.target() is .Linux) { return }
+     provide { std.sys.Host, std.os.Libc, DesktopChannel, PushDisk, occapabilities.Idna, ocpairing.Native, http.Client.Stub(http.ClientStubConfig.empty()) } {
+         std.sys.Fs.make_dir_all(temporary_prefix())?
+@@ -147,18 +147,10 @@
+             for call in http.ClientStubCtrl.requests() { assert call.method == .Get }
+ 
+             // An unreachable Relay machine is an error. Nothing goes to an address on this computer instead.
+-            let relay = r#"{"kind":"relay","relayUrl":"wss://127.0.0.1:9/ws","serverId":"relay","hostEncPubJwk":{}}"#
+-            create_book(path, relay)?
++            create_book(path, r#"{"kind":"relay","relayUrl":"wss://127.0.0.1:9/ws","serverId":"relay","hostEncPubJwk":{}}"#)?
+             http.ClientStubCtrl.clear_requests()
+             for (_, method, target, body) in write_calls("ses_one", key) {
+                 told(app.call(write_req(method, target, body, key, "owner")), 403, "Machine not authorized")
+-                // Both transports get the same request. This is the one the encrypted channel carries.
+-                let local = body.replace(key, "/work")
+-                let sent: Option<str> = if body.is_empty() { .None } else { .Some(local.clone()) }
+-                let row = machine_frame(std.json.Value.parse(relay)?, CREATE_TOKEN, target, sent, false, "/work", method) ?? fail std.NotFound {}
+-                assert field_text(row, "method") == method && field_text(row, "path") == target
+-                assert field_text(row, "directory") == "%2Fwork" && field_text(row, "token") == CREATE_TOKEN
+-                assert if body.is_empty() { row.get_view("data").is_none() } else { (row.get("data") ?? .Null) == std.json.Value.parse(local)? }
+             }
+             std.sys.write_text("$path/nodes/nodes.json", r#"{"version":1,"nodes":[]}"#)?
+             told(app.call(write_req("POST", "/api/session/ses_one/prompt", "{}", key, "owner")), 403, "Machine not authorized")
+--- a/packages/server-blood/server/node_waits.blood
++++ b/packages/server-blood/server/node_waits.blood
+@@ -256,16 +256,12 @@
+     path.push(node_wait_query(folder,parameters(req) ?? return transit(),stopping) ?? return transit())
+     let peer = verified_machine(config,id) ?? return away
+     if !machine_current(config,book) { return away }
+-    let (status,data) = if peer.port == 0 {
+-        let reply = machine_request(config,0,peer.relay,peer.server_id,peer.token,path,.None,stopping) ?? return away
+-        (reply.status.to_u16(),reply.data.clone())
+-    } else {
+-        let url = "http://127.0.0.1:${peer.port}$path"
+-        let call = if stopping { http.ClientRequest.delete(url) } else { http.ClientRequest.get(url) }
+-        call = call.with_header("Authorization","Bearer ${peer.token}") ?? return away
+-        let reply = http.Client.execute(call.with_max_response_bytes(8388608).with_timeout(http.ClientTimeout { total_ms:15000 })) ?? return away
+-        (reply.status,std.json.Value.parse_bytes(reply.body) ?? .Null)
+-    }
++    let url = "${peer.base}$path"
++    let call = if stopping { http.ClientRequest.delete(url) } else { http.ClientRequest.get(url) }
++    call = call.with_header("Authorization","Bearer ${peer.token}") ?? return away
++    let reply = http.Client.execute(call.with_max_response_bytes(8388608).with_timeout(http.ClientTimeout { total_ms:15000 })) ?? return away
++    let status = reply.status
++    let data = std.json.Value.parse_bytes(reply.body) ?? .Null
+     if !machine_current(config,book) { return away }
+     if status < 200 || (status >= 300 && status < 400) || status > 599 { return node_failure(502,"node_redirected","The machine sent an unusable answer.") }
+     if stopping || status != 200 { return json(status,data.encode()) }
+--- a/packages/server-blood/server/push_relay.blood
++++ b/packages/server-blood/server/push_relay.blood
+@@ -3,7 +3,6 @@
+ priv fn relay_call(dir: i32, op: str, fields: std.json.Value) -> std.json.Value needs { PushDisk } {
+     let input = push_change(fields,"op",.Str(op.clone()))
+     let size: u64 = if op == "publication" && field_text(queue_value(fields,"body"),"action") == "open" { 33555456 }
+-        else if op == "machine" { 1049600 } else if op == "machine-events-read" { 90112 }
+         else if op == "post" || op == "seal" || op == "publication" { 65536 } else { 1024 }
+     let bytes = std.bytes.Bytes.zeroed(size)
+     let count = provide { std.mem.Arena } {
+--- a/packages/server-blood/server/workflow_machine.blood
++++ b/packages/server-blood/server/workflow_machine.blood
+@@ -70,7 +70,7 @@
+ priv fn workflow_send(config:Access,book:MachineBook,peer:MachinePeer,path:str,body:Option<str>) -> Option<MachineAnswer>
+     needs { DispatchGate,http.Client,std.sys.Fs,std.os.Libc,occapabilities.Idna,PushDisk } {
+     if !dispatch_allowed(config) || !machine_current(config,book) { return .None }
+-    let answer = machine_request(config,peer.port,peer.relay,peer.server_id,peer.token,path,body)?
++    let answer = machine_request(peer.base,peer.relay,peer.server_id,peer.token,path,body)?
+     if !dispatch_allowed(config) || !machine_current(config,book) || !answer_unique(answer.data) { return .None }
+     .Some(answer)
+ }

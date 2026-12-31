@@ -1,0 +1,669 @@
+// Requests and sockets inside a machine's tunnel, and the private descriptor
+// that carries them to Blood as plain HTTP/1.1.
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"compress/gzip"
+	"context"
+	"crypto/rand"
+	"crypto/sha1"
+	"encoding/base64"
+	"encoding/binary"
+	"encoding/json"
+	"errors"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+)
+
+type tunnelRequest struct {
+	method, target string
+	headers        map[string]string
+	body           io.Reader
+	sent           *atomic.Bool
+}
+
+type tunnelAnswer struct {
+	status  int
+	headers map[string]string
+	body    io.Reader
+	stream  *machineStream
+}
+
+func tunnelTarget(target string) bool {
+	return strings.HasPrefix(target, "/") && strings.IndexFunc(target, func(r rune) bool { return r <= ' ' || r == 0x7f || r == '#' }) < 0
+}
+
+// Sends one request once. The body leaves while the answer is read, so an
+// early refusal of a large file ends its upload.
+func (ch *tunnelChannel) fetch(ctx context.Context, in tunnelRequest) (*tunnelAnswer, error) {
+	if ctx.Err() != nil {
+		return nil, context.Cause(ctx)
+	}
+	if !tunnelTarget(in.target) {
+		return nil, errTunnelRoute
+	}
+	headers := map[string]string{}
+	for name, value := range in.headers {
+		if name = strings.ToLower(name); tunnelHeader(name) && (ch.batch || name != "user-agent" && name != "accept-encoding") {
+			headers[name] = value
+		}
+	}
+	headers["x-openchamber-tunnel-accept-encoding"] = "gzip"
+	path, query, _ := strings.Cut(in.target, "?")
+	if path == "/api/event" {
+		headers["x-openchamber-deltas"] = "visible"
+	}
+	s := newMachineStream(in.sent)
+	if err := ch.open(s, eventRequest, map[string]any{"method": in.method, "path": path, "query": query, "headers": headers, "hasBody": in.body != nil}); err != nil {
+		return nil, err
+	}
+	go s.upload(ctx, in.body)
+	raw, err := s.opened(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var head struct {
+		Status  int
+		Headers map[string]string
+	}
+	if json.Unmarshal(raw, &head) != nil || head.Status < 200 || head.Status > 599 {
+		s.close(errTunnelAnswer)
+		return nil, errTunnelAnswer
+	}
+	answer := &tunnelAnswer{status: head.Status, headers: map[string]string{}, body: &tunnelBody{stream: s}, stream: s}
+	for name, value := range head.Headers {
+		answer.headers[strings.ToLower(name)] = value
+	}
+	if answer.headers["x-openchamber-tunnel-content-encoding"] == "gzip" {
+		answer.body = &tunnelGunzip{source: answer.body}
+		delete(answer.headers, "content-length")
+	}
+	delete(answer.headers, "x-openchamber-tunnel-content-encoding")
+	return answer, nil
+}
+
+func (s *machineStream) upload(ctx context.Context, body io.Reader) {
+	empty := true
+	for body != nil {
+		piece := make([]byte, tunnelChunk)
+		n, err := body.Read(piece)
+		if n > 0 {
+			empty = false
+			if s.send(ctx, tunnelRaw(eventBody, s.id, piece[:n])) != nil {
+				return
+			}
+		}
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			s.close(errTunnelCaller)
+			return
+		}
+	}
+	if body != nil && empty && s.send(ctx, tunnelRaw(eventBody, s.id, nil)) != nil {
+		return
+	}
+	_ = s.send(ctx, tunnelRaw(eventEnd, s.id, nil))
+}
+
+type tunnelGunzip struct {
+	source io.Reader
+	gzip   *gzip.Reader
+}
+
+func (g *tunnelGunzip) Read(p []byte) (int, error) {
+	if g.gzip == nil {
+		var err error
+		if g.gzip, err = gzip.NewReader(g.source); err != nil {
+			if err == io.EOF {
+				err = errTunnelAnswer
+			}
+			return 0, err
+		}
+	}
+	return g.gzip.Read(p)
+}
+
+func tunnelHeader(name string) bool {
+	switch name {
+	case "host", "connection", "keep-alive", "content-length", "transfer-encoding", "upgrade", "expect", "te", "trailer":
+		return false
+	}
+	return !strings.HasPrefix(name, "x-openchamber-relay-") && !strings.HasPrefix(name, "x-openchamber-tunnel-") &&
+		!strings.HasPrefix(name, "sec-websocket-")
+}
+
+// The outcome of one descriptor, for a caller that saw it close.
+type machineCall struct {
+	sent atomic.Bool
+	done bool
+	err  error
+}
+
+var machineCalls = struct {
+	sync.Mutex
+	known map[string]*machineCall
+	open  int
+}{known: make(map[string]*machineCall)}
+
+type machineDialRequest struct {
+	Route     tunnelRoute
+	TimeoutMs *int64
+}
+
+func machineLimit(ms *int64, usual time.Duration) (time.Duration, bool) {
+	if ms == nil {
+		return usual, true
+	}
+	return time.Duration(*ms) * time.Millisecond, *ms >= 0 && *ms <= int64(24*time.Hour/time.Millisecond)
+}
+
+func machineTunnelCall(in relayFrame) ([]byte, error) {
+	switch in.Op {
+	case "machine-dial":
+		fd, id, err := machineDial(in)
+		if err != nil {
+			return json.Marshal(map[string]string{"error": tunnelCode(err)})
+		}
+		return json.Marshal(map[string]any{"fd": fd, "id": id})
+	case "machine-result":
+		machineCalls.Lock()
+		defer machineCalls.Unlock()
+		call := machineCalls.known[in.Key]
+		if call == nil {
+			return nil, badPush
+		}
+		code := ""
+		if call.err != nil {
+			code = tunnelCode(call.err)
+		}
+		return json.Marshal(map[string]any{"done": call.done, "error": code, "sent": call.sent.Load()})
+	case "machine-hangup", "machine-wake":
+		if in.ServerID == "" {
+			return nil, badPush
+		}
+		machineTunnels.Lock()
+		defer machineTunnels.Unlock()
+		for _, t := range machineTunnels.active {
+			if t.server != in.ServerID {
+				continue
+			}
+			if in.Op == "machine-hangup" {
+				t.retire(errTunnelClosed)
+			} else if !t.parked.IsZero() {
+				t.retry()
+			}
+		}
+		return []byte(`{}`), nil
+	}
+	return nil, badPush
+}
+
+func machineDial(in relayFrame) (int, string, error) {
+	var request machineDialRequest
+	if json.Unmarshal(in.Body, &request) != nil {
+		return -1, "", errTunnelRoute
+	}
+	limit, ok := machineLimit(request.TimeoutMs, 15*time.Second)
+	if !ok {
+		return -1, "", errTunnelRoute
+	}
+	machineCalls.Lock()
+	defer machineCalls.Unlock()
+	if machineCalls.open >= 1024 {
+		return -1, "", errTunnelClosed
+	}
+	t, release, err := acquireTunnel(in, request.Route)
+	if err != nil {
+		return -1, "", err
+	}
+	fd, conn, err := tunnelPair()
+	if err != nil {
+		release()
+		return -1, "", err
+	}
+	call, id := &machineCall{}, rand.Text()
+	machineCalls.known[id] = call
+	machineCalls.open++
+	go func() {
+		err := t.serve(conn, limit, &call.sent)
+		// Keep the reason before the caller can see the descriptor close.
+		machineCalls.Lock()
+		call.done, call.err = true, err
+		machineCalls.open--
+		machineCalls.Unlock()
+		conn.Close()
+		release()
+		time.AfterFunc(time.Minute, func() {
+			machineCalls.Lock()
+			delete(machineCalls.known, id)
+			machineCalls.Unlock()
+		})
+	}()
+	return fd, id, nil
+}
+
+// Reads the caller's body ahead of the tunnel and then watches for the caller
+// leaving, so a request nobody waits for is not sent.
+type callerBody struct {
+	pieces chan []byte
+	rest   []byte
+	err    error
+}
+
+func (b *callerBody) Read(p []byte) (int, error) {
+	if len(b.rest) == 0 {
+		piece, ok := <-b.pieces
+		if !ok {
+			return 0, b.err
+		}
+		b.rest = piece
+	}
+	n := copy(p, b.rest)
+	b.rest = b.rest[n:]
+	return n, nil
+}
+
+func readCaller(ctx context.Context, leave context.CancelCauseFunc, body io.Reader, r io.Reader) *callerBody {
+	b := &callerBody{pieces: make(chan []byte, 4), err: io.EOF}
+	go func() {
+		for body != nil {
+			piece := make([]byte, tunnelChunk)
+			n, err := body.Read(piece)
+			if n > 0 {
+				select {
+				case b.pieces <- piece[:n]:
+				case <-ctx.Done():
+					b.err = errTunnelCaller
+					close(b.pieces)
+					return
+				}
+			}
+			if err == io.EOF {
+				break
+			}
+			if err != nil {
+				b.err = err
+				close(b.pieces)
+				leave(errTunnelCaller)
+				return
+			}
+		}
+		close(b.pieces)
+		var extra [1]byte
+		io.ReadFull(r, extra[:])
+		leave(errTunnelCaller)
+	}()
+	return b
+}
+
+func (t *machineTunnel) serve(conn net.Conn, limit time.Duration, sent *atomic.Bool) error {
+	ctx, leave := context.WithCancelCause(t.ctx)
+	defer leave(errTunnelClosed)
+	// Unblocks reads and writes of the descriptor. The caller of serve closes it.
+	stop := context.AfterFunc(ctx, func() { conn.SetDeadline(time.Unix(1, 0)) })
+	defer stop()
+	conn.SetReadDeadline(time.Now().Add(tunnelTimes.reach))
+	source := &io.LimitedReader{R: conn, N: 1 << 20}
+	r := bufio.NewReaderSize(source, tunnelChunk)
+	req, err := http.ReadRequest(r)
+	if err != nil {
+		return errTunnelCaller
+	}
+	source.N = 1<<63 - 1
+	conn.SetReadDeadline(time.Time{})
+	if ctx.Err() != nil {
+		return context.Cause(ctx)
+	}
+	headers := map[string]string{}
+	for name, values := range req.Header {
+		joined := ", "
+		if name == "Cookie" {
+			joined = "; "
+		}
+		headers[strings.ToLower(name)] = strings.Join(values, joined)
+	}
+	if strings.EqualFold(req.Header.Get("Upgrade"), "websocket") {
+		return t.serveSocket(ctx, leave, conn, r, req, headers, sent)
+	}
+	var body io.Reader
+	if req.Body != nil && req.Body != http.NoBody {
+		body = req.Body
+		if strings.EqualFold(req.Header.Get("Expect"), "100-continue") {
+			io.WriteString(conn, "HTTP/1.1 100 Continue\r\n\r\n")
+		}
+	}
+	ahead := readCaller(ctx, leave, body, r)
+	ch, free, err := t.lease(ctx)
+	if err != nil {
+		return err
+	}
+	defer free()
+	if limit > 0 {
+		timer := time.AfterFunc(limit, func() { leave(errTunnelTimeout) })
+		defer timer.Stop()
+	}
+	request := tunnelRequest{method: req.Method, target: req.RequestURI, headers: headers, sent: sent}
+	if body != nil {
+		request.body = ahead
+	}
+	answer, err := ch.fetch(ctx, request)
+	if err != nil {
+		return err
+	}
+	defer answer.stream.close(errTunnelCaller)
+	end := context.AfterFunc(ctx, func() { answer.stream.close(context.Cause(ctx)) })
+	defer end()
+	answer.stream.onOverflow(func() { leave(errTunnelTooLarge) })
+	if err := writeTunnelAnswer(conn, req.Method, answer); err != nil {
+		if ctx.Err() != nil {
+			return context.Cause(ctx)
+		}
+		return err
+	}
+	return nil
+}
+
+func writeTunnelAnswer(conn net.Conn, method string, answer *tunnelAnswer) error {
+	w := bufio.NewWriterSize(conn, tunnelChunk+64)
+	header := http.Header{}
+	for name, value := range answer.headers {
+		switch name {
+		case "connection", "keep-alive", "transfer-encoding", "upgrade", "trailer", "content-length":
+		default:
+			header.Set(name, value)
+		}
+	}
+	header.Set("Connection", "close")
+	bare := method == "HEAD" || answer.status == 204 || answer.status == 205 || answer.status == 304
+	length, err := strconv.ParseUint(answer.headers["content-length"], 10, 63)
+	known := err == nil
+	if known && (!bare || method == "HEAD") {
+		header.Set("Content-Length", strconv.FormatUint(length, 10))
+	} else if !bare {
+		header.Set("Transfer-Encoding", "chunked")
+	} else if answer.status == 205 {
+		header.Set("Content-Length", "0")
+	}
+	text := http.StatusText(answer.status)
+	if text == "" {
+		text = "Status"
+	}
+	io.WriteString(w, "HTTP/1.1 "+strconv.Itoa(answer.status)+" "+text+"\r\n")
+	if err := header.Write(w); err != nil {
+		return errTunnelCaller
+	}
+	io.WriteString(w, "\r\n")
+	if w.Flush() != nil {
+		return errTunnelCaller
+	}
+	if bare {
+		return nil
+	}
+	piece := make([]byte, tunnelChunk)
+	for total := uint64(0); ; {
+		n, err := answer.body.Read(piece)
+		if n > 0 {
+			total += uint64(n)
+			if known && total > length {
+				return errTunnelAnswer
+			}
+			if !known {
+				io.WriteString(w, strconv.FormatInt(int64(n), 16)+"\r\n")
+			}
+			w.Write(piece[:n])
+			if !known {
+				io.WriteString(w, "\r\n")
+			}
+			if w.Flush() != nil {
+				return errTunnelCaller
+			}
+		}
+		if err == io.EOF {
+			if known && total != length {
+				return errTunnelAnswer
+			}
+			if !known {
+				io.WriteString(w, "0\r\n\r\n")
+			}
+			if w.Flush() != nil {
+				return errTunnelCaller
+			}
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+	}
+}
+
+// The machine's own short token opens the socket, because a tunnel socket
+// carries no headers. A machine without that route decides by itself.
+func (ch *tunnelChannel) urlToken(ctx context.Context, headers map[string]string) (string, error) {
+	next := map[string]string{}
+	for name, value := range headers {
+		next[name] = value
+	}
+	next["content-type"] = "application/json"
+	answer, err := ch.fetch(ctx, tunnelRequest{method: "POST", target: "/auth/url-token", headers: next, body: strings.NewReader("{}")})
+	if err != nil {
+		return "", err
+	}
+	defer answer.stream.close(errTunnelCaller)
+	if answer.status < 200 || answer.status > 299 {
+		return "", nil
+	}
+	data, err := io.ReadAll(io.LimitReader(answer.body, 65536))
+	if err != nil {
+		return "", err
+	}
+	var issued struct{ Token string }
+	json.Unmarshal(data, &issued)
+	return issued.Token, nil
+}
+
+const tunnelStall = 30 * time.Second
+
+func (t *machineTunnel) serveSocket(ctx context.Context, leave context.CancelCauseFunc, conn net.Conn, r *bufio.Reader, req *http.Request, headers map[string]string, sent *atomic.Bool) error {
+	key, err := base64.StdEncoding.DecodeString(req.Header.Get("Sec-WebSocket-Key"))
+	if req.Method != "GET" || err != nil || len(key) != 16 || !tunnelTarget(req.RequestURI) {
+		return errTunnelRoute
+	}
+	ch, free, err := t.lease(ctx)
+	if err != nil {
+		return err
+	}
+	defer free()
+	opening, cancel := context.WithTimeoutCause(ctx, tunnelTimes.reach, errTunnelTimeout)
+	defer cancel()
+	token, err := ch.urlToken(opening, headers)
+	if err != nil {
+		return err
+	}
+	path, query, _ := strings.Cut(req.RequestURI, "?")
+	if token != "" {
+		if query != "" {
+			query += "&"
+		}
+		query += "oc_url_token=" + url.QueryEscape(token)
+	}
+	head := map[string]any{"path": path, "query": query}
+	var protocols []string
+	for name := range strings.SplitSeq(headers["sec-websocket-protocol"], ",") {
+		if name = strings.TrimSpace(name); name != "" {
+			protocols = append(protocols, name)
+		}
+	}
+	if len(protocols) > 0 {
+		head["protocols"] = protocols
+	}
+	s := newMachineStream(sent)
+	s.socket = true
+	if err := ch.open(s, eventWSOpen, head); err != nil {
+		return err
+	}
+	defer s.close(errTunnelCaller)
+	raw, err := s.opened(opening)
+	if err != nil {
+		if errors.Is(err, errTunnelAborted) || errors.Is(err, errTunnelAnswer) {
+			return errTunnelSocket
+		}
+		return err
+	}
+	var opened struct{ Protocol string }
+	json.Unmarshal(raw, &opened)
+	accept := sha1.Sum([]byte(req.Header.Get("Sec-WebSocket-Key") + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"))
+	reply := "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: " +
+		base64.StdEncoding.EncodeToString(accept[:]) + "\r\n"
+	if slices.Contains(protocols, opened.Protocol) {
+		reply += "Sec-WebSocket-Protocol: " + opened.Protocol + "\r\n"
+	}
+	if _, err := io.WriteString(conn, reply+"\r\n"); err != nil {
+		return errTunnelCaller
+	}
+	end := context.AfterFunc(ctx, func() { s.close(context.Cause(ctx)) })
+	defer end()
+	s.onOverflow(func() { leave(errTunnelTooLarge) })
+	local := &callerSocket{conn: conn}
+	go func() { leave(s.fromCaller(ctx, r, local)) }()
+	for {
+		message, err := s.receive()
+		if err != nil {
+			if cause := context.Cause(ctx); cause != nil {
+				if errors.Is(cause, errSocketClosed) {
+					return nil
+				}
+				err = cause
+			}
+			switch {
+			case errors.Is(err, errTunnelTooLarge):
+				local.end(1011, "The client fell too far behind")
+			case errors.Is(err, errTunnelStalled):
+				local.end(1011, "The machine stopped taking messages")
+			case !errors.Is(err, errTunnelAborted) && !errors.Is(err, errTunnelCaller):
+				local.end(1012, "relay tunnel reset")
+			}
+			return err
+		}
+		op := byte(1)
+		if message.kind == eventWSClose {
+			var ending struct {
+				Code   int
+				Reason string
+			}
+			ending.Code = 1000
+			json.Unmarshal(message.data, &ending)
+			local.end(ending.Code, ending.Reason)
+			return nil
+		}
+		if message.kind == eventWSBinary {
+			op = 2
+		}
+		if !local.write(op, message.data) {
+			if ctx.Err() != nil {
+				return context.Cause(ctx)
+			}
+			return errTunnelCaller
+		}
+	}
+}
+
+var (
+	errTunnelStalled = &tunnelError{"node_unreachable", "the machine stopped taking messages"}
+	errSocketClosed  = errors.New("the caller closed the socket")
+)
+
+type callerSocket struct {
+	sync.Mutex
+	conn net.Conn
+}
+
+func (l *callerSocket) write(op byte, data []byte) bool {
+	header := []byte{0x80 | op, byte(len(data))}
+	switch {
+	case len(data) > 65535:
+		header = binary.BigEndian.AppendUint64([]byte{0x80 | op, 127}, uint64(len(data)))
+	case len(data) > 125:
+		header = binary.BigEndian.AppendUint16([]byte{0x80 | op, 126}, uint16(len(data)))
+	}
+	l.Lock()
+	defer l.Unlock()
+	l.conn.SetWriteDeadline(time.Now().Add(tunnelStall))
+	pieces := net.Buffers{header, data}
+	_, err := pieces.WriteTo(l.conn)
+	return err == nil
+}
+
+func (l *callerSocket) end(code int, reason string) {
+	if len(reason) > 123 {
+		reason = strings.ToValidUTF8(reason[:123], "")
+	}
+	l.write(8, append(binary.BigEndian.AppendUint16(nil, uint16(tunnelCloseCode(code))), reason...))
+}
+
+func tunnelCloseCode(code int) int {
+	if code >= 1000 && code <= 1014 && code != 1004 && code != 1005 && code != 1006 || code >= 3000 && code <= 4999 {
+		return code
+	}
+	return 1000
+}
+
+func (s *machineStream) fromCaller(ctx context.Context, r *bufio.Reader, local *callerSocket) error {
+	for {
+		op, data, err := readTunnelMessage(r, tunnelMessage, true)
+		if err != nil {
+			return errTunnelCaller
+		}
+		kind := byte(eventWSText)
+		switch op {
+		case 8:
+			ending := map[string]any{"code": 1000, "reason": ""}
+			if len(data) >= 2 {
+				ending["code"] = tunnelCloseCode(int(binary.BigEndian.Uint16(data)))
+				ending["reason"] = string(data[2:])
+			}
+			payload, _ := json.Marshal(ending)
+			if s.send(ctx, tunnelRaw(eventWSClose, s.id, payload)) == nil {
+				s.leave()
+			}
+			local.write(8, data)
+			return errSocketClosed
+		case 9:
+			local.write(10, data)
+			continue
+		case 10:
+			continue
+		case 2:
+			kind = eventWSBinary
+		}
+		var frames [][]byte
+		for len(data) > tunnelChunk {
+			frames = append(frames, tunnelRaw(kind|0x80, s.id, data[:tunnelChunk]))
+			data = data[tunnelChunk:]
+		}
+		frames = append(frames, tunnelRaw(kind, s.id, bytes.Clone(data)))
+		stall, cancel := context.WithTimeoutCause(ctx, tunnelStall, errTunnelStalled)
+		err = s.send(stall, frames...)
+		cancel()
+		if err != nil {
+			return err
+		}
+	}
+}
+
+// The close message is on its way, so ending the stream must not abort it.
+func (s *machineStream) leave() {
+	s.ch.forget(s)
+	s.fail(errTunnelCaller)
+}

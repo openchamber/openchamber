@@ -1,0 +1,24 @@
+package main
+
+import (
+	"net"
+	"os"
+	"syscall"
+)
+
+// An unnamed pair has no address, so no other process can connect to it.
+// Close-on-exec is set atomically because Blood starts children on its own.
+func tunnelPair() (int, net.Conn, error) {
+	pair, err := syscall.Socketpair(syscall.AF_UNIX, syscall.SOCK_STREAM|syscall.SOCK_CLOEXEC, 0)
+	if err != nil {
+		return -1, nil, err
+	}
+	file := os.NewFile(uintptr(pair[1]), "machine-tunnel")
+	conn, err := net.FileConn(file)
+	file.Close()
+	if err != nil {
+		syscall.Close(pair[0])
+		return -1, nil, err
+	}
+	return pair[0], conn, nil
+}
