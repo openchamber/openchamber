@@ -19,8 +19,10 @@ import {
   useSessionDirectory,
   useSessionMessagesSelector,
   useSessionSelector,
+  useSessionSelectorInStoreOrIndex,
 } from './sync-context'
 import { installHookTestDom } from '../components/session/sidebar/test-utils/testDom'
+import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore'
 
 // The leaf subscriptions the header, the composer's model controls and the
 // sidebar collection read through. A streamed step replaces the session record
@@ -72,6 +74,11 @@ const assistant = (id: string, total: number, overrides: Partial<Extract<Message
 })
 
 const selectRecordAgent = (record: Session | undefined) => record?.agent
+
+type IndexReadings = {
+  choice: UserModelChoice | null
+  agent: string | undefined
+}
 
 const NO_PARTS: Record<string, Part[]> = {}
 
@@ -228,5 +235,56 @@ describe('session leaf subscriptions', () => {
     // Once the global cache holds the session, it leaves the gap.
     await render(new Set([SESSION_ID, 'ses_gap']))
     expect(readings?.liveGap).toEqual([])
+  })
+
+  test('selector with index fallback reads a global-only child record and skips time-only churn', async () => {
+    const indexDir = '/repo/windowed-child'
+    const child = session({ id: SESSION_ID, parentID: 'parent_1', directory: indexDir, agent: 'my-sub' })
+    const previousGlobalSessions = useGlobalSessionsStore.getState().entityById
+    const seen: IndexReadings = { choice: null, agent: undefined }
+    let selectorRenders = 0
+
+    const IndexProbe = () => {
+      seen.choice = useSessionSelectorInStoreOrIndex(SESSION_ID, indexDir, extractSessionRecordModelChoice, areModelChoicesEqual)
+      seen.agent = useSessionSelectorInStoreOrIndex(SESSION_ID, indexDir, selectRecordAgent)
+      selectorRenders += 1
+      return null
+    }
+
+    await act(async () => root.render(
+      <SyncProvider sdk={createSdk()} directory="">
+        <IndexProbe />
+      </SyncProvider>,
+    ))
+    expect(seen.choice).toBeNull()
+
+    try {
+      await act(async () => {
+        useGlobalSessionsStore.setState({ entityById: new Map([[SESSION_ID, child]]) })
+      })
+      expect(seen.agent).toBe('my-sub')
+      expect(seen.choice?.modelID).toBe('claude')
+      const settledChoice = seen.choice
+      const settledRenders = selectorRenders
+
+      await act(async () => {
+        useGlobalSessionsStore.setState({
+          entityById: new Map([[SESSION_ID, { ...child, cost: 2.5, time: { created: 1, updated: 9 } }]]),
+        })
+      })
+      expect(selectorRenders).toBe(settledRenders)
+      expect(seen.choice).toBe(settledChoice)
+
+      await act(async () => {
+        useGlobalSessionsStore.setState({
+          entityById: new Map([[SESSION_ID, { ...child, model: { providerID: 'openai', id: 'gpt' }, time: { created: 1, updated: 10 } }]]),
+        })
+      })
+      expect(seen.choice?.modelID).toBe('gpt')
+      expect(seen.choice?.agent).toBeUndefined()
+    } finally {
+      await act(async () => root.render(<div />))
+      useGlobalSessionsStore.setState({ entityById: previousGlobalSessions })
+    }
   })
 })

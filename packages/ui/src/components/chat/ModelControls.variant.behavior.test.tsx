@@ -366,6 +366,10 @@ mock.module('@/sync/sync-context', () => ({
     const record = useSessionRecordStore((state) => state.record);
     return React.useMemo(() => select(record), [record, select]);
   },
+  useSessionSelectorInStoreOrIndex: <T,>(_sessionID: string | undefined, _directory: string | undefined, select: (session: SessionRecord | undefined) => T): T => {
+    const record = useSessionRecordStore((state) => state.record);
+    return React.useMemo(() => select(record), [record, select]);
+  },
 }));
 mock.module('@/sync/use-sync', () => ({ useSync: () => ({ sessions: [] }) }));
 

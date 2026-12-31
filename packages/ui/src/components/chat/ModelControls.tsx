@@ -52,7 +52,7 @@ import { sessionReadDirectory } from '@/sync/session-read-directory';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import { useSelectionStore } from '@/sync/selection-store';
 import { readSessionRecordModel } from './sessionRecordModel';
-import { useSessionMessagesSelector, useSessionRenderable, useSessionSelector } from '@/sync/sync-context';
+import { useSessionMessagesSelector, useSessionRenderable, useSessionSelectorInStoreOrIndex } from '@/sync/sync-context';
 import type { State } from '@/sync/types';
 import { useSync } from '@/sync/use-sync';
 import { useUIStore } from '@/stores/useUIStore';
@@ -633,12 +633,12 @@ export const ModelControls: React.FC<ModelControlsProps> = ({
         currentSessionId ?? '',
         currentSessionDirectory,
     );
-    const sessionRecordAgent = useSessionSelector(
+    const sessionRecordAgent = useSessionSelectorInStoreOrIndex(
         currentSessionId ?? undefined,
         currentSessionDirectory,
         selectSessionRecordAgent,
     );
-    const sessionRecordChoice = useSessionSelector(
+    const sessionRecordChoice = useSessionSelectorInStoreOrIndex(
         currentSessionId ?? undefined,
         currentSessionDirectory,
         extractSessionRecordModelChoice,
@@ -919,7 +919,7 @@ export const ModelControls: React.FC<ModelControlsProps> = ({
         }
 
         if (restoreAgentName && useConfigStore.getState().currentAgentName !== restoreAgentName) {
-            setAgent(restoreAgentName);
+            setAgent(restoreAgentName, { keepModel: true });
         }
 
         const historicalVariant = latestLoadedUserChoice.variant
@@ -1006,11 +1006,10 @@ export const ModelControls: React.FC<ModelControlsProps> = ({
                     }
                 } else {
                     const savedAgent = agents.find((agent) => agent.name === savedAgentName);
-                    if (currentAgentName !== savedAgentName) {
-                        setAgent(savedAgentName);
-                    }
+                    if (currentAgentName !== savedAgentName) setAgent(savedAgentName, { keepModel: true });
                     if (savedAgent?.model?.providerID && savedAgent.model.id) {
-                        return 'resolved';
+                        const result = tryApplyModelSelection(savedAgent.model.providerID, savedAgent.model.id, savedAgentName);
+                        return result === 'applied' ? 'resolved' : result === 'provider-missing' ? 'waiting' : 'continue';
                     }
                 }
             }
@@ -1065,7 +1064,7 @@ export const ModelControls: React.FC<ModelControlsProps> = ({
                 currentAgentName;
             if (preferred && agents.some((agent) => agent.name === preferred)) {
                 if (currentAgentName !== preferred) {
-                    setAgent(preferred);
+                    setAgent(preferred, { keepModel: true });
                 }
                 return;
             }
@@ -1080,7 +1079,7 @@ export const ModelControls: React.FC<ModelControlsProps> = ({
             }
 
             if (currentAgentName !== fallbackAgent.name) {
-                setAgent(fallbackAgent.name);
+                setAgent(fallbackAgent.name, { keepModel: true });
             }
 
             if (fallbackAgent.model?.providerID && fallbackAgent.model?.id) {

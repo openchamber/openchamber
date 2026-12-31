@@ -2806,7 +2806,11 @@ one app-wide composer state is split per column:
   chat. A pinned composer sends with `usePinnedComposerSelection`: what was
   picked in it, saved for its session in the selection store the way the BTW
   composer saves its picks, otherwise the session record's model, variant and
-  agent. A variant `"default"` is how OpenCode stores no effort, so the
+  agent. The record is read from the directory store, falling back to a
+  global-index record of the same directory when a windowed child session is
+  not listed in the directory yet (`useSessionSelectorInStoreOrIndex`), so a
+  running child still shows its own model while its row lives only in the
+  global index. A variant `"default"` is how OpenCode stores no effort, so the
   pinned composer shows it as Default, as the main chat does: from the record
   it is no effort, and saved as a pick (older pickers copied it there) it is
   an explicit Default that still wins over the record. Its picker is

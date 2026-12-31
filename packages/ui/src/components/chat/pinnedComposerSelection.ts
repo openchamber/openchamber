@@ -4,9 +4,18 @@ import type { BtwSelection } from '@/stores/useBtwStore';
 import { useSelectionStore } from '@/sync/selection-store';
 import { modelForSpaceOffer, spaceOfferAllows, useSpaceModelOffer } from '@/lib/spaces/space-model-offer';
 import { selectProvidersForDirectory, useConfigStore } from '@/stores/useConfigStore';
-import { useSession } from '@/sync/sync-context';
+import { useSessionSelectorInStoreOrIndex } from '@/sync/sync-context';
 
 const isNoEffort = (variant: string) => variant === 'default';
+
+type PinnedRecordFields = Pick<Session, 'agent' | 'model'>;
+
+const selectPinnedRecord = (session: Session | undefined): PinnedRecordFields | undefined =>
+    session ? { agent: session.agent, model: session.model } : undefined;
+
+const samePinnedRecord = (left: PinnedRecordFields | undefined, right: PinnedRecordFields | undefined): boolean => (
+    left?.agent === right?.agent && left?.model === right?.model
+);
 
 const recordVariant = (record: Pick<Session, 'model'> | undefined): string | undefined => {
     const variant = record?.model?.variant?.trim();
@@ -40,7 +49,7 @@ export const usePinnedComposerSelection = ({ enabled, sessionId, directory }: {
     directory: string | null;
 }): BtwSelection | null => {
     const key = enabled ? sessionId : null;
-    const record = useSession(key ?? undefined, directory ?? undefined);
+    const record = useSessionSelectorInStoreOrIndex(key, directory ?? undefined, selectPinnedRecord, samePinnedRecord);
     const savedAgent = useSelectionStore((state) => (key ? state.sessionAgentSelections.get(key) ?? null : null));
     const savedModel = useSelectionStore((state) => (key ? state.sessionModelSelections.get(key) ?? null : null));
     const pickedModel = useSelectionStore((state) => (key ? state.getSessionModelPick(key) : null));
