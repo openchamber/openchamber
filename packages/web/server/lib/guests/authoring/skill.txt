@@ -165,7 +165,7 @@ http.createServer((req, res) => {
 ```
 
 - Every request carries the bearer, `/health` too, and the host polls `/health` for 15 seconds at start. Listen only on `127.0.0.1`.
-- A service stops after ten quiet minutes, and the next request starts it again. So keep what must survive in a file under `os.homedir()`, outside the package, because a write inside the package reloads the extension. Set `service.keepRunning: true` only for a held connection or for sidebar marks.
+- A service stops after ten quiet minutes, and the next request starts it again. So keep what must survive in a file under `os.homedir()`, outside the package, because a write inside the package reloads the extension. The service does not start in the package folder, so read a file that ships with it through `new URL('./file.json', import.meta.url)`, never through a path relative to the working directory. Set `service.keepRunning: true` only for a held connection or for sidebar marks.
 - List programs it runs in `service.permissions.exec`, so the approval dialog names them.
 - It gets no keys from the user's environment. Secrets come from `readSettings()`.
 

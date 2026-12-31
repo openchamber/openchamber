@@ -163,11 +163,13 @@ Services approved on a web or desktop instance continue on that server regardles
 
 ## Service process contract
 
+The service starts in its own data folder (`OPENCHAMBER_SERVICE_DATA_DIR`), so a program it leaves running does not hold the package folder, which Windows would then refuse to replace on an update. Read files that ship with the package relative to the entry (`import.meta.url`), not to the working directory.
+
 Env the host sets:
 
 - `OPENCHAMBER_SERVICE_PORT` — port to bind on `127.0.0.1`
 - `OPENCHAMBER_SERVICE_TOKEN` — shared secret
-- `OPENCHAMBER_SERVICE_DATA_DIR` — this extension's own folder (`OPENCHAMBER_SERVICE_DATA_DIR` in `@openchamber/sdk` names the variable). The host creates it before the start. It survives restarts and updates and is deleted when the extension is removed. Keep the service's files here, never next to OpenChamber's own: the location of OpenChamber's data is not part of this contract
+- `OPENCHAMBER_SERVICE_DATA_DIR` — this extension's own folder (`OPENCHAMBER_SERVICE_DATA_DIR` in `@openchamber/sdk` names the variable). The host creates it before the start. It survives restarts and updates and is deleted when the extension is removed; on Windows a program the service left running can keep the emptied folder in place. Keep the service's files here, never next to OpenChamber's own: the location of OpenChamber's data is not part of this contract
 - `OPENCHAMBER_SERVICE_SOCKETS` — JSON map `{ [socketId]: absolutePath }` for every binding that resolved (override or first existing candidate)
 - `OPENCHAMBER_HOST_CALLBACK_URL` — OpenChamber's callback listener: what a service calls on its own (*Calling OpenChamber*, below) and the requests the `source-control`, `notifications` and `tracker` roles send out
 - `OPENCHAMBER_LOCALE` (`OPENCHAMBER_LOCALE_ENV` in `@openchamber/sdk`) — the app's language tag when the process starts, such as `en`, `es` or `pt-BR`. A service can outlive a language change, so every request the host sends it, except the `/health` readiness check, also carries `x-openchamber-locale` (`OPENCHAMBER_LOCALE_HEADER`): on a panel's request, the language of the window that asked; on any other, the saved one. `host.readLocale()` reads the saved one, which a window that just switched language may not have written yet, so answer a panel's request in its header's language
