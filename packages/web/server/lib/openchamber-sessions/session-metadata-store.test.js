@@ -62,7 +62,7 @@ describe('mergeMetadataPatch', () => {
 
 const legacyFile = (dataDir) => path.join(dataDir, 'sessions-metadata.json');
 const writeLegacy = (dataDir, content) => {
-  fs.writeFileSync(legacyFile(dataDir), typeof content === 'string' ? content : JSON.stringify(content));
+  fs.writeFileSync(legacyFile(dataDir), JSON.stringify(content));
 };
 
 const notFound = () => Object.assign(new Error('Session not found'), { _tag: 'SessionNotFoundError' });
@@ -100,9 +100,27 @@ const makeStore = (openCode, dataDir = makeDataDir()) => ({
 });
 
 describe('createSessionMetadataStore', () => {
+  it('hides inherited lead data from readers but lets cleanup see the original marker', async () => {
+    const lead = { at: 1 };
+    const metadata = { custom: 2, openchamber: { lead, kind: 'subagent' } };
+    const update = vi.fn();
+    const openCode = createOpenCodeSessionMetadata({
+      buildOpenCodeUrl: () => 'http://localhost', getOpenCodeAuthHeaders: () => ({}),
+      createOpenCodeClient: () => ({ session: { get: async () => ({ parentID: 'parent', metadata }), update } }),
+    });
+    const { store } = makeStore(openCode);
+    const visible = { custom: 2, openchamber: { kind: 'subagent' } };
+    expect(await store.get('child')).toEqual(visible);
+    expect(update).not.toHaveBeenCalled();
+    await store.updateSessionMetadata('child', current => {
+      expect(current.openchamber.lead).toEqual(lead);
+      return { openchamber: { lead: null } };
+    });
+    expect(update).toHaveBeenCalledWith({ sessionID: 'child', metadata: visible });
+  });
   it('keeps legacy session ids that name object prototype members', async () => {
     const dataDir = makeDataDir();
-    writeLegacy(dataDir, '{"__proto__":{"kept":true},"constructor":{"kept":true}}');
+    writeLegacy(dataDir, { ['__proto__']: { kept: true }, constructor: { kept: true } });
     const store = createSessionMetadataStore({ dataDir, openCode: createFakeOpenCode() });
     expect(await store.get('__proto__')).toEqual({ kept: true });
     expect(await store.get('constructor')).toEqual({ kept: true });
@@ -329,7 +347,7 @@ describe('createSessionMetadataStore', () => {
     it('moves a malformed file aside and has nothing to migrate', async () => {
       const openCode = createFakeOpenCode({ ses_1: { a: 1 } });
       const dataDir = makeDataDir();
-      writeLegacy(dataDir, '{ not json');
+      fs.writeFileSync(legacyFile(dataDir), '{ not json');
       const { store } = makeStore(openCode, dataDir);
 
       await expect(store.get('ses_1')).resolves.toEqual({ a: 1 });

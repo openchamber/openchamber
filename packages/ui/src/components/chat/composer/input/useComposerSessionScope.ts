@@ -3,6 +3,7 @@ import { isChatActionUnavailable } from '@/components/connection/connectionRecov
 import { stopCurrentOperation } from '@/sync/prompt-take-back';
 import type { useComposerColumn } from './useComposerColumn';
 import React from 'react';
+import { readShownSessionId } from '@/sync/session-select';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import { useSelectionStore } from '@/sync/selection-store';
 import { useDraftAttachedFiles, useInputStore } from '@/sync/input-store';
@@ -45,7 +46,7 @@ export function useComposerSessionScope({
 
     const messageSelectionActive = useMessageSelecting(currentSessionId);
 
-    React.useEffect(() => {
+    React.useLayoutEffect(() => {
         if (inputModeParentRef.current !== null && inputModeParentRef.current !== currentSessionId) {
             setInputMode('normal');
         }
@@ -98,8 +99,6 @@ export function useComposerSessionScope({
     const isBtwPanelVisible = btwHoldsDock(btwPanel, hasPendingForm);
 
     const immediateBtwSubmitRef = React.useRef<{ identity: ChatDraftIdentity; text: string } | null>(null);
-
-    const draftCaretModeRef = React.useRef({ btw: isBtwActive, atEnd: isBtwActive });
 
     const inputMode = isBtwActive ? 'normal' : storedInputMode;
 
@@ -224,8 +223,8 @@ export function useComposerSessionScope({
     const acknowledgeSessionAbort = useSessionUIStore((s) => s.acknowledgeSessionAbort);
 
     const abortCurrentOperation = React.useCallback(
-        (sessionIdOverride?: string) => stopCurrentOperation(sessionIdOverride ?? currentSessionId ?? ''),
-        [currentSessionId],
+        (sessionIdOverride?: string) => stopCurrentOperation(sessionIdOverride ?? readShownSessionId(currentSessionId, columnPinned) ?? ''),
+        [columnPinned, currentSessionId],
     );
 
     const currentManagementSessionId = currentSessionId;
@@ -243,7 +242,7 @@ export function useComposerSessionScope({
         currentSessionId, currentDirectory, isBtwActive, btwComposerSessionId, sessionAgentPick,
         btwAgentSelection, btwModelSelection, activeRuntimeKey, chatDraftIdentity, inputMode, attachedFiles,
         closeReviewDialog, newSessionDraftOpen, newSessionDraft, currentSessionDirectoryForSync,
-        btwSessionId, isBtwPanelVisible, draftCaretModeRef, immediateBtwSubmitRef, pendingBtwComposerRequest,
+        btwSessionId, isBtwPanelVisible, immediateBtwSubmitRef, pendingBtwComposerRequest,
         consumePendingBtwComposerRequest, btwDirectory, btwPanel, sendHeldByMissingFolderRef,
         consumePendingSyntheticParts, projectActionsRef, clearAttachedFiles, sendHeldByMissingFolder,
         setReviewDialogOpen, isPromotedBtwSession, sessionFolder, pendingPresetSubmit, pendingDraftSubmit,

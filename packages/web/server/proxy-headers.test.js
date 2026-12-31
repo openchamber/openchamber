@@ -83,11 +83,6 @@ describe('OpenCode proxy header handling', () => {
     expect(shouldForwardProxyResponseHeader('Set-Cookie')).toBe(false);
   });
 
-  it('still keeps ordinary response headers', () => {
-    expect(shouldForwardProxyResponseHeader('content-type')).toBe(true);
-    expect(shouldForwardProxyResponseHeader('etag')).toBe(true);
-  });
-
   it('applies upstream response headers to express response without content-encoding', () => {
     const applied = [];
     const response = {

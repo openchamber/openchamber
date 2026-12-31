@@ -2,7 +2,6 @@ import { directoryReachability } from '../directory-reachability/index.js';
 import { GIT_LAUNCH_DIRECTORY, launchesFrom } from '../git/git-launch.js';
 import path from 'node:path';
 
-import { summarizeText as summarizeSharedText } from '../text/summarization.js';
 import { unwrapOpenCodeResponse } from '../opencode/response-envelope.js';
 import { hasErrorMessage, isJsonObject, isString } from './inputs.js';
 import type { JsonValue } from './contracts.js';
@@ -102,19 +101,8 @@ export const createNotificationTemplateRuntime = (deps: NotificationTemplateDepe
   const isHostSource = (source: NotificationTemplateSource) => !source?.isSpace;
   const SESSION_INFO_CACHE_TTL_MS = 60 * 1000;
 
-  const cachedZenModels = { models: [] };
-
   const sessionTitleCache = new Map<string, string>();
   const sessionInfoCache = new Map<string, { data: { [key: string]: JsonValue | undefined }; at: number }>();
-
-  const createTimeoutSignal = (timeoutMs: number) => {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
-    return {
-      signal: controller.signal,
-      cleanup: () => clearTimeout(timer),
-    };
-  };
 
   const formatProjectLabel = (label: string) => {
     if (!label) return '';
@@ -155,22 +143,6 @@ export const createNotificationTemplateRuntime = (deps: NotificationTemplateDepe
     return isString(settings?.zenModel) && settings.zenModel.trim().length > 0
       ? settings.zenModel.trim()
       : '';
-  };
-
-  const validateZenModelAtStartup = async () => {};
-
-  const summarizeText = async (text: JsonValue | undefined, targetLength: number, zenModel: string) => {
-    if (!text || !isString(text) || text.trim().length === 0) return text;
-    const result = await summarizeSharedText({
-      text,
-      threshold: 0,
-      maxLength: targetLength,
-        zenModel,
-      mode: 'notification',
-    });
-    return result.summary.trim().length > 0
-      ? result.summary
-      : text;
   };
 
   const extractTextFromParts = (parts: NotificationTemplateInfo['parts'], maxLength = 0) => {
@@ -451,22 +423,16 @@ export const createNotificationTemplateRuntime = (deps: NotificationTemplateDepe
     };
   };
 
-  const getCachedZenModels = () => cachedZenModels;
-
   return {
-    createTimeoutSignal,
     formatProjectLabel,
     resolveNotificationTemplate,
     shouldApplyResolvedTemplateMessage,
     fetchFreeZenModels,
     resolveZenModel,
-    validateZenModelAtStartup,
-    summarizeText,
     extractTextFromParts,
     extractLastMessageText,
     fetchLastAssistantMessageText,
     maybeCacheSessionInfoFromEvent,
     buildTemplateVariables,
-    getCachedZenModels,
   };
 };

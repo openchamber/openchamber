@@ -105,18 +105,38 @@ describe('openchamber_report', () => {
       expect(sessions.ses_child.metadata.openchamber.report).not.toHaveProperty('waitingOn');
     });
 
+    it('starts each new command at its own time, keeping the start across changes of wording', async () => {
+      let clock = 0;
+      let running = [];
+      const { report, sessions } = setup(CHILD, { readWork: async () => running, now: () => clock });
+      const wait = async (at, minutes, id, extra) => {
+        clock = at;
+        running = [{ ...build, id }];
+        await report({ ...waiting, waitingFor: `landing at ${at}`, minutes, ...extra }, 'ses_child');
+        return sessions.ses_child.metadata.openchamber.report.episode;
+      };
+      await expect(wait(10, 25, 'sh_1')).resolves.toEqual({ since: 10, first: 25, reports: 1 });
+      await expect(wait(20, 40, 'sh_1')).resolves.toEqual({ since: 10, first: 25, reports: 2 });
+      await expect(wait(30, 17, 'sh_2')).resolves.toEqual({ since: 30, first: 17, reports: 1 });
+      await expect(wait(40, 5, 'sh_3')).resolves.toEqual({ since: 40, first: 5, reports: 1 });
+      await expect(wait(50, 5, 'sh_4')).resolves.toEqual({ since: 50, first: 5, reports: 1 });
+      await expect(wait(60, 5, 'sh_5', { waitOver: true })).resolves.toEqual({ since: 60, first: 5, reports: 1 });
+    });
+
     it('binds to everything the session runs when it names nothing', async () => {
       const { report, sessions } = setup(CHILD, { readWork: async () => [build, review] });
       await report(waiting, 'ses_child');
       expect(sessions.ses_child.metadata.openchamber.report.waitingOn.map(({ id }) => id)).toEqual(['sh_build', 'ses_review']);
     });
 
-    it('refuses a wait on nothing that runs, or on what is not running, saying how to bind it, and writes nothing', async () => {
+    it('accepts a wait without a binding or estimate, but points out a wrong explicit id', async () => {
       const idle = setup(CHILD, { readWork: async () => [] });
-      await expect(idle.report(waiting, 'ses_child')).rejects.toMatchObject({ statusCode: 400, message: expect.stringContaining('Nothing you started is running now, so nothing would wake this session. Start what you wait for so that it wakes you') });
+      await expect(idle.report({ ...waiting, minutes: undefined }, 'ses_child')).resolves.toMatchObject({ accepted: true, note: expect.stringContaining('one check-in') });
+      expect(idle.sessions.ses_child.metadata.openchamber.report).toMatchObject({ waitingOn: [], episode: { since: 1_000, reports: 1 } });
+      expect(idle.sessions.ses_child.metadata.openchamber.report).not.toHaveProperty('minutes');
       const busy = setup(CHILD, { readWork: async () => [build] });
       await expect(busy.report({ ...waiting, waitingOn: ['sh_old'] }, 'ses_child')).rejects.toMatchObject({ statusCode: 400, message: expect.stringContaining('waitingOn names what is not running now: sh_old. What you run now: shell sh_build (bun run build).') });
-      expect([...idle.writes, ...busy.writes]).toEqual([]);
+      expect(busy.writes).toEqual([]);
     });
 
     it('accepts an unbound wait when what the session runs cannot be read, as an OpenCode without the job list answers', async () => {
@@ -133,7 +153,6 @@ describe('openchamber_report', () => {
     await refused({ state: 'finished', summary: 'Done' }, 'state is required');
     await refused({ state: 'done' }, 'summary is required');
     await refused({ state: 'waiting', summary: 'Verify is running' }, 'waiting needs waitingFor');
-    await refused({ state: 'waiting', summary: 'Verify is running', waitingFor: 'bun run verify' }, 'waiting needs waitingFor');
     await refused({ state: 'waiting', summary: 'Verify is running', waitingFor: 'bun run verify', minutes: 0 }, 'a whole number from 1 to 1440');
     await refused({ state: 'waiting', summary: 'Verify is running', waitingFor: 'bun run verify', minutes: 1.5 }, 'a whole number from 1 to 1440');
     await refused({ state: 'needs-decision', summary: 'Two ways' }, 'needs-decision needs question');

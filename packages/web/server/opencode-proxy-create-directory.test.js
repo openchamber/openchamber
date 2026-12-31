@@ -54,7 +54,6 @@ const createFixture = async ({ sessionDirectory = '/real/worktree', sharesFilesy
     getRuntime: () => ({ openCodePort: new URL(upstreamUrl).port, isOpenCodeReady: true }),
     getOpenCodeAuthHeaders: () => ({}),
     buildOpenCodeUrl: (requestPath) => `${upstreamUrl}${requestPath}`,
-    ensureOpenCodeApiPrefix: () => {},
     readWorktreeBootstrapStatus: async () => ({ status: 'ready', phase: 'setup-ready' }),
   });
 

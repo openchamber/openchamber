@@ -37,6 +37,7 @@ export function useConversationDraft(identity: ChatDraftIdentity | null, current
 export function useConversation(allowed: boolean) {
     const target = useChatColumnSession();
     const [phase, setPhase] = React.useState<Phase | null>(null);
+    const [muted, setMuted] = React.useState(false);
     const ref = React.useRef<Conversation | null>(null);
     const mic = useDictationAudioSource({
         onFrame: frame => ref.current?.accept(frame),
@@ -53,21 +54,27 @@ export function useConversation(allowed: boolean) {
         if (target.sessionId ? target.sessionId !== ui.currentSessionId : !ui.newSessionDraft.open) return;
         previous?.end();
         rememberConversation(true);
-        const instance = new Conversation({ ...target }, mic, next => {
+        const instance = new Conversation({ ...target }, mic, (next, nextMuted) => {
             if (ref.current !== instance) return;
             if (!next) ref.current = null;
             setPhase(next);
+            setMuted(nextMuted);
         });
         ref.current = instance;
-        instance.start(takeRecording, transfer && !running);
-    }, [allowed, mic, target, running]);
+        instance.start(takeRecording, transfer && !running, transfer && muted);
+    }, [allowed, mic, target, running, muted]);
     React.useLayoutEffect(() => () => {
         const instance = ref.current;
         ref.current = null;
         instance?.end();
     }, []);
     const detached = Boolean(ref.current && ref.current.target.sessionId !== target?.sessionId);
-    return { allowed: allowed && Boolean(target), start, phase, duration, running, instance: ref.current, detached, preferred: prefersConversation };
+    const available = allowed && Boolean(target);
+    const instance = ref.current;
+    return React.useMemo(
+        () => ({ allowed: available, start, phase, muted, duration, running, instance, detached, preferred: prefersConversation }),
+        [available, start, phase, muted, duration, running, instance, detached],
+    );
 }
 
 export function useVoiceDirectory(conversation: Conversation, sessionId: string) {

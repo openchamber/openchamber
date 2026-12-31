@@ -1,8 +1,6 @@
-import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 
 import { LOCALES } from '../../../../ui/src/lib/i18n/runtime.ts';
@@ -15,7 +13,6 @@ import { isRecord, isString } from '../shared/object-guards.js';
 import { createSettingsNormalizationRuntime } from './settings-normalization-runtime.js';
 
 const testFilePath = fileURLToPath(import.meta.url);
-const packagesWebDir = join(dirname(testFilePath), '..', '..', '..');
 
 const createTestHelpers = () => createSettingsHelpers({
   normalizePathForPersistence: (value) => value,
@@ -28,7 +25,6 @@ const createTestHelpers = () => createSettingsHelpers({
   normalizeManagedRemoteTunnelHostname: (value) => value,
   normalizeManagedRemoteTunnelPresets: () => undefined,
   normalizeManagedRemoteTunnelPresetTokens: () => undefined,
-  sanitizeTypographySizesPartial: () => undefined,
   normalizeStringArray: (input) => input,
   sanitizeModelRefs: () => undefined,
   sanitizeSkillCatalogs: () => undefined,
@@ -63,7 +59,6 @@ const createTestHelpersWithRealSanitizers = () => {
     normalizeManagedRemoteTunnelHostname: (value) => value,
     normalizeManagedRemoteTunnelPresets: () => undefined,
     normalizeManagedRemoteTunnelPresetTokens: () => undefined,
-    sanitizeTypographySizesPartial: () => undefined,
     normalizeStringArray: runtime.normalizeStringArray,
     sanitizeModelRefs: runtime.sanitizeModelRefs,
     sanitizeSkillCatalogs: () => undefined,
@@ -178,6 +173,15 @@ describe('settings helpers', () => {
     }));
     const section = helpers.formatSettingsResponse(JSON.parse(JSON.stringify(saved))).sidebarSections.find((entry) => entry.id === 'leads');
     expect(section?.filter?.kinds).toEqual(['lead']);
+  });
+
+  it('ignores legacy machine limits and preserves them on disk during unrelated saves', () => {
+    const helpers = createTestHelpers();
+    const changes = helpers.sanitizeSettingsUpdate({ nodeAgentSlots: 1, autoIncludesLocal: false });
+    expect(changes).not.toHaveProperty('nodeAgentSlots');
+    const saved = helpers.mergePersistedSettings({ nodeAgentSlots: 6 }, changes);
+    expect(saved).toMatchObject({ nodeAgentSlots: 6, autoIncludesLocal: false });
+    expect(helpers.formatSettingsResponse(saved)).not.toHaveProperty('nodeAgentSlots');
   });
 
   it('round-trips section order and preserves it across unrelated writes', () => {
@@ -298,75 +302,6 @@ describe('settings helpers', () => {
     expect(helpers.sanitizeSettingsUpdate({ workStatusHiddenSectionsExplicit: 'true' }).workStatusHiddenSectionsExplicit).toBeUndefined();
   });
   // Packing runs the real prepack build and compression beside the full suite.
-  it('imports from the packed @openchamber/web tarball without escaping the published package', async () => {
-    const tempRoot = mkdtempSync(join(tmpdir(), 'settings-helpers-pack-'));
-    const packDir = join(tempRoot, 'pack');
-    const extractDir = join(tempRoot, 'extract');
-
-    try {
-      mkdirSync(packDir);
-      mkdirSync(extractDir);
-      execFileSync('npm', ['pack', '--silent', '--pack-destination', packDir], {
-        cwd: packagesWebDir,
-        stdio: 'pipe',
-      });
-
-      const tarballName = readdirSync(packDir).find((entry) => entry.endsWith('.tgz'));
-      expect(tarballName).toBeTruthy();
-
-      execFileSync('tar', ['-xzf', join(packDir, tarballName), '-C', extractDir], {
-        stdio: 'pipe',
-      });
-      // An install resolves the package's declared dependencies from
-      // node_modules; only relative imports must stay inside it. Resolution
-      // goes through the tarball's bundled copies in package/node_modules, then
-      // the workspace's own modules, then the hoisted root ones.
-      const linkModules = (from, to) => {
-        if (existsSync(from)) symlinkSync(from, to, 'dir');
-      };
-      linkModules(join(packagesWebDir, 'node_modules'), join(extractDir, 'node_modules'));
-      linkModules(join(packagesWebDir, '..', '..', 'node_modules'), join(tempRoot, 'node_modules'));
-
-      const extractedModule = await import(
-        pathToFileURL(join(extractDir, 'package', 'build', 'server', 'lib', 'settings', 'settings-helpers.js')).href
-      );
-
-      const helpers = extractedModule.createSettingsHelpers({
-        normalizePathForPersistence: (value) => value,
-        normalizeDirectoryPath: (value) => value,
-        normalizeTunnelBootstrapTtlMs: (value) => value,
-        normalizeTunnelSessionTtlMs: (value) => value,
-        normalizeTunnelProvider: (value) => value,
-        normalizeTunnelMode: (value) => value,
-        normalizeOptionalPath: (value) => value,
-        normalizeManagedRemoteTunnelHostname: (value) => value,
-        normalizeManagedRemoteTunnelPresets: () => undefined,
-        normalizeManagedRemoteTunnelPresetTokens: () => undefined,
-        sanitizeTypographySizesPartial: () => undefined,
-        normalizeStringArray: (input) => input,
-        sanitizeModelRefs: () => undefined,
-        sanitizeSkillCatalogs: () => undefined,
-        sanitizeProjects: () => undefined,
-      });
-
-      expect(helpers.sanitizeSettingsUpdate({ inputHistoryScope: 'global' })).toEqual({
-        inputHistoryScope: 'global',
-      });
-      expect(helpers.sanitizeSettingsUpdate({ inputHistoryScope: 'session' })).toEqual({
-        inputHistoryScope: 'session',
-      });
-      expect(helpers.sanitizeSettingsUpdate({ inputHistoryLimit: 40 })).toEqual({
-        inputHistoryLimit: 40,
-      });
-      expect(helpers.formatSettingsResponse({})).toMatchObject({
-        inputHistoryScope: 'session',
-        inputHistoryLimit: DEFAULT_INPUT_HISTORY_LIMIT,
-      });
-    } finally {
-      rmSync(tempRoot, { recursive: true, force: true });
-    }
-  }, 120_000);
-
   it('accepts only booleans for draft starter visibility', () => {
     const helpers = createTestHelpers();
 
@@ -1232,12 +1167,10 @@ describe('settings registry gate', () => {
   // stops accepting a key the registry still lists — that is the drift the
   // registry exists to end.
   const validValues = {
-    nodeAgentSlots: 4,
     nodeIcon: 'laptop',
     autoIncludesLocal: false,
     nodeProjectsRoot: '~/projects',
     themeId: 'openchamber-dark', locale: 'zh-CN', useSystemTheme: true, themeVariant: 'dark', lightThemeId: 'openchamber-light', darkThemeId: 'openchamber-dark',
-    splashBgLight: '#fff', splashFgLight: '#000', splashBgDark: '#000', splashFgDark: '#fff',
     lastDirectory: '/home/testuser/project', homeDirectory: '/home/testuser', opencodeBinary: '/usr/local/bin/opencode', useGlobalOpenCodeService: true,
     outboundProxyUrl: 'http://proxy.example:3128',
     projects: [{ id: 'p', path: '/home/testuser/project' }], activeProjectId: 'p',

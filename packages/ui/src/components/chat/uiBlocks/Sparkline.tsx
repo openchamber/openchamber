@@ -45,7 +45,7 @@ export function Sparkline({ values, onPoint }: { values: History; onPoint?: (poi
         <span key={i} className="absolute size-1.5 -translate-x-1/2 -translate-y-1/2 rounded-full" style={{ left: `${x(i)}%`, top: `${100 * y(value) / 32}%`, background: color }} />
       ))}
       {!onPoint && current !== null && <span className="pointer-events-none absolute inset-x-0 top-0 text-center typography-micro">
-        <span className="rounded bg-surface-elevated px-1 tabular-nums before:content-[attr(data-value)]" aria-hidden data-value={point == null ? '–' : formatNumber(point)} />
+        <span className="oc-glass-tooltip rounded-sm px-1 tabular-nums before:content-[attr(data-value)]" aria-hidden data-value={point == null ? '–' : formatNumber(point)} />
       </span>}
     </span>
   );

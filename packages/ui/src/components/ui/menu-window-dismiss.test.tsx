@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, jest, test } from 'bun:test';
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { Window } from 'happy-dom';
@@ -22,8 +22,6 @@ const installDom = () => {
     void win.happyDOM.close();
   } };
 };
-
-const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 // Base UI reads the DOM globals when it loads, so the menus are imported after the DOM is installed.
 const loadMenus = async () => ({
@@ -77,10 +75,12 @@ describe('menu dismissal', () => {
     dom = installDom();
     menus = await loadMenus();
     root = createRoot(dom.container);
+    jest.useFakeTimers();
   });
 
   afterEach(async () => {
     await act(async () => root.unmount());
+    jest.useRealTimers();
     dom.restore();
   });
 
@@ -88,7 +88,7 @@ describe('menu dismissal', () => {
   const blurWindow = async () => {
     await act(async () => {
       window.dispatchEvent(new window.Event('blur'));
-      await wait(50);
+      jest.advanceTimersByTime(50);
     });
   };
 
@@ -176,18 +176,26 @@ describe('menu dismissal', () => {
       new window.Event(type, { bubbles: true, cancelable: true }),
       { touches: type === 'touchstart' ? [{ clientX: 20, clientY: 20 }] : [] },
     ));
-    const pressDown = (target: Element) => act(async () => {
-      pointer(target, 'pointerdown');
-      touch(target, 'touchstart');
-    });
+    // In small steps, so that state a timer sets renders before the next timer runs.
+    const hold = async (ms: number) => {
+      for (let passed = 0; passed < ms; passed += 10) await act(async () => { jest.advanceTimersByTime(10); });
+    };
+    const pressDown = async (target: Element) => {
+      await act(async () => {
+        pointer(target, 'pointerdown');
+        touch(target, 'touchstart');
+      });
+      await hold(1);
+    };
     // Touch events stay on the pressed element; the mouse events land on whatever is under the finger by then.
-    const release = (pressed: Element, under: Element) => act(async () => {
-      pointer(pressed, 'pointerup');
-      touch(pressed, 'touchend');
-      for (const type of ['mousedown', 'mouseup', 'click']) under.dispatchEvent(new window.MouseEvent(type, { ...init, detail: 1 }));
-      await wait(50);
-    });
-    const hold = (ms: number) => act(async () => { await wait(ms); });
+    const release = async (pressed: Element, under: Element) => {
+      await act(async () => {
+        pointer(pressed, 'pointerup');
+        touch(pressed, 'touchend');
+        for (const type of ['mousedown', 'mouseup', 'click']) under.dispatchEvent(new window.MouseEvent(type, { ...init, detail: 1 }));
+      });
+      await hold(50);
+    };
     const visibleActions = () => [...document.querySelectorAll('[role="menuitem"]')].map((item) => item.textContent);
     const backdrop = '[role="presentation"][data-base-ui-inert]';
 
@@ -215,7 +223,7 @@ describe('menu dismissal', () => {
     await release(outside, outside);
     expect(visibleActions()).toEqual([]);
     expect(activated).toEqual([]);
-  }, 10_000);
+  });
 
   test('a session row menu with a pending rename closes and still runs the rename', async () => {
     const pendingRename = { current: true };
@@ -224,7 +232,7 @@ describe('menu dismissal', () => {
     expect(menuOpen()).toBe(true);
 
     await blurWindow();
-    await act(async () => { await wait(200); });
+    await act(async () => { jest.advanceTimersByTime(200); });
     expect(menuOpen()).toBe(false);
     expect(completed).toEqual(['rename']);
     expect(document.querySelector('[data-open-key]')?.getAttribute('data-open-key')).toBe('');

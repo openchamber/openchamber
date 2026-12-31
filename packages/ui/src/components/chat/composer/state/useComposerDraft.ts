@@ -1,10 +1,13 @@
 
 import React from 'react';
 import { useInputStore } from '@/sync/input-store';
+import { useSessionDraftsStore } from '@/stores/useSessionDraftsStore';
 import { attachmentBasename, withMissingCitations } from '@/lib/attachmentIdentity';
 import { isBtwPendingComposerKey } from '@/lib/btw';
 import { isMentionEntryInText } from '../language/mentions';
 import { useLinkedReferenceDrafts } from '../linkedReferenceDrafts';
+import { endStartOnChat, followStartText, joinDraftTexts, moveAddedAtStart, startTextAfter, startTextFollows, startTextOf, typedAtStart } from './typedAtStart';
+import { isAppStarting } from '@/sync/start-chat';
 import { useComposerTextEffect, type ComposerText } from './composerText';
 
 import {
@@ -121,12 +124,14 @@ export function useComposerDraft(options: ComposerDraftOptions): ComposerDraftCo
     React.useEffect(() => {
         if (handledInitialRef.current) return;
         handledInitialRef.current = true;
+        if (selectAttachmentsOnIdentityChange) endStartOnChat(initialDraft.identity);
         if (!initialDraft.text) return;
         requestAnimationFrame(() => callbacksRef.current.onDraftRestored?.('saved'));
         // oxlint-disable-next-line react-hooks/exhaustive-deps
     }, []);
 
     const previousIdentityRef = React.useRef<ChatDraftIdentity | null>(initialDraft.identity);
+    const startTextRef = React.useRef(startTextOf(initialDraft.text));
     const previousNewSessionDraftIdRef = React.useRef<number | null>(newSessionDraftId);
     React.useEffect(() => {
         const sameNewSessionDraft = newSessionDraftId !== null && previousNewSessionDraftIdRef.current === newSessionDraftId;
@@ -149,15 +154,27 @@ export function useComposerDraft(options: ComposerDraftOptions): ComposerDraftCo
             && (isNewSessionDraftIdentity(previous)
                 ? sameNewSessionDraft && isNewSessionDraftIdentity(identity)
                 : previous.sessionId === identity.sessionId);
-        const carriesText = sameDraftMoved && outgoing.text.length > 0;
+        const startText = followStartText(startTextRef.current, outgoing.text);
+        const typed = typedAtStart(startText);
+        const typedMoves = !sameDraftMoved && !skipOutgoingDraftRef.current && selectAttachmentsOnIdentityChange
+            && startTextFollows(previous, identity);
+        if (selectAttachmentsOnIdentityChange) endStartOnChat(identity);
+        const carried = sameDraftMoved ? outgoing.text : typedMoves && typed.trim() ? typed : '';
+        const carriesText = carried.length > 0;
+        const left = sameDraftMoved ? '' : startText.old.trimEnd();
         if (sameDraftMoved) {
             useInputStore.getState().moveAttachedFiles(previous, identity);
             useLinkedReferenceDrafts.getState().move(previous, identity);
             if (sameNewSessionDraft) callbacksRef.current.onNewSessionDraftMoved?.({ newSessionDraftId, identity });
         }
+        if (typedMoves) {
+            const emptied = moveAddedAtStart(previous, identity);
+            const workDraftId = workDraftIdOfComposerKey(previous?.sessionId);
+            if (workDraftId && !left && emptied) void useSessionDraftsStore.getState().discard(workDraftId, { final: true }).catch(() => undefined);
+        }
         if (carriesText && previousKey) {
-            draftMemoryRef.current.set(previousKey, { text: '', confirmedMentions: new Set() });
-            persistNow(previous, '');
+            draftMemoryRef.current.set(previousKey, { text: left, confirmedMentions: left ? outgoing.confirmedMentions : new Set() });
+            persistNow(previous, left);
         } else if (!skipOutgoingDraftRef.current && previousKey) {
             draftMemoryRef.current.set(previousKey, outgoing);
             persistNow(previous, outgoing.text);
@@ -172,10 +189,18 @@ export function useComposerDraft(options: ComposerDraftOptions): ComposerDraftCo
                 : readChatDraftClaimingFolderDraft(identity));
         const restored = carriesText
             ? {
-                text: saved.text && saved.text !== outgoing.text ? `${saved.text}\n\n${outgoing.text}` : outgoing.text,
-                confirmedMentions: saved.confirmedMentions,
+                text: joinDraftTexts(saved.text, carried),
+                confirmedMentions: new Set([
+                    ...saved.confirmedMentions,
+                    ...(typedMoves && previous?.directory === identity?.directory
+                        ? [...outgoing.confirmedMentions].filter((mention) => isMentionEntryInText(mention, carried))
+                        : []),
+                ]),
             }
             : saved;
+        const before = restored.text.slice(0, restored.text.length - carried.length);
+        if (!carriesText) startTextRef.current = startTextOf(restored.text);
+        else startTextRef.current = sameDraftMoved ? startTextAfter(startText, before) : startTextOf(before, carried);
         confirmedMentionsRef.current = new Set(restored.confirmedMentions);
         setMessage(restored.text, { otherDraft: !sameDraftMoved && !migratedHere });
         if (carriesText) {
@@ -183,7 +208,7 @@ export function useComposerDraft(options: ComposerDraftOptions): ComposerDraftCo
         } else if (restored.text) {
             requestAnimationFrame(() => callbacksRef.current.onDraftRestored?.('saved'));
         }
-    }, [clearPending, confirmedMentionsRef, identity, newSessionDraftId, persistNow, setMessage, text]);
+    }, [clearPending, confirmedMentionsRef, identity, newSessionDraftId, persistNow, selectAttachmentsOnIdentityChange, setMessage, text]);
 
     React.useEffect(() => {
         if (!pendingComposerRestore) return;
@@ -226,6 +251,7 @@ export function useComposerDraft(options: ComposerDraftOptions): ComposerDraftCo
     }), [clearPending, confirmedMentionsRef, setMessage]);
 
     useComposerTextEffect(text, (draftSnapshot) => {
+        if (isAppStarting()) startTextRef.current = followStartText(startTextRef.current, draftSnapshot);
         if (skipNextPersistRef.current) {
             skipNextPersistRef.current = false;
             return;

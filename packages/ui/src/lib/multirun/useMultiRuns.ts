@@ -6,31 +6,53 @@ import { memoizeSessionListProjection } from '@/stores/sessionListProjection';
 import { useDeferredGlobalUpdates, withDeferredGlobalUpdate } from '@/sync/session-event-router';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import { useAllLiveSessions } from '@/sync/sync-context';
-import { buildMultiRunIndex, readMultiRunIdentityWith, type MultiRunIndex, type MultiRunSummary } from './runs';
+import { indexMultiRunMembers, readMultiRunIdentityWith, readMultiRunMember, type MultiRunIndex, type MultiRunSummary, type SessionReader } from './runs';
 
 export type MultiRunSessions = {
   index: MultiRunIndex;
-  sessionById: ReadonlyMap<string, Session>;
+  sessionById: SessionReader;
 };
 
 export const resolveLegacyScope = (session: Session): string | null => normalizePath(
   useSessionUIStore.getState().getWorktreeMetadata(session.id)?.projectDirectory ?? session.directory,
 );
 
+export const readRunList = (sessions: readonly Session[]) => {
+  const sessionById = new Map(sessions.map((session) => [session.id, session]));
+  const members = [...sessionById.values()].flatMap((session) => readMultiRunMember(session, resolveLegacyScope) ?? []);
+  return { sessionById, members };
+};
+
+export const joinRunLists = (
+  listed: ReturnType<typeof readRunList>,
+  live: ReturnType<typeof readRunList>,
+  deferredUpdates: ReturnType<typeof useDeferredGlobalUpdates>,
+): MultiRunSessions => {
+  const get = (sessionId: string): Session | undefined => {
+    const session = live.sessionById.get(sessionId);
+    if (session) return session;
+    const held = listed.sessionById.get(sessionId);
+    return held && withDeferredGlobalUpdate(held, deferredUpdates.get(sessionId));
+  };
+  const listedMembers = listed.members.flatMap((member) => {
+    const session = get(member.session.id) ?? member.session;
+    return session === member.session ? member : readMultiRunMember(session, resolveLegacyScope) ?? [];
+  });
+  const listedIds = new Set(listedMembers.map((member) => member.session.id));
+  const liveMembers = live.members.filter((member) => !listedIds.has(member.session.id));
+  return { index: indexMultiRunMembers([...listedMembers, ...liveMembers]), sessionById: { get } };
+};
+
 export function useMultiRunSessions(): MultiRunSessions {
   const activeSessions = useGlobalSessionsStore((state) => state.activeSessions);
   const deferredUpdates = useDeferredGlobalUpdates();
   const liveSessions = useAllLiveSessions();
-  return React.useMemo(() => {
-    const sessionById = new Map<string, Session>();
-    for (const session of activeSessions) sessionById.set(session.id, session);
-    for (const [sessionId, update] of deferredUpdates) {
-      const session = sessionById.get(sessionId);
-      if (session) sessionById.set(sessionId, withDeferredGlobalUpdate(session, update));
-    }
-    for (const session of liveSessions) sessionById.set(session.id, session);
-    return { index: buildMultiRunIndex(sessionById.values(), resolveLegacyScope), sessionById };
-  }, [activeSessions, deferredUpdates, liveSessions]);
+  const worktreeMetadata = useSessionUIStore((state) => state.worktreeMetadata);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- a legacy run's scope comes from the worktree metadata
+  const listed = React.useMemo(() => readRunList(activeSessions), [activeSessions, worktreeMetadata]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- a legacy run's scope comes from the worktree metadata
+  const live = React.useMemo(() => readRunList(liveSessions), [liveSessions, worktreeMetadata]);
+  return React.useMemo(() => joinRunLists(listed, live, deferredUpdates), [deferredUpdates, listed, live]);
 }
 
 const isActiveRoot = (session: Session): boolean => !session.time?.archived && !session.parentID;
@@ -57,6 +79,7 @@ export function useMultiRunTitle(runKey: string | null): string | null {
       runKey ? title(state.activeSessions, runKey, useSessionUIStore.getState().worktreeMetadata) : null
     );
   }, [runKey]);
+  useSessionUIStore((state) => state.worktreeMetadata);
   return useGlobalSessionsStore(selectTitle);
 }
 
@@ -80,11 +103,12 @@ export function useMultiRunMemberIds(sessionId: string | null): readonly string[
       return members(state.activeSessions, key, useSessionUIStore.getState().worktreeMetadata);
     };
   }, [sessionId]);
+  useSessionUIStore((state) => state.worktreeMetadata);
   const joined = useGlobalSessionsStore(selectMembers);
   return React.useMemo(() => (joined ? joined.split('\n') : []), [joined]);
 }
 
-export type MultiRunLookup = { run: MultiRunSummary | null; sessionById: ReadonlyMap<string, Session> };
+export type MultiRunLookup = { run: MultiRunSummary | null; sessionById: SessionReader };
 
 export function useMultiRun(runKey: string | null): MultiRunLookup {
   const { index, sessionById } = useMultiRunSessions();

@@ -240,6 +240,7 @@ describe('sessions on a satellite project', () => {
     await expect(satelliteSessionDirectory(path.join(checkout, 'src'), { satellites, create, waitReady, startIn })).resolves.toBe(path.join('/home/me/worktrees/app/work-1', 'src'));
     expect(create).toHaveBeenCalledWith(checkout, { mode: 'new', startRef: SOURCE.ref, [RESOLVED_WORKTREE_START_COMMIT]: COMMIT });
     expect(waitReady).toHaveBeenCalledWith('/home/me/worktrees/app/work-1');
+    await expect(satelliteSessionDirectory(path.join(checkout, '..cache'), { satellites, create, waitReady, startIn })).resolves.toBe(path.join('/home/me/worktrees/app/work-1', '..cache'));
 
     create.mockClear();
     await expect(satelliteSessionDirectory('/work/other', { satellites, create, waitReady, startIn })).resolves.toBeNull();

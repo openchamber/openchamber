@@ -141,6 +141,20 @@ describe('session lifecycle ordering', () => {
     ]);
   });
 
+  test('orders one session set again with other ranks, pins and hierarchy', () => {
+    const base = { title: '', projectID: 'p', cost: 0, tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } } };
+    const make = (id: string, updated: number, parentID?: string): Session => ({ ...base, id, directory: '/repo', parentID, time: { created: updated, updated } });
+    const sessions = [make('a', 3), make('b', 2), make('a1', 1, 'a'), make('a2', 2, 'a')];
+    const order = (ranks: Map<string, number>, hierarchy?: Parameters<typeof orderSessionsByLifecycleScopes>[3]) => (
+      orderSessionsByLifecycleScopes(sessions, new Set(), ranks, hierarchy).map((entry) => entry.id)
+    );
+    expect(order(new Map())).toEqual(['a', 'a2', 'a1', 'b']);
+    expect(order(new Map([['b', 10], ['a1', 9]]))).toEqual(['b', 'a', 'a1', 'a2']);
+    expect(order(new Map())).toEqual(['a', 'a2', 'a1', 'b']);
+    expect(order(new Map(), { rootIds: ['a', 'b', 'a1'], childrenByParentId: new Map([['b', ['a2']]]) })).toEqual(['a', 'b', 'a2', 'a1']);
+    expect(sessions.map((entry) => entry.id)).toEqual(['a', 'b', 'a1', 'a2']);
+  });
+
   test('orders roots, siblings, orphan parents, and cyclic parent scopes deterministically', () => {
     const rootOlder = session('root-older', 10);
     const rootNewer = session('root-newer', 20);

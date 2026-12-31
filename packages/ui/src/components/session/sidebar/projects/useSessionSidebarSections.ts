@@ -35,6 +35,9 @@ type ProjectSectionCacheEntry = {
   worktreeRanksKey: string;
   isRepo: boolean;
   buildGroupedSessions: Args['buildGroupedSessions'];
+  sessionById: Args['sessionById'];
+  childrenMap: Args['childrenMap'];
+  allWorktreeByPath: ReturnType<typeof buildWorktreeByPathIndex<ProjectItem>>;
   section: ProjectSection;
 };
 
@@ -95,6 +98,8 @@ type Args = {
     isRepo: boolean,
   ) => SessionGroup[];
   getGroupingSessions: (sessions: readonly Session[]) => Session[];
+  sessionById: ReadonlyMap<string, Session>;
+  childrenMap: ReadonlyMap<string, readonly Session[]>;
 };
 
 export const useSessionSidebarSections = (args: Args) => {
@@ -110,33 +115,48 @@ export const useSessionSidebarSections = (args: Args) => {
     lastRepoStatus,
     buildGroupedSessions,
     getGroupingSessions,
+    sessionById,
+    childrenMap,
   } = args;
+  const lineageSessionsRef = React.useRef(sessionById);
   const projectSectionCacheRef = React.useRef<Map<string, ProjectSectionCacheEntry>>(new Map());
 
+  const allWorktreeByPath = React.useMemo(
+    () => buildWorktreeByPathIndex(availableWorktreesByProject, normalizedProjects),
+    [availableWorktreesByProject, normalizedProjects],
+  );
   const projectSections = React.useMemo<ProjectSection[]>(() => {
     const previousCache = projectSectionCacheRef.current;
     const nextCache = new Map<string, ProjectSectionCacheEntry>();
+    const lineageSessions = lineageSessionsRef.current;
+    const sameIds = lineageSessions === sessionById
+      || (lineageSessions.size === sessionById.size && [...sessionById.keys()].every((id) => lineageSessions.has(id)));
+    lineageSessionsRef.current = sessionById;
     let reusedSections = 0;
     let rebuiltSections = 0;
     const sameSessions = (left: Session[], right: Session[]): boolean => (
-      left.length === right.length && left.every((session, index) => session === right[index])
+      left === right || left.length === right.length && left.every((session, index) => session === right[index])
     );
 
-    const allWorktreeByPath = buildWorktreeByPathIndex(availableWorktreesByProject, normalizedProjects);
     const sections = normalizedProjects.map((project) => {
       const activeSessions = getSessionsForProject(project.id);
       const archivedSessions = getArchivedSessionsForProject(project.id);
-      const projectSessions = dedupeSessionsById([...activeSessions, ...archivedSessions]);
-      const groupingSessions = getGroupingSessions(projectSessions);
+      const cached = previousCache.get(project.id);
+      const sameLineage = cached !== undefined && cached.childrenMap === childrenMap
+        && (cached.sessionById === sessionById || (sameIds && cached.sessionById === lineageSessions
+          && cached.groupingSessions.every((session) => sessionById.get(session.id) === session)))
+        && cached.allWorktreeByPath === allWorktreeByPath && cached.project === project
+        && sameSessions(cached.activeSessions, activeSessions) && sameSessions(cached.archivedSessions, archivedSessions);
+      const projectSessions = sameLineage ? null : dedupeSessionsById([...activeSessions, ...archivedSessions]);
+      const groupingSessions = projectSessions ? getGroupingSessions(projectSessions) : cached?.groupingSessions ?? [];
       const worktreesForProject = availableWorktreesByProject.get(project.normalizedPath) ?? EMPTY_WORKTREES;
       const isRepo = projectRepoStatus.has(project.id)
         ? Boolean(projectRepoStatus.get(project.id))
         : lastRepoStatus;
       const rootBranch = projectRootBranches.get(project.id) ?? null;
       const worktreeBranchesKey = worktreeBranchesKeyFor(worktreesForProject, gitBranches);
-      const foreignWorktreesKey = foreignWorktreesKeyFor(project.normalizedPath, groupingSessions, allWorktreeByPath);
+      const foreignWorktreesKey = sameLineage ? cached.foreignWorktreesKey : foreignWorktreesKeyFor(project.normalizedPath, groupingSessions, allWorktreeByPath);
       const worktreeRanksKey = worktreeRanksKeyFor(activeSessions, worktreesForProject, sessionOrderRanks);
-      const cached = previousCache.get(project.id);
       if (
         cached
         && cached.project === project
@@ -152,7 +172,7 @@ export const useSessionSidebarSections = (args: Args) => {
         && cached.buildGroupedSessions === buildGroupedSessions
       ) {
         reusedSections += 1;
-        nextCache.set(project.id, cached);
+        nextCache.set(project.id, sameLineage && cached.sessionById === sessionById ? cached : { ...cached, activeSessions, archivedSessions, groupingSessions, sessionById, childrenMap, allWorktreeByPath });
         return cached.section;
       }
 
@@ -172,7 +192,7 @@ export const useSessionSidebarSections = (args: Args) => {
         streamPerfCount(`ui.sidebar.project_section.rebuilt_reason.${reason}`);
       }
       const groups = buildGroupedSessions(
-        projectSessions,
+        projectSessions ?? dedupeSessionsById([...activeSessions, ...archivedSessions]),
         project.normalizedPath,
         worktreesForProject,
         rootBranch,
@@ -191,6 +211,9 @@ export const useSessionSidebarSections = (args: Args) => {
         worktreeRanksKey,
         isRepo,
         buildGroupedSessions,
+        sessionById,
+        childrenMap,
+        allWorktreeByPath,
         section,
       });
       return section;
@@ -211,6 +234,9 @@ export const useSessionSidebarSections = (args: Args) => {
     projectRootBranches,
     gitBranches,
     sessionOrderRanks,
+    sessionById,
+    childrenMap,
+    allWorktreeByPath,
   ]);
 
   const flatSectionCacheRef = React.useRef<WeakMap<ProjectSection, ProjectSection>>(new WeakMap());

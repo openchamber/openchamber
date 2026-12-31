@@ -277,10 +277,6 @@ export { readPersistedLocale } from './locale.js'; export const createSettingsRu
   };
 
   const migrateProjectIconFiles = async ({ oldId, newId }: { oldId: string; newId: string }) => {
-    if (!oldId || !newId || oldId === newId) {
-      return;
-    }
-
     const oldBase = projectIconBaseName(oldId);
     const newBase = projectIconBaseName(newId);
 
@@ -344,10 +340,6 @@ export { readPersistedLocale } from './locale.js'; export const createSettingsRu
   };
 
   const migrateProjectScopedStorage = async ({ oldId, newId, projectPath }: { oldId: string; newId: string; projectPath: string }) => {
-    if (!oldId || !newId || oldId === newId) {
-      return;
-    }
-
     const oldConfigPath = path.join(PROJECTS_ROOT_DIR, `${projectConfigFileStemOf(oldId)}.json`);
     const newConfigPath = path.join(PROJECTS_ROOT_DIR, `${projectConfigFileStemOf(newId)}.json`);
     const oldStorageDir = path.join(PROJECTS_ROOT_DIR, projectConfigFileStemOf(oldId));
@@ -788,9 +780,7 @@ export { readPersistedLocale } from './locale.js'; export const createSettingsRu
       }
     }
 
-    const changes = { ...settings };
-    if (nextLightThemeId) changes.lightThemeId = nextLightThemeId;
-    if (nextDarkThemeId) changes.darkThemeId = nextDarkThemeId;
+    const changes = { ...settings, lightThemeId: nextLightThemeId, darkThemeId: nextDarkThemeId };
     const merged = mergePersistedSettings(settings, changes);
 
     return { settings: merged, changed: true };
@@ -825,12 +815,9 @@ export { readPersistedLocale } from './locale.js'; export const createSettingsRu
     });
 
     if (!changed) {
-      if (Object.prototype.hasOwnProperty.call(settings, 'collapsedProjects')) {
-        const next = { ...settings };
-        delete next.collapsedProjects;
-        return { settings: next, changed: true };
-      }
-      return { settings, changed: false };
+      const next = { ...settings };
+      delete next.collapsedProjects;
+      return { settings: next, changed: true };
     }
 
     const next: SettingsDocument = { ...settings, projects: nextProjects };
@@ -854,12 +841,7 @@ export { readPersistedLocale } from './locale.js'; export const createSettingsRu
     const nextTemplates = wasSeeded
       ? { ...emptyNotificationTemplates(), workDone: templates.workDone, waitingOnYou: templates.waitingOnYou }
       : templates;
-    if (
-      templatesChanged
-      || wasSeeded
-      || !settings.notificationTemplates
-      || !hasFields(settings.notificationTemplates)
-    ) {
+    if (templatesChanged || wasSeeded) {
       next.notificationTemplates = nextTemplates;
       changed = true;
     }

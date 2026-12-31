@@ -1,5 +1,8 @@
 import { createSessionLeadServer } from './server.js';
+import { createSubagentContextCallback } from '../dispatch-results/subagent-context.js';
 import { createManagedSessionKnowledgeRuntime } from '../session-knowledge/managed-runtime.js';
+import { createTeamRules } from '../session-knowledge/team-rules.js';
+import { machineAgentPort } from '../nodes/workflow-agents.js';
 import { createContextObligatoryRuntime } from '../context-obligatory/runtime.js';
 import { createSessionWarmingRuntime, type SessionWarmingRuntimeOptions } from '../session-warming/runtime.js';
 import { getCheckedOutBranch, getWorktrees, readRenameableGeneratedBranch } from '../git/service.js';
@@ -24,11 +27,11 @@ const remoteTeamEvents = new Set(['session.created', 'session.updated', 'session
 type Context = Pick<Knowledge, 'hasProjectActions' | 'isManagedOpenCode' | 'readExternalBridgeToken' | 'readSettings'
   | 'projectContextRuntime' | 'agentMemoryRuntime' | 'resolveProjectId' | 'isAgentMemoryEnabled' | 'isWorkflowToolEnabled'
   | 'hasMachinesForAgents' | 'openCodeSessionClient'>;
-export type LeadPools = Pick<ReturnType<typeof createPoolServer>, 'list' | 'details' | 'executing' | 'openStatuses'>;
+export type LeadPools = Pick<ReturnType<typeof createPoolServer>, 'list' | 'details' | 'executing' | 'openStatuses' | 'squads'>;
 export type LeadResults = Pick<ReturnType<typeof createDispatchResultsRuntime>, 'load' | 'pending' | 'register'>;
 interface Options extends Pick<Lead, 'dataDir' | 'readArchiveOverlay' | 'runInArchiveQueue' | 'readWorkflowSettings'
   | 'readInstanceSettings' | 'readOverviewLocale' | 'buildOpenCodeUrl' | 'getOpenCodeAuthHeaders' | 'resolveSessionDirectory'
-  | 'executeControl' | 'readWatch' | 'pendingRequests' | 'hide'> {
+  | 'executeControl' | 'readRuns' | 'readWatch' | 'pendingRequests' | 'hide' | 'notifyReply' | 'recoveredReply' | 'queuedMessages'> {
   pools: () => LeadPools;
   dispatchResults: () => LeadResults;
   context: Context;
@@ -50,10 +53,11 @@ export const createSessionContext = ({
   const sessionLead = createSessionLeadServer({
     ...lead,
     broadcast,
-    listPools: (owner) => pools().list(owner),
+    listPools: (owner) => pools().list(owner, true),
     readPool: (...args) => pools().details(...args),
     executing: (poolId) => pools().executing(poolId),
     readPoolStatus: (owner) => pools().openStatuses(owner),
+    readSquads: (owner, id) => pools().squads(owner, id),
     readWaits: async () => {
       await dispatchResults().load();
       return dispatchResults().pending();
@@ -66,8 +70,8 @@ export const createSessionContext = ({
     ready: () => index().index.whenReady(),
     isQuiet: (id) => lead.quiet.isQuiet(id),
     listLeads: (signal) => index().listLeads(signal),
-    syncKnowledge: (id, directory): Promise<boolean> => sessionKnowledgeRuntime.sync(id, directory),
-    syncBriefEntry: (id, directory, brief): Promise<boolean> => sessionKnowledgeRuntime.syncLeadBrief(id, directory, brief),
+    syncBriefEntry: (id, directory, decisions): Promise<boolean> => sessionKnowledgeRuntime.syncLeadBrief(id, directory, decisions),
+    onTeamRulesChanged: (id): Promise<void> => refreshTeam(id),
     readSessionMetadata: readStoredSessionMetadata,
     updateMetadata: (id, decide, directory) => updateSessionMetadataWith(id, decide, { directory }),
     hasAvailableIcon: (extensionId, packId, iconId) => hasAvailableGuestIcon(persistPath, extensionId, packId, iconId),
@@ -78,12 +82,23 @@ export const createSessionContext = ({
     ...context,
     readExtensionInstructions: guestAgentContext.instructionText,
     readLeadBrief: sessionLead.readBriefForEntry,
+    readTeamRules: sessionLead.readTeamRules,
     readCheckoutBranch: getCheckedOutBranch,
     listWorktrees: getWorktrees,
     readPlaceholderBranch: readRenameableGeneratedBranch,
     readSessionMetadata: readStoredSessionMetadata,
     persistSessionMetadata: (id, directory, patch) => persistSessionMetadataPatch(id, patch, { directory }),
   });
+  const refreshTeam = createTeamRules({
+    readTeamRules: sessionLead.readTeamRules, local: owner => index().index.tree(owner),
+    remote: sessionLead.remoteRuleRecipients, machines: machineAgentPort, syncTeam: sessionKnowledgeRuntime.syncTeam,
+  });
+  const refreshMachine = async (nodeId: string) => {
+    if (!await index().index.whenReady()) return;
+    for (const { id } of index().index.leads()) {
+      await refreshTeam(id, nodeId).catch(() => console.warn('[session-knowledge] Could not refresh remote team instructions'));
+    }
+  };
   const contextObligatoryRuntime = createContextObligatoryRuntime({
     buildOpenCodeUrl, getOpenCodeAuthHeaders, readSessionMetadata: readStoredSessionMetadata,
     persistContextCursor: (id, directory, patch) => persistSessionMetadataPatch(id, patch, { directory }),
@@ -95,6 +110,9 @@ export const createSessionContext = ({
     index().index.onUsage(sessionLead.usageChanged);
     index().subscribe((change) => {
       sessionLead.inventoryChanged(change);
+      if (change?.before && change.after && Boolean(change.before.leadDirectory) !== Boolean(change.after.leadDirectory)) {
+        void refreshTeam(change.after.id).catch(() => console.warn('[session-knowledge] Could not refresh team instructions after a lead change'));
+      }
       if (!change || change.before?.parentID !== change.after?.parentID || change.before?.leadDirectory !== change.after?.leadDirectory
         || change.before?.archived !== change.after?.archived) sessionLead.indexChanged(change?.after?.id ?? change?.before?.id, change?.before?.parentID);
     });
@@ -102,8 +120,13 @@ export const createSessionContext = ({
       if (isRecord(payload) && payload.type === 'experimental.job.updated') sessionLead.job(payload, nodeId ?? undefined);
       if (isRecord(payload) && payload.type === 'session.inbox.enqueued') sessionLead.onInbox(payload, nodeId ?? undefined);
       if (!nodeId) return;
-      if (isRecord(payload) && payload.type === 'openchamber:node-stream' && isRecord(payload.properties)
-        && payload.properties.state === 'disconnected') sessionLead.dropNode(nodeId);
+      if (isRecord(payload) && payload.type === 'openchamber:node-stream' && isRecord(payload.properties)) {
+        if (payload.properties.state === 'disconnected') sessionLead.dropNode(nodeId);
+        if (payload.properties.state === 'connected') {
+          sessionLead.connectedNode(nodeId);
+          void refreshMachine(nodeId);
+        }
+      }
       for (const event of translated()) {
         if (!remoteTeamEvents.has(event.type)) continue;
         const id = 'sessionID' in event.properties ? event.properties.sessionID : undefined;
@@ -116,5 +139,6 @@ export const createSessionContext = ({
       }
     }, { remotes: true });
   };
-  return { guestInstructions, guestAgentContext, sessionLead, sessionKnowledgeRuntime, contextObligatoryRuntime, sessionWarmingRuntime, observeTeam };
+  const subagentContext = createSubagentContextCallback({ client: context.openCodeSessionClient, resolveDirectory: lead.resolveSessionDirectory });
+  return { guestInstructions, guestAgentContext, sessionLead, sessionKnowledgeRuntime, contextObligatoryRuntime, sessionWarmingRuntime, subagentContext, observeTeam };
 };

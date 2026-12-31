@@ -35,7 +35,7 @@ Usa esta páxina se executas OpenChamber detrás de Nginx, Nginx Proxy Manager, 
 - Desactiva gzip no proxy se OpenChamber xa comprime as respostas.
 - Mantén a compresión activada nunha soa capa.
 - Reenvía as cabeceiras de proxy habituais, como `Host`, `X-Forwarded-For` e `X-Forwarded-Proto`.
-- Se o proxy se executa noutra máquina ou noutro contedor, engade o seu enderezo a [`OPENCHAMBER_TRUSTED_PROXIES`](/gl/environment/#openchamber_trusted_proxies). Se non, todos os que están detrás del comparten un único límite de intentos fallidos de inicio de sesión. Ademais, OpenChamber trata cada xanela detrás del como HTTP sen cifrar, así que os axustes non poden gardar segredos aí.
+- Se o proxy se executa noutra máquina ou noutro contedor, engade o seu enderezo a [`OPENCHAMBER_TRUSTED_PROXIES`](/gl/environment/#openchamber_trusted_proxies). Se non, todos os que están detrás del comparten un único límite de intentos fallidos de inicio de sesión. Ademais, OpenChamber trata cada xanela detrás del como HTTP sen cifrar, así que nin os axustes nin a tarxeta de segredos dun axente poden recibir segredos aí.
 - Aumenta os límites de tamaño do corpo se os usuarios soben ficheiros.
 
 ## Lista de comprobación rápida

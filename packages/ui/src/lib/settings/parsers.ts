@@ -181,18 +181,18 @@ export const parseLastUsedEfforts = fromSchema(
   }).pipe(z.record(z.string(), z.string().nullable())),
 );
 
-export const parseShortcutOverrides = fromSchema(
-  looseObject.transform((record) => {
-    const result: Record<string, string> = {};
-    for (const [key, combo] of Object.entries(record)) {
-      const normalizedKey = key.trim();
-      const normalizedCombo = nonEmptyTrimmed.safeParse(combo);
-      if (!normalizedKey || !normalizedCombo.success) continue;
-      result[normalizedKey] = normalizedCombo.data;
-    }
-    return result;
-  }),
-);
+const trimmedStringRecord = looseObject.transform((record) => {
+  const result: Record<string, string> = {};
+  for (const [key, value] of Object.entries(record)) {
+    const normalizedKey = key.trim();
+    const normalizedValue = nonEmptyTrimmed.safeParse(value);
+    if (!normalizedKey || !normalizedValue.success) continue;
+    result[normalizedKey] = normalizedValue.data;
+  }
+  return result;
+});
+
+export const parseShortcutOverrides = fromSchema(trimmedStringRecord);
 
 const DEFAULT_NOTIFICATION_TEMPLATES: NotificationTemplates = {
   completion: { title: 'Task Complete', message: 'Your task has finished.' },
@@ -294,16 +294,7 @@ export const parseManagedRemoteTunnelPresets = fromSchema(
 );
 
 export const parseManagedRemoteTunnelPresetTokens = fromSchema(
-  looseObject.transform((record) => {
-    const result: Record<string, string> = {};
-    for (const [key, token] of Object.entries(record)) {
-      const id = key.trim();
-      const parsedToken = nonEmptyTrimmed.safeParse(token);
-      if (!id || !parsedToken.success) continue;
-      result[id] = parsedToken.data;
-    }
-    return result;
-  }).refine((record) => Object.keys(record).length > 0),
+  trimmedStringRecord.refine((record) => Object.keys(record).length > 0),
 );
 
 const skillCatalogSchema = z.object({
@@ -367,16 +358,14 @@ export const parseProjects = fromSchema(
   z.array(z.unknown()).transform((entries) => {
     const result: ProjectEntry[] = [];
     const seenIds = new Set<string>();
-    const seenPaths = new Set<string>();
     for (const entry of entries) {
       const parsed = projectEntrySchema.safeParse(entry);
       if (!parsed.success) continue;
       const normalizedPath = normalizePath(parsed.data.path);
       if (!normalizedPath) continue;
       const id = createProjectIdFromPath(normalizedPath);
-      if (!id || seenIds.has(id) || seenPaths.has(normalizedPath)) continue;
+      if (!id || seenIds.has(id)) continue;
       seenIds.add(id);
-      seenPaths.add(normalizedPath);
 
       const project: ProjectEntry = { id, path: normalizedPath };
       if (parsed.data.membershipVersion !== undefined) project.membershipVersion = parsed.data.membershipVersion;

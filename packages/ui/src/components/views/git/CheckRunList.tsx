@@ -55,8 +55,8 @@ const CheckRunDetails: React.FC<{
           </div>
           <div className="space-y-1">
             {annotations.slice(0, 20).map((annotation, idx) => (
-              <div key={`${annotation.path || 'file'}:${annotation.startLine || idx}:${idx}`} className="rounded bg-[var(--status-error-background)]/60 px-2 py-2">
-                <div className="typography-micro break-words text-[var(--status-error)]">
+              <div key={`${annotation.path || 'file'}:${annotation.startLine || idx}:${idx}`} className="rounded bg-[color-mix(in_srgb,var(--status-error)_8%,transparent)] px-2 py-2">
+                <div className="typography-micro font-medium break-words text-foreground">
                   {annotation.title || annotation.level || 'Issue'}
                   {annotation.path ? ` · ${annotation.path}` : ''}
                   {annotation.startLine !== undefined ? `:${annotation.startLine}` : ''}
@@ -96,9 +96,11 @@ const CheckRunDetails: React.FC<{
                   <button
                     type="button"
                     onClick={() => expansion.toggleStep(stepKey)}
-                    className="typography-micro flex w-full items-center gap-2 rounded bg-destructive/10 px-2 py-1 text-start text-destructive"
+                    aria-expanded={stepExpanded}
+                    className="oc-control-focus typography-micro flex w-full items-center gap-2 rounded bg-[color-mix(in_srgb,var(--status-error)_8%,transparent)] px-2 py-1 text-start text-foreground outline-none"
                   >
-                    {stepExpanded ? <Icon name="arrow-down-s" className="size-4" /> : <Icon name="arrow-right-s" className="size-4" />}
+                    <Icon name="arrow-right-s" className={cn('size-4 shrink-0 text-muted-foreground transition-transform', stepExpanded ? 'rotate-90' : 'rtl:rotate-180')} />
+                    <Icon name="close-circle" className="size-3.5 shrink-0 text-[var(--status-error)]" />
                     <span className="truncate">{step.name}</span>
                     {step.conclusion ? <span className="ms-auto flex-shrink-0">{step.conclusion}</span> : null}
                   </button>
@@ -145,12 +147,13 @@ export const CheckRunList: React.FC<{
         ? formatElapsedDuration(run.startedAt, undefined, now)
         : formatElapsedDuration(run.startedAt, run.completedAt);
       return (
-        <div key={runKey} className={cn('rounded-md', failed ? 'bg-[var(--status-error-background)]/60' : 'oc-tile')}>
+        <div key={runKey} className={cn('rounded-[var(--oc-radius-tile)]', failed ? 'bg-[color-mix(in_srgb,var(--status-error)_8%,transparent)]' : 'oc-tile')}>
           <button
             type="button"
             disabled={!hasDetails}
             onClick={() => expansion.toggleRun(runKey)}
-            className="flex w-full items-center gap-2 px-2.5 py-2 text-start disabled:cursor-default"
+            aria-expanded={hasDetails ? expanded : undefined}
+            className="oc-control-focus flex w-full items-center gap-2 rounded-[var(--oc-radius-tile)] px-2.5 py-2 text-start outline-none disabled:cursor-default"
           >
             {isRunning ? (
               <Spinner className="size-4 shrink-0 text-[var(--status-warning)]" />

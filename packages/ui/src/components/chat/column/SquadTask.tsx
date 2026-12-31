@@ -1,14 +1,18 @@
 import React from 'react';
+import { SimpleMarkdownRenderer } from '@/components/chat/MarkdownRenderer';
 import { Icon } from '@/components/icon/Icon';
 import { Button } from '@/components/ui/button';
 import { Spinner } from '@/components/ui/spinner';
 import { useSquadArtifact, type SquadRow, type SquadDetail } from '@/hooks/usePoolDetails';
+import { usePageValue } from '@/hooks/useLeadPages';
 import { useI18n } from '@/lib/i18n';
 import { getProviderModelDisplayName } from '@/lib/modelDisplay';
 import { useConfigStore } from '@/stores/useConfigStore';
 import { LeadDisclosure } from './LeadSection';
 import { formatTelemetryDuration, formatTelemetryTokens } from '../work-status/telemetry';
 import { squadOutcome, squadTaskTitle, storedPoolId, squadTitle, type Squad } from './squadLabels';
+import { squadStatusText } from './squadStatus';
+import { SquadStatusIcon } from './SquadStatusIcon';
 import { useLeadDate } from './useLeadDate';
 
 type Props = {
@@ -19,13 +23,22 @@ type Props = {
   open: (sessionId: string, messageId?: string, machineId?: string) => void;
   select: (key: string, poolId?: string) => void;
   directory: string;
+  status: (state: string) => string;
 };
 type Scope = Pick<Props, 'details' | 'directory'>;
 type Artifact = NonNullable<SquadDetail['artifacts']>[number];
 type Report = Pick<SquadDetail, 'summary' | 'findings' | 'evidence' | 'artifacts'>;
+const RELATED_SHOWN = 4;
 const caption = 'typography-micro text-muted-foreground';
-const prose = 'oc-ui-start-align whitespace-pre-wrap';
-const row = 'flex min-h-8 w-full items-center gap-1.5 rounded-md text-start hover:bg-interactive-hover focus-visible:bg-interactive-hover pointer-coarse:min-h-11';
+const heading = 'pb-1 typography-meta font-medium text-[var(--oc-text-intermediate)]';
+const row = 'flex min-h-8 w-full items-start gap-1.5 rounded-md py-1.5 text-start hover:bg-interactive-hover focus-visible:bg-interactive-hover pointer-coarse:min-h-11';
+
+function Prose({ children, lead }: { children: string; lead?: boolean }) {
+  return <div dir="auto" className="oc-ui-start-align">
+    <SimpleMarkdownRenderer content={children} enableFileReferences={false} variant={lead ? 'assistant' : 'tool'}
+      className="text-foreground [&_p]:my-0 [&_p+p]:mt-2 [&_p]:leading-relaxed" />
+  </div>;
+}
 
 function Proof({ details, directory, artifact }: Scope & { artifact: Artifact }) {
   const { t } = useI18n();
@@ -66,185 +79,281 @@ function ProofGroup({ files, ...scope }: Scope & { files: Artifact[] }) {
   </LeadDisclosure>;
 }
 
-function TaskReport({ report, progress, ...scope }: Scope & { report: Report; progress?: boolean }) {
-  const { t } = useI18n();
+function reportFiles(artifacts: Artifact[] = []) {
   const groups = new Map<string, Artifact[]>();
-  for (const file of report.artifacts ?? []) {
+  for (const file of artifacts) {
     const key = file.pair && (file.kind === 'before' || file.kind === 'after') ? `pair:${file.pair}` : file.id;
     const files = groups.get(key) ?? [];
     if (file.kind === 'before') files.unshift(file);
     else files.push(file);
     groups.set(key, files);
   }
+  return Array.from(groups.values());
+}
+
+function TaskReport({ report, id, ...scope }: Scope & { report: Report; id: string }) {
+  const { t, locale } = useI18n();
+  const { summary, findings, evidence, artifacts } = report;
+  const files = reportFiles(artifacts);
   return <>
-    {report.summary ? <section>
-      {!progress ? <h4 className={caption}>{t('lead.squad.result')}</h4> : null}
-      <p dir="auto" className={prose}>{report.summary}</p>
+    {summary ? <Prose lead={id === 'result'}>{summary}</Prose> : null}
+    {findings?.length ? <section>
+      <h4 className={heading}>{t('lead.squad.findings')}</h4>
+      {findings.map((finding) => <LeadDisclosure key={finding.id} strong id={`${id}:finding:${finding.id}`} title={<bdi>{finding.title}</bdi>}>
+        <Prose>{finding.detail}</Prose>
+      </LeadDisclosure>)}
     </section> : null}
-    {report.findings?.length ? <section className="space-y-1">
-      <h4 className={caption}>{t('lead.squad.findings')}</h4>
-      {report.findings.map(finding => <div key={finding.id}>
-        <h5 dir="auto" className="oc-ui-start-align font-medium">{finding.title}</h5>
-        <p dir="auto" className={prose}>{finding.detail}</p>
-      </div>)}
-    </section> : null}
-    {report.evidence?.length || groups.size ? <section>
-      <h4 className={caption}>{t('lead.squad.evidence')}</h4>
-      {report.evidence?.length ? <ul className="list-disc space-y-1 ps-4 whitespace-pre-wrap">
-        {report.evidence.map((line, index) => <li key={index}><bdi>{line}</bdi></li>)}
-      </ul> : null}
-      {Array.from(groups.values(), files => <ProofGroup key={JSON.stringify(files.map(file => file.id))} files={files} {...scope} />)}
-    </section> : null}
+    {evidence?.length || files.length ? <div>
+      {evidence?.length ? <LeadDisclosure id={`${id}:evidence`} title={`${t('lead.squad.evidence')} · ${evidence.length.toLocaleString(locale)}`}>
+        <ul className="list-disc space-y-1.5 ps-4 marker:text-muted-foreground">
+          {evidence.map((line, index) => <li key={index}><Prose>{line}</Prose></li>)}
+        </ul>
+      </LeadDisclosure> : null}
+      {files.map((group) => <ProofGroup key={JSON.stringify(group.map((file) => file.id))} files={group} {...scope} />)}
+    </div> : null}
   </>;
 }
 
-function Worker({ info, role, open, attempt }: Pick<Props, 'open'> & {
-  info: Pick<SquadRow, 'worker' | 'model' | 'machine' | 'machineId' | 'sessionId'>; role: string; attempt?: number;
-}) {
-  const { t } = useI18n();
-  const { worker, model, machine, machineId, sessionId } = info;
-  const slash = model?.indexOf('/') ?? -1;
-  const providerId = slash < 0 ? undefined : model?.slice(0, slash);
-  const provider = useConfigStore(state => state.providers.find(item => item.id === providerId));
-  const label = getProviderModelDisplayName(provider, model?.slice(slash + 1).split('#')[0]);
-  return <div className="flex items-start gap-1">
-    <div className="min-w-0 flex-1">
-      <LeadDisclosure id={`worker:${attempt ?? 'task'}`} title={<bdi className="block truncate typography-micro">{label || worker || role}</bdi>}>
-        <div className={caption}>
-          <div>{t('lead.role')}: <bdi>{role}</bdi></div>
-          {[worker, model, machine, machineId, sessionId].map((value, index) => value ? <bdi className="block" key={index}>{value}</bdi> : null)}
-        </div>
-      </LeadDisclosure>
-    </div>
-    {sessionId ? <Button size="xs" variant="link" className="min-h-8 shrink-0 typography-micro text-muted-foreground hover:text-foreground pointer-coarse:min-h-11"
-      onClick={() => open(sessionId, undefined, machineId)}>{t('lead.squad.openSession')}<Icon name="arrow-right-s" className="size-3.5" /></Button> : null}
-  </div>;
+type Entry = NonNullable<SquadDetail['history']>[number];
+
+function attemptReport({ report, artifacts }: Entry): Report {
+  return { ...report, artifacts: report?.artifacts ?? artifacts };
 }
 
-function Attempts({ details, directory, open, task }: Scope & Pick<Props, 'open' | 'task'>) {
+const repeats = (report: Report, shown: Report) => (['summary', 'findings', 'evidence', 'artifacts'] as const)
+  .every((field) => !report[field]?.length || JSON.stringify(report[field]) === JSON.stringify(shown[field]));
+
+const withReport = (details: SquadDetail, entry: Entry | undefined): SquadDetail => {
+  if (!entry) return details;
+  const { summary, findings, evidence, artifacts } = attemptReport(entry);
+  return { ...details, summary: details.summary || summary, findings: details.findings?.length ? details.findings : findings,
+    evidence: details.evidence?.length ? details.evidence : evidence, artifacts: details.artifacts?.length ? details.artifacts : artifacts };
+};
+
+function taskAttempts({ history, intervals }: SquadDetail) {
+  const attempts = new Map<number, Entry>();
+  for (const entry of history ?? []) attempts.set(entry.attempt, entry);
+  for (const entry of intervals ?? []) attempts.set(entry.attempt, { ...attempts.get(entry.attempt), ...entry });
+  return Array.from(attempts.values()).sort((a, b) => a.attempt - b.attempt);
+}
+
+function useMetrics() {
   const { t, locale } = useI18n();
+  return (entries: Pick<Entry, 'startedAt' | 'finishedAt' | 'spent'>[]) => {
+    const worked = entries.reduce((sum, { startedAt, finishedAt }) => sum + (startedAt !== undefined && finishedAt !== undefined ? finishedAt - startedAt : 0), 0);
+    const spent = entries.flatMap((entry) => entry.spent ?? []);
+    const tokens = spent.reduce((sum, item) => sum + item.tokens, 0);
+    const cost = spent.reduce((sum, item) => sum + item.cost, 0);
+    const mark = spent.some(({ missing }) => missing) ? '*' : '';
+    return [
+      worked ? formatTelemetryDuration(worked) : '',
+      cost ? cost.toLocaleString(locale, { style: 'currency', currency: 'USD', currencyDisplay: 'narrowSymbol', maximumFractionDigits: 4 }) + mark : '',
+      tokens ? `${formatTelemetryTokens(tokens)} ${t('chat.workStatus.telemetry.tokens')}${mark}` : '',
+    ].filter(Boolean);
+  };
+}
+
+function useModelName(model?: string) {
+  const slash = model?.indexOf('/') ?? -1;
+  const providerId = slash < 0 ? undefined : model?.slice(0, slash);
+  const provider = useConfigStore((state) => state.providers.find((item) => item.id === providerId));
+  return getProviderModelDisplayName(provider, model?.slice(slash + 1).split('#')[0]);
+}
+
+function OpenSession({ sessionId, machineId, open }: Pick<Props, 'open'> & Pick<SquadRow, 'sessionId' | 'machineId'>) {
+  const { t } = useI18n();
+  if (!sessionId) return null;
+  return <Button size="xs" variant="outline" className="shrink-0 pointer-coarse:min-h-9" onClick={() => open(sessionId, undefined, machineId)}>
+    {t('lead.squad.openSession')}
+  </Button>;
+}
+
+function Updates({ updates, id, ...scope }: Scope & { updates: NonNullable<SquadDetail['updates']>; id: string }) {
+  const { t, locale } = useI18n();
+  return <LeadDisclosure id={`progress:${id}`} title={`${t('workflows.panel.view.progress')} · ${updates.length.toLocaleString(locale)}`}>
+    <ol>
+      {updates.map((update, index) => <li key={index} className="relative space-y-1 ps-4 pb-3 last:pb-0">
+        {index + 1 < updates.length ? <span aria-hidden="true" className="absolute start-[0.1875rem] top-2.5 -bottom-2 w-px bg-[var(--interactive-border)]" /> : null}
+        <span aria-hidden="true" className="absolute start-0 top-[0.4375rem] size-1.5 rounded-full bg-muted-foreground" />
+        <TaskReport report={update} id={`progress:${id}:${index}`} {...scope} />
+        {update.waitingFor && update.waitingFor !== update.summary ? <Prose>{update.waitingFor}</Prose> : null}
+      </li>)}
+    </ol>
+  </LeadDisclosure>;
+}
+
+function Attempt({ entry, updates, last, details, directory, open, status }: Scope & Pick<Props, 'open' | 'status'> & { entry: Entry; updates: SquadDetail['updates']; last: boolean }) {
+  const { t } = useI18n();
   const date = useLeadDate();
-  type Attempt = NonNullable<SquadDetail['history']>[number];
-  const attempts = new Map<number, Attempt>();
-  for (const entry of details.history ?? []) attempts.set(entry.attempt, entry);
-  for (const entry of details.intervals ?? []) attempts.set(entry.attempt, { ...attempts.get(entry.attempt), ...entry });
-  if (!attempts.size) return null;
-  const last = Math.max(...attempts.keys());
-  return <section className="space-y-2">
-    <h4 className={caption}>{t('lead.squad.attempts')}</h4>
-    {Array.from(attempts.values(), entry => {
-      const { startedAt, finishedAt, spent, report } = entry;
-      const updates = entry.updates ?? (entry.attempt === last && finishedAt === undefined ? details.updates : undefined);
-      const cost = spent && (!spent.missing || spent.cost > 0) ? spent.cost.toLocaleString(locale, {
-        style: 'currency', currency: 'USD', currencyDisplay: 'narrowSymbol', maximumFractionDigits: 4,
-      }) + (spent.missing ? '*' : '') : undefined;
-      const duration = startedAt != null && finishedAt != null ? formatTelemetryDuration(finishedAt - startedAt) : undefined;
-      const metrics = [startedAt != null ? date(startedAt) : undefined, duration, cost,
-        spent && (!spent.missing || spent.tokens > 0) ? `${formatTelemetryTokens(spent.tokens)} ${t('chat.workStatus.telemetry.tokens')}${spent.missing ? '*' : ''}` : undefined];
-      const outcome = squadOutcome(entry.outcome ?? report?.outcome, t);
-      return <article key={entry.attempt} className="space-y-1">
-        <div className="flex flex-wrap items-center gap-x-2">
-          <h5 className="font-medium">{t('lead.squad.attempt', { number: entry.attempt })}</h5>
-          {entry.phase ? <bdi>{entry.phase}</bdi> : null}
-          {outcome ? <span>{outcome}</span> : null}
-        </div>
-        <div className={caption}>
-          <div className="tabular-nums"><bdi>{metrics.filter(Boolean).join(' · ')}</bdi></div>
-        </div>
-        {entry.reason ? <p dir="auto" className={prose}>{entry.reason}</p> : null}
-        {entry.artifacts?.length ? <TaskReport report={{ artifacts: entry.artifacts }} details={details} directory={directory} /> : null}
-        {updates?.length ? <LeadDisclosure id={`progress:${entry.attempt}`} title={`${t('workflows.panel.view.progress')} · ${updates.length}`}>
-          {updates.map((update, index) => <div key={index} className="space-y-1 pb-2">
-            {update.outcome ? <span>{squadOutcome(update.outcome, t)}</span> : null}
-            <TaskReport report={update} progress details={details} directory={directory} />
-            {update.waitingFor && update.waitingFor !== update.summary ? <p dir="auto" className={prose}>{update.waitingFor}</p> : null}
-          </div>)}
-        </LeadDisclosure> : null}
-        {report && (entry.attempt !== last || report.summary !== details.summary
-          || report.artifacts?.some(artifact => !details.artifacts?.some(current => current.id === artifact.id))
-          || report.findings?.some(finding => !details.findings?.some(current => current.id === finding.id))
-          || report.evidence?.some(line => !details.evidence?.includes(line)))
-          ? <TaskReport report={report} details={details} directory={directory} /> : null}
-        <Worker info={entry} role={task.role} open={open} attempt={entry.attempt} />
-      </article>;
-    })}
+  const metrics = useMetrics();
+  const model = useModelName(entry.model);
+  const { attempt, startedAt, finishedAt, phase, reason } = entry;
+  const report = attemptReport(entry);
+  const outcome = entry.outcome ?? entry.report?.outcome;
+  const facts = [startedAt === undefined ? '' : date(startedAt), ...metrics([entry]), model].filter(Boolean).join(' · ');
+  const title = [t('lead.squad.attempt', { number: attempt }), phase, outcome ? squadOutcome(outcome, t) : finishedAt === undefined ? status('running') : ''].filter(Boolean).join(' · ');
+  return <LeadDisclosure strong id={`attempt:${attempt}`} title={<bdi>{title}</bdi>} detail={<bdi className="tabular-nums">{facts}</bdi>}>
+    <div className="space-y-3">
+      {reason ? <Prose>{reason}</Prose> : null}
+      {last && repeats(report, details) ? null : <TaskReport report={report} id={`attempt:${attempt}`} details={details} directory={directory} />}
+      {updates?.length ? <Updates updates={updates} id={String(attempt)} details={details} directory={directory} /> : null}
+      {last ? null : <OpenSession sessionId={entry.sessionId} machineId={entry.machineId} open={open} />}
+    </div>
+  </LeadDisclosure>;
+}
+
+type Related = { id: string; label: string; title: string; note?: string; task?: SquadRow; open: () => void; followUp?: string };
+
+function useRelated({ details, tasks, pools, select }: Pick<Props, 'details' | 'tasks' | 'pools' | 'select'>): Related[] {
+  const { t } = useI18n();
+  const { poolId, key, verifies, followUp, dependsOn, history } = details;
+  const link = (label: string, id: string, target = poolId): Related => {
+    const task = target === poolId ? tasks.find((candidate) => candidate.key === id) : undefined;
+    const source = pools.find((pool) => pool.poolId === target);
+    return { id: `${label}:${target}:${id}`, label, task, open: () => select(id, target),
+      title: task ? squadTaskTitle(task, t) : source ? squadTitle(source, t) : t('lead.poolUnavailable') };
+  };
+  const finding = (source: SquadRow['followUp']) => {
+    const attempt = history?.find((entry) => entry.attempt === source?.attempt);
+    return (attempt?.report?.findings ?? details.findings)?.find((value) => value.id === source?.findingId)?.title;
+  };
+  const here = (source: SquadRow['followUp']) => source && storedPoolId(source.squadId) === poolId && source.key === key;
+  return [
+    ...(verifies ? [link(t('lead.squad.author'), verifies)] : []),
+    ...(followUp ? [link(t('lead.squad.origin'), followUp.key, storedPoolId(followUp.squadId))] : []),
+    ...tasks.filter((task) => task.verifies === key).map((task) => link(t('lead.squad.verification'), task.key)),
+    ...tasks.filter((task) => here(task.followUp)).map((task) => ({ ...link(t('lead.squad.followups'), task.key), note: finding(task.followUp), followUp: task.key })),
+    ...pools.filter((pool) => pool.poolId !== poolId).flatMap((pool) => (pool.followUps ?? []).filter((item) => here(item.followUp))
+      .map((item) => ({ ...link(t('lead.squad.followups'), item.key, pool.poolId), title: item.title || squadTitle(pool, t), note: finding(item.followUp), followUp: item.key }))),
+    ...dependsOn.filter((id) => id !== verifies).map((id) => link(t('lead.squad.dependencies'), id)),
+  ];
+}
+
+function RelatedTasks({ items, status }: { items: Related[]; status: Props['status'] }) {
+  const { t } = useI18n();
+  const [limit, setLimit] = usePageValue('related', RELATED_SHOWN);
+  if (!items.length) return null;
+  const settled = ({ task }: Related) => task?.state === 'done' && task.outcome !== 'fail';
+  const ordered = [...items].sort((a, b) => Number(settled(a)) - Number(settled(b)));
+  return <section>
+    <h4 className={heading}>{t('lead.squad.related')}</h4>
+    {ordered.slice(0, limit).map(({ id, label, title, note, task, open, followUp }) => <button key={id} type="button" className={row} data-squad-followup={followUp} onClick={open}>
+      {task ? <SquadStatusIcon task={task} className="mt-0.5 size-4" /> : <Icon name="group" aria-hidden className="mt-0.5 size-4 shrink-0 text-muted-foreground" />}
+      <span className="min-w-0 flex-1">
+        <bdi className="oc-ui-start-align block">{title}</bdi>
+        <span className={`block ${caption}`}>{[label, task ? squadStatusText(task, t, status) : '', note].filter(Boolean).join(' · ')}</span>
+      </span>
+      <Icon name="arrow-right-s" className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+    </button>)}
+    {items.length > limit ? <Button variant="ghost" size="sm" className="ms-3 pointer-coarse:min-h-9" onClick={() => setLimit(items.length)}>
+      {t('inlineComment.actions.showMore')}
+    </Button> : null}
   </section>;
 }
 
-export function SquadTask({ task, details, tasks, pools, open, select, directory }: Props) {
+function Header({ task, details, attempts, open, status }: Pick<Props, 'task' | 'details' | 'open' | 'status'> & { attempts: Entry[] }) {
   const { t } = useI18n();
   const date = useLeadDate();
-  const { poolId, key, verifies, followUp } = details;
-  const links = (heading: string, keys: string[], target = poolId) => keys.length ? <section>
-    <h4 className={caption}>{heading}</h4>
-    {keys.map(id => {
-      const linked = target === poolId ? tasks.find(candidate => candidate.key === id) : undefined;
-      const source = pools.find(pool => pool.poolId === target);
-      return <button key={id} type="button" className={row} onClick={() => select(id, target)}>
-        <bdi className="min-w-0 flex-1">{linked ? squadTaskTitle(linked, tasks, t) : source ? squadTitle(source, pools, t) : t('lead.poolUnavailable')}</bdi>
-        {linked?.outcome ? <span className={caption}>{squadOutcome(linked.outcome, t)}</span> : null}
-        <Icon name="arrow-right-s" className="size-3.5 shrink-0 text-muted-foreground" />
-      </button>;
-    })}
-  </section> : null;
-  const verification = tasks.filter(candidate => candidate.verifies === key);
-  const followups = tasks.filter(({ followUp: source }) => source && storedPoolId(source.squadId) === poolId && source.key === key);
-  const related = pools.flatMap(pool => (pool.followUps ?? []).filter(link => pool.poolId !== poolId
-    && storedPoolId(link.followUp.squadId) === poolId && link.followUp.key === key).map(link => ({ pool, link })));
+  const metrics = useMetrics();
+  const last = attempts.at(-1);
+  const model = useModelName(last?.model ?? task.model);
+  const at = task.finishedAt ?? last?.finishedAt ?? task.startedAt ?? last?.startedAt;
+  const total = metrics(attempts.length ? attempts : [{ startedAt: task.startedAt, finishedAt: task.finishedAt, spent: details.spent }]);
+  const facts = [...total, model, at === undefined ? '' : date(at)].filter(Boolean).join(' · ');
+  const session = last?.sessionId ? last : task;
+  return <header className="space-y-1.5">
+    <h3 dir="auto" className="oc-ui-start-align typography-ui-label font-semibold">{squadTaskTitle(task, t)}</h3>
+    <div className="flex flex-wrap items-start gap-x-3 gap-y-2">
+      <div className="min-w-0 flex-1 basis-56">
+        <p className="flex items-center gap-1.5"><SquadStatusIcon task={task} className="size-4" />{squadStatusText(task, t, status)}</p>
+        {facts ? <p className={`mt-0.5 tabular-nums ${caption}`}><bdi>{facts}</bdi></p> : null}
+      </div>
+      <OpenSession sessionId={session.sessionId} machineId={session.machineId} open={open} />
+    </div>
+  </header>;
+}
+
+function Instructions({ details, open }: Pick<Props, 'details'> & { open: boolean }) {
+  const { t } = useI18n();
+  return <LeadDisclosure id="instructions" open={open} title={t('lead.squad.instructions')}>
+    <Prose>{details.brief}</Prose>
+    {details.phases?.map((phase) => <section key={phase.name}>
+      <h5 dir="auto" className="oc-ui-start-align font-medium">{phase.name}</h5>
+      <Prose>{phase.brief}</Prose>
+      {phase.resources.length ? <p className={caption}>{t('lead.poolResources')} · <bdi>{phase.resources.join(', ')}</bdi></p> : null}
+    </section>)}
+    {details.acceptance ? <section>
+      <h5 className={heading}>{t('lead.squad.acceptance')}</h5>
+      <Prose>{details.acceptance}</Prose>
+    </section> : null}
+  </LeadDisclosure>;
+}
+
+function Technical({ task, details, last }: Pick<Props, 'task' | 'details'> & { last?: Entry }) {
+  const { t } = useI18n();
+  const { worker, model, machine, sessionId } = last ?? task;
+  const facts = [
+    [t('lead.role'), task.role], ['', worker], ['', model], ['', machine], ['', sessionId],
+    [t('lead.poolResources'), details.resources.join(', ')],
+  ].filter(([, value]) => value);
+  return <LeadDisclosure id="worker:task" title={t('workflows.panel.result.details')}>
+    <div className={caption}>
+      {facts.map(([label, value]) => <div key={`${label}:${value}`}>{label ? `${label}: ` : ''}<bdi>{value}</bdi></div>)}
+    </div>
+  </LeadDisclosure>;
+}
+
+function Decisions({ details }: Pick<Props, 'details'>) {
+  const { t, locale } = useI18n();
+  const date = useLeadDate();
+  const { decisions = [], sessionId } = details;
+  if (!decisions.length) return null;
+  return <LeadDisclosure id="decisions" title={`${t('lead.decisions')} · ${decisions.length.toLocaleString(locale)}`}>
+    {decisions.map(({ action, attempt, by, at, reason }, index) => <article key={index}>
+      <div className={caption}>
+        {action === 'squad.accept' ? t('lead.squad.accepted') : action === 'squad.rework' ? t('lead.squad.returned') : <bdi>{action}</bdi>}
+        {' · '}{t('lead.squad.attempt', { number: attempt })} · {by === sessionId ? t('sessions.sidebar.session.leadMark') : <bdi>{by}</bdi>} · <bdi>{date(at)}</bdi>
+      </div>
+      <Prose>{reason}</Prose>
+    </article>)}
+  </LeadDisclosure>;
+}
+
+export function SquadTask({ task, details, tasks, pools, open, select, directory, status }: Props) {
+  const { t } = useI18n();
+  const { poolId, key, question, answer, reason } = details;
+  const attempts = taskAttempts(details);
+  const last = attempts.at(-1);
+  const updatesOf = (entry: Entry) => entry.updates ?? (entry === last && entry.finishedAt === undefined ? details.updates : undefined);
+  const only = attempts.length === 1 ? last : undefined;
+  const onlyUpdates = only && updatesOf(only);
+  const related = <RelatedTasks items={useRelated({ details, tasks, pools, select })} status={status} />;
+  const queued = task.state === 'queued';
+  const asked = task.state === 'blocked' || answer ? question : undefined;
+  const reported = withReport(details, only);
+  const result = reported.summary && asked?.includes(reported.summary) ? { ...reported, summary: undefined } : reported;
+  const notes = [reason, only?.reason].filter((text, index, all) => text && text !== question && text !== answer && text !== reported.summary && all.indexOf(text) === index);
+  const scope = { details, directory };
   return <div key={JSON.stringify([directory, details.sessionId, poolId, key])}
-    className="min-w-0 space-y-4 typography-meta text-foreground [overflow-wrap:anywhere]">
-    <TaskReport report={details} details={details} directory={directory} />
-    {details.question ? <p dir="auto" className={prose}>{details.question}</p> : null}
-    {details.answer ? <p dir="auto" className={prose}>{details.answer}</p> : null}
-    {details.reason && details.reason !== details.question && details.reason !== details.answer
-      ? <p dir="auto" className={prose}>{details.reason}</p> : null}
-    {verifies ? links(t('lead.squad.author'), [verifies]) : null}
-    {followUp ? links(t('lead.squad.verification'), [followUp.key], storedPoolId(followUp.squadId)) : null}
-    {links(t('lead.squad.verification'), verification.map(item => item.key))}
-    {followups.length || related.length ? <section>
-      <h4 className={caption}>{t('lead.squad.followups')}</h4>
-      {[...followups.map(item => ({ key: item.key, title: squadTaskTitle(item, tasks, t), poolId, source: item.followUp })),
-        ...related.map(({ pool, link }) => ({ key: link.key, title: link.title || squadTitle(pool, pools, t), poolId: pool.poolId, source: link.followUp }))].map(item => {
-        const attempt = details.history?.find(entry => entry.attempt === item.source?.attempt);
-        const finding = (attempt?.report?.findings ?? details.findings)?.find(value => value.id === item.source?.findingId);
-        return <button type="button" key={`${item.poolId}:${item.key}`} className={row} data-squad-followup={item.key}
-          onClick={() => select(item.key, item.poolId)}>
-          <span className="min-w-0 flex-1">
-            <bdi>{item.title}</bdi>
-            {finding ? <bdi className={`block ${caption}`}>{finding.title}</bdi> : null}
-          </span>
-          <Icon name="arrow-right-s" className="size-3.5 shrink-0 text-muted-foreground" />
-        </button>;
-      })}
+    className="min-w-0 space-y-4 px-2 typography-meta text-foreground [overflow-wrap:anywhere]">
+    <Header task={task} details={details} attempts={attempts} open={open} status={status} />
+    {asked ? <section className="oc-tile space-y-2 rounded-[0.65rem] px-3 py-2.5">
+      <Prose lead>{asked}</Prose>
+      {answer ? <><h4 className={caption}>{t('lead.squad.answer')}</h4><Prose>{answer}</Prose></> : null}
+    </section> : answer ? <Prose>{answer}</Prose> : null}
+    {notes.map((text) => text ? <Prose key={text}>{text}</Prose> : null)}
+    {queued ? related : null}
+    <TaskReport report={result} id="result" {...scope} />
+    {queued ? null : related}
+    {attempts.length > 1 ? <section>
+      <h4 className={heading}>{t('lead.squad.attempts')}</h4>
+      {attempts.map((entry) => <Attempt key={entry.attempt} entry={entry} updates={updatesOf(entry)} last={entry === last} {...scope} open={open} status={status} />)}
     </section> : null}
-    {links(t('lead.squad.dependencies'), details.dependsOn.filter(id => id !== verifies))}
-    {details.decisions?.length ? <section className="space-y-1">
-      <h4 className={caption}>{t('lead.decisions')}</h4>
-      {details.decisions.map((decision, index) => <article key={index}>
-        <div className={caption}>
-          {decision.action === 'squad.accept' ? t('lead.squad.accepted') : decision.action === 'squad.rework' ? t('lead.squad.returned') : <bdi>{decision.action}</bdi>}
-          {' · '}{t('lead.squad.attempt', { number: decision.attempt })} · {decision.by === details.sessionId
-            ? t('sessions.sidebar.session.leadMark') : <bdi>{decision.by}</bdi>} · <bdi>{date(decision.at)}</bdi>
-        </div>
-        <p dir="auto" className={prose}>{decision.reason}</p>
-      </article>)}
-    </section> : null}
-    <Attempts details={details} directory={directory} open={open} task={task} />
     <div>
-    {!details.intervals?.length && !details.history?.length ? <Worker info={task} role={task.role} open={open} /> : null}
-    <LeadDisclosure id="instructions" title={t('lead.squad.instructions')}>
-      <p dir="auto" className={prose}>{details.brief}</p>
-      {details.phases?.map(phase => <section key={phase.name} className="mt-2">
-        <h4 dir="auto" className="oc-ui-start-align font-medium">{phase.name}</h4>
-        <p dir="auto" className={prose}>{phase.brief}</p>
-        {phase.resources.length ? <p className={caption}>{t('lead.poolResources')} · <bdi>{phase.resources.join(', ')}</bdi></p> : null}
-      </section>)}
-      {details.acceptance ? <>
-        <h4 className={`mt-2 ${caption}`}>{t('lead.squad.acceptance')}</h4>
-        <p dir="auto" className={prose}>{details.acceptance}</p>
-      </> : null}
-      {details.resources.length ? <p className="mt-2"><span className={caption}>{t('lead.poolResources')} · </span><bdi>{details.resources.join(', ')}</bdi></p> : null}
-    </LeadDisclosure>
+      {only && onlyUpdates?.length ? <Updates updates={onlyUpdates} id={String(only.attempt)} {...scope} /> : null}
+      <Decisions details={details} />
+      <Instructions details={details} open={queued || task.state === 'running'} />
+      <Technical task={task} details={details} last={last} />
     </div>
   </div>;
 }

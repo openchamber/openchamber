@@ -42,6 +42,24 @@ const printToken = {
 const call = (directory, extra = {}) => ({ sessionId: 'ses_1', callId: 'call_1', directory, authorized: true, ...extra });
 
 describe('secret.run', () => {
+  it('passes approved inputs without inheriting the UI credentials', async () => {
+    const { directory, requests, waitForCard } = await createHarness();
+    vi.stubEnv('OPENCHAMBER_UI_PASSWORD', 'host');
+    vi.stubEnv('OPENCHAMBER_UI_PASSWORD_FILE', '/fixture');
+    try {
+      const pending = requests.run({
+        ...printToken,
+        args: ['-e', `process.exit(process.env.API_TOKEN === 'approved' &&
+          !('OPENCHAMBER_UI_PASSWORD' in process.env) && !('OPENCHAMBER_UI_PASSWORD_FILE' in process.env) ? 0 : 1)`],
+      }, call(directory));
+      await waitForCard();
+      await requests.answer({ sessionId: 'ses_1', callId: 'call_1', values: { API_TOKEN: 'approved', API_USER: 'alice' } });
+      expect((await pending).answer.exitCode).toBe(0);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it('runs the command once with the values in its environment and keeps them out of the result', async () => {
     const { directory, requests, onWaitChange, waitForCard } = await createHarness();
     const pending = requests.run(printToken, call(directory));
@@ -387,7 +405,7 @@ describe('secret.run', () => {
 
   it('reports a timeout and a program that does not start, with the values out of the message', async () => {
     const { directory, requests, waitForCard } = await createHarness();
-    const slow = requests.run({ ...printToken, args: ['-e', 'setTimeout(() => {}, 60000)'], inputs: [printToken.inputs[0]], timeoutMs: 300 }, call(directory));
+    const slow = requests.run({ ...printToken, args: ['-e', 'setTimeout(() => {}, 60000)'], inputs: [printToken.inputs[0]], timeoutMs: 50 }, call(directory));
     await waitForCard();
     requests.answer({ sessionId: 'ses_1', callId: 'call_1', values: { API_TOKEN: 'x-1234' } });
     await expect(slow).resolves.toMatchObject({ answer: { status: 'ran', outcome: 'timeout', exitCode: null } });

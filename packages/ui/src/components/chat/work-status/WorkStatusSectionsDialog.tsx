@@ -58,7 +58,7 @@ const SortableSectionRow: React.FC<{
         {...attributes}
         {...listeners}
         aria-label={t('chat.workStatus.sections.reorder', { label })}
-        className="shrink-0 touch-none select-none cursor-grab text-muted-foreground hover:bg-transparent active:cursor-grabbing"
+        className="shrink-0 touch-none select-none cursor-grab text-muted-foreground active:cursor-grabbing"
       >
         <Icon name="draggable" className="size-4" />
       </Button>
@@ -173,21 +173,14 @@ export const WorkStatusSectionsDialog: React.FC<{
           </SortableContext>
         </DndContext>
 
-        {!allVisible ? (
-          <div className="flex items-center justify-between border-t pt-3">
-            {noneVisible ? (
-              <span className="text-xs text-destructive">{t('chat.workStatus.sections.noneWarning')}</span>
-            ) : <span />}
-            <Button
-              variant="link"
-              size="xs"
-              onClick={handleShowAll}
-              className="normal-case text-muted-foreground hover:text-foreground"
-            >
-              {t('chat.workStatus.sections.showAll')}
-            </Button>
-          </div>
-        ) : null}
+        <div className="flex items-center justify-between border-t pt-3">
+          {noneVisible ? (
+            <span className="text-xs text-destructive">{t('chat.workStatus.sections.noneWarning')}</span>
+          ) : <span />}
+          <Button variant="ghost" size="xs" onClick={handleShowAll} disabled={allVisible} className="shrink-0">
+            {t('chat.workStatus.sections.showAll')}
+          </Button>
+        </div>
       </DialogContent>
     </Dialog>
   );

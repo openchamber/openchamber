@@ -84,7 +84,7 @@ const expandSources = (
 };
 
 export const useDiffFind = (
-  { sources, caseSensitive = false }: { sources: readonly DiffFindSource[]; caseSensitive?: boolean },
+  { sources }: { sources: readonly DiffFindSource[] },
 ): UseDiffFindResult => {
   const [isOpen, setIsOpen] = React.useState(false);
   const [query, setQueryState] = React.useState('');
@@ -169,10 +169,10 @@ export const useDiffFind = (
       const entry = loaded.get(source.filePath);
       const diff = entry?.revision === source.revision ? entry?.diff : null;
       if (!diff) continue;
-      found.push(...findMatchesInFileDiff(diff, source.filePath, needle, { caseSensitive, layout: source.layout }));
+      found.push(...findMatchesInFileDiff(diff, source.filePath, needle, { layout: source.layout }));
     }
     return found;
-  }, [appliedQuery, caseSensitive, isOpen, loaded, searched]);
+  }, [appliedQuery, isOpen, loaded, searched]);
 
   const matchesRef = React.useRef(matches);
   matchesRef.current = matches;

@@ -138,7 +138,7 @@ export const useZaiGiftReset = async ({ recordId, resetType, grantType }: GiftRe
     throw new Error('Invalid gift reset request');
   }
 
-  const response = await fetch(ZAI_GIFT_RESET_USE_URL, {
+  const response = await fetchWithOutboundProxy(ZAI_GIFT_RESET_USE_URL, {
     method: 'POST',
     headers: {
       Authorization: `Bearer ${apiKey}`,

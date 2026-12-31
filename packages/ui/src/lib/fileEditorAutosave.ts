@@ -42,8 +42,5 @@ export function shouldAllowFileDraftSave(gate: FileEditorSaveDraftGate): boolean
   if (gate.fileLoading || gate.loadedFilePath !== gate.selectedFilePath || gate.isNonEditableBinary) {
     return false;
   }
-  if (gate.draftContent === '' && gate.fileContent !== '' && gate.loadedFilePath !== gate.selectedFilePath) {
-    return false;
-  }
   return true;
 }

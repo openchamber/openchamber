@@ -1,6 +1,13 @@
 import { describe, expect, test } from 'bun:test';
 
-import { parseDiffStats } from './toolChangeSummary';
+import { buildWritePreviewPatch, parseDiffStats, parseWriteLineCount } from './toolChangeSummary';
+
+test('write counts the same lines as the preview, including blank lines before the final newline', () => {
+    for (const content of ['a\nb\n', 'a\r\nb\r\n', 'a\nb', 'a\n\n']) {
+        expect(parseWriteLineCount({ content })).toBe(2);
+        expect(buildWritePreviewPatch('a', content)).toContain('@@ -0,0 +1,2 @@');
+    }
+});
 
 describe('parseDiffStats', () => {
     const diff = '--- a/example.ts\n+++ b/example.ts\n@@ -1 +1 @@\n---counter\n+++counter';

@@ -60,7 +60,7 @@ export const areRenderRelevantPartsEqual = (left: Part[], right: Part[]): boolea
       return false;
     }
 
-    if (leftPart.type === 'tool') {
+    if (leftPart.type === 'tool' && rightPart.type === 'tool') {
       if (readToolStateRef(leftPart) !== readToolStateRef(rightPart)) {
         return false;
       }
@@ -75,9 +75,7 @@ export const areRenderRelevantPartsEqual = (left: Part[], right: Part[]): boolea
       if (leftTime.start !== rightTime.start || leftTime.end !== rightTime.end) {
         return false;
       }
-      const leftTool = (leftPart as { tool?: unknown }).tool;
-      const rightTool = (rightPart as { tool?: unknown }).tool;
-      if (leftTool !== rightTool) {
+      if (leftPart.tool !== rightPart.tool || leftPart.native?.exit !== rightPart.native?.exit) {
         return false;
       }
       const leftOutput = (leftPart as { output?: unknown }).output;
@@ -97,15 +95,6 @@ export const areRenderRelevantPartsEqual = (left: Part[], right: Part[]): boolea
     if (leftPart.type === 'text' || leftPart.type === 'reasoning') {
       if (readPartText(leftPart) !== readPartText(rightPart)) {
         return false;
-      }
-      const leftShell = (leftPart as { shellAction?: { command?: unknown; output?: unknown; status?: unknown } }).shellAction;
-      const rightShell = (rightPart as { shellAction?: { command?: unknown; output?: unknown; status?: unknown } }).shellAction;
-      if (leftShell || rightShell) {
-        if (leftShell?.command !== rightShell?.command
-          || leftShell?.output !== rightShell?.output
-          || leftShell?.status !== rightShell?.status) {
-          return false;
-        }
       }
     }
   }

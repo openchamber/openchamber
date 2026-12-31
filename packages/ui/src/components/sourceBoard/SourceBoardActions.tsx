@@ -43,6 +43,7 @@ import { resolvePullLinkTarget } from './boardRepository';
 import { mergeBypassMessage, offeredMergeBypass } from './mergeBypass';
 import { landsWithIt, mergeChoiceOf } from './mergeChoice';
 import { newMutationKey } from './mutationKey';
+import { mutationTarget } from './updateItemComment';
 
 export type SourceBoardProject = { id: string; path: string };
 
@@ -87,15 +88,16 @@ function useCapabilities(context: SourceControlReadContext | null): SourceContro
 const ActionButton: React.FC<{
     icon: IconName;
     label: string;
+    shortLabel?: string;
     tooltip: string;
     onClick: () => void;
     busy?: boolean;
     disabled?: boolean;
-}> = ({ icon, label, tooltip, onClick, busy = false, disabled = false }) => (
+}> = ({ icon, label, shortLabel, tooltip, onClick, busy = false, disabled = false }) => (
     <ButtonTooltip label={tooltip}>
-        <Button size="sm" variant="outline" onClick={onClick} disabled={busy || disabled}>
+        <Button size="xs" variant="outline" aria-label={label} onClick={onClick} disabled={busy || disabled}>
             <Icon name={busy ? 'loader-4' : icon} className={busy ? 'size-3.5 animate-spin' : 'size-3.5'} />
-            {label}
+            {shortLabel ? <span className="hidden @[480px]:inline">{shortLabel}</span> : label}
         </Button>
     </ButtonTooltip>
 );
@@ -234,7 +236,7 @@ export const SourceBoardActions: React.FC<{
                 const payload: MergeChangeRequestInput = {
                     ...context,
                     idempotencyKey: newMutationKey(),
-                    target: { project: { owner: openPull.sourceRepo.owner, name: openPull.sourceRepo.repo }, number: openPull.number, head: openPull.head, base: openPull.base, headSha: openPull.headSha },
+                    target: mutationTarget(openPull),
                     method: mergeMethod,
                 };
                 if (bypass) payload.bypassRules = true;
@@ -306,7 +308,7 @@ export const SourceBoardActions: React.FC<{
         try {
             const receipt = await sourceControl.changeRequestMerge({
                 ...context, idempotencyKey: newMutationKey(), method: chosenMethod, cancel: true,
-                target: { project: { owner: openPull.sourceRepo.owner, name: openPull.sourceRepo.repo }, number: openPull.number, head: openPull.head, base: openPull.base, headSha: openPull.headSha },
+                target: mutationTarget(openPull),
             });
             toast.success(t(receipt.result.merged ? 'sourceBoard.toast.merged' : 'sourceBoard.toast.mergeCancelled', { reference }));
         } catch (error) {
@@ -334,7 +336,7 @@ export const SourceBoardActions: React.FC<{
                         <DropdownMenu>
                             <ButtonTooltip label={t('sourceBoard.merge.bypass.moreAria')}>
                                 <DropdownMenuTrigger asChild>
-                                    <Button size="sm" variant="ghost" className="px-1.5" disabled={busy !== null} aria-label={t('sourceBoard.merge.bypass.moreAria')}>
+                                    <Button size="xs" variant="ghost" disabled={busy !== null} aria-label={t('sourceBoard.merge.bypass.moreAria')}>
                                         <Icon name="more" className="size-3.5" />
                                     </Button>
                                 </DropdownMenuTrigger>
@@ -344,17 +346,18 @@ export const SourceBoardActions: React.FC<{
                     ) : null}
                 </>
             ) : openPull && !openPull.draft && mergeMethod ? (
-                <div className="flex shrink-0 items-center">
+                <div className="flex max-w-full items-center">
                     <ButtonTooltip label={t(submits ? 'contextTooltips.tracker.submitTo' : 'contextTooltips.tracker.mergeInto', { branch: openPull.base })}>
                         <Button
-                            size="sm"
+                            size="xs"
                             variant="outline"
-                            className={cn(hasMergeMenu && 'rounded-e-none')}
+                            className={cn('min-w-0', hasMergeMenu && 'rounded-e-none')}
+                            aria-label={t(MERGE_METHOD_LABELS[mergeMethod])}
                             disabled={busy !== null || submitBlocked}
                             onClick={(event) => void merge(event.currentTarget)}
                         >
                             <Icon name={busy === 'merge' ? 'loader-4' : 'git-merge'} className={busy === 'merge' ? 'size-3.5 animate-spin' : 'size-3.5'} />
-                            {t(MERGE_METHOD_LABELS[mergeMethod])}
+                            <span className="truncate">{t(mergeMethod === 'merge' ? 'gitView.operation.merge' : MERGE_METHOD_LABELS[mergeMethod])}</span>
                         </Button>
                     </ButtonTooltip>
                     {hasMergeMenu ? (
@@ -362,9 +365,9 @@ export const SourceBoardActions: React.FC<{
                             <ButtonTooltip label={t('contextTooltips.tracker.chooseMergeMethod')}>
                                 <DropdownMenuTrigger asChild>
                                     <Button
-                                        size="sm"
+                                        size="xs"
                                         variant="outline"
-                                        className="rounded-s-none border-s-0 px-1.5"
+                                        className="ms-px shrink-0 rounded-s-none"
                                         disabled={busy !== null}
                                         aria-label={t('sourceBoard.merge.methodAria')}
                                     >
@@ -390,8 +393,9 @@ export const SourceBoardActions: React.FC<{
                 return (
                     <ActionButton
                         key={branchAction}
-                        icon={branchAction === 'update' ? 'arrow-up-double' : 'git-merge'}
+                        icon={branchAction === 'update' ? 'arrow-up-double' : 'git-branch'}
                         label={branchLabel}
+                        shortLabel={t(branchAction === 'update' ? 'sessions.sidebar.footer.actions.update' : 'gitView.operation.rebase')}
                         tooltip={branchLabel}
                         onClick={() => void changeBranch(branchAction)}
                         busy={busy === 'branch'}
@@ -420,19 +424,17 @@ export const SourceBoardActions: React.FC<{
     );
 
     return (
-        <div className="flex min-h-8 flex-wrap items-center gap-2">
-            <div className="me-auto flex min-w-0 items-center gap-2">
-                {startIn}
-                {maintenance}
-            </div>
+        <div className="@container flex flex-wrap items-center gap-1">
+            {startIn}
+            {maintenance}
             {project || currentSessionId ? (
                 <DropdownMenu>
                     <Tooltip>
                         <TooltipTrigger asChild>
                             <DropdownMenuTrigger asChild>
-                                <Button size="sm" variant="default" className="shrink-0">
+                                <Button size="xs" variant="default" className="ms-auto" aria-label={t('sourceBoard.actions.attach')}>
                                     <Icon name="attachment-2" className="size-3.5" />
-                                    {t('sourceBoard.actions.attach')}
+                                    <span className="hidden @[340px]:inline">{t('chat.textSelection.comment.attach')}</span>
                                     <Icon name="arrow-down-s" className="size-3.5 opacity-70" />
                                 </Button>
                             </DropdownMenuTrigger>
@@ -480,7 +482,7 @@ export const SourceBoardActions: React.FC<{
 };
 
 const LINK_CLASS = cn(
-    'inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 typography-meta hover:bg-interactive-hover hover:text-foreground',
+    'inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 typography-meta transition-colors hover:text-foreground',
     REFERENCE_META_TEXT,
 );
 
@@ -569,7 +571,7 @@ export const SourceBoardPullLinks: React.FC<PullLinkProps> = (props) => {
 
 
 export const SourceBoardReviewDraft: React.FC<PullLinkProps> = (props) => {
-    const { pull, context, project } = props;
+    const { pull, context } = props;
     const { t } = useI18n();
     const open = useOpenPull(props);
     const target = React.useMemo(() => (pull.state === 'open' ? {
@@ -578,9 +580,9 @@ export const SourceBoardReviewDraft: React.FC<PullLinkProps> = (props) => {
         project: { owner: pull.sourceRepo.owner, name: pull.sourceRepo.repo },
         number: pull.number,
         headSha: pull.headSha,
-        directory: context.directory ?? project.path,
+        directory: context.directory,
         writeAccess: props.writeAccess,
-    } : null), [context, project.path, pull.headSha, pull.number, pull.sourceRepo.owner, pull.sourceRepo.repo, pull.state, props.writeAccess]);
+    } : null), [context, pull.headSha, pull.number, pull.sourceRepo.owner, pull.sourceRepo.repo, pull.state, props.writeAccess]);
     const review = useChangeRequestReview(target);
     const count = reviewDraftCount(review);
     if (count === 0) return null;

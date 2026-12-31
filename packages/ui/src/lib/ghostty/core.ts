@@ -186,7 +186,7 @@ function blend(foreground: GhosttyColor, background: GhosttyColor): GhosttyColor
   };
 }
 
-function sameColor(left: GhosttyColor, right: GhosttyColor): boolean {
+export function ghosttyColorsEqual(left: GhosttyColor, right: GhosttyColor): boolean {
   return left.r === right.r && left.g === right.g && left.b === right.b;
 }
 
@@ -416,24 +416,6 @@ export class GhosttyTerminalCore {
     this.runtime.view(scroll + value.offset, value.size).setInt32(0, deltaRows, true);
     this.runtime.call('ghostty_terminal_scroll_viewport', this.terminal, scroll);
     this.runtime.free(scroll, layout.size);
-  }
-
-  scrollToBottom(): void {
-    this.ensureActive();
-    const layout = this.runtime.layout('GhosttyTerminalScrollViewport');
-    const scroll = this.runtime.alloc(layout.size);
-    this.runtime.setField(scroll, 'GhosttyTerminalScrollViewport', 'tag', 1);
-    this.runtime.call('ghostty_terminal_scroll_viewport', this.terminal, scroll);
-    this.runtime.free(scroll, layout.size);
-  }
-
-  isViewportActive(): boolean {
-    this.ensureActive();
-    this.runtime.bytes(this.scratch, 1)[0] = 0;
-    return (
-      this.runtime.call('ghostty_terminal_get', this.terminal, 32, this.scratch) ===
-        GHOSTTY_SUCCESS && this.runtime.bytes(this.scratch, 1)[0] !== 0
-    );
   }
 
   scrollbarState(): GhosttyScrollbar | null {
@@ -696,19 +678,6 @@ export class GhosttyTerminalCore {
     }
   }
 
-  selectAll(): void {
-    this.ensureActive();
-    const layout = this.runtime.layout('GhosttySelection');
-    const selection = this.runtime.alloc(layout.size);
-    this.runtime.setField(selection, 'GhosttySelection', 'size', layout.size);
-    if (
-      this.runtime.call('ghostty_terminal_select_all', this.terminal, selection) === GHOSTTY_SUCCESS
-    ) {
-      this.runtime.call('ghostty_terminal_set', this.terminal, 21, selection);
-    }
-    this.runtime.free(selection, layout.size);
-  }
-
   selectWord(col: number, row: number): GhosttySelectionRange | null {
     return this.selectAt(
       'GhosttyTerminalSelectWordOptions',
@@ -874,22 +843,9 @@ export class GhosttyTerminalCore {
   }
 
   viewportPointToScreen(col: number, row: number): { x: number; y: number } | null {
-    return this.convertPoint(col, row, 1, 2);
-  }
-
-  screenPointToViewport(col: number, row: number): { x: number; y: number } | null {
-    return this.convertPoint(col, row, 2, 1);
-  }
-
-  private convertPoint(
-    col: number,
-    row: number,
-    fromTag: 1 | 2,
-    toTag: 1 | 2,
-  ): { x: number; y: number } | null {
     this.ensureActive();
-    const ref = this.gridRef(col, row, fromTag);
-    const point = this.pointFromGridRef(ref, toTag);
+    const ref = this.gridRef(col, row);
+    const point = this.pointFromGridRef(ref, 2);
     this.runtime.free(ref, this.runtime.layout('GhosttyGridRef').size);
     return point;
   }
@@ -940,7 +896,6 @@ export class GhosttyTerminalCore {
   ): string {
     const sizeResult = encode(0, 0);
     const outputSize = this.runtime.view(written, 4).getUint32(0, true);
-    if (sizeResult === GHOSTTY_SUCCESS && outputSize === 0) return '';
     if (sizeResult !== GHOSTTY_OUT_OF_SPACE || outputSize === 0) return '';
 
     const output = this.runtime.alloc(outputSize);
@@ -1270,8 +1225,4 @@ export class GhosttyTerminalCore {
   private ensureActive(): void {
     if (this.disposed) throw new Error('libghostty-vt terminal has been disposed');
   }
-}
-
-export function ghosttyColorsEqual(left: GhosttyColor, right: GhosttyColor): boolean {
-  return sameColor(left, right);
 }

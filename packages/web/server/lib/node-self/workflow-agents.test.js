@@ -14,9 +14,10 @@ import { createFakeOpenCode } from '../workflows/agent-session.test-support.js';
 import { createWorkflowAgentRouter, MACHINE_AGENT_PATH, machineAgentRequestSchema } from '../workflows/machine-agents.js';
 import { createWorkflowRuntime } from '../workflows/runtime.js';
 import { createWorkflowRunStore } from '../workflows/store.js';
+import { createSessionKnowledgeRuntime } from '../session-knowledge/runtime.js';
 import { createDispatchOutboxStore } from './outbox.js';
 import { createPoolMailbox } from '../pools/mailbox.js';
-import { createSlotReservations } from './slots.js';
+import { createPendingStarts } from './pending-starts.js';
 import { createNodeWorkflowAgents, registerNodeWorkflowAgents, turnEntryId } from './workflow-agents.js';
 
 const HUB = { hub: 'hub-server-id', hubLabel: 'laptop' };
@@ -31,7 +32,7 @@ const deferred = () => {
 const directories = [];
 afterEach(async () => Promise.all(directories.splice(0).map((directory) => fs.rm(directory, { recursive: true, force: true }))));
 
-const setup = async ({ dataDir, reserveSlot, schemaEnabled = async () => true, realSessions } = {}) => {
+const setup = async ({ dataDir, trackStart, schemaEnabled = async () => true, realSessions, syncTeam } = {}) => {
   if (!dataDir) {
     dataDir = await fs.mkdtemp(path.join(os.tmpdir(), 'node-workflow-agent-'));
     directories.push(dataDir);
@@ -67,7 +68,7 @@ const setup = async ({ dataDir, reserveSlot, schemaEnabled = async () => true, r
     path,
   });
   const options = {
-    dataDir, sessions: realSessions ?? sessions, schemaEnabled,
+    dataDir, sessions: realSessions ?? sessions, schemaEnabled, syncTeam,
     holdAnswer: (sessionId, slot) => {
       const release = workflow.holdAnswer(sessionId, slot);
       held.set(sessionId, slot);
@@ -77,7 +78,7 @@ const setup = async ({ dataDir, reserveSlot, schemaEnabled = async () => true, r
       };
     },
     outbox: () => ({ write: async (entry) => { written.push(entry); wrote.resolve(); }, list: async () => [], ack: async () => 0 }),
-    reserveSlot: reserveSlot ?? (async () => ({ bind: (id) => bound.push(id), release: () => undefined })),
+    trackStart: trackStart ?? (async () => ({ bind: (id) => bound.push(id), release: () => undefined })),
     now: () => Date.parse('2026-12-06T10:00:00Z'),
   };
   return { agents: createNodeWorkflowAgents(options), options, workflow, dataDir, turnEnds, wrote, written, held, bound, calls };
@@ -86,6 +87,55 @@ const setup = async ({ dataDir, reserveSlot, schemaEnabled = async () => true, r
 const startRequest = machineAgentRequestSchema.parse({ action: 'workflow-agent.start', input: { runId: 'wf_run0000000001', agentKey: 'key1', requestId: 'request1', directory: '/home/u/project', title: 'Check', text: 'go', schema: { type: 'object' }, requireSlot: true } });
 
 describe('workflow agents run for a hub', () => {
+  it('keeps a worker from starting with stale authority when its instruction update fails', async () => {
+    const opencode = createFakeOpenCode();
+    const realSessions = createWorkflowAgentSessions({ ...opencode.options, pollMs: 5 });
+    const { agents } = await setup({ realSessions, syncTeam: async () => false });
+    try {
+      const input = { ...startRequest.input, schema: undefined, runId: 'pool_a', team: { authority: 'Choose the fixtures.' } };
+      await expect(agents.execute({ action: 'workflow-agent.start', input }, HUB)).rejects.toThrow(/instructions/);
+      expect(opencode.state.prompts).toBe(0);
+    } finally {
+      agents.close();
+      realSessions.stop();
+    }
+  });
+
+  it('sets the team rules and current authority before admitting a remote squad prompt', async () => {
+    const opencode = createFakeOpenCode();
+    const entries = new Map();
+    const knowledge = createSessionKnowledgeRuntime({
+      readSessionMetadata: async () => opencode.state.metadata,
+      instructionEntries: {
+        put: async (_, __, key, value) => entries.set(key, value),
+        remove: async (_, __, key) => entries.delete(key),
+      },
+    });
+    const realSessions = createWorkflowAgentSessions({ ...opencode.options, pollMs: 5 });
+    const { agents, wrote } = await setup({ realSessions, syncTeam: knowledge.syncTeam });
+    const router = createWorkflowAgentRouter({ local: realSessions, machines: () => ({
+      drain() {},
+      call: (_, request) => agents.execute(machineAgentRequestSchema.parse(request), HUB),
+    }) });
+    try {
+      const running = router.start({
+        ...startRequest.input, schema: undefined, runId: 'pool_a', parentSessionId: 'ses_owner',
+        directory: '/nodes/a1b2c3d4e5f6/home/u/project', signal: new AbortController().signal,
+        admission: { team: { rules: 'Use a scratch folder.', authority: 'Choose the fixtures.' } },
+        onSession() {}, readDelivered: () => ({ state: 'completed', text: 'ok', errorMessage: '' }),
+      });
+      await vi.waitFor(() => expect(opencode.state.prompts).toBe(1));
+      expect(entries.get('openchamber.team-rules')).toBe('Use a scratch folder.');
+      expect(entries.get('openchamber.authority')).toBe('You decide: Choose the fixtures.');
+      opencode.reportTurn();
+      await running;
+      await wrote.promise;
+    } finally {
+      agents.close();
+      realSessions.stop();
+    }
+  });
+
   it.each([false, true])('keeps a standby reply read-only with Squad tools, remote=%s', async remote => {
     const opencode = createFakeOpenCode();
     let pluginReads = 0;
@@ -148,10 +198,9 @@ describe('workflow agents run for a hub', () => {
     }
   });
 
-  it.each([false, true])('rechecks capacity only for a missing prompt after losing the reply, accepted=%s', async accepted => {
+  it.each([false, true])('tracks a new start only for a missing prompt after losing the reply, accepted=%s', async accepted => {
     const opencode = createFakeOpenCode();
-    const reservations = createSlotReservations();
-    let free = 1;
+    const reservations = createPendingStarts();
     let calls = 0;
     const realSessions = createWorkflowAgentSessions({ ...opencode.options, pollMs: 5, fetchImpl: async (url, init) => {
       if (String(url).endsWith('/prompt')) {
@@ -162,16 +211,10 @@ describe('workflow agents run for a hub', () => {
       return opencode.options.fetchImpl(url, init);
     } });
     const request = { ...startRequest, input: { ...startRequest.input, runId: 'pool_1', schema: undefined } };
-    const { agents, wrote } = await setup({ realSessions, reserveSlot: () => reservations.reserve(async () => ({ total: 1, free })) });
+    const { agents, wrote } = await setup({ realSessions, trackStart: () => reservations.reserve() });
     try {
       await expect(agents.execute(request, HUB)).rejects.toThrow();
       expect(reservations.outstanding(new Set())).toBe(0);
-      free = 0;
-      if (!accepted) {
-        await expect(agents.execute(request, HUB)).rejects.toMatchObject({ code: 'no_free_slot' });
-        expect(calls).toBe(1);
-        free = 1;
-      }
       await agents.execute(request, HUB);
       expect(calls).toBe(accepted ? 1 : 2);
       expect(reservations.outstanding(new Set())).toBe(accepted ? 0 : 1);
@@ -270,16 +313,6 @@ describe('workflow agents run for a hub', () => {
     agents.close();
   });
 
-  it('refuses a start when every slot is taken, before making a session', async () => {
-    const reservations = createSlotReservations();
-    const { agents, calls } = await setup({ reserveSlot: () => reservations.reserve(async () => ({ total: 1, free: 0 })) });
-    await expect(agents.execute(startRequest, HUB)).rejects.toMatchObject({ code: 'no_free_slot', statusCode: 409 });
-    await expect(agents.execute({ action: 'workflow-agent.follow-up', input: {
-      ...startRequest.input, requestId: 'new', runId: 'pool_a', sessionId: 'ses_1',
-    } }, HUB)).rejects.toMatchObject({ code: 'no_free_slot', statusCode: 409 });
-    expect(calls).toEqual([]);
-    agents.close();
-  });
 
   it('admits versioned read-only Squad work with a bound report channel and rejects a wrapped workflow', async () => {
     const { options, calls, turnEnds, wrote } = await setup();
@@ -473,6 +506,25 @@ describe('workflow agents run for a hub', () => {
     await stopped;
     first.agents.close();
     realSessions.stop();
+  });
+
+  it('returns the final text part of a coordinated member through the machine outbox', async () => {
+    const opencode = createFakeOpenCode();
+    const realSessions = createWorkflowAgentSessions({ ...opencode.options, pollMs: 5 });
+    const { agents, wrote, written } = await setup({ realSessions });
+    try {
+      const input = { ...startRequest.input, runId: 'pool_1', schema: undefined, handoff: true };
+      await agents.execute({ action: 'workflow-agent.start', input }, HUB);
+      opencode.endTurn('Earlier');
+      opencode.state.records[1].content.push({ type: 'text', text: '  Delivered  ' });
+      await wrote.promise;
+      const received = vi.fn(async () => true);
+      await expect(workflowAgentResults(received)(written[0], { id: 'node' })).resolves.toBe('delivered');
+      expect(received.mock.calls[0][0].outcome).toMatchObject({ state: 'completed', text: 'Delivered', idleId: 'idle_1' });
+    } finally {
+      agents.close();
+      realSessions.stop();
+    }
   });
 
   it('keeps a pool worker on its claim across a restart while its command runs, and sends only the report', async () => {

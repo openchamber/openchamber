@@ -60,9 +60,9 @@ test('bundling the web server in place does not move the hash, wherever the chun
   const hash = () => serverBuildHash({ roots: [server], files: [], view: unbundledServerView });
 
   const before = await hash();
-  fs.writeFileSync(path.join(server, 'index.js'), 'const runtime = await import("./desktop.js");');
-  fs.writeFileSync(path.join(server, 'desktop.js'), 'export{a};');
-  fs.writeFileSync(path.join(server, 'desktop-k3j2h1.js'), 'var a=1;');
+  fs.writeFileSync(path.join(server, 'index.js'), 'const runtime = await import("./bundle.js");');
+  fs.writeFileSync(path.join(server, 'bundle.js'), 'export{a};');
+  fs.writeFileSync(path.join(server, 'bundle-k3j2h1.js'), 'var a=1;');
   assert.equal(await hash(), before);
   fs.writeFileSync(path.join(server, 'runtime.js'), 'export const a = 2;');
   assert.notEqual(await hash(), before);

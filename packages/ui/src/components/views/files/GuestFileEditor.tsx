@@ -12,6 +12,7 @@ type GuestFileEditorProps = {
   guestId: string;
   editorId: string;
   title: string;
+  pinnedDirectory: string | undefined;
   contentKind: FileEditorContentKind;
   path: string;
   content: string;
@@ -29,7 +30,7 @@ const fileNameOf = (filePath: string): string => filePath.slice(filePath.replace
 
 export const GuestFileEditor = React.forwardRef<FileCanvasHandle, GuestFileEditorProps>(
   function GuestFileEditor(props, ref) {
-    const { guestId, editorId, title, contentKind, path, content, readOnly } = props;
+    const { guestId, editorId, title, pinnedDirectory, contentKind, path, content, readOnly } = props;
     const { t } = useI18n();
     const eventsRef = React.useRef(props);
     eventsRef.current = props;
@@ -91,6 +92,6 @@ export const GuestFileEditor = React.forwardRef<FileCanvasHandle, GuestFileEdito
     if (!fileEditor) {
       return <ContentLoadingState label={t('filesView.artifact.state.loading')} />;
     }
-    return <PluginPane mode={pluginModeFromId(guestId)} surface="file" fileEditor={fileEditor} />;
+    return <PluginPane mode={pluginModeFromId(guestId)} surface="file" fileEditor={fileEditor} pinnedDirectory={pinnedDirectory} />;
   },
 );

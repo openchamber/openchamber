@@ -31,8 +31,12 @@ releasing the lock. An existing fixture reused by port stays with its owner.
 | `bun run profile:idle` | What the app does while nobody interacts with it. |
 | `bun run profile:soak` | What the installed desktop app, with the user's own profile, costs over many idle minutes: CPU, memory and bytes per process, spawned processes, every request, lined up per second. |
 | `bun run profile:session` | What receiving and rendering a live assistant response costs. |
+| `bun run profile:load` | What dozens of working agents cost one window: long main-thread tasks by cause, on a recorded load or in an open window. |
+| `bun run profile:chat-motion` | How smooth the chat's own animations are: a tool alone or in a burst, a group forming, growing, rolling and closing, a sent message, a reply starting, a turn ending. |
 | `bun run profile:animation` | What a CSS animation costs, isolated from the app. |
 | `bun run profile:switch` | How long switching sessions from the sidebar takes, cold and warm. |
+| `node scripts/perf/switch-frames.mjs` | The same in a page that is already open, the installed desktop app included. |
+| `bun run profile:open` | Whether a long session opened first after a page load moves after it is shown. |
 | `bun run profile:startup` | How long a packaged Desktop build (from process spawn), or the web app with `--url` (from navigation start), takes to mount and become usable. |
 | `bun run profile:nsh` | Compare the same local NSH history with a quiet feed, reconstructed live traffic and synthetic concurrency. See [the isolated desktop replay](nsh/README.md). |
 | `bun run profile:browser` | A manually driven capture, for interactions that cannot be scripted. |
@@ -606,6 +610,64 @@ at `visible` and keeps animation frames ticking whatever
 liveness checked before it means anything. The GPU process stops drawing for a
 hidden window in every configuration measured.
 
+## profile:load
+
+What dozens of working agents do to one window: every main-thread task over a
+frame, by cause, with frame gaps, renderer CPU, the delay from a text frame to
+its paint, and a screenshot.
+
+```sh
+# 1. A stand with a real session list, and agents that work until stopped:
+bun run profile:serve -- --root <stand> --dist <build> --port 4799
+node scripts/perf/load-agents.mjs --url http://127.0.0.1:4799 --root <stand> --leads 10 --children 3
+# 2. Record what they send, then stop them:
+node scripts/perf/load-capture.mjs --url http://127.0.0.1:4799 --seconds 240 --output tmp/load-recording
+# 3. Each build in front of the idle stand, with the recording at three times its speed:
+node scripts/perf/dist-proxy.mjs --dist <build> --target http://127.0.0.1:4799 --port 4811 --replay tmp/load-recording --speed 3
+bun run profile:load -- --url http://127.0.0.1:4811 --session <lead> --replay --desktop
+# A window that is already open, such as the installed app with a debugging port:
+bun run profile:load -- --attach <port> --seconds 60
+```
+
+- Compare builds on the replay, alternating them. Live agents step as fast as
+  the machine lets them, so two live windows never carry the same load.
+- `--cpu-throttle 4` shows more tasks to attribute. Its renderer CPU includes
+  the thread that slows the page, so read CPU from an unthrottled run.
+- Attribution needs `--sampler` with a `build:web:diag` build in `--dist`.
+- `--attach` clicks, sends and reloads nothing. It adds two trace categories
+  and one animation-frame counter for the window, and removes them.
+- `--turns 2` starts a turn in another idle session every two seconds and
+  reports how long its status takes to show. Steady text alone never moves the
+  sidebar, so run both.
+- `--by-time` groups the sidebar by time, where every session is a row. By
+  project most of them stay folded, and the list costs far less than it does
+  for someone who groups by time. `seed-session-list.mjs` copies the sidebar's
+  sections, but the grouping lives in the browser.
+- A run that warns that lists or sessions were read again is not a steady
+  state: the app was still loading or recovering. Discard it. With 13,000
+  sessions, allow about 110 seconds before the window (`--settle`).
+- Look at `screen.png`. The page has to pass the start-up cover before the
+  window starts, because a covered page paints far less.
+
+## profile:chat-motion
+
+Sends real prompts from the composer to `perf/motion-wait900ms-300cps`, a fixture model that brings one kind of change per step, and reports the frames of each change apart. A case passes when 95% of its frames come within 17.5 ms and no gap is over 34 ms in any repeat.
+
+```sh
+bun run profile:chat-motion -- --url http://127.0.0.1:4799 --dir <project> --desktop --turns 20
+bun run profile:chat-motion -- --dir <project> --desktop --parallel 5 --step-ms 2500
+bun run profile:chat-motion -- --attach <debugging port> --watch 120
+```
+
+- One turn is one repeat of every case, and two of a burst. The "nothing moving" row is the control: when it fails, the machine was busy and the run says nothing about the page.
+- With other sessions streaming a step can reach the page later than the next one starts. Use `--step-ms 2500` there, or cases go missing from the table.
+- `--geometry` also follows the last prompt's position. It reads layout after each paint, so compare its frame times only with other geometry runs.
+- `--rhythm even|recorded|opening|paragraphs` measures a streamed reply instead. `recorded` sends the pieces and gaps in which a hosted model's reply reached the app, `opening` starts with 2,000 characters at once, `paragraphs` brings up to two paragraphs per piece. Besides the frames it counts snaps: single frames that move the text over 8 px further than the frames beside them. A reply can jump with every frame on time, so read both.
+- `--read-up` scrolls up during every reply and reports how far the text being read moved. It should be 0.
+- `--trace` slows the page. Use it to find the cost, never as the result.
+- Look at `page.png` in the output. A page that fakes the desktop shell without a boot outcome stays under the opaque start-up overlay and paints nothing.
+- `--attach` sends nothing. It reports the animations that happen in the open app while it watches.
+
 ## profile:animation
 
 Serves an isolated fixture and measures each animation variant directly, so a
@@ -844,6 +906,22 @@ layered version costs under 1 recalculation and no layouts.
 Add a variant to `animation-fixture.html` to measure a property or technique
 that is not listed.
 
+## switch-frames
+
+Attaches to a running browser or desktop app over CDP and only clicks sidebar
+rows (`--port`, `--sessions`). Per switch it reports, from the release of the
+mouse button: the frame that highlights the row, the first frame with only the
+target's messages, the longest task and frame gap, time with no message on
+screen, how far the text moved after it first showed (`shift`) and how far the
+position is from the one the reader left (`drift`). The end of a frame comes
+from `long-animation-frame` entries: a message posted from the frame waits
+behind the page's next tasks and read 100 to 200 ms late on a busy page.
+`nextPaint` is the browser's own click-to-paint time, for comparison.
+
+Pass `--require-idle` on a machine someone uses. For a comparison open two
+pages and alternate them; read state is shared through the server, so also
+swap which page goes first.
+
 ## profile:switch
 
 Clicks sidebar session rows with real mouse input and measures, per click:
@@ -988,6 +1066,35 @@ the sidebar, so pass explicit ids or titles to compare runs across days. The
 row must be present in the sidebar; the command fails rather than measuring a
 click on nothing, and skips (with a warning) a click on the session that is
 already active, which would measure nothing.
+
+## profile:open
+
+Opens one session as the first switch after a page load, `--repeat` times, and
+compares every painted frame after the reveal: how far the messages on screen
+moved (`shift`), in how many frames, how long after the reveal, and the
+distance from the end (`gap`).
+
+It reads each frame twice. A `requestAnimationFrame` reading runs before the
+frame's resize observers, where the chat corrects its scroll, so it reports
+positions nobody saw: 354,284 px on a long session whose text never moved.
+Judge the `painted` figures. `before observers` is kept to compare with
+`profile:switch`, which reads there.
+
+Text, code and tables alone miss what real chats grow by after the reveal. The
+fixture prompt "Show the perf block report." answers with a rendered page, a UI
+block with a table and a diagram; "Show the perf media report." with a diff, an
+image and a row of images. Sizes of pages, diffs and images are known only once
+they were drawn, and every run starts a fresh browser profile, so pass
+`--warm-up 1`.
+
+`--unread` and `--cpu-throttle 4` bring out most of what can move: the entry
+lands on a held row while the rows above it take their height and older history
+arrives. `--writes` records each scroll write with its stack, which names the
+owner of a move.
+
+```sh
+bun run profile:open -- --url http://127.0.0.1:4831 --session <long> --park <short> --dir <project> --unread perf/stream-20000cps --cpu-throttle 4 --budget-shift 1
+```
 
 ## profile:startup
 
@@ -1157,7 +1264,7 @@ It skips without Chrome and fails on an explicit invalid Chrome path.
 
 ## Paused goal row regression
 
-`session-goal-row.browser.test.mjs` renders the real `SessionGoalRow` with the UI stylesheet in the phone layout (`mobile-pointer`, touch, 360, 375 and 390 px, plus a 768 px row) in an isolated Vite fixture with its own optimizer cache. Only the row's goal hooks and its action are stubbed: a paused goal with a long objective and a token budget. In every locale it checks that the localized paused hint shows whole beside Resume, Resume's localized label shows whole beside its icon, Resume stays inside the row and the row does not overflow; on the narrow widths the token count must be gone (the goal dialog keeps it), on the wide row it must show whole. A longer translation or a layout change that gives the count priority fails it. Like the tests around it, it stays on loopback and stops what it started.
+`session-goal-row.browser.test.mjs` renders the real `SessionGoalRow` with the UI stylesheet in the phone layout (`mobile-pointer`, touch, 360, 375 and 390 px, plus a 768 px row) in an isolated Vite fixture with its own optimizer cache. Only the row's goal hooks and its action are stubbed: a paused goal with a long objective and a token budget. In every locale it checks that the localized paused hint shows whole beside Resume, Resume's localized label shows whole beside its icon, Resume stays inside the row and the row does not overflow; on the narrow widths the token count must be gone (the goal dialog keeps it), on the wide row it must show whole. A longer translation or a layout change that gives the count priority fails it. At 360 and 375 px it also draws a running review and a wait with a long title in the activity card, in every locale, and checks that no row is cut and that the actions stay inside the card, below a text of several lines. On a touch screen wider than 1024 px and in a narrow split with a mouse the action must stay beside such a text and the row keep its 32 px minimum. At 375 px it also draws 30 watched pull requests in the card and checks that each closed row takes one line, that a pressed row opens with its whole title, its state and "Stop watching" while the pressed line stays in place, and that only a row without a title has an x. With a mouse at 900 and 420 px every closed row ends in the x, and only the wide one says its state in words. Like the tests around it, it stays on loopback and stops what it started.
 
 The app draws in the system font, so the fixture pins `--font-sans` to fonts `pdfjs-dist` ships and fails when they do not load or Chrome paints Latin and Cyrillic hints in another face. Each case runs twice: in Liberation Sans Regular (Arial widths) and in Liberation Sans Bold drawn at normal weight, a wide face standing in for DejaVu Sans, which CI's Ubuntu falls back to and which cut the Polish hint at 390 px when the count stayed in the row. Arabic, Hebrew and CJK text still comes from the host's fonts.
 
@@ -1165,6 +1272,17 @@ The app draws in the system font, so the fixture pins `--font-sans` to fonts `pd
 node --test scripts/perf/session-goal-row.browser.test.mjs
 OPENCHAMBER_TEST_CHROME=/path/to/chrome node --test scripts/perf/session-goal-row.browser.test.mjs
 ```
+
+## Status and activity pill regression
+
+`activity-row.browser.test.mjs` renders the real `ComposerSlot` with the status, the return button and the session activity card in the phone layout (touch, 360 and 375 px) in an isolated Vite fixture. The session state is stubbed: a running command that can move to the background, a review, a pull request watch and a wait. In every locale it checks that the status or the return button and the pill have one height and one centre line and do not overlap, that a phrase within its reserved 10.5em shows whole, and that the entry that doesn't fit folds into "+1" and stays in the card. The status hidden behind the return button takes no focus but is still announced. At 390 px three entries fit beside "Running a command". At 440 px the status names the model until a phrase is cut, and then leaves it out while the agent keeps working; the pill stays as it is. At 472 px a turn that starts from idle keeps the model beside icons, and the pill stays while a compaction reports no model. Outside the phone layout a turn at 420 px turns the pill to icons, at 640 and 792 px it only shortens the last entries, and at 1000 px a pill with two entries keeps every word. From 640 to 800 px, with motion on, the two chips stay apart in every frame as an entry leaves or arrives. It draws in Liberation Sans from `pdfjs-dist`; Arabic, Hebrew and CJK text comes from the host's fonts. It stays on loopback and stops what it started.
+
+```bash
+node --test scripts/perf/activity-row.browser.test.mjs
+OPENCHAMBER_TEST_CHROME=/path/to/chrome node --test scripts/perf/activity-row.browser.test.mjs
+```
+
+It skips without Chrome and fails on an explicit invalid Chrome path.
 
 ## Background commands strip regression
 
@@ -1690,6 +1808,11 @@ The measurement rules are in `.agents/skills/performance-engineering/SKILL.md`, 
 | `metrics.mjs` | Metric derivations shared by the profilers: growth rates, percentiles, long-task, frame-budget, windowed longest-task, trace-event and per-thread summaries. |
 | `process-cpu.mjs` | CPU per process from cumulative counters: Chrome through browser-level `SystemInfo`, the server and its OpenCode child through `ps`. Context switches (wakes) and idle wakeups per process from macOS `top`, read around the measured window. Unresolved processes are reported as missing, never as zero. |
 | `fixture-provider.mjs` | Deterministic OpenAI-compatible provider: one fixed document at a rate chosen by model name. A prompt from `fixture-conversations.mjs` gets that conversation's scripted answer instead. |
+| `load-agents.mjs` | Keeps lead sessions with subagents working against the fixture provider until stopped. |
+| `load-capture.mjs` | Records a stand's event stream and status reads. |
+| `load-replay.mjs` | Replays that recording, and starts and ends extra turns. |
+| `dist-proxy.mjs` | Serves one build in front of a running stand, with the replay. |
+| `load-analysis.mjs` | Long tasks and their causes from a `profile:load` trace. |
 | `fixture-conversations.mjs` | Scripted conversations keyed by prompt, with tool steps OpenCode runs for real, and the scratch project files they edit. `scripts/design/shots.mjs` seeds its sessions from them; no perf scenario sends these prompts. |
 | `seed-long-session.mjs` | Builds a long session (default 120 turns) through the `openchamber session` CLI and the fixture provider's seeding models. |
 | `aggregate-runs.mjs` | Median, p95, min and max per metric over repeated single-run captures, excluding runs whose validity flags say they measured nothing. |
@@ -1698,6 +1821,7 @@ The measurement rules are in `.agents/skills/performance-engineering/SKILL.md`, 
 | `cpu-profile.mjs` | Aggregates `Profiler.stop()` output into self time per function. |
 | `idle-probe.mjs` | Page-side instrumentation installed before application code runs; attributes scheduled work to the call site that scheduled it. Must never change observable behaviour. |
 | `scenario.mjs` | Shared scenario setup: sidebar expansion and waiting until the app is ready and quiet. Setup always runs before the measured window. |
+| `motion-probe.mjs` | The page-side recorder of `profile:chat-motion` and its analysis. |
 | `animation-fixture.html` | Isolated animation variants for `profile:animation`. |
 | `isolated-server.mjs` | `profile:serve`, and the server, fixture, seed-restore and bundle-check functions `profile:compare` uses. Strips `OPENCHAMBER_*`, `OPENCODE_*` and `ELECTRON_*` from every child it starts. |
 | `render-probe.mjs` | Page-side render attribution: React commit hook, store probe, DOM mutations per region; its summary and report. Must never change observable behaviour. |

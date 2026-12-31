@@ -16,7 +16,6 @@ interface RateLimitHeaders {
 type RateLimitResult = RateLimitHeaders & (
   { allowed: true } | { allowed: false; retryAfter: number; locked: true }
 );
-const hasErrorDetails = (value: unknown): value is { message?: unknown } => value != null;
 
 const RATE_LIMIT_WINDOW_MS = 5 * 60 * 1000;
 const RATE_LIMIT_MAX_ATTEMPTS = Number(process.env.OPENCHAMBER_RATE_LIMIT_MAX_ATTEMPTS) || 10;
@@ -27,49 +26,17 @@ const RATE_LIMIT_NO_IP_MAX_ATTEMPTS = Number(process.env.OPENCHAMBER_RATE_LIMIT_
 const loginRateLimiter = new Map<string, RateLimitRecord>();
 let rateLimitCleanupTimer: ReturnType<typeof setInterval> | null = null;
 
-const rateLimitLocks = new Map<string, Promise<boolean>>();
-
 const getRateLimitKey = (req: Request) => rateLimitKey(req, 'rate-limit:no-ip');
 
-const getRateLimitConfig = (key: string) => {
-  if (key === 'rate-limit:no-ip') {
-    return {
-      maxAttempts: RATE_LIMIT_NO_IP_MAX_ATTEMPTS,
-      windowMs: RATE_LIMIT_WINDOW_MS
-    };
-  }
-  return {
-    maxAttempts: RATE_LIMIT_MAX_ATTEMPTS,
-    windowMs: RATE_LIMIT_WINDOW_MS
-  };
-};
-
-const acquireRateLimitLock = async (key: string) => {
-  const prev = rateLimitLocks.get(key) || Promise.resolve();
-  const curr = prev.then(() => rateLimitLocks.delete(key));
-  rateLimitLocks.set(key, curr);
-  await curr;
-};
+const maxAttemptsFor = (key: string) => (key === 'rate-limit:no-ip' ? RATE_LIMIT_NO_IP_MAX_ATTEMPTS : RATE_LIMIT_MAX_ATTEMPTS);
 
 const checkRateLimit = async (req: Request): Promise<RateLimitResult> => {
   const key = getRateLimitKey(req);
-  await acquireRateLimitLock(key);
 
   const now = Date.now();
-  const { maxAttempts } = getRateLimitConfig(key);
+  const maxAttempts = maxAttemptsFor(key);
 
-  let record;
-  try {
-    record = loginRateLimiter.get(key);
-  } catch (err) {
-      console.error('[RateLimit] Failed to get record', { key, error: hasErrorDetails(err) ? err.message : undefined });
-    return {
-      allowed: true,
-      limit: maxAttempts,
-      remaining: maxAttempts,
-      reset: Math.ceil((now + RATE_LIMIT_WINDOW_MS) / 1000)
-    };
-  }
+  const record = loginRateLimiter.get(key);
 
   if (record?.lockedUntil && now < record.lockedUntil) {
     return {
@@ -83,11 +50,7 @@ const checkRateLimit = async (req: Request): Promise<RateLimitResult> => {
   }
 
   if (record?.lockedUntil && now >= record.lockedUntil) {
-    try {
-      loginRateLimiter.delete(key);
-    } catch (err) {
-      console.error('[RateLimit] Failed to delete expired record', { key, error: hasErrorDetails(err) ? err.message : undefined });
-    }
+    loginRateLimiter.delete(key);
   }
 
   if (!record || now - record.lastAttempt > RATE_LIMIT_WINDOW_MS) {
@@ -101,11 +64,7 @@ const checkRateLimit = async (req: Request): Promise<RateLimitResult> => {
 
   if (record.count >= maxAttempts) {
     const lockedUntil = now + RATE_LIMIT_LOCKOUT_MS;
-    try {
-      loginRateLimiter.set(key, { count: record.count + 1, lastAttempt: now, lockedUntil });
-    } catch (err) {
-      console.error('[RateLimit] Failed to set lockout', { key, error: hasErrorDetails(err) ? err.message : undefined });
-    }
+    loginRateLimiter.set(key, { count: record.count + 1, lastAttempt: now, lockedUntil });
     return {
       allowed: false,
       retryAfter: Math.ceil(RATE_LIMIT_LOCKOUT_MS / 1000),
@@ -128,36 +87,18 @@ const checkRateLimit = async (req: Request): Promise<RateLimitResult> => {
 
 export const recordFailedAttempt = async (req: Request) => {
   const key = getRateLimitKey(req);
-  await acquireRateLimitLock(key);
 
   const now = Date.now();
   const record = loginRateLimiter.get(key);
 
-  if (!record || now - record.lastAttempt > RATE_LIMIT_WINDOW_MS) {
-    try {
-      loginRateLimiter.set(key, { count: 1, lastAttempt: now });
-    } catch (err) {
-      console.error('[RateLimit] Failed to record attempt', { key, error: hasErrorDetails(err) ? err.message : undefined });
-    }
-  } else {
-    const newCount = record.count + 1;
-    try {
-      loginRateLimiter.set(key, { count: newCount, lastAttempt: now });
-    } catch (err) {
-      console.error('[RateLimit] Failed to record attempt', { key, error: hasErrorDetails(err) ? err.message : undefined });
-    }
-  }
+  const expired = !record || now - record.lastAttempt > RATE_LIMIT_WINDOW_MS;
+  loginRateLimiter.set(key, { count: expired ? 1 : record.count + 1, lastAttempt: now });
 };
 
 export const clearRateLimit = async (req: Request) => {
   const key = getRateLimitKey(req);
-  await acquireRateLimitLock(key);
 
-  try {
-    loginRateLimiter.delete(key);
-  } catch (err) {
-    console.error('[RateLimit] Failed to clear', { key, error: hasErrorDetails(err) ? err.message : undefined });
-  }
+  loginRateLimiter.delete(key);
 };
 
 const cleanupRateLimitRecords = () => {
@@ -166,11 +107,7 @@ const cleanupRateLimitRecords = () => {
     const isExpired = record.lockedUntil && now >= record.lockedUntil;
     const isStale = now - record.lastAttempt > RATE_LIMIT_CLEANUP_MS;
     if (isExpired || isStale) {
-      try {
-        loginRateLimiter.delete(key);
-      } catch (err) {
-        console.error('[RateLimit] Cleanup failed', { key, error: hasErrorDetails(err) ? err.message : undefined });
-      }
+      loginRateLimiter.delete(key);
     }
   }
 };

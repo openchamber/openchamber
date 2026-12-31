@@ -3,10 +3,15 @@ import { lstatSync, readFileSync, readdirSync, realpathSync } from "node:fs"
 import { createRequire } from "node:module"
 import { basename, dirname, join, relative, resolve } from "node:path"
 
+// Linux gives each user a group of their own with the user's number, and Git
+// run under such a setup creates folders that group may write to.
+const writableByOthers = ({ mode, uid, gid }) =>
+  mode & 0o002 || (mode & 0o020 && !(process.platform === "linux" && gid === uid))
+
 function owned(path, directory) {
   const stat = lstatSync(path)
   if (!(directory ? stat.isDirectory() : stat.isFile()) || stat.uid !== process.getuid() ||
-      stat.mode & 0o022 || realpathSync(path) !== path) throw new Error("unsafe worktree metadata")
+      writableByOthers(stat) || realpathSync(path) !== path) throw new Error("unsafe worktree metadata")
   return stat
 }
 
@@ -40,6 +45,21 @@ export function repository(checkout) {
   owned(main, true)
   const { dev, ino, birthtimeMs } = owned(common, true)
   return { main, linked, identity: [common, dev, ino, birthtimeMs] }
+}
+
+/** The other checkouts of this repository, the main one first. */
+export function otherCheckouts({ main, linked }, checkout) {
+  const registry = join(main, ".git/worktrees")
+  const names = lstatSync(registry, { throwIfNoEntry: false }) ? readdirSync(registry) : []
+  const registered = names.flatMap(name => {
+    try {
+      const path = dirname(pointer(join(registry, name, "gitdir")))
+      return repository(path).main === main ? [path] : []
+    } catch {
+      return [] // A removed or foreign worktree has nothing to offer.
+    }
+  })
+  return [...(linked ? [main] : []), ...registered.filter(path => path !== checkout)]
 }
 
 // A lockfile alone misses local edits in installed packages. Hash the actual

@@ -29,7 +29,7 @@ import { filterVisibleParts, normalizeParts } from './message/partUtils';
 import { normalizeUserDisplayParts } from './message/normalizeUserDisplayParts';
 import { useSourceControlDescriptorOf } from '@/lib/source-control/providers/registry';
 import { hasVisibleUserMessageContent, isHiddenUserMessage } from './message/hiddenUserMessage';
-import { flattenAssistantTextParts, flattenUserTextParts } from '@/lib/messages/messageText';
+import { flattenAssistantTextParts } from '@/lib/messages/messageText';
 import { assistantErrorNotice } from '@/lib/messages/assistantError';
 import { getProviderModelDisplayName } from '@/lib/modelDisplay';
 import { lazyWithChunkRecovery } from '@/lib/chunkLoadRecovery';
@@ -42,6 +42,7 @@ import { areOptionalRenderRelevantMessagesEqual, areRenderRelevantMessagesEqual,
 import type { ReviewTransferDirection } from '@/lib/reviewFlow';
 import { toast } from 'sonner';
 import { useCopyMessageLink } from './message/useCopyMessageLink';
+import { useCopyConfirmation } from './useCopyConfirmation';
 import { useI18n } from '@/lib/i18n';
 import { useSnippetsStore } from '@/stores/useSnippetsStore';
 import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
@@ -56,7 +57,7 @@ import { useMessageSelectionEntry } from './messageSelection/useMessageSelection
 import { useShownSteerWait } from '@/hooks/useShownSteerWait';
 import { SteerWaitOutline } from './message/SteerWaitOutline';
 import { useConsumeUserAnimation, useExpandedTools, useHasEverStreamedMessage, useStartedStreamingHeader, useStickyDisplayValue } from '@/hooks/useChatMessagePresentation';
-import { afterDelay } from '@/lib/timing/afterDelay';
+import { useTransientFlag } from '@/hooks/useTransientFlag';
 import { onNextFrame } from '@/lib/timing/onNextFrame';
 
 const ToolOutputDialog = lazyWithChunkRecovery(() => import('./message/ToolOutputDialog'));
@@ -112,8 +113,8 @@ const ChatMessage: React.FC<ChatMessageProps> = ({
     const providers = useConfigStore((state) => state.providers);
     const showReasoningTraces = useUIStore((state) => state.showReasoningTraces);
 
-    const [copiedCode, setCopiedCode] = React.useState<string | null>(null);
-    const [copiedMessage, setCopiedMessage] = React.useState(false);
+    const { copied: copiedCode, confirm: confirmCopiedCode } = useCopyConfirmation();
+    const [copiedMessage, confirmCopiedMessage] = useTransientFlag();
     const handleCopyLink = useCopyMessageLink(message.info.sessionID, message.info.id);
     const sliceBounds = slice ? `${sliceName ?? ''}-${slice.to?.partId ?? ''}:${slice.to?.offset ?? ''}` : '';
     const { expandedTools, toggleTool: handleToggleTool } = useExpandedTools(message.info.id, sliceBounds);
@@ -357,10 +358,9 @@ const ChatMessage: React.FC<ChatMessageProps> = ({
             if (!result.ok) {
                 return;
             }
-            setCopiedCode(code);
-            afterDelay(2000, () => setCopiedCode(null));
+            confirmCopiedCode(code);
         });
-    }, []);
+    }, [confirmCopiedCode]);
 
     const headerVariantRaw = !isUser
         ? ((message.info.role === 'assistant' ? message.info.variant?.trim() : undefined) || turnGroupingContext?.assistantVariant)
@@ -386,7 +386,7 @@ const ChatMessage: React.FC<ChatMessageProps> = ({
 
     const messageTextContent = React.useMemo(() => {
         if (isUser) {
-            return flattenUserTextParts(visibleParts);
+            return flattenAssistantTextParts(visibleParts);
         }
 
         const text = flattenAssistantTextParts(visibleParts);
@@ -416,11 +416,10 @@ const ChatMessage: React.FC<ChatMessageProps> = ({
             return false;
         }
         if (isUser) {
-            setCopiedMessage(true);
-            afterDelay(2000, () => setCopiedMessage(false));
+            confirmCopiedMessage();
         }
         return true;
-    }, [isUser, messageTextContent]);
+    }, [confirmCopiedMessage, isUser, messageTextContent]);
 
     const columnDirectory = useChatColumnSession()?.directory;
     const handleSaveAsSnippet = React.useCallback(() => {

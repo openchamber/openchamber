@@ -1,0 +1,12 @@
+import { expect, test } from 'bun:test';
+import { retry } from './retry.js';
+
+test('returns the first success', async () => {
+  let calls = 0;
+  const value = await retry(() => { calls += 1; if (calls < 3) throw new Error('busy'); return 'ok'; }, { delay: 1 });
+  expect(value).toBe('ok');
+  expect(calls).toBe(3);
+});
+test('throws the last error', async () => {
+  await expect(retry(() => { throw new Error('down'); }, { attempts: 2, delay: 1 })).rejects.toThrow('down');
+});

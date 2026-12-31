@@ -42,7 +42,7 @@ const CLOSE_MESSAGES = new Map<number, string>([
 ]);
 
 const ACK_THRESHOLD_BYTES = 16 * 1024;
-const ACK_DELAY_MS = 10;
+const ACK_KEEPALIVE_MS = 40_000;
 const ABORT_DELIVERY_MS = 30_000;
 const ABORT_POLL_MS = 20;
 const RETIRE_CLOSE_CODE = 1000;
@@ -87,16 +87,7 @@ export interface RelayTunnelClientOptions {
   appVersion: string;
   platform: string;
   createWireSocket?: (url: string) => TunnelWireSocket;
-  helloRetryMs?: number;
-  helloTimeoutMs?: number;
-  pingIntervalMs?: number;
-  pingTimeoutMs?: number;
-  batchWindowMs?: number;
   abortDeliveryMs?: number;
-  batch?: boolean;
-  flowControl?: boolean;
-  reconnectBaseDelayMs?: number;
-  reconnectMaxDelayMs?: number;
 }
 
 type ChannelWaiter = {
@@ -105,14 +96,13 @@ type ChannelWaiter = {
 };
 
 export const createRelayTunnelClient = (options: RelayTunnelClientOptions) => {
-  const helloRetryMs = options.helloRetryMs ?? 1_000;
-  const helloTimeoutMs = options.helloTimeoutMs ?? 30_000;
-  const pingIntervalMs = options.pingIntervalMs ?? 30_000;
-  const pingTimeoutMs = options.pingTimeoutMs ?? 15_000;
+  const helloRetryMs = 1_000;
+  const helloTimeoutMs = 30_000;
+  const pingIntervalMs = 35_000;
+  const pingTimeoutMs = 15_000;
   const abortDeliveryMs = options.abortDeliveryMs ?? ABORT_DELIVERY_MS;
-  const advertiseBatch = options.batch !== false;
-  const reconnectBaseDelayMs = options.reconnectBaseDelayMs ?? 1_000;
-  const reconnectMaxDelayMs = options.reconnectMaxDelayMs ?? 30_000;
+  const reconnectBaseDelayMs = 1_000;
+  const reconnectMaxDelayMs = 30_000;
   const createWire = options.createWireSocket ?? openRelayWire;
 
   let closed = false;
@@ -233,7 +223,7 @@ export const createRelayTunnelClient = (options: RelayTunnelClientOptions) => {
 
     let handshake: ClientHandshake;
     try {
-      handshake = await createClientHandshake(options.hostEncPubJwk, { batch: advertiseBatch, flowControl: options.flowControl });
+      handshake = await createClientHandshake(options.hostEncPubJwk);
     } catch (error) {
       failAttempt(toError(error), true);
       return;
@@ -252,7 +242,7 @@ export const createRelayTunnelClient = (options: RelayTunnelClientOptions) => {
     let settled = false;
     let helloInterval: ReturnType<typeof setInterval> | null = null;
     let helloDeadline: ReturnType<typeof setTimeout> | null = null;
-    let pingTimer: ReturnType<typeof setInterval> | null = null;
+    let pingTimer: ReturnType<typeof setTimeout> | null = null;
     let pongDeadline: ReturnType<typeof setTimeout> | null = null;
     let recvChain: Promise<void> = Promise.resolve();
     let channel: ActiveChannel | null = null;
@@ -261,18 +251,16 @@ export const createRelayTunnelClient = (options: RelayTunnelClientOptions) => {
     let flowControlNegotiated = false;
     let receivedBytes = 0;
     let acknowledgedBytes = 0;
-    let ackTimer: ReturnType<typeof setTimeout> | null = null;
+    let lastSentAt = Date.now();
     let batcher: ReturnType<typeof createOutboundFrameBatcher> | null = null;
     let lastReceivedAt = Date.now();
 
     const cleanupTimers = () => {
-      if (ackTimer !== null) clearTimeout(ackTimer);
-      ackTimer = null;
       if (helloInterval !== null) clearInterval(helloInterval);
       helloInterval = null;
       if (helloDeadline !== null) clearTimeout(helloDeadline);
       helloDeadline = null;
-      if (pingTimer !== null) clearInterval(pingTimer);
+      if (pingTimer !== null) clearTimeout(pingTimer);
       pingTimer = null;
       if (pongDeadline !== null) clearTimeout(pongDeadline);
       pongDeadline = null;
@@ -337,6 +325,7 @@ export const createRelayTunnelClient = (options: RelayTunnelClientOptions) => {
             try {
               const encrypted = await established.encryptor.encrypt(plaintext);
               if (channelObj.dead) return;
+              lastSentAt = Date.now();
               wire.send(encrypted);
               wireWritten += encrypted.length;
             } finally {
@@ -356,7 +345,7 @@ export const createRelayTunnelClient = (options: RelayTunnelClientOptions) => {
         void pumpOutbox();
       };
       const localBatcher = batch
-        ? createOutboundFrameBatcher({ windowMs: options.batchWindowMs ?? DEFAULT_BATCH_WINDOW_MS, sendBatch: (frames) => sendFrames(frames, true) })
+        ? createOutboundFrameBatcher({ windowMs: DEFAULT_BATCH_WINDOW_MS, defer: setImmediate, sendBatch: (frames) => sendFrames(frames, true) })
         : null;
       batcher = localBatcher;
       const wireFlushed = () => wireWritten - (wire.bufferedAmount ?? 0);
@@ -405,8 +394,11 @@ export const createRelayTunnelClient = (options: RelayTunnelClientOptions) => {
       lastReceivedAt = Date.now();
       setStatus({ state: 'connected' });
       resolveWaiters(channelObj);
-      pingTimer = setInterval(() => {
-        if (Date.now() - lastReceivedAt < pingIntervalMs) return;
+      const watchSilence = () => {
+        const silentMs = Date.now() - lastReceivedAt;
+        pingTimer = setTimeout(watchSilence, silentMs > 0 && silentMs < pingIntervalMs ? pingIntervalMs - silentMs : pingIntervalMs);
+        pingTimer.unref?.();
+        if (silentMs < pingIntervalMs) return;
         channelObj.send(encodeTunnelFrame(TunnelFrameType.Ping, 0, EMPTY_PAYLOAD));
         if (pongDeadline === null) {
           pongDeadline = setTimeout(() => {
@@ -415,13 +407,11 @@ export const createRelayTunnelClient = (options: RelayTunnelClientOptions) => {
           }, pingTimeoutMs);
           pongDeadline.unref?.();
         }
-      }, pingIntervalMs);
-      pingTimer.unref?.();
+      };
+      watchSilence();
     };
 
     const acknowledgeDelivery = () => {
-      if (ackTimer !== null) clearTimeout(ackTimer);
-      ackTimer = null;
       if (!channel || channel.dead || receivedBytes === acknowledgedBytes) return;
       acknowledgedBytes = receivedBytes;
       channel.send(encodeTunnelFrame(TunnelFrameType.DeliveryAck, 0, encodeDeliveryAck(receivedBytes)));
@@ -441,7 +431,6 @@ export const createRelayTunnelClient = (options: RelayTunnelClientOptions) => {
       }
       if (flowControlNegotiated && frame.streamId !== 0) {
         receivedBytes += plaintext.length;
-        if (ackTimer === null) ackTimer = setTimeout(acknowledgeDelivery, ACK_DELAY_MS);
       }
       lastReceivedAt = Date.now();
       if (pongDeadline !== null) clearTimeout(pongDeadline);
@@ -525,7 +514,8 @@ export const createRelayTunnelClient = (options: RelayTunnelClientOptions) => {
             if (settled || generation !== attemptGeneration || currentChannel.dead) return;
             handleTunnelFrame(currentChannel, frame);
           }
-          if (flowControlNegotiated && receivedBytes - acknowledgedBytes >= ACK_THRESHOLD_BYTES) acknowledgeDelivery();
+          if (!flowControlNegotiated) return;
+          if (receivedBytes - acknowledgedBytes >= ACK_THRESHOLD_BYTES || Date.now() - lastSentAt >= ACK_KEEPALIVE_MS) acknowledgeDelivery();
         })
         .catch((error) => failAttemptLocal(toError(error)));
     };

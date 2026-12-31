@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test';
+import { existsSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -190,6 +191,49 @@ describe('createThemeFolderWatch', () => {
     finish(['new.json']);
     await checking;
     expect(changes).toEqual([]);
+    expect(clock.jobs.size).toBe(0);
+  });
+
+  test('a missing themes folder waits on its parent instead of polling, and is watched once it appears', async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'oc-theme-parent-'));
+    const dataDir = path.join(root, 'data');
+    const themesDir = path.join(dataDir, 'themes');
+    const clock = folderWatchHarness();
+    const changes = [];
+    let reads = 0;
+    const fsWatch = (folder, options, listener) => {
+      if (!existsSync(folder)) throw Object.assign(new Error('missing'), { code: 'ENOENT' });
+      return clock.fsWatch(folder, options, listener);
+    };
+    const open = () => clock.watchers.filter((watcher) => !watcher.closed);
+    const watch = createThemeFolderWatch({
+      fsPromises: { ...fs, readdir: (...args) => { reads++; return fs.readdir(...args); } },
+      path, themesDir, onChange: () => changes.push('changed'), fsWatch, timers: clock.timers,
+    });
+    cleanups.push(async () => {
+      watch.stop();
+      await fs.rm(root, { recursive: true, force: true });
+    });
+    await watch.ready;
+
+    expect(open().map((watcher) => watcher.root)).toEqual([root]);
+    await clock.advance(29_000);
+    expect(reads).toBe(1);
+
+    await fs.mkdir(dataDir);
+    open()[0].signal();
+    await clock.advance(1000);
+    expect(open().map((watcher) => watcher.root)).toEqual([dataDir]);
+
+    await fs.mkdir(themesDir);
+    await fs.writeFile(path.join(themesDir, 'first.json'), '{}');
+    open()[0].signal();
+    await clock.advance(3000);
+    expect(changes).toEqual(['changed']);
+    expect(open().map((watcher) => watcher.root)).toEqual([themesDir]);
+
+    watch.stop();
+    expect(open()).toEqual([]);
     expect(clock.jobs.size).toBe(0);
   });
 });

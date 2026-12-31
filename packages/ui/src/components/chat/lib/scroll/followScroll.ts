@@ -46,10 +46,10 @@ export const aimWaitingPageReveal = (
     return { target, reachesEnd: end - target <= TIMELINE_FOLLOW_REARM_THRESHOLD_PX && shownAtEnd };
 };
 
+export const isAtRestEnd = (node: HTMLElement): boolean => node.scrollHeight - node.clientHeight - node.scrollTop <= 1;
+
 export const pinEndAtRest = (node: HTMLElement): void => {
-    const end = node.scrollHeight - node.clientHeight;
-    if (end - node.scrollTop <= 1) return;
-    node.scrollTop = end;
+    if (!isAtRestEnd(node)) node.scrollTop = node.scrollHeight - node.clientHeight;
 };
 
 export const pinEndOnEntry = (node: HTMLElement, liveFollow: { readonly passStop: () => void } | null): void => {

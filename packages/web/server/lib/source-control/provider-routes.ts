@@ -592,8 +592,6 @@ export function registerProviderRoutes(app: Router, {
       } catch (error) {
         const lockResponse = sendAuthStorageError(res, error);
         if (lockResponse) return lockResponse;
-        const answered = sendProviderResponse(res, error);
-        if (answered) return answered;
         const kind = impl ? impl.classifyFailure(error) : 'provider-error';
         return res.status(errorStatus(kind)).json({ error: routeError(error)?.message || `Failed to save ${label} SSH URL` });
       }

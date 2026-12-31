@@ -122,7 +122,7 @@ function ReceivedViewer({ receivedId, onAddedToChat, canAddToChat = true }: Pane
     },
   });
   if (takesAnswer) actions.push({
-    icon: 'edit', label: t('chat.sharedPage.panel.answer'), variant: 'default',
+    icon: 'edit', label: t('chat.sharedPage.panel.answer'), variant: 'outline',
     disabled: !html, onClick: () => focusAnswer.current?.(),
   });
   else if (page.answer) actions.push({

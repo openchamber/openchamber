@@ -126,6 +126,10 @@ describe('isAppLinkUrl', () => {
     expect(isAppLinkUrl('chrome://settings')).toBe(false);
     expect(isAppLinkUrl('devtools://devtools/bundled/inspector.html')).toBe(false);
     expect(isAppLinkUrl('ms-msdt:/id%20PCWDiagnostic')).toBe(false);
+    expect(isAppLinkUrl('ms-officecmd:ofe|u|https://example.test/doc.docx')).toBe(false);
+    expect(isAppLinkUrl('smb://files.example.test/share')).toBe(false);
+    expect(isAppLinkUrl('cifs://files.example.test/share')).toBe(false);
+    expect(isAppLinkUrl(' SMB://files.example.test/share')).toBe(false);
     expect(isAppLinkUrl('search-ms:query=report')).toBe(false);
     expect(isAppLinkUrl('search:query=report&crumb=location:C%3A')).toBe(false);
     expect(isAppLinkUrl('shell:AppsFolder')).toBe(false);

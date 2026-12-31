@@ -1,12 +1,12 @@
 import React from 'react';
 
-import { Button } from '@/components/ui/button';
+import { BusyButton } from '@/components/sections/BusyButton';
 import { usePhoneNotifications } from '@/lib/account/phoneNotifications';
 import { useI18n } from '@/lib/i18n';
 
 export const PhoneNotificationsRow: React.FC = () => {
   const { t } = useI18n();
-  const { state, turnOn } = usePhoneNotifications(true);
+  const { state, turnOn } = usePhoneNotifications();
   const [busy, setBusy] = React.useState(false);
   if (state === null || state === 'on') return null;
   const press = async () => {
@@ -20,9 +20,9 @@ export const PhoneNotificationsRow: React.FC = () => {
         {state === 'blocked' ? t('settings.account.notifications.blocked') : t('settings.account.notifications.off')}
       </p>
       {state === 'blocked' ? null : (
-        <Button size="sm" variant="ghost" className="shrink-0" onClick={() => void press()} disabled={busy}>
+        <BusyButton size="sm" variant="ghost" className="shrink-0" onClick={() => void press()} busy={busy}>
           {t('settings.account.notifications.turnOn')}
-        </Button>
+        </BusyButton>
       )}
     </div>
   );

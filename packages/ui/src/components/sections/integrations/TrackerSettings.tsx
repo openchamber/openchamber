@@ -1,5 +1,6 @@
 import React from 'react';
-import { Button } from '@/components/ui/button';
+import { Button, ButtonFeedback } from '@/components/ui/button';
+import { BusyButton } from '@/components/sections/BusyButton';
 import { Input } from '@/components/ui/input';
 import { toast } from '@/components/ui';
 import { GuestIcon } from '@/components/layout/GuestRailIcon';
@@ -80,7 +81,7 @@ export const TrackerSettings: React.FC<TrackerSettingsProps> = ({ descriptor, ex
   const refreshTrackerStatus = useTrackerAuthStore((state) => state.refreshStatus);
   const setTrackerStatus = useTrackerAuthStore((state) => state.setStatus);
   const iconSrc = React.useMemo(
-    () => (extension ? guestPackageIconSrc(extension.guest.id, extension.guest.icon, getRuntimeUrlResolver().authenticatedAsset) ?? undefined : undefined),
+    () => (extension ? guestPackageIconSrc(extension.guest.id, extension.guest.icon, getRuntimeUrlResolver().authenticatedAsset) : undefined),
     [extension],
   );
 
@@ -342,7 +343,7 @@ export const TrackerSettings: React.FC<TrackerSettingsProps> = ({ descriptor, ex
   const expanded = isWaiting || open;
   const settingsItem = `integrations.${providerId}`;
   const showForms = Boolean(extension) && (!connected || (capabilities.multipleAccounts && adding) || reconnectFor !== null);
-  const fieldClass = 'h-8 min-w-0 flex-1 rounded-md px-3';
+  const fieldClass = 'min-w-0 flex-1';
 
   const connectForms = showForms ? (
     <div className="space-y-3">
@@ -386,8 +387,9 @@ export const TrackerSettings: React.FC<TrackerSettingsProps> = ({ descriptor, ex
             >
               <Input value={connect.redirectUri} readOnly className={fieldClass} />
               <Button type="button" size="sm" variant="outline" onClick={() => void copyRedirect()}>
-                {copied ? t('settings.integrations.tracker.actions.copied') : t('settings.integrations.tracker.actions.copyRedirect')}
+                <ButtonFeedback state={copied ? 'success' : null}>{t('settings.integrations.tracker.actions.copyRedirect')}</ButtonFeedback>
               </Button>
+              <span role="status" className="sr-only">{copied ? t('settings.remoteInstances.clientAuth.actions.copied') : ''}</span>
             </SettingsStackedField>
           ) : null}
         </>
@@ -453,34 +455,34 @@ export const TrackerSettings: React.FC<TrackerSettingsProps> = ({ descriptor, ex
   const connectButtons = (
     <div className="flex flex-wrap items-center gap-2">
       {showForms ? (
-        <Button
+        <BusyButton
           type="button"
           size="sm"
           variant="default"
           onClick={() => void (formMethod === 'token' ? connectToken() : startConnect())}
-          disabled={isBusy || isWaiting || (isLoading && !hasChecked)}
+          busy={isBusy}
+          disabled={isWaiting || (isLoading && !hasChecked)}
         >
-          {isBusy ? <Icon name="loader-4" className="size-3.5 animate-spin" /> : null}
           {t(copy.connect, { provider })}
-        </Button>
+        </BusyButton>
       ) : null}
       {!extension && takesOauth && !connected ? (
-        <Button type="button" size="sm" variant="default" onClick={() => void startConnect()} disabled={isBusy || isWaiting || (isLoading && !hasChecked)}>
-          {isBusy ? <Icon name="loader-4" className="size-3.5 animate-spin" /> : null}
+        <BusyButton type="button" size="sm" variant="default" onClick={() => void startConnect()} busy={isBusy} disabled={isWaiting || (isLoading && !hasChecked)}>
           {t(copy.connect, { provider })}
-        </Button>
+        </BusyButton>
       ) : null}
       {connected && capabilities.multipleAccounts && canConnect && !showForms ? (
-        <Button
+        <BusyButton
           type="button"
           size="sm"
           variant="outline"
           onClick={addAccount}
-          disabled={isBusy || isWaiting}
+          busy={isBusy}
+          disabled={isWaiting}
           data-settings-item={`${settingsItem}.add-workspace`}
         >
           {t(copy.addAccount, { provider })}
-        </Button>
+        </BusyButton>
       ) : null}
       {connected && showForms ? (
         <Button type="button" size="sm" variant="ghost" onClick={cancelSignIn} disabled={isBusy}>
@@ -488,9 +490,9 @@ export const TrackerSettings: React.FC<TrackerSettingsProps> = ({ descriptor, ex
         </Button>
       ) : null}
       {removable ? (
-        <Button type="button" size="sm" variant="destructive" onClick={() => void disconnect()} disabled={isBusy}>
+        <BusyButton type="button" size="sm" variant="destructive" onClick={() => void disconnect()} busy={isBusy}>
           {t(copy.disconnect)}
-        </Button>
+        </BusyButton>
       ) : null}
     </div>
   );
@@ -548,9 +550,9 @@ export const TrackerSettings: React.FC<TrackerSettingsProps> = ({ descriptor, ex
               <>
                 <p className="typography-meta text-muted-foreground">{attentionHealth.reason}</p>
                 {canConnect ? (
-                  <Button type="button" size="sm" variant="outline" onClick={() => reconnect(account?.id ?? writtenOff?.id)} disabled={isBusy || isWaiting}>
+                  <BusyButton type="button" size="sm" variant="outline" onClick={() => reconnect(account?.id ?? writtenOff?.id)} busy={isBusy} disabled={isWaiting}>
                     {t('settings.integrations.tracker.actions.reconnect')}
-                  </Button>
+                  </BusyButton>
                 ) : null}
               </>
             ) : null}
@@ -587,13 +589,13 @@ export const TrackerSettings: React.FC<TrackerSettingsProps> = ({ descriptor, ex
                         ) : null}
                       </div>
                       {entry.health ? (
-                        <Button type="button" size="sm" variant="outline" onClick={() => reconnect(entry.id)} disabled={isBusy || isWaiting}>
+                        <BusyButton type="button" size="sm" variant="outline" onClick={() => reconnect(entry.id)} busy={isBusy} disabled={isWaiting}>
                           {t('settings.integrations.tracker.actions.reconnect')}
-                        </Button>
+                        </BusyButton>
                       ) : null}
-                      <Button type="button" size="sm" variant="ghost" onClick={() => void activateAccount(entry.id)} disabled={isBusy || entry.status === 'invalid'}>
+                      <BusyButton type="button" size="sm" variant="ghost" onClick={() => void activateAccount(entry.id)} busy={isBusy} disabled={entry.status === 'invalid'}>
                         {t(copy.switchTo)}
-                      </Button>
+                      </BusyButton>
                     </div>
                   ))}
                 </div>

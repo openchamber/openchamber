@@ -21,11 +21,6 @@ afterEach(async () => {
 });
 
 describe('createChatsScope.contains', () => {
-  it('keeps a session created at the configured spelling', async () => {
-    const scope = createChatsScope('/home/me/chats');
-    expect(scope.contains('/home/me/chats/2026-11-19/session-a')).toBe(true);
-  });
-
   it('keeps a session whose directory was resolved past a symlinked home', async () => {
     const root = await createTemporaryRoot();
     const realChats = path.join(root, 'data', 'chats');

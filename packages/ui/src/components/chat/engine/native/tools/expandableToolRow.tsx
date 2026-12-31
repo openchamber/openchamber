@@ -13,6 +13,7 @@ import {
 } from '@/lib/opencode/tools';
 import { cn } from '@/lib/utils';
 import { dispatchRowExpand } from '../../../lib/scroll/timelineScrollIntent';
+import { toolChangeMetadata } from '../../../lib/toolChanges';
 import { isToolExpandedInCache, readExpandedToolsCache, writeExpandedToolsCache } from '../../../message/expandedToolsCache';
 import { scheduleDeferredToolBodyMount } from '../../../message/parts/toolRow/deferredExpandedContent';
 import { formatDuration } from '../../../message/parts/toolRow/formatDuration';
@@ -22,16 +23,16 @@ import { FOLD_DURATION_S, HeightMotion, prefersReducedMotion } from '../../heigh
 import { subtaskAgentLabel } from '../../../message/parts/toolRow/useOpenSubtask';
 import { parseDiffStats, parseWriteLineCount } from '../../../message/parts/toolRow/toolChangeSummary';
 import {
-    describeOpencodeRow, describeOpenChamberRow, getToolDescription, getToolDescriptionPath, toolDisplayName,
+    describeOpencodeRow, describeOpenChamberRow, getToolDescription, getToolDescriptionPath, toolRowName, toolStatusDetail,
 } from '../../../message/parts/toolRow/toolDescriptions';
-import { TOOL_PART_ERROR_CLASS, TOOL_ROW_DESCRIPTION_CLASS, TOOL_ROW_TITLE_CLASS } from '../../../message/parts/toolRow/toolRowStyles';
+import { TOOL_COMMAND_CLASS, TOOL_ICON_ACTION_CLASS, TOOL_PART_ERROR_CLASS, TOOL_ROW_DESCRIPTION_CLASS, TOOL_ROW_TITLE_CLASS } from '../../../message/parts/toolRow/toolRowStyles';
 import type { ToolPartProps, ToolRowContentProps, ToolStateWithMetadata } from '../../../message/parts/toolRow/types';
 import { createToolRowOpenActions } from '../../../message/parts/toolRow/useToolRowOpenActions';
 import { el, iconElement, syncAttribute, syncChildren, syncClass, syncText } from '../dom';
 import type { IslandHandle } from '../islandHub';
 import type { NativeContext, NativeView } from '../types';
 import {
-    busyTitle, DESCRIPTION_COLOR, ERROR_COLOR, fileIcon, ICON_ACTION_CLASS, ICON_COLOR,
+    busyTitle, DESCRIPTION_COLOR, ERROR_COLOR, fileIcon, ICON_COLOR,
     shellCallLabel, shellCommandSpan, syncColor, textSpan, TOOL_COLOR, toolDiffCount, toolIcon, toolPath,
 } from './toolDom';
 import { patchFiles } from './patchFiles';
@@ -135,12 +136,10 @@ export function createExpandableToolRow(input: ExpandableToolRowInput, context: 
     const busy = busyTitle(title);
     const duration = durationLabel();
     const timing = rowTiming();
-    const quick = el('button', ICON_ACTION_CLASS, { type: 'button' });
+    const quick = el('button', TOOL_ICON_ACTION_CLASS, { type: 'button' });
     quick.append(iconElement('external-link', 'h-3 w-3'));
-    syncColor(quick, ICON_COLOR);
-    const subtask = el('button', ICON_ACTION_CLASS, { type: 'button' });
+    const subtask = el('button', TOOL_ICON_ACTION_CLASS, { type: 'button' });
     subtask.append(iconElement('external-link', 'h-3 w-3'));
-    syncColor(subtask, ICON_COLOR);
     const label = textSpan();
     const descriptionOuter = el('div', cn('flex items-center gap-1 flex-1 min-w-0', TOOL_ROW_DESCRIPTION_CLASS));
     syncColor(descriptionOuter, DESCRIPTION_COLOR);
@@ -155,16 +154,16 @@ export function createExpandableToolRow(input: ExpandableToolRowInput, context: 
         singleClassName: cn('min-w-0 truncate whitespace-nowrap', TOOL_ROW_DESCRIPTION_CLASS),
         nested: true,
     });
-    const failureSeparator = el('span', 'flex-shrink-0 text-muted-foreground/60', { 'aria-hidden': 'true' });
+    const failureSeparator = el('span', 'flex-shrink-0 text-muted-foreground', { 'aria-hidden': 'true' });
     failureSeparator.textContent = '·';
     const failure = textSpan();
     const progress = textSpan();
     const diff = toolDiffCount();
     const writeDiff = toolDiffCount();
     const stopButton = el('button', cn(buttonVariants({
-        variant: 'ghost',
+        variant: 'destructive',
         size: 'xs',
-        className: '-my-0.5 flex-shrink-0 text-[var(--status-error)] hover:text-[var(--status-error)]',
+        className: '-my-0.5 flex-shrink-0',
     })), { type: 'button', 'data-slot': 'button', 'data-size': 'xs' });
     const stopText = document.createTextNode('');
     stopButton.append(iconElement('stop', 'size-3'), stopText);
@@ -177,7 +176,6 @@ export function createExpandableToolRow(input: ExpandableToolRowInput, context: 
     let current = input;
     let nextContext = context;
     let expanded = isToolExpandedInCache(input.part.messageID, input.part.id);
-    let manual = expanded;
     let motion: HeightMotion | undefined;
     let bodyReady = expanded;
     let cancelMount: (() => void) | undefined;
@@ -214,12 +212,6 @@ export function createExpandableToolRow(input: ExpandableToolRowInput, context: 
     };
     const controllerFallback = { host: element, onFailureChange: (failed: boolean) => onFailureChange('controller', failed) };
     const bodyFallback = { host: element, onFailureChange: (failed: boolean) => onFailureChange('body', failed) };
-    const pinOpen = () => {
-        if (manual) return;
-        manual = true;
-        const { messageID, id } = current.part;
-        writeExpandedToolsCache(messageID, readExpandedToolsCache(messageID).add(id));
-    };
     const moveScript = () => {
         if (!isExecuteTool(current.part.tool) || !body.isConnected || prefersReducedMotion()) return;
         if (motion) {
@@ -242,7 +234,6 @@ export function createExpandableToolRow(input: ExpandableToolRowInput, context: 
         });
     };
     const onToggle = () => {
-        manual = true;
         if (!expanded) dispatchRowExpand(element);
         expanded = !expanded;
         moveScript();
@@ -305,23 +296,22 @@ export function createExpandableToolRow(input: ExpandableToolRowInput, context: 
         const { start, end } = timing(part.id, state.time, isFinal);
         multi = isPatchTool(tool) && Array.isArray(metadata?.files) && metadata.files.length > 1;
         const script = scriptPresentation(part, directory, t, nextContext.agents);
-        const rowTool = script?.tool ?? (tool || part.tool);
-        const normalized = tool === part.tool ? part : { ...part, tool };
-        const descriptionPath = script ? null : getToolDescriptionPath(normalized, state, directory);
-        const plainDescription = script?.detail ?? getToolDescription(normalized, state, directory, t, nextContext.agents);
+        const descriptionPath = script ? null : getToolDescriptionPath(part, state, directory);
+        const plainDescription = script?.detail ?? getToolDescription(part, state, directory, t, nextContext.agents);
         const output = state.output;
         const guest = presentation ? renderGuestToolHeader(presentation, { input: toolInput, output, metadata }) : null;
-        const detail = guest?.subtitle ?? describeOpenChamberRow(normalized, toolInput, output, t)
+        const detail = guest?.subtitle ?? describeOpenChamberRow(part, toolInput, output, t)
             ?? describeOpencodeRow(part, plainDescription, t) ?? plainDescription;
-        const displayName = guest?.title ?? script?.title ?? toolDisplayName(rowTool, t);
+        const displayName = guest?.title ?? script?.title ?? toolRowName(part.tool, t);
         const inputDescription = descriptionString.safeParse(toolInput?.description).data;
         const justification = !guest?.subtitle && !isShellTool(tool) && !isPatchTool(tool)
             && !(descriptionPath && (isEditTool(tool) || isWriteTool(tool)))
             && inputDescription?.trim() ? inputDescription : undefined;
         const shellTitle = isShellTool(tool) && !guest?.subtitle ? shellTitleFromCallInput(toolInput) : undefined;
-        const failureDetail = script?.issue || (isError && !expanded ? current.failureReason : undefined);
+        const statusDetail = toolStatusDetail(part, t, script?.issue || (isError && !expanded ? current.failureReason : undefined));
+        const changes = toolChangeMetadata(part);
         action = createToolRowOpenActions({
-            part, normalizedPartTool: tool, input: toolInput, metadata, currentDirectory: directory, isTaskTool, onToggle,
+            part, normalizedPartTool: tool, input: toolInput, metadata: changes, currentDirectory: directory, isTaskTool, onToggle,
         }, nextContext.toolRows?.runtime ?? null, nextContext.toolRows?.mobileActions ?? null);
         stop = header?.stop?.onStop;
 
@@ -341,7 +331,7 @@ export function createExpandableToolRow(input: ExpandableToolRowInput, context: 
         const chosenIcon = multi ? patchIconNode : iconNode;
         syncClass(chosenIcon, `absolute inset-0 flex items-center justify-center transition-opacity ${iconOpacity}`);
         syncColor(chosenIcon, isError ? ERROR_COLOR : ICON_COLOR);
-        (multi ? patchIcon : icon).update(rowTool, presentation, nextContext.islands);
+        (multi ? patchIcon : icon).update(script?.tool ?? part.tool, presentation, nextContext.islands, Boolean(script));
         syncClass(chevronContainer, `absolute inset-0 transition-opacity flex items-center justify-center ${chevronOpacity}`);
         busy.update(isActive && !isError, cn(TOOL_ROW_TITLE_CLASS, 'flex-shrink-0', shellTitle && SHELL_DESCRIBED_NAME_CLASS), 300,
             nextContext.toolRows?.clockPaused || nextContext.toolRows?.callsAwaitingPermission?.has(part.callID));
@@ -392,7 +382,7 @@ export function createExpandableToolRow(input: ExpandableToolRowInput, context: 
                     shellLabel.sync(shellTitle, detail, expanded, TOOL_ROW_DESCRIPTION_CLASS, animate);
                     descriptions.push(shellLabel.node);
                 } else if (isShellTool(tool) && !guest?.subtitle) {
-                    shellDescription.sync(detail, cn('min-w-0 truncate', TOOL_ROW_DESCRIPTION_CLASS), TOOL_COLOR, detail, animate);
+                    shellDescription.sync(detail, cn('min-w-0 truncate', TOOL_ROW_DESCRIPTION_CLASS, TOOL_COMMAND_CLASS, '!leading-5 sm:!leading-6'), TOOL_COLOR, detail, animate);
                     descriptions.push(shellDescription.node);
                 } else {
                     description.sync(detail, cn('min-w-0 truncate', TOOL_ROW_DESCRIPTION_CLASS), TOOL_COLOR, detail, animate);
@@ -400,15 +390,15 @@ export function createExpandableToolRow(input: ExpandableToolRowInput, context: 
                 }
             }
             if (script?.running && !script.single) {
-                progress.sync(`${t('gitView.operation.state.running')} ×${script.running}`, 'shrink-0 text-[var(--status-info)]');
+                progress.sync(`${t('gitView.operation.state.running')} ×${script.running}`, 'oc-late-appear shrink-0 text-[var(--status-info)]');
                 descriptions.push(progress.node);
             }
-            if (failureDetail) {
+            if (statusDetail) {
                 if (justification || detail) descriptions.push(failureSeparator);
-                failure.sync(failureDetail, cn('max-w-[50%] flex-shrink-0 truncate text-[var(--status-error)]', TOOL_ROW_DESCRIPTION_CLASS), undefined, failureDetail);
+                failure.sync(statusDetail, cn('max-w-[50%] flex-shrink-0 truncate text-[var(--status-error)]', TOOL_ROW_DESCRIPTION_CLASS), undefined, statusDetail);
                 descriptions.push(failure.node);
             }
-            const stats = script || isEditTool(tool) || isPatchTool(tool) ? parseDiffStats(metadata) : null;
+            const stats = script || isEditTool(tool) || isPatchTool(tool) ? parseDiffStats(changes) : null;
             const write = isWriteTool(tool) ? parseWriteLineCount(toolInput) : null;
             if (stats) {
                 const counts = diff(stats.added, stats.removed);
@@ -437,7 +427,7 @@ export function createExpandableToolRow(input: ExpandableToolRowInput, context: 
         if (body.style.overflowAnchor !== 'none') body.style.overflowAnchor = 'none';
         if (bodyReady) {
             const react = <ToolBoundary part={part} context={nextContext} fallback={bodyFallback}>
-                <ExpandedToolIsland part={part} directory={directory} onToggle={onToggle} onInspect={pinOpen}
+                <ExpandedToolIsland part={part} directory={directory} onToggle={onToggle}
                     scriptSource={part !== current.part && isExecuteTool(current.part.tool) ? current.part : undefined}
                     onShowPopup={current.onShowPopup} presentation={presentation} headerActionsSlot={multi ? null : actionsSlot} />
             </ToolBoundary>;
@@ -472,15 +462,6 @@ export function createExpandableToolRow(input: ExpandableToolRowInput, context: 
     };
 
     function refresh() {
-        if (!manual && isExecuteTool(current.part.tool)) {
-            const state = current.part.state;
-            const live = state.status === 'running' && Array.isArray(state.metadata?.toolCalls) && state.metadata.toolCalls.length > 1;
-            if (live !== expanded) {
-                expanded = live;
-                moveScript();
-                bodyReady = live || !!motion;
-            }
-        }
         const resolver = nextContext.toolRows?.resolvePresentation;
         if (!displayParts || current.part !== snapshotPart || resolver !== presentationResolver) {
             displayParts = toolRowParts(current.part, readPresentation);
@@ -521,7 +502,6 @@ export function createExpandableToolRow(input: ExpandableToolRowInput, context: 
                 cancelMount = undefined;
                 motion?.finish();
                 expanded = isToolExpandedInCache(next.part.messageID, next.part.id);
-                manual = expanded;
                 bodyReady = expanded;
                 rowProps = undefined;
             }

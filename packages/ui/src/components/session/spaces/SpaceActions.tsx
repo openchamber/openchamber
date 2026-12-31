@@ -200,8 +200,8 @@ export const SpaceDeleteDialog: React.FC = () => {
   const buttons = (
     <div className="flex w-full justify-end gap-2">
       {shown.applicable ? <Button variant="outline" size="sm" className="me-auto" onClick={applyFirst}>{t('spaces.delete.applyFirst')}</Button> : null}
-      <Button variant="outline" size="sm" onClick={close}>{t('spaces.delete.cancel')}</Button>
-      <Button variant="destructive" size="sm" onClick={confirm}>{shown.unsaved ? t('spaces.delete.deleteAnyway') : t('spaces.delete.confirm')}</Button>
+      <Button variant="ghost" size="sm" onClick={close}>{t('spaces.delete.cancel')}</Button>
+      <Button variant="destructive-confirm" size="sm" onClick={confirm}>{shown.unsaved ? t('spaces.delete.deleteAnyway') : t('spaces.delete.confirm')}</Button>
     </div>
   );
   const lines = shown.unsaved

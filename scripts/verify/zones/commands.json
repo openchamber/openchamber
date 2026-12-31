@@ -388,7 +388,7 @@
             {"do": "field", "on": "settings.field", "item": "commands.template", "equals": "Original $ARGUMENTS"},
             {"do": "see", "on": "settings.menu", "item": "commands.agent", "text": "Plan"},
             {"do": "field", "on": "settings.field", "item": "commands.variant", "equals": "high"},
-            {"do": "see", "on": "settings.switchOn", "item": "commands.subagent"},
+            {"do": "see", "on": "settings.checkboxOn", "item": "commands.subagent"},
             {"do": "file.expect", "path": ".opencode/commands/net-helper-copy-2.md", "exists": false},
             {"do": "click", "on": "dialog.button", "text": "Create", "exact": true},
             {"do": "file.expect", "path": ".opencode/commands/net-helper-copy-2.md", "contains": "model: perf/code-20000cps#high"},

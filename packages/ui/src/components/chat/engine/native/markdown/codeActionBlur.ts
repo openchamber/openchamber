@@ -28,14 +28,11 @@ export function connectCodeActionBlur(root: HTMLElement): () => void {
     }
     const { observer, targets } = state;
     state.connected = true;
-    for (const element of targets) {
-        element.removeAttribute(OUTSIDE_VIEWPORT);
-        observer.observe(element);
-    }
-    let lastTop = root.scrollTop;
+    for (const element of targets) observer.observe(element);
+    let lastTop: number | null = null;
     const onScroll = () => {
         const top = root.scrollTop;
-        if (Math.abs(top - lastTop) >= BLUR_MARGIN / 2) releaseVisibleBlur(root, targets);
+        if (lastTop === null || Math.abs(top - lastTop) >= BLUR_MARGIN / 2) releaseVisibleBlur(root, targets);
         lastTop = top;
     };
     root.addEventListener('scroll', onScroll, { passive: true });

@@ -48,7 +48,7 @@ on the source-control side (`lib/source-control/`).
   live in `presentation.ts`; the legacy readers below still produce `linear`
   for data written before trackers.
 - Translated text never comes from the server. `presentation.ts` holds the
-  mark, the sentences that name a tracker, the branch prefix and the Settings
+  mark, the sentences that name a tracker and the Settings
   search words per id, with a generic fallback: the generic mark and the
   generic `{provider}` sentences (`GENERIC_COPY` in `presentation.ts` and in
   `components/sections/integrations/trackerSettingsCopy.ts`), which take the

@@ -5,6 +5,7 @@ import { z } from 'zod';
 
 import { readDispatchOutcome, realIdleId, withOlderRecords } from '../dispatch-results/turns.js';
 import { reportContext } from '../dispatch-results/context.js';
+import { shellOutputTime } from '../dispatch-results/bound-wait-reads.js';
 import type { DispatchOutcome, DispatchResultsOptions } from '../dispatch-results/runtime.js';
 import { createMessageId } from '../dispatch-results/message.js';
 import { REPORT_TOOL, WORKFLOW_ANSWER_TOOL } from '../openchamber-control/actions.js';
@@ -22,10 +23,10 @@ import { createSessionActivityProbe } from '../opencode/session-activity.js';
 import { RESTART_RESUME_GRACE_MS } from '../opencode/session-runtime.js';
 import { createShellReader } from '../opencode/shell-state.js';
 import type { ActiveSessionStatuses, RunningSessionJob, SessionActivityOptions } from '../opencode/session-activity.js';
-import { isRecord } from '../shared/guards.js';
-import { sessionWalkParentId } from '../session-lineage.js';
+import { isRecord, isString } from '../shared/guards.js';
+import { sessionWalkParentId, type SessionWalkLink } from '../session-lineage.js';
 import { hasErrorMessage } from './contracts.js';
-import type { PromptAdmission, SyntheticMessage, WorkflowRuntimeOptions, WorkflowTurnOutcome } from './contracts.js';
+import type { PromptAdmission, SyntheticMessage, TurnAddress, WorkflowRuntimeOptions, WorkflowTurnOutcome } from './contracts.js';
 import type { WorkflowClientFactory, WorkflowSessionClient, WorkflowSessionRequest } from './opencode-client.js';
 
 const POLL_MS = 5_000;
@@ -35,20 +36,24 @@ const SHELL_CHECK_MS = 60_000;
 const CUT_TURN_GRACE_MS = 2 * RESTART_RESUME_GRACE_MS;
 const MAX_LINEAGE_DEPTH = 8;
 
-const hasFinalReport = (records: unknown[], afterIdleId: string | null) => {
+const latestReport = (records: unknown[], afterIdleId: string | null) => {
+  let reportIdleId: string | null = null;
   for (const record of records) {
     if (!isRecord(record)) continue;
     if (record.id === afterIdleId) break;
+    if (record.type === 'idle') reportIdleId = recordSchema.safeParse(record).data?.id ?? null;
     if (record.type !== 'assistant' || !Array.isArray(record.content)) continue;
-    for (const part of record.content) {
+    for (const part of record.content.toReversed()) {
       if (!isRecord(part) || part.type !== 'tool' || part.name !== REPORT_TOOL || !isRecord(part.state)) continue;
       const { status, metadata, input } = part.state;
       if (status !== 'completed' || !isRecord(metadata) || !isRecord(metadata.openchamber) || metadata.openchamber.ok !== true || !isRecord(input)) continue;
-      const state = isRecord(input.parameters) ? input.parameters.state : input.state;
-      if (state !== 'progress' && state !== 'waiting') return true;
+      const parameters = isRecord(input.parameters) ? input.parameters : input;
+      if (parameters.state === 'progress') return { state: 'progress' as const };
+      if (parameters.state !== 'waiting') return { state: 'final' as const };
+      return { state: 'waiting' as const, idleId: reportIdleId, ids: z.array(z.string().trim()).safeParse(parameters.waitingOn).data ?? [] };
     }
   }
-  return false;
+  return null;
 };
 
 const isUnfinishedTurn = (records: unknown[]) => {
@@ -62,6 +67,22 @@ const statusEventSchema = z.object({
 });
 const recordSchema = z.object({ id: z.string().min(1), type: z.string() });
 const idleTimeSchema = z.object({ id: z.string(), type: z.literal('idle'), time: z.object({ created: z.number() }) });
+
+function lastWords(records: unknown[], idleId: string) {
+  const index = records.findIndex(record => isRecord(record) && record.id === idleId);
+  if (index < 0) return '';
+  if (records.slice(0, index).some(record => isRecord(record) && (record.type === 'synthetic' || record.type === 'user'))) return '';
+  for (const record of records.slice(index + 1)) {
+    if (!isRecord(record)) continue;
+    if (record.type === 'idle' || record.type === 'user' || record.type === 'synthetic') break;
+    if (record.type !== 'assistant' || !Array.isArray(record.content)) continue;
+    if (record.error || record.finish === 'error') return '';
+    for (const part of record.content.toReversed()) {
+      if (isRecord(part) && part.type === 'text' && isString(part.text)) return part.text.trim();
+    }
+  }
+  return '';
+}
 const permissionRuleSchema = z.object({ action: z.string(), resource: z.string(), effect: z.enum(['allow', 'deny', 'ask']) });
 const sessionSchema = z.object({
   id: z.string().min(1),
@@ -83,8 +104,11 @@ const usageSessionSchema = z.object({
 });
 
 export interface WorkflowAgentSessionOptions {
+  sharesFilesystem?: () => boolean;
+  recordOutput?: (runId: string, sessionId: string, jobId: string, at: number) => Promise<void>;
   buildOpenCodeUrl: SessionActivityOptions['buildOpenCodeUrl'];
   getOpenCodeAuthHeaders: SessionActivityOptions['getOpenCodeAuthHeaders'];
+  knownWalkLink?: SessionActivityOptions['knownWalkLink'];
   waitForOpenCodeReady?: (timeoutMs: number, pollMs: number) => Promise<void>;
   globalEventHub: Pick<DispatchResultsOptions['globalEventHub'], 'subscribeEvent'>;
   createClient?: WorkflowClientFactory;
@@ -179,8 +203,11 @@ const plainSessionRequest = async ({ createId, title, runId, remoteOwner, direct
 };
 
 export const createWorkflowAgentSessions = ({
+  recordOutput,
+  sharesFilesystem = () => false,
   buildOpenCodeUrl,
   getOpenCodeAuthHeaders,
+  knownWalkLink,
   waitForOpenCodeReady = async () => {},
   globalEventHub,
   createClient = OpenCode.make,
@@ -191,14 +218,23 @@ export const createWorkflowAgentSessions = ({
 }: WorkflowAgentSessionOptions) => {
   const waiters = new Map<string, Set<() => void>>();
   const released = new Set<string>();
-  const activityProbe = createSessionActivityProbe({ buildOpenCodeUrl, getOpenCodeAuthHeaders, fetchImpl });
+  const activityProbe = createSessionActivityProbe({ buildOpenCodeUrl, getOpenCodeAuthHeaders, fetchImpl, knownWalkLink });
   const readShell = createShellReader({ fetchImpl, buildOpenCodeUrl, getOpenCodeAuthHeaders, timeoutMs: 10_000 });
+
+  const fetchCurrentOpenCode = async (...[input, init]: Parameters<typeof fetch>) => {
+    const { origin } = new URL(buildOpenCodeUrl('/api/info', ''));
+    const target = new URL(input instanceof Request ? input.url : input);
+    const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined));
+    for (const [name, value] of Object.entries(getOpenCodeAuthHeaders())) headers.set(name, value);
+    const url = `${origin}${target.pathname}${target.search}`;
+    return fetchImpl(input instanceof Request ? new Request(url, input) : url, { ...init, headers });
+  };
 
   const getClient = async (directory: string) => {
     await waitForOpenCodeReady(10_000, 250);
     const headers = { ...getOpenCodeAuthHeaders() };
     if (directory) headers['x-opencode-directory'] = encodeURIComponent(directory);
-    return createClient({ baseUrl: new URL(buildOpenCodeUrl('/api/info', '')).origin, headers, fetch: fetchImpl });
+    return createClient({ baseUrl: new URL(buildOpenCodeUrl('/api/info', '')).origin, headers, fetch: fetchCurrentOpenCode });
   };
 
   const postSynthetic = async (sessionId: string, body: SyntheticMessage) => {
@@ -324,7 +360,8 @@ export const createWorkflowAgentSessions = ({
   const descendsFrom = async (client: WorkflowSessionClient, id: string, ancestor: string) => {
     let current: string | null = id;
     for (let depth = 0; current && depth < MAX_LINEAGE_DEPTH; depth += 1) {
-      current = await client.session.get({ sessionID: current }).then(sessionWalkParentId, () => null);
+      const known: SessionWalkLink | undefined = knownWalkLink?.(current);
+      current = known ? known.id : await client.session.get({ sessionID: current }).then(sessionWalkParentId, () => null);
       if (current === ancestor) return true;
     }
     return false;
@@ -338,7 +375,7 @@ export const createWorkflowAgentSessions = ({
       });
     }));
 
-  const createReportHold = (client: WorkflowSessionClient, sessionId: string, runId: string | undefined, directory: string, afterIdleId: string | null) => {
+  const createReportHold = (client: WorkflowSessionClient, sessionId: string, runId: string | undefined, directory: string, afterIdleId: string | null, coordinator: boolean) => {
     let pool: boolean | null = null;
     let quiet: { key: string | null; since: number } | null = null;
     const noted = new Set<string>();
@@ -348,6 +385,11 @@ export const createWorkflowAgentSessions = ({
     const checked = new Map<string, number>();
     const ended = new Set<string>();
     const homes = new Map<string, string>();
+    const outputs = new Map<string, number>();
+    let leftRunning: string[] | undefined;
+    let implicitWait: { idleId: string | null; ids: string[] } | undefined;
+    let jobRunning = false;
+    let jobIdle: string | null = null;
 
     const isLost = async (job: RunningSessionJob) => {
       if (lost.has(job.id) || cancelled.has(job.id)) return true;
@@ -363,6 +405,12 @@ export const createWorkflowAgentSessions = ({
         break;
       }
       if (!shell) return false;
+      if (shell !== 'gone' && runId?.startsWith('pool_') && sessionId === job.sessionID && recordOutput && sharesFilesystem()) {
+        const at = await shellOutputTime(shell.file);
+        if (at !== undefined && outputs.get(job.id) !== at) {
+          await recordOutput(runId, sessionId, job.id, at).then(() => outputs.set(job.id, at), () => undefined);
+        }
+      }
       checked.set(job.id, Date.now());
       const over = shell === 'gone' || (shell.status !== 'running' && ended.has(job.id));
       if (shell !== 'gone' && shell.status !== 'running') ended.add(job.id);
@@ -389,12 +437,12 @@ export const createWorkflowAgentSessions = ({
       return Date.now() - quiet.since < grace;
     };
 
-    const tellOnce = async (cause: string, text: string, records: unknown[]) => {
+    const tellOnce = async (cause: string, text: string, records: unknown[], description = 'OpenCode restarted') => {
       const id = `msg_${createHash('sha256').update(JSON.stringify([sessionId, afterIdleId, cause])).digest('hex').slice(0, 40)}`;
       if (told.has(id) || records.some((record) => isRecord(record) && record.id === id)) return false;
       try {
         await postSynthetic(sessionId, {
-          id, text, description: 'OpenCode restarted', metadata: { source: 'openchamber-pool' }, delivery: 'steer', resume: true,
+          id, text, description, metadata: { source: 'openchamber-pool' }, delivery: 'steer', resume: true,
         });
       } catch (error) {
         if (!isRecord(error) || error.status !== 409) return true;
@@ -406,6 +454,8 @@ export const createWorkflowAgentSessions = ({
 
     return {
       reset: () => { quiet = null; },
+      activity: () => jobRunning ? 'job' as const : 'idle' as const,
+      commands: () => leftRunning,
       stopDescendants: async (statuses: ActiveSessionStatuses) => {
         if (!released.has(sessionId)) return;
         pool ??= await isPoolRun(client, sessionId, runId);
@@ -413,19 +463,57 @@ export const createWorkflowAgentSessions = ({
         await stopJobs(await runningJobs() ?? []);
         await interruptDescendants(client, sessionId, statuses);
       },
-      holds: async ({ state, text }: DispatchOutcome, idleId: string | null, records: unknown[], reported?: () => boolean) => {
+      holds: async ({ state, text }: DispatchOutcome, idleId: string | null, records: unknown[], { reported, parked, handoff, peerRequests }: TurnAddress) => {
+        jobRunning = false;
         const stopping = released.has(sessionId) || state !== 'completed';
         pool ??= await isPoolRun(client, sessionId, runId);
         if (pool === false) return false;
         const jobs = pool ? await runningJobs() : null;
         if (jobs === undefined) return false;
+        const report = latestReport(records, afterIdleId);
+        const answer = readReport(text);
+        const accepted = reported ? reported() : report?.state === 'final';
+        const peer = coordinator && handoff && !stopping && peerRequests?.().length;
+        if (peer && (!jobs || jobs.length || (jobIdle === idleId && inGrace(idleId)))) {
+          jobRunning = Boolean(jobs?.length);
+          jobIdle = idleId;
+          if (!jobs || jobs.length) quiet = null;
+          return true;
+        }
+        const finished = stopping || accepted || (coordinator && report?.state === 'waiting') ||
+          (!handoff && answer.success && answer.data.state !== 'waiting' && answer.data.state !== 'progress');
+        if (!released.has(sessionId) && (accepted || (finished && !stopping))) {
+          leftRunning = jobs?.map(job => `Left running: ${job.command ?? job.kind} (${job.id})`);
+          return false;
+        }
+        if (jobs && !finished && report?.state === 'waiting' && (report.ids.length || report.idleId === idleId)) {
+          if (!report.ids.length && implicitWait?.idleId !== report.idleId) {
+            if (!parked || await parked([])) return true;
+            implicitWait = { idleId: report.idleId, ids: jobs.map(job => job.id) };
+          }
+          const ids = report.ids.length ? report.ids : implicitWait?.ids ?? [];
+          const ended = ids.filter(id => !jobs.some(job => job.id === id || job.childSessionID === id || job.sessionID === id));
+          if (report.ids.length && ended.length === ids.length && await parked?.(ids)) return true;
+          jobRunning = ended.length < ids.length;
+          if (ended.length || !ids.length) {
+            const cause = `wait:${report.idleId}`;
+            if (report.ids.length && inGrace(`${cause}:${jobs.length === 0 ? 'idle' : 'busy'}`)) return true;
+            const what = ended.length ? `The work you waited for ended or disappeared: ${ended.join(', ')}.` : 'Nothing you started is left to wake you.';
+            if (await tellOnce(cause, `${what} Check the result and report where things stand with ${REPORT_TOOL}.`, records, 'Status check')) return true;
+            if (!report.ids.length && inGrace(cause)) return true;
+            return jobs.length > 0;
+          }
+        }
         if (!jobs || jobs.length > 0) {
+          if (jobs?.length) jobIdle = idleId;
           quiet = null;
           if (stopping) await stopJobs(jobs ?? []);
           return true;
         }
-        if (stopping || reported?.() || hasFinalReport(records, afterIdleId) || readReport(text).success) return false;
-        if (inGrace(idleId)) return true;
+        if (finished) return false;
+        const waiting = report?.state === 'waiting' && report.idleId === idleId;
+        const passText = handoff && text && !waiting && !lost.size && jobIdle !== idleId && (!coordinator || peer);
+        if (!passText && inGrace(idleId)) return true;
         const baseline = records.map((record) => idleTimeSchema.safeParse(record).data).find((record) => record?.id === afterIdleId);
         const mine = [...lost.values()].filter(({ startedAt }) => startedAt >= (baseline?.time.created ?? 0));
         if (!mine.length) return false;
@@ -436,7 +524,8 @@ export const createWorkflowAgentSessions = ({
       cutShort: async (records: unknown[], reported?: () => boolean): Promise<WorkflowTurnOutcome | null> => {
         const jobs = await runningJobs();
         const stopping = released.has(sessionId);
-        if (jobs === null || jobs?.length) {
+        const accepted = !stopping && (reported ? reported() : latestReport(records, afterIdleId)?.state === 'final');
+        if (!accepted && (jobs === null || jobs?.length)) {
           quiet = null;
           if (stopping) await stopJobs(jobs ?? []);
           return null;
@@ -446,8 +535,8 @@ export const createWorkflowAgentSessions = ({
         if (inGrace(key, stopping ? REPORT_GRACE_MS : CUT_TURN_GRACE_MS)) return null;
         const idleId = records.map((record) => recordSchema.safeParse(record).data).find((record) => record?.type === 'idle')?.id;
         const seen = idleId ? { idleId } : {};
+        if (accepted) return { state: 'completed', text: '', errorMessage: '', ...seen, leftRunning: jobs?.map(job => `Left running: ${job.command ?? job.kind} (${job.id})`) };
         if (stopping) return { state: 'cancelled', text: '', errorMessage: 'The worker was stopped', ...seen };
-        if (reported?.() || hasFinalReport(records, afterIdleId)) return { state: 'completed', text: '', errorMessage: '', ...seen };
         if (await tellOnce(key,
           `OpenCode restarted in the middle of your turn. Continue from where you left off without repeating finished work. Background commands you started before the restart may have ended with it. Then send your final report with ${REPORT_TOOL}.`, records)) return null;
         return { state: 'error', text: '', errorMessage: 'OpenCode restarted in the middle of the worker\'s turn, and the worker did not continue. What should it do next?', ...seen };
@@ -455,17 +544,22 @@ export const createWorkflowAgentSessions = ({
     };
   };
 
-  const waitForTurn = async (client: WorkflowSessionClient, sessionId: string, directory: string, afterIdleId: string | null, signal: AbortSignal, runId?: string, reported?: () => boolean) => {
-    const hold = createReportHold(client, sessionId, runId, directory, afterIdleId);
+  const waitForTurn = async (client: WorkflowSessionClient, sessionId: string, directory: string, afterIdleId: string | null, signal: AbortSignal, turn: TurnAddress) => {
+    const { runId, reported, coordinator = false, observe } = turn;
+    const hold = createReportHold(client, sessionId, runId, directory, afterIdleId, coordinator);
     let held = false;
     try {
       for (;;) {
         if (signal.aborted) throw new WorkflowAgentStopped();
         const statuses = await activityProbe.fetchActiveSessionStatuses();
-        const working = statuses && !statuses[sessionId] ? await activityProbe.hasWorkingChildren(sessionId, statuses) : null;
+        const poolClaim = runId?.startsWith('pool_') && !released.has(sessionId);
+        const working = statuses && !statuses[sessionId]
+          ? poolClaim && !(coordinator && turn.peerRequests?.().length) ? false : await activityProbe.hasWorkingChildren(sessionId, statuses)
+          : null;
+        if (statuses?.[sessionId]) observe?.('active');
         if (working === false) {
           const records = await readRecords(client, sessionId, [afterIdleId]).catch((error) => {
-            if (held && isSessionNotFound(error)) throw error;
+            if ((held || released.has(sessionId)) && isSessionNotFound(error)) throw error;
             return null;
           });
           const outcome = records ? readDispatchOutcome(records, 0, afterIdleId) : null;
@@ -475,11 +569,16 @@ export const createWorkflowAgentSessions = ({
           } else if (records && outcome) {
             const newest = newestIdleId(records);
             const idleId = newest && realIdleId(records, newest);
-            held = await hold.holds(outcome, idleId, records, reported);
+            if (turn.handoff && idleId && outcome.state === 'completed') {
+              const report = latestReport(records, afterIdleId);
+              outcome.text = !coordinator && report?.state === 'waiting' && report.idleId === idleId ? '' : lastWords(records, idleId);
+            }
+            held = await hold.holds(outcome, idleId, records, turn);
+            if (held) observe?.(hold.activity());
             if (!held) {
               if (!idleId || !runId?.startsWith('pool_')) return outcome;
               const context = await reportContext(client, sessionId, records, newest ?? idleId, RECORD_PAGE_LIMIT).catch(() => undefined);
-              return { ...outcome, idleId, context };
+              return { ...outcome, idleId, context, leftRunning: hold.commands() };
             }
           }
         } else {
@@ -495,7 +594,7 @@ export const createWorkflowAgentSessions = ({
 
   type OnPrompt = ((afterIdleId: string | null) => void | Promise<void>) | undefined;
 
-  const prompt = async (client: WorkflowSessionClient, sessionId: string, directory: string, text: string, signal: AbortSignal, onPrompt: OnPrompt, admission?: PromptAdmission, runId?: string) => {
+  const prompt = async (client: WorkflowSessionClient, sessionId: string, directory: string, text: string, signal: AbortSignal, onPrompt: OnPrompt, admission: PromptAdmission | undefined, turn: TurnAddress) => {
     const afterIdleId = admission?.afterIdleId === undefined ? await latestIdleId(client, sessionId) : admission.afterIdleId;
     if (signal.aborted) throw new WorkflowAgentStopped();
     if (admission) {
@@ -511,7 +610,7 @@ export const createWorkflowAgentSessions = ({
       await client.session.interrupt({ sessionID: sessionId }).catch(() => undefined);
       throw new WorkflowAgentStopped();
     }
-    return waitForTurn(client, sessionId, directory, afterIdleId, signal, runId);
+    return waitForTurn(client, sessionId, directory, afterIdleId, signal, turn);
   };
 
   const interrupt: AgentSessions['interrupt'] = async (directory, sessionId) => {
@@ -535,7 +634,9 @@ export const createWorkflowAgentSessions = ({
     await client.session.update({ sessionID: sessionId, permissions: readOnlyAgentRules(permissions, allowTools) });
   };
 
-  const start: AgentSessions['start'] = async ({ directory, parentSessionId, runId = '', requestId, approvedRound, remoteOwner, defaults, forkFromSessionId, createId, existingForkId, title, agent, model, allowTools = [], readOnly = false, text, signal, onSession, onPrompt, admission }) => {
+  const start: AgentSessions['start'] = async (turn) => {
+    const { directory, parentSessionId, runId = '', requestId, approvedRound, remoteOwner, defaults, forkFromSessionId, createId, existingForkId, title, agent, model, readOnly = false, text, signal, onSession, onPrompt, admission } = turn;
+    let allowTools = turn.allowTools ?? [];
     const client = await getClient(directory);
     const poolFence = runId.startsWith('pool_') ? requestId : undefined;
     if (runId.startsWith('pool_')) {
@@ -568,7 +669,7 @@ export const createWorkflowAgentSessions = ({
       }
       if (readOnly) await keepAgentReadLimits(client, created.id, useAgent ?? created.agent, allowTools);
       if (remoteOwner) await tellRemotePlace(created.id, created.location?.directory || directory, remoteOwner.hubLabel);
-      const outcome = await prompt(client, created.id, directory, text, signal, onPrompt, admission, runId);
+      const outcome = await prompt(client, created.id, directory, text, signal, onPrompt, admission, turn);
       return { sessionId: created.id, outcome };
     }
     if (!parentSessionId) {
@@ -580,7 +681,7 @@ export const createWorkflowAgentSessions = ({
       if (remoteOwner) await tellRemotePlace(created.id, created.location?.directory || request.location?.directory || directory, remoteOwner.hubLabel);
       if (readOnly) await keepAgentReadLimits(client, created.id, created.agent, allowTools);
       if (signal.aborted) throw new WorkflowAgentStopped();
-      return { sessionId: created.id, outcome: await prompt(client, created.id, directory, text, signal, onPrompt, admission, runId) };
+      return { sessionId: created.id, outcome: await prompt(client, created.id, directory, text, signal, onPrompt, admission, turn) };
     }
     const parent = sessionSchema.parse(await client.session.get({ sessionID: parentSessionId }));
     if (!modelRef && parent.model) modelRef = parent.model;
@@ -607,7 +708,7 @@ export const createWorkflowAgentSessions = ({
     await onSession(created.id);
     if (readOnly) await keepAgentReadLimits(client, created.id, created.agent, allowTools);
     if (signal.aborted) throw new WorkflowAgentStopped();
-    const outcome = await prompt(client, created.id, directory, text, signal, onPrompt, admission, runId);
+    const outcome = await prompt(client, created.id, directory, text, signal, onPrompt, admission, turn);
     return { sessionId: created.id, outcome };
   };
 
@@ -617,7 +718,8 @@ export const createWorkflowAgentSessions = ({
     return sessionSchema.parse(await client.session.create({ title, location })).id;
   };
 
-  const followUp: AgentSessions['followUp'] = async ({ runId, requestId, directory, sessionId, text, signal, onPrompt, admission }) => {
+  const followUp: AgentSessions['followUp'] = async (turn) => {
+    const { runId, requestId, directory, sessionId, text, signal, onPrompt, admission } = turn;
     released.delete(sessionId);
     const client = await getClient(directory);
     if (runId?.startsWith('pool_') && requestId) {
@@ -638,12 +740,13 @@ export const createWorkflowAgentSessions = ({
         else await client.session.update({ sessionID: sessionId, metadata: { ...metadata, openchamber: { ...link, poolFence: requestId } } });
       }
     }
-    return prompt(client, sessionId, directory, text, signal, onPrompt, admission, runId);
+    return prompt(client, sessionId, directory, text, signal, onPrompt, admission, turn);
   };
 
-  const attach: AgentSessions['attach'] = async ({ runId, directory, sessionId, afterIdleId, signal, reported }) => {
+  const attach: AgentSessions['attach'] = async (turn) => {
+    const { directory, sessionId, afterIdleId, signal } = turn;
     const client = await getClient(directory);
-    return waitForTurn(client, sessionId, directory, afterIdleId, signal, runId, reported);
+    return waitForTurn(client, sessionId, directory, afterIdleId, signal, turn);
   };
 
   const readUsage: AgentSessions['readUsage'] = async ({ directory, sessionId }) => {
@@ -678,5 +781,7 @@ export const createWorkflowAgentSessions = ({
     }
   };
 
-  return { start, createSession, followUp, attach, interrupt, readUsage, sessionGone, hasPrompt, postSynthetic, stop: unsubscribe };
+  const runsCommand = async (sessionId: string) => ((await activityProbe.fetchRunningBackgroundJobs(sessionId))?.length ?? 0) > 0;
+
+  return { start, createSession, followUp, attach, interrupt, readUsage, sessionGone, hasPrompt, postSynthetic, runsCommand, runningJobs: activityProbe.fetchRunningBackgroundJobs, stop: unsubscribe };
 };

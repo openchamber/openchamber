@@ -6,7 +6,11 @@ import * as path from 'node:path';
 mock.module('vscode', () => ({
   workspace: {
     workspaceFolders: [{ uri: { fsPath: '/workspace' } }],
-    fs: { createDirectory: ({ fsPath }) => fs.mkdir(fsPath, { recursive: true }) },
+    fs: {
+      createDirectory: ({ fsPath }) => fs.mkdir(fsPath, { recursive: true }),
+      stat: ({ fsPath }) => fs.stat(fsPath),
+      readFile: ({ fsPath }) => fs.readFile(fsPath),
+    },
   },
   Uri: {
     file: (fsPath) => ({ fsPath }),
@@ -19,6 +23,20 @@ mock.module('vscode', () => ({
 
 const { handleFsBridgeMessage } = await import('./bridge-fs-runtime');
 
+it('names a JPEG picture by its media type, whichever extension it has', async () => {
+  const { readUriAsAttachment } = await import('./bridge-fs-helpers-runtime');
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'vscode-attachment-'));
+  try {
+    for (const name of ['photo.jpg', 'photo.jpeg']) {
+      const fsPath = path.join(directory, name);
+      await fs.writeFile(fsPath, Buffer.from([0xff, 0xd8, 0xff, 0x00]));
+      expect((await readUriAsAttachment({ fsPath }, name)).file).toMatchObject({ mimeType: 'image/jpeg', dataUrl: 'data:image/jpeg;base64,/9j/AA==' });
+    }
+  } finally {
+    await fs.rm(directory, { recursive: true, force: true });
+  }
+});
+
 const deps = {
   getOpenCodeConnection: () => ({ mode: 'managed', status: 'connected', serverUrl: 'http://127.0.0.1:4096' }),
   resolveUserPath: (value) => value,
@@ -27,7 +45,6 @@ const deps = {
   execGit: mock(),
   searchDirectory: mock(),
   resolveFileReadPath: mock(),
-  parseDroppedFileReference: mock(),
   readUriAsAttachment: mock(),
 };
 

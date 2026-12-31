@@ -16,6 +16,17 @@ const dispatcherFor = (handler: DispatchHandler) => {
   throw new Error('Node fetch did not initialize a dispatcher');
 };
 
+const withDispatchTimeouts = <Init extends RequestInit>(init: Init, timeouts: DispatchOptions): Init => {
+  let upstream: FetchDispatcher | undefined;
+  const dispatcher: FetchDispatcher = {
+    dispatch: (options, handler) => {
+      upstream ??= dispatcherFor(handler);
+      return upstream.dispatch({ ...options, ...timeouts }, handler);
+    },
+  };
+  return { ...init, dispatcher };
+};
+
 export const fetchWithRequestTimeout = (
   fetchImpl: typeof fetch,
   input: Parameters<typeof fetch>[0],
@@ -26,12 +37,10 @@ export const fetchWithRequestTimeout = (
   if (process.versions.bun) {
     return fetchImpl(input, Object.assign({}, init, { timeout: false }));
   }
-  let upstream: FetchDispatcher | undefined;
-  const dispatcher: FetchDispatcher = {
-    dispatch: (options, handler) => {
-      upstream ??= dispatcherFor(handler);
-      return upstream.dispatch({ ...options, headersTimeout: timeoutMs, bodyTimeout: timeoutMs }, handler);
-    },
-  };
-  return fetchImpl(input, Object.assign({}, init, { dispatcher }));
+  return fetchImpl(input, withDispatchTimeouts(init, { headersTimeout: timeoutMs, bodyTimeout: timeoutMs }));
 };
+
+// external: https://github.com/nodejs/undici/blob/main/lib/util/timers.js An open body with a timeout keeps undici's shared clock ticking every 499 ms, so a stream with its own stall timer turns it off.
+export const withoutBodyTimeout = <Init extends RequestInit>(init: Init): Init => (
+  process.versions.bun ? init : withDispatchTimeouts(init, { bodyTimeout: 0 })
+);

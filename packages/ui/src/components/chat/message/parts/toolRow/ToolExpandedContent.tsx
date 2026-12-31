@@ -44,6 +44,8 @@ import type { ToolStateWithMetadata } from './types';
 import { TOOL_COLLAPSED_CUSTOM_STYLE, CODE_TAG_PROPS } from './toolRowStyles';
 import { getRelativePath } from './toolPaths';
 import { buildWritePreviewPatch } from './toolChangeSummary';
+import { hasPatchHeader, toolChangeMetadata, toolEditorPatch } from '../../../lib/toolChanges';
+import { CopyToolOutputButton } from './CopyToolOutputButton';
 import { getToolDiagnosticSection } from './toolDiagnostics';
 import { questionAnswersForCall } from './questionOutput';
 import { ToolScrollableSection } from './ToolScrollableSection';
@@ -65,7 +67,6 @@ interface ToolExpandedContentProps {
     presentation: GuestToolRule | null;
     headerActionsSlot: HTMLElement | null;
     delegateHeaderTooltips?: boolean;
-    onInspect?: () => void;
 }
 
 const OVERSIZED_PATCH_HUNK = /^@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@/m;
@@ -73,7 +74,6 @@ const OVERSIZED_PATCH_HUNK = /^@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@/m;
 export const ToolExpandedContent: React.FC<ToolExpandedContentProps> = React.memo(({
     part: source,
     state: sourceState,
-    onInspect,
     currentDirectory,
     isExpanded,
     onShowPopup,
@@ -118,10 +118,10 @@ export const ToolExpandedContent: React.FC<ToolExpandedContentProps> = React.mem
     }, [part, rawOutputString]);
     const [showRawToolAnswer, setShowRawToolAnswer] = React.useState(false);
     const attachments = stateWithData.attachments;
-    const diffContent = getToolFallbackDiff(metadata) ?? null;
+    const changes = toolChangeMetadata(source);
     const diffEntries = React.useMemo(
-        () => getDiffPatchEntries(metadata, diffContent ?? undefined, (path) => getRelativePath(path, currentDirectory)),
-        [currentDirectory, diffContent, metadata]
+        () => getDiffPatchEntries(changes, getToolFallbackDiff(changes), (path) => getRelativePath(path, currentDirectory)),
+        [currentDirectory, changes]
     );
     const todoItems = React.useMemo(
         () => (isTodoWriteTool(part.tool) && state.status === 'completed' ? todoWriteItems(input) : null),
@@ -217,7 +217,8 @@ export const ToolExpandedContent: React.FC<ToolExpandedContentProps> = React.mem
             const line = extractFirstChangedLineFromDiff(entry.patch);
             const absolutePath = getEntryAbsolutePath(entry);
             if (runtime?.editor && runtime.runtime.isVSCode) {
-                void runtime.editor.openDiff('', absolutePath, `${getRelativePath(absolutePath, currentDirectory)} (changes)`, { line, patch: entry.patch });
+                const patch = toolEditorPatch(source, entry.patch);
+                void runtime.editor.openDiff('', absolutePath, `${getRelativePath(absolutePath, currentDirectory)} (changes)`, { line, patch });
                 return;
             }
             const store = useUIStore.getState();
@@ -353,6 +354,18 @@ export const ToolExpandedContent: React.FC<ToolExpandedContentProps> = React.mem
             );
         }
 
+        if (!diffEntries.length && isEditTool(source.tool) && hasPatchHeader(outputString)) {
+            return renderScrollableBlock(
+                <div className="relative space-y-3">
+                    <div className="absolute inset-e-1 top-1"><CopyToolOutputButton output={outputString} /></div>
+                    {isToolDiffPreviewOversized(outputString)
+                        ? <PlainDiffFallback diff={outputString} />
+                        : <ToolScrollableTextOutput output={outputString} part={source} metadata={metadata} input={input} />}
+                    {renderDiagnosticsSection()}
+                </div>,
+            );
+        }
+
         if ((changesOnly || isFileChangeTool(part.tool)) && (diffEntries.length > 0 || !!diagnosticSection)) {
             const renderEntryActions = (entry: DiffPatchEntry, delegateTooltips = false) => {
                 const renderOpenAction = (label: string, icon: 'file-edit' | 'git-pull-request', onClick: React.MouseEventHandler<HTMLButtonElement>) => {
@@ -360,7 +373,7 @@ export const ToolExpandedContent: React.FC<ToolExpandedContentProps> = React.mem
                         <Button
                             variant="ghost"
                             size="icon"
-                            className="h-6 w-6 shrink-0 text-muted-foreground hover:text-foreground"
+                            className="h-6 w-6 shrink-0"
                             onClick={onClick}
                             aria-label={label}
                             data-row-tooltip={delegateTooltips ? label : undefined}
@@ -407,14 +420,6 @@ export const ToolExpandedContent: React.FC<ToolExpandedContentProps> = React.mem
                     {renderDiagnosticsSection()}
                 </div>,
                 { outerClassName: 'w-[calc(100%+0.375rem)]' },
-            );
-        }
-
-        if (part.tool === 'write' && diagnosticSection) {
-            return renderScrollableBlock(
-                <div className="space-y-3">
-                    {renderDiagnosticsSection()}
-                </div>
             );
         }
 
@@ -526,7 +531,7 @@ export const ToolExpandedContent: React.FC<ToolExpandedContentProps> = React.mem
 
     if (isExecute) {
         return <>
-            <ScriptBody part={source} directory={currentDirectory} onInspect={onInspect}
+            <ScriptBody part={source} directory={currentDirectory}
                 changes={diffEntries.length ? renderResultContent(true) : null}
                 result={toolContentShellChars(source) === null && (shouldRenderResult || hasVisibleOutput) ? renderResultContent() : null} />
             {executeTruncation ? <div className="typography-meta mt-1 break-words text-muted-foreground">
@@ -545,7 +550,6 @@ export const ToolExpandedContent: React.FC<ToolExpandedContentProps> = React.mem
                         {...inputCode}
                         style={TOOL_COLLAPSED_CUSTOM_STYLE}
                         codeStyle={CODE_TAG_PROPS.style}
-                        wrap
                         preserveLineEndings
                     />
                 </div>,

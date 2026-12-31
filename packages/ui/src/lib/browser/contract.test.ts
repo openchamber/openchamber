@@ -1,7 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 
 import {
-  annotationTargetCount,
   isBrowserAnnotationPayload,
   isBrowserElementTarget,
   navStatusUrl,
@@ -83,12 +82,5 @@ describe('annotation payload validation', () => {
       ...payload,
       strokes: [{ id: 's', points: [{ x: 1 }], bounds: { x: 0, y: 0, width: 1, height: 1 } }],
     })).toBe(false);
-  });
-});
-
-describe('target geometry', () => {
-  test('counts every kind of target', () => {
-    expect(annotationTargetCount(payload)).toBe(2);
-    expect(annotationTargetCount({ ...payload, elements: [], regions: [], strokes: [] })).toBe(0);
   });
 });

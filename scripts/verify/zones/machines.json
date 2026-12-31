@@ -50,27 +50,25 @@
       ]
     },
     {
-      "id": "capacity",
-      "name": "Auto machine selection and the session limit",
-      "what": "This computer always shows its concurrent session limit, including when excluded from auto machine selection.",
+      "id": "selection",
+      "name": "Automatic machine selection",
+      "what": "The user can include this computer in automatic machine selection for session drafts.",
       "reach": "Settings → Machines → This computer.",
-      "proof": "Exclude and include this computer and verify that the session limit remains visible while the inclusion setting changes.",
+      "proof": "Exclude and include this computer and verify the saved setting after each change.",
       "scenarios": [
         {
-          "id": "local-limit",
+          "id": "local-toggle",
           "kind": "path",
-          "title": "Keep this computer's session limit visible regardless of auto machine selection",
+          "title": "Exclude this computer from automatic selection and include it again",
           "steps": [
             {"do": "open"},
             {"do": "click", "on": "sidebar.settings"},
             {"do": "click", "on": "dialog.button", "text": "Machines", "exact": true, "timeout": 60},
-            {"do": "see", "on": "machines.localLimit"},
-            {"do": "click", "on": "machines.autoInclude"},
-            {"do": "settings", "expect": {"autoIncludesLocal": false}},
-            {"do": "see", "on": "machines.localLimit"},
             {"do": "see", "on": "machines.autoInclude", "disabled": false},
             {"do": "click", "on": "machines.autoInclude"},
-            {"do": "see", "on": "machines.localLimit"},
+            {"do": "settings", "expect": {"autoIncludesLocal": false}},
+            {"do": "see", "on": "machines.autoInclude", "disabled": false},
+            {"do": "click", "on": "machines.autoInclude"},
             {"do": "settings", "expect": {"autoIncludesLocal": true}}
           ]
         }

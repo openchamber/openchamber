@@ -13,7 +13,7 @@ const exists = (path: string): Promise<boolean> => access(path).then(() => true,
 
 /** Every `.html` file the manifest names, wherever in `contributes` it sits. */
 const pagesIn = (manifestText: string): string[] => (
-  [...new Set([...manifestText.matchAll(/"([^"]+\.html)"/g)].flatMap(([, page]) => (page ? [page] : [])))]
+  [...new Set([...manifestText.matchAll(/"entry":"([^"]+\.html)"/g)].flatMap(([, page]) => (page ? [page] : [])))]
 );
 
 const checkPage = async (page: string): Promise<void> => {

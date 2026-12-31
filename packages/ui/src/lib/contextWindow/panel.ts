@@ -7,6 +7,8 @@ import { openDetachedGuestSurface, type GuestOpenSurfaceResult } from '@/lib/gue
 import type { AttachedFile } from '@/stores/types/sessionTypes';
 import { HostRequestError, resolveHostRequestErrorCode } from '@openchamber/sdk';
 import { setComposerFocusForwarder } from '@/components/chat/composer/editor/dom';
+import { saveOpenCommentEdits } from '@/components/comments/openCommentEdits';
+import { flushDeferredStorage } from '@/stores/utils/safeStorage';
 import { isElectronShell } from '@/lib/desktop';
 import { setOwnerComposerForwarder } from './ownerComposer';
 import { contextWindowRuntimeKey } from './runtime';
@@ -159,6 +161,14 @@ export const startContextWindowPanel = (): (() => void) => {
           });
         return;
       }
+      case 'save-comment-edits':
+        if (Date.now() >= message.expiresAt) return;
+        post({ kind: 'comment-edits-saving', ownerId, requestId: message.requestId });
+        void saveOpenCommentEdits(message.target, message.attachments).then(({ saved, refused }) => {
+          flushDeferredStorage();
+          post({ kind: 'comment-edits-saved', ownerId, requestId: message.requestId, saved, refused });
+        });
+        return;
       case 'owner-hello':
         ownerBack();
         post({ kind: 'panel-hello', ownerId });

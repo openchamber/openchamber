@@ -36,7 +36,7 @@ interface Change {
   after: DispatchEntry | undefined;
 }
 
-type SentMessage = Pick<DispatchEntry, 'sessionId' | 'parentSessionId' | 'remoteOwner' | 'dispatchedAt' | 'asked'>;
+type SentMessage = Pick<DispatchEntry, 'sessionId' | 'parentSessionId' | 'remoteOwner' | 'dispatchedAt' | 'asked' | 'provider'>;
 
 const samePair = (left: DispatchEntry, right: SentMessage) =>
   !left.lastMessage && left.sessionId === right.sessionId && left.parentSessionId === right.parentSessionId && left.remoteOwner?.hub === right.remoteOwner?.hub;
@@ -114,6 +114,19 @@ export function createDispatchResultStore({ filePath, entries, readFile, version
     const mark = (entry: DispatchEntry) => {
       entry.awaitingTurn = true;
       entry.promptedAt = sent.dispatchedAt;
+      if (sent.provider && !entry.remoteOwner) {
+        const current = entry.provider;
+        const next = sent.provider.handoff;
+        if (!current) entry.provider = sent.provider;
+        else {
+          const previous = current.handoff;
+          current.handoff = {
+            ...previous,
+            ...Object.fromEntries(Object.entries(next).filter(([, value]) => value !== undefined)),
+            text: previous.text === next.text ? previous.text : `${previous.text}\n\nOwner follow-up:\n${next.text}`,
+          };
+        }
+      }
       mergeAsked(entry, sent.asked);
       return persist([entry.id]);
     };

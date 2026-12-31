@@ -11,7 +11,6 @@ describe('resolveDesktopBootView', () => {
   test('returns chooser for first launch (not-configured)', () => {
     expect(
       resolveDesktopBootView({
-        isDesktopShell: true,
         bootOutcome: { target: null, status: 'not-configured' },
       }),
     ).toEqual({ screen: 'chooser' });
@@ -20,7 +19,6 @@ describe('resolveDesktopBootView', () => {
   test('returns recovery view for broken saved remote', () => {
     expect(
       resolveDesktopBootView({
-        isDesktopShell: true,
         bootOutcome: {
           target: 'remote',
           status: 'unreachable',
@@ -34,7 +32,6 @@ describe('resolveDesktopBootView', () => {
   test('preserves disabled local runtime capability for remote recovery', () => {
     expect(
       resolveDesktopBootView({
-        isDesktopShell: true,
         bootOutcome: {
           target: 'remote',
           status: 'unreachable',
@@ -55,7 +52,6 @@ describe('resolveDesktopBootView', () => {
   test('returns main for local ok', () => {
     expect(
       resolveDesktopBootView({
-        isDesktopShell: true,
         bootOutcome: { target: 'local', status: 'ok' },
       }),
     ).toEqual({ screen: 'main' });
@@ -64,7 +60,6 @@ describe('resolveDesktopBootView', () => {
   test('returns main with hostId for remote ok', () => {
     expect(
       resolveDesktopBootView({
-        isDesktopShell: true,
         bootOutcome: { target: 'remote', status: 'ok', hostId: 'remote-1', url: 'https://example.com' },
       }),
     ).toEqual({ screen: 'main', hostId: 'remote-1', url: 'https://example.com' });
@@ -73,7 +68,6 @@ describe('resolveDesktopBootView', () => {
   test('returns recovery-remote for remote wrong-service', () => {
     expect(
       resolveDesktopBootView({
-        isDesktopShell: true,
         bootOutcome: {
           target: 'remote',
           status: 'wrong-service',
@@ -87,7 +81,6 @@ describe('resolveDesktopBootView', () => {
   test('returns recovery-remote for incompatible remote', () => {
     expect(
       resolveDesktopBootView({
-        isDesktopShell: true,
         bootOutcome: {
           target: 'remote',
           status: 'incompatible',
@@ -101,7 +94,6 @@ describe('resolveDesktopBootView', () => {
   test('returns chooser for local unreachable', () => {
     expect(
       resolveDesktopBootView({
-        isDesktopShell: true,
         bootOutcome: { target: 'local', status: 'unreachable' },
       }),
     ).toEqual({ screen: 'chooser' });
@@ -110,7 +102,6 @@ describe('resolveDesktopBootView', () => {
   test('returns remote-only chooser when local runtime is disabled', () => {
     expect(
       resolveDesktopBootView({
-        isDesktopShell: true,
         bootOutcome: { target: 'local', status: 'unreachable', localAvailable: false },
       }),
     ).toEqual({ screen: 'chooser', localAvailable: false });
@@ -119,25 +110,14 @@ describe('resolveDesktopBootView', () => {
   test('returns recovery view for remote missing', () => {
     expect(
       resolveDesktopBootView({
-        isDesktopShell: true,
         bootOutcome: { target: 'remote', status: 'missing', hostId: 'gone-1' },
       }),
     ).toEqual({ screen: 'recovery', variant: 'remote-missing', hostId: 'gone-1' });
   });
 
-  test('returns null for non-desktop shell', () => {
+  test('returns null when no boot outcome', () => {
     expect(
       resolveDesktopBootView({
-        isDesktopShell: false,
-        bootOutcome: { target: 'local', status: 'ok' },
-      }),
-    ).toBeNull();
-  });
-
-  test('returns null when no boot outcome and desktop shell', () => {
-    expect(
-      resolveDesktopBootView({
-        isDesktopShell: true,
         bootOutcome: null,
       }),
     ).toBeNull();
@@ -219,7 +199,7 @@ describe('getInjectedBootOutcome', () => {
 
   test('returns null for payload missing required hostId', () => {
     const w = mockWindow();
-    w.__OPENCHAMBER_DESKTOP_BOOT_OUTCOME__ = { kind: 'main-remote', url: 'https://x.test' };
+    w.__OPENCHAMBER_DESKTOP_BOOT_OUTCOME__ = { target: 'remote', status: 'ok', url: 'https://x.test' };
     try {
       expect(getInjectedBootOutcome()).toBeNull();
     } finally {
@@ -256,23 +236,12 @@ describe('getInjectedBootOutcome', () => {
       restoreWindow();
     }
   });
-
-  test('returns null for payload with numeric kind', () => {
-    const w = mockWindow();
-    w.__OPENCHAMBER_DESKTOP_BOOT_OUTCOME__ = { kind: 42 };
-    try {
-      expect(getInjectedBootOutcome()).toBeNull();
-    } finally {
-      restoreWindow();
-    }
-  });
 });
 
 describe('resolveDesktopBootView validation', () => {
   test('returns null for unknown kind via default branch', () => {
     expect(
       resolveDesktopBootView({
-        isDesktopShell: true,
         // @ts-expect-error — testing unknown kind
         bootOutcome: { kind: 'totally-unknown' },
       }),
@@ -337,11 +306,5 @@ describe('getBootInjectionStatus', () => {
     } finally {
       restoreWindow();
     }
-  });
-});
-
-describe('canDismissInitialLoading with malformed injection', () => {
-  test('does NOT dismiss desktop splash when injection is malformed', () => {
-    expect(canDismissInitialLoading({ isDesktopShell: true, bootOutcomeKnown: false })).toBe(false);
   });
 });

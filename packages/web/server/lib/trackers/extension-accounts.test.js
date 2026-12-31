@@ -432,11 +432,18 @@ describe('tracker accounts', () => {
   });
 
   it('keeps the newest session records', async () => {
-    const { accounts } = await store();
+    const { accounts, dir } = await store();
     await accounts.connect('ext-yt', { instance: 'https://yt.example.com', account: mona, credential: token('a') });
-    for (let index = 0; index < TRACKER_SESSION_RECORDS_MAX + 5; index += 1) {
-      await accounts.writeSessionRecord('ext-yt', `ses_${index}`, { identifier: `P-${index}`, sessionOrigin: null, started: true, completed: false, failure: false });
-    }
+    const write = (index) => accounts.writeSessionRecord('ext-yt', `ses_${index}`, { identifier: `P-${index}`, sessionOrigin: null, started: true, completed: false, failure: false });
+    await write(0);
+    // The records up to the limit go into the file at once; each write below rewrites it.
+    const file = trackerAccountsPersistPath(dir);
+    const saved = JSON.parse(await fs.readFile(file, 'utf8'));
+    const { sessions } = saved.trackers['ext-yt'];
+    for (let index = 1; index < TRACKER_SESSION_RECORDS_MAX; index += 1) sessions[`ses_${index}`] = { ...sessions.ses_0, identifier: `P-${index}` };
+    await fs.writeFile(file, JSON.stringify(saved));
+    expect(Object.keys((await accounts.read('ext-yt')).sessions)).toHaveLength(TRACKER_SESSION_RECORDS_MAX);
+    for (let index = TRACKER_SESSION_RECORDS_MAX; index < TRACKER_SESSION_RECORDS_MAX + 5; index += 1) await write(index);
     expect(await accounts.sessionRecord('ext-yt', 'ses_0')).toBeNull();
     expect(await accounts.sessionRecord('ext-yt', `ses_${TRACKER_SESSION_RECORDS_MAX + 4}`)).not.toBeNull();
     expect(Object.keys((await accounts.read('ext-yt')).sessions)).toHaveLength(TRACKER_SESSION_RECORDS_MAX);

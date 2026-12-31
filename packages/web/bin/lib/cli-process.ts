@@ -34,11 +34,6 @@ export interface InstanceWriteFields {
   launchEnv?: LaunchEnv | undefined;
 }
 
-export interface ProcessStateOptions {
-  isProcessRunning?: (pid: number) => boolean;
-  readProcessCmdline?: (pid: number) => string | null;
-}
-
 export interface ProcessStopOptions {
   gracefulTimeoutMs?: number;
   forceTimeoutMs?: number;
@@ -198,18 +193,12 @@ function isOpenchamberProcessRunning(pid: number) {
   return state === 'matched' || state === 'unknown';
 }
 
-function getOpenchamberProcessState(pid: number, options: ProcessStateOptions = {}) {
-  const checkProcessRunning = options.isProcessRunning !== undefined
-    ? options.isProcessRunning
-    : isProcessRunning;
-  if (!Number.isFinite(pid) || pid <= 0 || !checkProcessRunning(pid)) {
+function getOpenchamberProcessState(pid: number) {
+  if (!Number.isFinite(pid) || pid <= 0 || !isProcessRunning(pid)) {
     return 'dead';
   }
 
-  const readCmdline = options.readProcessCmdline !== undefined
-    ? options.readProcessCmdline
-    : readProcessCmdline;
-  const cmdline = readCmdline(pid);
+  const cmdline = readProcessCmdline(pid);
   if (cmdline === null) {
     return 'unknown';
   }

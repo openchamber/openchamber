@@ -2,18 +2,18 @@ import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
-import { tmpdir } from 'node:os';
 import path from 'node:path';
 
 const digest = (text) => createHash('sha256').update(text).digest('hex');
 const maxBuffer = 16 * 1024 * 1024;
 
+// Lives with the installed dependencies, so removing a worktree removes it too.
 // A reader always sees a complete successful generation. Each compiler works
 // in a sibling directory so relative paths in its build info stay valid.
 export function gateCache(root) {
-  if (process.platform !== 'darwin' || process.env.CI || process.env.GITHUB_ACTIONS) return null;
+  if (process.platform === 'win32' || process.env.CI || process.env.GITHUB_ACTIONS) return null;
   try {
-    const dir = path.join(tmpdir(), `oc-fast-${digest(fs.realpathSync(root))}`);
+    const dir = path.join(fs.realpathSync(path.join(root, 'node_modules')), '.cache/oc-gate');
     fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
     const stat = fs.lstatSync(dir);
     if (!stat.isDirectory() || stat.uid !== process.getuid() || (stat.mode & 0o077)) return null;
@@ -78,9 +78,13 @@ export function checkServerIncrementally(dir, root, compiler, config) {
       try { fs.rmSync(scratch, { recursive: true, force: true }); } catch { /* temporary storage disappeared */ }
     }
   }
-  // On failure let the normal invocation print the compiler's own diagnostics.
   if (result?.signal) return 1;
-  return result?.status === 0 ? 0 : null;
+  if (result?.status === 0) return 0;
+  // Anything but ordinary diagnostics goes to a run without build info.
+  if (!/^\S.*\(\d+,\d+\): error TS\d+: /m.test(result?.stdout?.toString() ?? '')) return null;
+  process.stdout.write(result.stdout);
+  process.stderr.write(result.stderr);
+  return result.status;
 }
 
 // These two configs use file-local rules. Ask oxlint itself which files the
@@ -90,9 +94,12 @@ function lintKey(root, cwd, bun, config) {
   const modules = path.join(root, 'node_modules');
   const oxlint = fs.realpathSync(path.join(modules, 'oxlint'));
   const plugins = path.join(root, 'tools/oxlint');
-  const binding = path.join(oxlint, `../@oxlint/binding-darwin-${process.arch}/oxlint.darwin-${process.arch}.node`);
+  const installed = path.join(oxlint, '../@oxlint');
+  const bindings = fs.readdirSync(installed).filter((name) => name.startsWith('binding-'))
+    .flatMap((name) => fs.readdirSync(path.join(installed, name)).filter((file) => file.endsWith('.node')).map((file) => path.join(installed, name, file)));
+  if (!bindings.length) throw new Error('Unknown linter binary');
   if (fs.existsSync(path.join(cwd, 'node_modules/.bin/oxlint'))) throw new Error('Workspace linter override');
-  const files = [bun, process.execPath, import.meta.filename, config, binding, path.join(root, 'bun.lock'),
+  const files = [bun, process.execPath, import.meta.filename, config, ...bindings, path.join(root, 'bun.lock'),
     path.join(cwd, 'package.json'), path.join(oxlint, 'package.json'),
     path.join(root, 'package.json'), path.join(modules, '.bin/oxlint'), path.join(modules, '@oxlint/plugins/index.cjs'),
     path.join(modules, '@oxlint/plugins/index.js'), path.join(modules, '@oxlint/plugins/package.json')];
@@ -121,6 +128,15 @@ export function lintIncrementally(dir, root, cwd, bun, config, targets, name) {
     const partial = changed.length < files.length && Buffer.byteLength(changed.join(' ')) < 96 * 1024;
     const result = run(['-f', 'agent', ...(partial ? changed : targets)]);
     if (result.signal) return 1;
+    if (result.status !== 0 && partial) {
+      // The rules read one file at a time, so the changed files hold every error.
+      const report = run(changed);
+      if (report.signal || report.status === 1) {
+        process.stdout.write(report.stdout);
+        process.stderr.write(report.stderr);
+        return 1;
+      }
+    }
     if (result.status !== 0 || result.stderr) return null;
     const warnings = new Set();
     for (const line of result.stdout.split('\n').filter(Boolean)) {

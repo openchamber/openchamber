@@ -1,9 +1,9 @@
-import { OPENCODE_CONFIG_DIR } from './opencodeConfigPaths';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import * as vscode from 'vscode';
-import { BUILT_IN_SKILL_LOCATION, type DiscoveredSkill, type SkillScope, type SkillSource } from './opencodeConfig';
+import { BUILT_IN_SKILL_LOCATION, type DiscoveredSkill } from './discovered-skills';
+import type { SkillScope, SkillSource } from './opencodeConfig';
 import { checkOpenCodeDirectoryTrust, openCodeTrust, type OpenCodeTrustGuard } from './opencodeTrust';
 import type { BridgeContext } from './bridge';
 import { filterPersistableSettingsChanges, withoutSecretSettings } from './settings-registry-gate';
@@ -120,19 +120,6 @@ const inferSkillScopeAndSourceFromLocation = (location: string, workingDirectory
     return { scope: 'project', source };
   }
 
-  const home = os.homedir();
-  const userRoots = [
-    OPENCODE_CONFIG_DIR,
-    path.join(home, '.opencode'),
-    path.join(home, '.claude', 'skills'),
-    path.join(home, '.agents', 'skills'),
-    process.env.OPENCODE_CONFIG_DIR ? path.resolve(process.env.OPENCODE_CONFIG_DIR) : null,
-  ].filter((value): value is string => Boolean(value));
-
-  if (userRoots.some((root) => isPathInside(resolvedPath, root))) {
-    return { scope: 'user', source };
-  }
-
   return { scope: 'user', source };
 };
 
@@ -204,8 +191,11 @@ export const fetchOpenCodeSkillsFromApi = async (
         if (!name || !location) {
           return null;
         }
+        const guidance = typeof item.description === 'string' && item.autoinvoke !== false
+          ? { modelSkillId: String(item.id || name) } : {};
         if (location === BUILT_IN_SKILL_LOCATION) {
           return {
+            ...guidance,
             id: String(item?.id || name),
             name,
             path: location,
@@ -217,6 +207,7 @@ export const fetchOpenCodeSkillsFromApi = async (
         }
         const inferred = inferSkillScopeAndSourceFromLocation(location, workingDirectory);
         return {
+          ...guidance,
           name,
           path: location,
           scope: inferred.scope,

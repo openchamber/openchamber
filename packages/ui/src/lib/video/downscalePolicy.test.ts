@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { canDownscaleVideo, downscaleVideo } from './downscale';
+import { downscaleVideo } from './downscale';
 import { downscaleBitrates, downscaleCodecs, downscaleDimensions, downscaleTarget, encodeWithinLimit, stripTrackLabels } from './downscalePolicy';
 
 const MiB = 1024 * 1024;
@@ -74,7 +74,6 @@ test('the native adapter cannot return oversized or canceled output to the compo
         signal: controller.signal, onProgress: () => {},
     };
     const native = async () => options.file;
-    expect(canDownscaleVideo(native)).toBe(true);
     await expect(downscaleVideo(options, native)).rejects.toThrow('tooLarge');
     await expect(downscaleVideo(options, async () => {
         controller.abort();

@@ -8,7 +8,8 @@ import {
   isFileEditorPattern,
   matchesFileEditorPattern,
 } from './file-editor.ts';
-import { connectHost, type HostFrame } from './host.ts';
+import { createFrame } from '../test-support/host-frame.ts';
+import { connectHost } from './host.ts';
 import { parseManifestJson } from './parse.ts';
 import { guestMessageSchema, hostMessageSchema, parseGuestMessage, parseHostMessage } from './protocol.ts';
 
@@ -124,31 +125,13 @@ describe('file editor wire messages', () => {
 });
 
 describe('connectHost file editor', () => {
-  type Listener = (event: Event) => void;
-  const createFrame = () => {
-    const listeners = new Map<string, Set<Listener>>();
-    const posted: GuestMessage[] = [];
-    const frame: HostFrame & { dispatch: (event: Event) => void } = {
-      parent: { postMessage: (message: GuestMessage) => { posted.push(message); } },
-      addEventListener: (type: string, listener: Listener) => {
-        if (!listeners.has(type)) listeners.set(type, new Set());
-        listeners.get(type)?.add(listener);
-      },
-      removeEventListener: (type: string, listener: Listener) => {
-        listeners.get(type)?.delete(listener);
-      },
-      dispatch: (event: Event) => {
-        for (const listener of listeners.get(event.type) ?? []) listener(event);
-      },
-    };
-    return { frame, posted, listenerCount: (type: string) => listeners.get(type)?.size ?? 0 };
-  };
   const push = (frame: { dispatch: (event: Event) => void }, data: HostMessage) => frame.dispatch(new MessageEvent('message', { data }));
   const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
   const file = { path: '/repo/a.excalidraw', name: 'a.excalidraw', content: '{"elements":[]}', readOnly: false, encoding: 'text' } as const;
 
   test('replays the open file, answers snapshots, and reports saves', async () => {
-    const { frame, posted } = createFrame();
+    const frame = createFrame();
+    const { posted } = frame;
     const host = connectHost({ target: frame, acceptSource: () => true });
 
     push(frame, { ...envelope, type: 'file-snapshot', id: 'fs-0', payload: { purpose: 'save' } });
@@ -193,7 +176,8 @@ describe('connectHost file editor', () => {
   });
 
   test('binary files: the same bytes pushed twice open once, and byte snapshots pass through', async () => {
-    const { frame, posted } = createFrame();
+    const frame = createFrame();
+    const { posted } = frame;
     const host = connectHost({ target: frame, acceptSource: () => true });
     const binary = (bytes: number[]) => ({ path: 'a.xlsx', name: 'a.xlsx', readOnly: false, encoding: 'binary' as const, bytes: new Uint8Array(bytes) });
     const sizes: number[] = [];
@@ -217,7 +201,8 @@ describe('connectHost file editor', () => {
   });
 
   test('refuses a snapshot over the content limit instead of letting the host drop it', async () => {
-    const { frame, posted } = createFrame();
+    const frame = createFrame();
+    const { posted } = frame;
     const host = connectHost({ target: frame, acceptSource: () => true });
     host.onFileSnapshot(() => ({ content: 'x'.repeat(GUEST_FILE_EDITOR_CONTENT_MAX + 1), version: 'v' }));
     push(frame, { ...envelope, type: 'file-snapshot', id: 'fs-1', payload: { purpose: 'save' } });
@@ -227,7 +212,8 @@ describe('connectHost file editor', () => {
   });
 
   test('Cmd/Ctrl+S inside the frame asks the host to save once a file editor registers', () => {
-    const { frame, posted, listenerCount } = createFrame();
+    const frame = createFrame();
+    const { posted, listenerCount } = frame;
     const host = connectHost({ target: frame, acceptSource: () => true });
     const press = (keys: { key: string; metaKey?: boolean; ctrlKey?: boolean; shiftKey?: boolean }) => {
       const event = Object.assign(new Event('keydown', { cancelable: true }), {

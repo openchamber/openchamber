@@ -2,9 +2,9 @@ import { z } from 'zod';
 import { admitOperatorChildNote, OPERATOR_CHILD_RULES, operatorChildMetadata, withoutOperatorChildRules } from '../openchamber-sessions/create-session.js';
 import { readLead } from './metadata.js';
 import { childOwnerOf } from '../session-lineage.js';
-import { createOneAtATime } from './one-at-a-time.js';
 import type { MetadataDecider, SessionMetadata } from '../openchamber-sessions/session-metadata-store.js';
 import type { SessionClient } from '../openchamber-sessions/opencode-client-contract.js';
+import { createKeyedSerializer } from '../shared/keyed-serializer.js';
 
 export const HANDOVER_NOTE_SOURCE = 'openchamber-lead-handover';
 
@@ -25,11 +25,11 @@ interface LeadHandoverOptions {
 
 export const handoverText = ({ title, sessionId, running }: { title: string; sessionId: string; running: boolean }) => [
   `The user handed you the session "${title}" (${sessionId}). It is one of your sessions now, as if you had created it with ownWork: it nests under you, the user no longer talks to it, and it cannot ask questions with tools.`,
-  'Read it with session.messages, work out the result it was going for, and take that result to the end the way you run any strand: continue it with session.send and returnResult, or hand the rest to a new child.'
-    + ' Ask the user only what its conversation leaves open by your usual rule. Add a strand to the brief and a track to the digest.',
+  'Read it with session.messages, work out the result it was going for and see it through. Continue it with session.send or hand the rest to a new child. Use wakeOnDone:false if the result can wait.'
+    + ' Ask the user only what its conversation leaves open by your usual rule.',
   running
-    ? 'It is running right now. Its answer comes to you when this turn of it ends, and every later answer of it the same way.'
-    : 'It is not running right now. Every answer it gives from now on comes to you.',
+    ? 'It is running right now. What it finishes goes to lead.board like the rest of your team\'s work; a question from it, or its stopping without a result, reaches you at once.'
+    : 'It is not running right now. From now on its results go to lead.board; a question from it, or its stopping without a result, reaches you at once.',
 ].join('\n\n');
 
 export const createLeadHandover = ({
@@ -43,7 +43,7 @@ export const createLeadHandover = ({
   warn = (...args) => console.warn(...args),
   now = Date.now,
 }: LeadHandoverOptions) => {
-  const oneHandoverAtATime = createOneAtATime();
+  const oneHandoverAtATime = createKeyedSerializer();
 
   const readSession = async (sessionId: string) => {
     const directory = await resolveSessionDirectory(sessionId);

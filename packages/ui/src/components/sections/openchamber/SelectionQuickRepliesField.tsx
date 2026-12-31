@@ -1,10 +1,9 @@
 import React from 'react';
 import { Icon } from '@/components/icon/Icon';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
+import { ProseInput } from '@/components/ui/prose-field';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import {
-  SETTINGS_ICON_BUTTON_CLASS,
   SettingsStackedField,
 } from '@/components/sections/shared/SettingsSection';
 import { useI18n, type I18nKey } from '@/lib/i18n';
@@ -95,7 +94,7 @@ export const SelectionQuickRepliesField: React.FC = () => {
                     ))}
                   </SelectContent>
                 </Select>
-                <Input
+                <ProseInput
                   ref={(element) => { inputRefs.current[index] = element; }}
                   value={reply.prompt}
                   maxLength={SELECTION_QUICK_REPLY_PROMPT_MAX}
@@ -107,10 +106,9 @@ export const SelectionQuickRepliesField: React.FC = () => {
                 />
                 <Button
                   type="button"
-                  variant="ghost"
-                  size="xs"
+                  variant="destructive"
+                  size="icon"
                   onClick={() => setReplies(replies.filter((_, current) => current !== index))}
-                  className={SETTINGS_ICON_BUTTON_CLASS}
                   aria-label={t('settings.openchamber.visual.field.selectionQuickReplyRemoveAria', { index: position })}
                   title={t('settings.openchamber.visual.field.selectionQuickReplyRemove')}
                 >
@@ -124,10 +122,10 @@ export const SelectionQuickRepliesField: React.FC = () => {
       <Button
         type="button"
         variant="outline"
-        size="xs"
+        size="sm"
         disabled={replies.length >= SELECTION_QUICK_REPLIES_MAX}
         onClick={addReply}
-        className="w-fit !font-normal"
+        className="w-fit"
       >
         <Icon name="add" className="h-3.5 w-3.5" />
         {t('settings.openchamber.visual.field.selectionQuickReplyAdd')}

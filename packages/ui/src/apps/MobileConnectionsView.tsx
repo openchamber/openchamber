@@ -1,7 +1,9 @@
 import React from 'react';
 
 import { Icon } from '@/components/icon/Icon';
-import { Button } from '@/components/ui/button';
+import { Banner } from '@/components/ui/banner';
+import { BusyDots } from '@/components/ui/busy-dots';
+import { Button, ButtonFeedback } from '@/components/ui/button';
 import { MobileOverlayPanel } from '@/components/ui/MobileOverlayPanel';
 import { MobileSheetRow, MobileSheetSection } from '@/components/ui/MobileSheetList';
 import { OpenChamberLogo } from '@/components/ui/OpenChamberLogo';
@@ -29,12 +31,13 @@ import {
   type MobileSavedConnection,
 } from './mobileConnections';
 import { forgetPushTokenForConnection } from './mobilePushTokens';
+import { forgetServerResponses } from './mobileServerResponses';
 import { isQrScanSupported, parseConnectionPayload, scanConnectionQr } from './mobileQrScan';
 import { MobileQrConnectionLoading, MobileQrScannerOverlay } from './MobileQrScannerOverlay';
 import { buildMobileHeaderValues, createMobileHeaderDrafts, type MobileHeaderDraft } from './mobileRequestHeaders';
 
 export type MobileConnectionNotice = {
-  kind: 'unreachable' | 'relay-limit' | 'auth-expired';
+  kind: 'connecting' | 'unreachable' | 'relay-limit' | 'auth-expired';
   label: string;
 };
 
@@ -251,7 +254,8 @@ export const MobileConnectionsView: React.FC<Props> = (props) => {
     if (formTarget?.kind === 'edit' && formTarget.id === id) closeForm();
     const wasLast = connections.length === 1;
     const target = connections.find((connection) => connection.id === id);
-    void (target ? forgetPushTokenForConnection(target) : Promise.resolve()).then(() => removeConnection(id)).then((removed) => {
+    void (target ? forgetPushTokenForConnection(target) : Promise.resolve()).then(() => removeConnection(id)).then(async (removed) => {
+      if (removed) await forgetServerResponses(removed, connections);
       if (!removed || mode !== 'instances') return;
       if (wasLast || isActiveRuntimeConnection(removed)) props.onActiveConnectionDeleted();
     });
@@ -267,25 +271,33 @@ export const MobileConnectionsView: React.FC<Props> = (props) => {
     <button
       type="button"
       aria-label={t('mobile.instances.actionsAria', { label: connection.label })}
-      className={cn('flex size-9 shrink-0 items-center justify-center rounded-full text-muted-foreground touch-manipulation focus:outline-none active:bg-interactive-hover', className)}
+      className={cn('flex size-9 shrink-0 items-center justify-center rounded-full text-muted-foreground touch-manipulation transition-colors hover:text-foreground active:text-foreground focus:outline-none', className)}
       onClick={() => setActionsId(connection.id)}
     >
       <Icon name="more" className="size-4" />
     </button>
   );
 
-  const noticeBanner = mode === 'welcome' && props.notice ? (
-    <div role="status" className="flex items-center gap-2.5 rounded-lg bg-[var(--status-warning-background)] px-3 py-2.5">
-      <Icon name={props.notice.kind === 'auth-expired' ? 'lock' : 'cloud-off'} className="size-4 shrink-0 text-[var(--status-warning)]" />
-      <p className="min-w-0 flex-1 typography-meta text-foreground">
+  const noticeBanner = mode === 'welcome' && props.notice?.kind === 'connecting' ? (
+    <p role="status" className="px-1 text-center typography-meta text-muted-foreground">
+      {t('mobile.connect.splash.connectingTo')} {props.notice.label}
+      <BusyDots />
+    </p>
+  ) : mode === 'welcome' && props.notice ? (
+    <div role="status">
+      <Banner tone="warning" icon={props.notice.kind === 'auth-expired' ? 'lock' : 'cloud-off'}>
         {props.notice.kind === 'auth-expired'
           ? t('mobile.connect.notice.authExpired', { label: props.notice.label })
           : props.notice.kind === 'relay-limit'
             ? t('mobile.connect.notice.relayLimit', { label: props.notice.label })
             : t('mobile.connect.notice.unreachable', { label: props.notice.label })}
-      </p>
+      </Banner>
     </div>
   ) : null;
+
+  const connectingStatus = (
+    <span role="status" className="sr-only">{isBusy || isPasswordBusy ? t('mobile.connect.connecting') : ''}</span>
+  );
 
   const errorLine = error && !formTarget
     ? <p className="px-1 text-center typography-meta text-[var(--status-error-text)]">{error}</p>
@@ -317,7 +329,7 @@ export const MobileConnectionsView: React.FC<Props> = (props) => {
             >
               <Icon name="scan-2" className={cn('size-5 text-muted-foreground', scanBlink)} />
               <span className="flex flex-col">
-                <span className="typography-ui-label font-medium text-foreground">{isBusy ? t('mobile.connect.connecting') : t('mobile.connect.scanQr')}</span>
+                <span className="typography-ui-label font-medium text-foreground">{t('mobile.connect.scanQr')}</span>
                 <span className="typography-micro text-muted-foreground">{t('settings.machines.devices.connectPhone')}</span>
               </span>
             </button>
@@ -363,9 +375,8 @@ export const MobileConnectionsView: React.FC<Props> = (props) => {
         />
       ) : (
         <div className="flex h-9 items-center pt-3">
-          <Button type="button" disabled={isBusy} onClick={() => connectTo(leadConnection)}>
-            {connectingId === leadConnection.id ? <Icon name="loader-4" className="size-4 animate-spin" /> : null}
-            {connectingId === leadConnection.id ? t('mobile.connect.connecting') : t('mobile.connect.connectButton')}
+          <Button type="button" disabled={isBusy} aria-busy={connectingId === leadConnection.id} onClick={() => connectTo(leadConnection)}>
+            <ButtonFeedback state={connectingId === leadConnection.id ? 'pending' : null}>{t('mobile.connect.connectButton')}</ButtonFeedback>
           </Button>
         </div>
       )}
@@ -380,7 +391,8 @@ export const MobileConnectionsView: React.FC<Props> = (props) => {
           <MobileSheetRow
             key={connection.id}
             disabled={isBusy}
-            meta={connecting ? <Icon name="loader-4" className="size-4 animate-spin" /> : undefined}
+            aria-busy={connecting}
+            meta={<span className="flex size-4">{connecting ? <Icon name="loader-4" className="size-4 animate-spin" /> : null}</span>}
             action={actionsButton(connection)}
             onClick={() => connectTo(connection)}
           >
@@ -407,7 +419,7 @@ export const MobileConnectionsView: React.FC<Props> = (props) => {
           </Button>
           <button
             type="button"
-            className="min-h-9 px-2 typography-meta text-muted-foreground touch-manipulation focus:outline-none active:text-foreground"
+            className="min-h-9 px-2 typography-meta text-muted-foreground touch-manipulation transition-colors hover:text-foreground active:text-foreground focus:outline-none"
             onClick={openAddForm}
           >
             {t(mode === 'welcome' ? 'mobile.connect.manual.toggle' : 'mobile.instances.addManual')}
@@ -445,8 +457,8 @@ export const MobileConnectionsView: React.FC<Props> = (props) => {
         <Button type="button" variant="ghost" onClick={() => { setPassword(''); cancelPassword(); }}>
           {t('mobile.connect.cancelPassword')}
         </Button>
-        <Button type="submit" disabled={isPasswordBusy || !password.trim()}>
-          {isPasswordBusy ? t('mobile.connect.connecting') : t('mobile.connect.unlockButton')}
+        <Button type="submit" disabled={isPasswordBusy || !password.trim()} aria-busy={isPasswordBusy}>
+          <ButtonFeedback state={isPasswordBusy ? 'pending' : null}>{t('mobile.connect.unlockButton')}</ButtonFeedback>
         </Button>
       </div>
     </form>
@@ -470,6 +482,7 @@ export const MobileConnectionsView: React.FC<Props> = (props) => {
 
   const forms = (
     <>
+      {formTarget && !pendingConnection ? null : connectingStatus}
       {isScanning ? <MobileQrScannerOverlay onCancel={() => scanAbortRef.current?.abort()} /> : null}
       {isCompletingScan ? <MobileQrConnectionLoading /> : null}
       {debugOpen ? <MobileConnectionDebugPanel onClose={() => setDebugOpen(false)} /> : null}
@@ -482,7 +495,7 @@ export const MobileConnectionsView: React.FC<Props> = (props) => {
             </MobileSheetRow>
             <MobileSheetRow
               icon="delete-bin"
-              destructive
+              destructive={confirmingDelete ? 'confirm' : true}
               disabled={isSaving}
               onClick={() => {
                 if (confirmingDelete) deleteConnection(actionsConnection.id);
@@ -490,7 +503,7 @@ export const MobileConnectionsView: React.FC<Props> = (props) => {
               }}
             >
               {confirmingDelete
-                ? t('mobile.instances.confirmDeleteAria', { label: actionsConnection.label })
+                ? t('settings.mcp.page.deleteDialog.title', { name: actionsConnection.label })
                 : t('mobile.instances.delete')}
             </MobileSheetRow>
           </>
@@ -551,14 +564,17 @@ export const MobileConnectionsView: React.FC<Props> = (props) => {
           {error ? <p className="px-1 typography-meta text-[var(--status-error-text)]">{error}</p> : null}
           <div className="flex justify-end">
             {mode === 'welcome' && formTarget?.kind === 'add' ? (
-              <Button type="submit" disabled={isBusy || isScanning || !url.trim()}>
-                {isBusy ? t('mobile.connect.connecting') : t('mobile.connect.connectButton')}
+              <Button type="submit" disabled={isBusy || isScanning || !url.trim()} aria-busy={isBusy}>
+                <ButtonFeedback state={isBusy ? 'pending' : null}>{t('mobile.connect.connectButton')}</ButtonFeedback>
               </Button>
             ) : (
-              <Button type="submit" disabled={isSaving}>
-                {editingConnection ? t('mobile.instances.saveEdit') : t('mobile.instances.saveNew')}
+              <Button type="submit" disabled={isSaving} aria-busy={isSaving}>
+                <ButtonFeedback state={isSaving ? 'pending' : null}>
+                  {editingConnection ? t('mobile.instances.saveEdit') : t('mobile.instances.saveNew')}
+                </ButtonFeedback>
               </Button>
             )}
+            {connectingStatus}
           </div>
         </form>
       </MobileOverlayPanel>

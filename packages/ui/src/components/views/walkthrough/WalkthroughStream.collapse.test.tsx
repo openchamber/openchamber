@@ -17,6 +17,8 @@ const makeResult = (): WalkthroughResult => ({
   source: { kind: 'working-tree', scope: 'all' },
   walkthrough: {
     title: 'Walkthrough',
+    story: 'Your [draft](#h1) stays available [offline](#h2).\n\nNo connection required.',
+    references: { h1: 'h1', h2: 'h2' },
     focus: 'Review focus',
     chapters: [
       {
@@ -116,7 +118,14 @@ test('WalkthroughStream folds steps and files, collapses reviewed files, and rev
   }
 
   const previousFetch = globalThis.fetch;
-  globalThis.fetch = Object.assign(async () => new Promise<Response>(() => {}), previousFetch);
+  const questions: string[] = [];
+  globalThis.fetch = Object.assign(async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (String(input instanceof Request ? input.url : input).includes('/api/small-model/generate')) {
+      questions.push(input instanceof Request ? await input.text() : String(init?.body));
+      return Response.json({ text: 'The draft stays on this device.' });
+    }
+    return new Promise<Response>(() => {});
+  }, previousFetch);
   const host = document.createElement('div');
   document.body.appendChild(host);
   const { createRoot } = await import('react-dom/client');
@@ -128,6 +137,7 @@ test('WalkthroughStream folds steps and files, collapses reviewed files, and rev
     const { I18nProvider } = await import('@/lib/i18n');
     const { TooltipProvider } = await import('@/components/ui/tooltip');
     const { WalkthroughStream } = await import('./WalkthroughStream');
+    const { ReadingMode, WalkthroughStory } = await import('./WalkthroughStory');
     const sdk = OpenCode.make({ baseUrl: 'http://walkthrough.test', fetch: () => new Promise<Response>(() => undefined) });
     const result = makeResult();
     const view = buildWalkthroughView(result)!;
@@ -145,6 +155,7 @@ test('WalkthroughStream folds steps and files, collapses reviewed files, and rev
       unreviewedOnly?: boolean;
     }) => {
       const [reviewedPaths, setReviewedPaths] = React.useState<ReadonlySet<string>>(reviewed);
+      const [story, selectStory] = React.useState(true);
       React.useEffect(() => {
         setReviewedPaths(reviewed);
       }, [reviewed]);
@@ -152,7 +163,9 @@ test('WalkthroughStream folds steps and files, collapses reviewed files, and rev
         <SyncProvider sdk={sdk} directory="/repo">
           <I18nProvider>
             <TooltipProvider>
-              <WalkthroughStream
+              <ReadingMode story={story} selectStory={selectStory} />
+              {story ? <WalkthroughStory view={view} directory="/repo"
+                questions={{ model: { providerID: 'fixture', modelID: 'small' }, source: result.source }} /> : <WalkthroughStream
                 view={view}
                 activeStopId="s1"
                 scrollToStopId={null}
@@ -172,7 +185,7 @@ test('WalkthroughStream folds steps and files, collapses reviewed files, and rev
                   });
                 }}
                 revealRequest={revealRequest}
-              />
+              />}
             </TooltipProvider>
           </I18nProvider>
         </SyncProvider>
@@ -187,9 +200,43 @@ test('WalkthroughStream folds steps and files, collapses reviewed files, and rev
 
     await render();
 
-    // Initially step and both files are expanded
-    expect(host.textContent).toContain('Step one prose.');
+    expect(host.textContent).toContain('Your draft stays available offline.');
+    expect(host.textContent).not.toContain('Step one prose.');
+    expect(host.querySelector('h2')?.textContent).toBe('Walkthrough');
     const fileButtons = () => Array.from(host.querySelectorAll<HTMLElement>('[role="button"][aria-expanded]'));
+    const toggle = (label: string) => Array.from(host.querySelectorAll('button')).find((button) => button.textContent === label || button.getAttribute('aria-label') === label)!;
+    expect(fileButtons()).toHaveLength(0);
+    await act(async () => toggle('draft').click());
+    expect(fileButtons()).toHaveLength(1);
+    await act(async () => toggle('offline').click());
+    expect(fileButtons()).toHaveLength(1);
+    await act(async () => toggle('offline').click());
+    expect(fileButtons()).toHaveLength(0);
+    await act(async () => toggle('Ask about this paragraph').click());
+    expect(questions).toHaveLength(0);
+    const input = host.querySelector('input')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(dom.HTMLInputElement.prototype, 'value')?.set?.call(input, 'Where is the draft?');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await act(async () => host.querySelector<HTMLButtonElement>('button[type=submit]')!.click());
+    expect(questions).toHaveLength(1);
+    expect(JSON.parse(questions[0])).toMatchObject({ model: 'fixture/small', directory: '/repo' });
+    expect(questions[0]).toContain('Where is the draft?');
+    expect(questions[0]).toContain('+newA');
+    expect(questions[0]).toContain('Step one prose.');
+    expect(questions[0]).toContain('No connection required.');
+    expect(host.textContent).toContain('The draft stays on this device.');
+    await act(async () => toggle('Continue in a new chat').click());
+    const { useSessionUIStore } = await import('@/sync/session-ui-store');
+    const draft = useSessionUIStore.getState().newSessionDraft;
+    expect(draft.initialPrompt).toBe('Where is the draft?');
+    expect(draft.syntheticParts?.[0].text).toContain('src/a.ts');
+    expect(questions).toHaveLength(1);
+    await act(async () => toggle('Code').click());
+    expect(host.textContent).toContain('Step one prose.');
+    expect(toggle('Code').getAttribute('aria-pressed')).toBe('true');
+    expect(host.textContent).not.toContain('Your draft stays available offline.');
     expect(fileButtons().length).toBe(2);
     expect(fileButtons()[0].getAttribute('aria-expanded')).toBe('true');
     expect(fileButtons()[1].getAttribute('aria-expanded')).toBe('true');

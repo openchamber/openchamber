@@ -1,5 +1,5 @@
 import React from 'react';
-import { Button } from '@/components/ui/button';
+import { BusyButton } from '@/components/sections/BusyButton';
 import { Input } from '@/components/ui/input';
 import { toast } from '@/components/ui';
 import { ModelSelector } from '@/components/sections/agents/ModelSelector';
@@ -30,7 +30,7 @@ const ChatDefaultsSection: React.FC<{ form: ProjectIdentityFormState }> = ({ for
   const { t } = useI18n();
   const { parsedDefaultModel, defaultVariant } = form;
   const modelUnavailableNote = useConfigStore((state) => {
-    const directory = form.project?.path;
+    const directory = form.project.path;
     if (!selectIsModelMissingFromCatalog(state, directory, parsedDefaultModel.providerId, parsedDefaultModel.modelId)) return null;
     const global = parseModelIdentifier(state.settingsDefaultModel);
     const globalRuns = global !== null
@@ -39,8 +39,6 @@ const ChatDefaultsSection: React.FC<{ form: ProjectIdentityFormState }> = ({ for
       ? 'settings.projects.page.field.projectModelUnavailableUsesGlobal' as const
       : 'settings.projects.page.field.projectModelUnavailable' as const;
   });
-
-  if (!form.project) return null;
 
   return (
     <SettingsSection
@@ -150,7 +148,7 @@ const TeamFileSection: React.FC<{ projectRef: ProjectRef; setupState: ProjectSet
                 'flex max-w-[40rem] items-center gap-3 rounded-lg p-3',
                 setup.trust.trusted
                   ? 'oc-tile'
-                  : 'bg-[var(--status-warning)]/10',
+                  : 'bg-[color-mix(in_srgb,var(--status-warning)_8%,transparent)]',
               )}
             >
               <Icon
@@ -161,13 +159,13 @@ const TeamFileSection: React.FC<{ projectRef: ProjectRef; setupState: ProjectSet
                 {setup.trust.trusted ? t('settings.projects.team.trust.allowed') : t('settings.projects.team.trust.waiting')}
               </p>
               {setup.trust.trusted ? (
-                <Button type="button" size="xs" variant="ghost" className="shrink-0 !font-normal" disabled={busy} onClick={() => void forgetTrust()}>
+                <BusyButton type="button" size="sm" variant="ghost" className="shrink-0" busy={busy} onClick={() => void forgetTrust()}>
                   {t('settings.projects.team.trust.revoke')}
-                </Button>
+                </BusyButton>
               ) : (
-                <Button type="button" size="xs" variant="outline" className="shrink-0" disabled={busy} onClick={() => void reviewTrust()}>
+                <BusyButton type="button" size="sm" variant="outline" className="shrink-0" busy={busy} onClick={() => void reviewTrust()}>
                   {t('settings.projects.team.trust.review')}
-                </Button>
+                </BusyButton>
               )}
             </div>
           ) : null}
@@ -187,7 +185,7 @@ const TeamFileSection: React.FC<{ projectRef: ProjectRef; setupState: ProjectSet
               placeholder={t('settings.projects.shared.plansDirPlaceholder')}
               aria-label={t('settings.projects.shared.plansDirAria')}
               disabled={busy || setup.shared.status === 'invalid'}
-              className="h-8 rounded-md px-3 font-mono text-xs"
+              className="font-mono text-xs"
             />
           </SettingsFieldRow>
         </>

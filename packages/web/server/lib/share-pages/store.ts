@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { isMissingFileError } from './file-errors.js';
+import { isMissingFileError } from '../shared/file-errors.js';
 import { pageSnapshot, parseStoredJson } from './json-file.js';
 import type { ShareStoreOptions } from './contracts.js';
 

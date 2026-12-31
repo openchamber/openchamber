@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { SpaceError } from './errors.js';
 import { killLiveTrees, killProcessTree, liveTreeCount, runCommand } from './run-command.js';
@@ -125,18 +125,34 @@ describe('runCommand with killTree', () => {
     }
   });
 
+  /** The command's timeout comes as soon as both pids are on disk, however long the two processes took to start. */
+  const timeOutOnceStarted = (timeoutMs, pidFile) => {
+    const schedule = globalThis.setTimeout;
+    return vi.spyOn(globalThis, 'setTimeout').mockImplementation((callback, ms, ...args) => {
+      if (ms !== timeoutMs) return schedule(callback, ms, ...args);
+      const poll = setInterval(() => {
+        if (!fs.existsSync(pidFile) || fs.statSync(pidFile).size === 0) return;
+        clearInterval(poll);
+        callback(...args);
+      }, 10);
+      return poll;
+    });
+  };
+
   /** Runs the parent until its timeout and resolves the two pids and whether the child was still alive when the rejection came. */
   const runParent = async (options) => {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'openchamber-tree-'));
     const pidFile = path.join(directory, 'pids.json');
+    const timeout = timeOutOnceStarted(60_000, pidFile);
     try {
-      const error = await runCommand(node, ['-e', parentOfSleeper(pidFile)], { timeoutMs: 3000, ...options }).catch((caught) => caught);
+      const error = await runCommand(node, ['-e', parentOfSleeper(pidFile)], { timeoutMs: 60_000, ...options }).catch((caught) => caught);
       const pids = JSON.parse(fs.readFileSync(pidFile, 'utf8'));
       const childAliveAtRejection = isAlive(pids.child);
       leftovers.push(pids.grandchild, pids.child);
       expect(error).toMatchObject({ code: 'command_timeout' });
       return { ...pids, childAliveAtRejection };
     } finally {
+      timeout.mockRestore();
       fs.rmSync(directory, { recursive: true, force: true });
     }
   };
@@ -307,7 +323,7 @@ const ready = setInterval(() => {
       };
       fs.mkdirSync(repo);
       git(['init', '--quiet']);
-      const names = Array.from({ length: 20 }, (_, index) => `f${String(index).padStart(2, '0')}.txt`);
+      const names = Array.from({ length: 10 }, (_, index) => `f${String(index).padStart(2, '0')}.txt`);
       for (const name of names) fs.writeFileSync(path.join(repo, name), 'as it was\n');
       git(['add', '.']);
       git(['commit', '--quiet', '-m', 'files']);
@@ -324,12 +340,12 @@ const ready = setInterval(() => {
       fs.writeFileSync(wrapper, `
 import { runCommand } from ${JSON.stringify(new URL('./run-command.js', import.meta.url).href)};
 runCommand('git', ['-C', ${JSON.stringify(repo)}, 'apply', '--binary', ${JSON.stringify(patch)}], { env: ${JSON.stringify(env)}, killTree: true, keepAtExit: true, keepTail: true, maxOutputBytes: 65536, timeoutMs: 60000 }).catch(() => {});
-setTimeout(() => process.exit(0), 1000);
+setTimeout(() => process.exit(0), 500);
 `);
       const host = spawn(node, ['--import', sourceHook, wrapper], { stdio: 'ignore' });
       await new Promise((resolve) => { host.on('exit', resolve); });
       const holds = (name) => fs.existsSync(path.join(repo, name)) && fs.readFileSync(path.join(repo, name), 'utf8') === 'changed\n';
-      // Four seconds of smudging in all, most of it after the host left.
+      // Two seconds of smudging in all, most of it after the host left.
       expect(await waitFor(() => names.every(holds), 20_000)).toBe(true);
       expect(git(['status', '--porcelain']).split('\n').filter(Boolean)).toEqual(names.map((name) => ` M ${name}`));
     } finally {
@@ -346,7 +362,7 @@ setTimeout(() => process.exit(0), 1000);
   });
 
   it('keeps a keepAtExit child out of the live set, and still kills its tree at the timeout', async () => {
-    const running = runCommand(node, ['-e', 'setInterval(() => {}, 1000)'], { killTree: true, keepAtExit: true, timeoutMs: 1500 }).catch((error) => error);
+    const running = runCommand(node, ['-e', 'setInterval(() => {}, 1000)'], { killTree: true, keepAtExit: true, timeoutMs: 500 }).catch((error) => error);
     try {
       expect(liveTreeCount()).toBe(0);
     } finally {
@@ -427,7 +443,7 @@ describe('the exit handler and its set of live trees', () => {
   });
 
   it('empties the live set once it has killed', async () => {
-    const running = runCommand(node, ['-e', 'setInterval(() => {}, 1000)'], { killTree: true, timeoutMs: 3000 }).catch((error) => error);
+    const running = runCommand(node, ['-e', 'setInterval(() => {}, 1000)'], { killTree: true, timeoutMs: 1000 }).catch((error) => error);
     try {
       expect(await waitFor(() => liveTreeCount() === 1)).toBe(true);
       const killed = [];

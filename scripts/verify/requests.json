@@ -1282,7 +1282,7 @@
     "GET /api/terminal/shells",
     "POST /api/tracker/:provider/auth/start"
   ],
-  "machines.capacity": [
+  "machines.selection": [
     "GET /api/client-auth/clients",
     "GET /api/client-auth/pairing/sessions",
     "GET /api/config/plugins",
@@ -1290,7 +1290,6 @@
     "GET /api/config/video-model",
     "GET /api/environment",
     "GET /api/info",
-    "GET /api/openchamber/node/status",
     "GET /api/openchamber/relay/status",
     "GET /api/terminal/shells"
   ],

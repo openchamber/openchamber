@@ -49,7 +49,7 @@ const ContextCard: React.FC<{
             {openSource && !collapsed ? (
                 <button
                     type="button"
-                    className="inline-flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-interactive-hover hover:text-foreground"
+                    className="inline-flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground transition-colors hover:text-foreground focus-visible:text-foreground"
                     aria-label={openSource.label}
                     title={openSource.label}
                     onClick={(event) => {

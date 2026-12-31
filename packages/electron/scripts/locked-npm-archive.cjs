@@ -9,9 +9,9 @@ const registryTarballUrl = (name, version) => (
   `https://registry.npmjs.org/${name}/-/${name.split('/').pop()}-${version}.tgz`
 );
 
-const readLockedIntegrity = (name, version, lockfilePath = LOCKFILE_PATH) => {
+const readLockedIntegrity = (name, version) => {
   const spec = `"${name}@${version}"`;
-  const entry = fs.readFileSync(lockfilePath, 'utf8').split('\n').find((line) => line.includes(spec));
+  const entry = fs.readFileSync(LOCKFILE_PATH, 'utf8').split('\n').find((line) => line.includes(spec));
   const integrity = entry ? /"sha512-([A-Za-z0-9+/=]+)"/.exec(entry)?.[1] : null;
   if (!integrity) {
     throw new Error(`bun.lock has no sha512 for ${name}@${version}`);
@@ -23,13 +23,13 @@ const archiveMatches = (archivePath, integrity) => (
   createHash('sha512').update(fs.readFileSync(archivePath)).digest('base64') === integrity
 );
 
-const fetchLockedArchive = async ({ name, version, archivePath, lockfilePath = LOCKFILE_PATH, fetchImpl = fetch }) => {
-  const integrity = readLockedIntegrity(name, version, lockfilePath);
+const fetchLockedArchive = async ({ name, version, archivePath }) => {
+  const integrity = readLockedIntegrity(name, version);
   if (fs.existsSync(archivePath) && archiveMatches(archivePath, integrity)) {
     return { archivePath, cached: true };
   }
   const url = registryTarballUrl(name, version);
-  const response = await fetchImpl(url);
+  const response = await fetch(url);
   if (!response.ok) {
     throw new Error(`Failed to download ${url}: ${response.status} ${response.statusText}`);
   }
@@ -58,4 +58,4 @@ const extractArchive = (archivePath, destination) => {
   }
 };
 
-module.exports = { readLockedIntegrity, fetchLockedArchive, extractArchive };
+module.exports = { fetchLockedArchive, extractArchive };

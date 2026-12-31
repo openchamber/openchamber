@@ -32,6 +32,14 @@
  * `agent-20tools-wait3000ms-300cps` waits three seconds before each step's
  * first token, as a hosted model does: every step's assistant message then
  * sits empty for that long, which the instant fixtures never show.
+ * `motion-wait900ms-300cps` is the turn `profile:chat-motion` measures: its
+ * steps bring the chat one kind of change at a time (a call, a group forming,
+ * growing, rolling and closing, a burst, the answer), each `wait` apart so
+ * that one animation is over before the next begins. The provider keeps the
+ * time of every step under `GET /__perf/steps`.
+ * `rhythm-recorded` sends its reply in the pieces and gaps a hosted model's reply
+ * reached the app with, `rhythm-opening` the same after 2,000 characters at once, `rhythm-paragraphs` in pieces from a sentence to two
+ * paragraphs, and `rhythm-even` sends the same text four characters at a time.
  * `unicode-300cps` streams prose with em dashes, curly quotes and Cyrillic
  * paragraphs and a 150-line TypeScript fence whose comments and strings carry
  * the same characters. A string with any character above Latin-1 is stored by
@@ -63,9 +71,12 @@ const FIXTURE_UNICODE_RATES = [300, 1200]
 const FIXTURE_SEED_RATE = 20000
 const FIXTURE_THINK_SECONDS = [30]
 const FIXTURE_AGENT_STEPS = [20, 40]
+const FIXTURE_LOAD_CHILDREN = [3, 6]
 const FIXTURE_AGENT_PARALLEL = [{ calls: 100, parallel: 5 }]
 // The seeding rate grows agentic history quickly (`profile:session --grow`).
 const FIXTURE_AGENT_RATES = [300, FIXTURE_SEED_RATE]
+const FIXTURE_MOTION_WAITS_MS = [900, 2500]
+const FIXTURE_RHYTHMS = ["even", "recorded", "opening", "paragraphs"]
 const THINK_ANSWER = "Done."
 const CHUNK_CHARACTERS = 4
 
@@ -88,6 +99,40 @@ export const agentReadFileContent = (name) => Array.from({ length: AGENT_READ_FI
   `  return { ownerId: entry.ownerId, revision: entry.revision + ${index}, source: "${name}" }`,
   "}",
 ].join("\n")).join("\n")
+
+const MOTION_SHELL = (step) => ({ name: "shell", arguments: { command: `seq 1 ${40 * step}`, description: `Print ${40 * step} lines` } })
+const MOTION_READ = (index) => ({ name: "read", arguments: { path: AGENT_READ_FILES[index % AGENT_READ_FILES.length] } })
+const MOTION_GLOB = (index) => ({ name: "glob", arguments: { pattern: AGENT_GLOBS[index % AGENT_GLOBS.length] } })
+const MOTION_GREP = (index) => ({ name: "grep", arguments: { pattern: `resolveOwner${index}\\b`, path: "perf-read" } })
+
+const MOTION_STEPS = [
+  { kind: "single-tool", text: "I will look at the owner index first, then check who reads it.", calls: [MOTION_READ(0)] },
+  { kind: "group-form", text: "", calls: [MOTION_GREP(3)] },
+  { kind: "group-grow", text: "", calls: [MOTION_SHELL(1)] },
+  { kind: "burst", text: "", calls: [MOTION_READ(1), MOTION_GREP(7), MOTION_GLOB(1), MOTION_SHELL(2)] },
+  { kind: "group-roll", text: "", calls: [MOTION_READ(2), MOTION_GREP(11)] },
+  { kind: "group-close", text: "The readers agree on the key. Two more places to check before I answer.", calls: [MOTION_READ(3), MOTION_SHELL(3), MOTION_GLOB(2)] },
+]
+
+const MOTION_ANSWER = `The owner index resolves each entry once per revision and serves later reads from the cache.
+
+It is safe to clear per revision, because every function builds its own key. Nothing else reads the raw map, so
+the change stays inside one module.
+
+- The key carries the revision, so a stale owner cannot be returned.
+- The cache is filled on first read, never ahead of time.
+- Clearing it costs one lookup per entry.
+
+\`\`\`typescript
+export function clearOwners(revision: number): void {
+  for (const key of ownerCache.keys()) {
+    if (key.endsWith(":" + revision)) ownerCache.delete(key)
+  }
+}
+\`\`\`
+
+I would add the call where the revision is bumped, and keep the rest as it is.
+`
 
 const SECTION = (index) => `## ${index}. Executing a call in a bytecode virtual machine
 
@@ -139,6 +184,108 @@ Returning reverses the sequence: the result is moved to where the caller expects
 the instruction pointer is restored from the saved return address.
 
 `
+
+const RHYTHM_DOCUMENT = `The cache is **not** the problem. Every read goes through one function, and that function builds its key from the
+entry and its revision, so an old owner can never come back after a change.
+
+What costs the time is the walk before it: the index asks **every** entry for its owner, even when only one of them
+changed. With a few hundred entries nobody notices. With thirteen thousand it takes longer than a frame.
+
+There are three places that start this walk:
+
+- **The list**, whenever a session changes its state, which happens several times a second while agents work.
+- **The header**, once per opened session, because it shows the owner's name.
+- **The search**, for every typed character, although it needs only the entries that match.
+
+The first one matters most. It runs in the same frame as the text that is being drawn, so the text waits for it.
+
+| Place | How often | Cost of one walk |
+|---|---|---|
+| List | 8 times a second | 21 ms |
+| Header | once per session | 19 ms |
+| Search | every character | 24 ms |
+
+I would keep the function and give it the changed entries, so it looks at those and leaves the rest as they were:
+
+\`\`\`typescript
+export function refreshOwners(index: OwnerIndex, changed: readonly Entry[]): OwnerIndex {
+  const next = new Map(index.byEntry)
+  for (const entry of changed) {
+    const owner = resolveOwner(entry)
+    if (owner) next.set(entry.id, owner)
+    else next.delete(entry.id)
+  }
+  return { ...index, byEntry: next }
+}
+\`\`\`
+
+Nothing else has to change. The header and the search read the same index, so both become cheap **for free**.
+
+1. Pass the changed entries from the event batch.
+2. Keep the full walk for the first load.
+3. Compare both results in a test over a random list of changes.
+
+After that a change costs what the change is worth, and the list can follow the text without taking its frame.
+
+One thing to watch: an entry can move to another owner **without** its own revision changing. That happens when a
+folder is renamed. The event for it names the folder and not the entries, so the batch has to add every entry under it.
+
+- A renamed folder adds its entries to the batch.
+- A removed folder removes them from the index.
+- A new folder changes nothing until something is put into it.
+
+I checked how often folders are renamed in the recorded data: twice in a day. Walking a few hundred entries for that
+is fine, and it keeps the common case small. The test from step 3 covers it, because its random changes include renames.
+`
+
+// Gaps in milliseconds and sizes in characters of a reply as the app received
+// it, longer than the document so that it never runs out.
+const RECORDED_RHYTHM = [
+  [100, 4], [100, 171], [111, 14], [101, 124], [101, 27], [327, 14], [101, 110], [100, 29], [100, 13], [189, 10], [101, 91], [108, 34],
+  [100, 18], [101, 44], [78, 26], [101, 36], [101, 30], [101, 25], [135, 11], [101, 78], [100, 41], [102, 20], [101, 22], [157, 7],
+  [100, 66], [101, 42], [106, 42], [101, 20], [200, 18], [101, 115], [101, 32], [101, 27], [100, 8], [120, 14], [101, 70], [101, 50],
+  [101, 33], [101, 35], [122, 17], [100, 58], [100, 40], [101, 25], [101, 14], [102, 8], [101, 30], [101, 20], [101, 21], [101, 22],
+  [101, 19], [101, 50], [101, 51], [101, 30], [100, 15], [102, 23], [100, 43], [102, 44], [107, 38], [101, 25], [101, 37], [101, 51],
+  [102, 31], [100, 38], [101, 23], [101, 28], [101, 44], [101, 44], [100, 36], [101, 33], [107, 60], [113, 19], [96, 68], [101, 37],
+  [101, 39], [100, 22], [107, 19], [109, 56], [97, 28], [105, 22], [96, 37], [101, 33], [101, 61], [100, 41], [101, 28], [115, 30],
+  [96, 19], [100, 45], [102, 37], [100, 40], [101, 18], [102, 30], [101, 43], [101, 39], [101, 36], [101, 57], [100, 31], [101, 21],
+  [101, 54], [103, 31], [99, 41], [101, 25], [100, 27], [101, 49], [101, 29], [36, 5],
+]
+
+// From a sentence to two paragraphs at once. The short gaps land a piece while
+// the previous one is still moving into place.
+const PARAGRAPH_GAPS_MS = [700, 250, 900, 150, 500, 1200, 100, 350]
+const PARAGRAPH_BLOCKS = [0.5, 1, 2, 1, 1, 2, 1]
+
+const paragraphPieces = (text) => {
+  const blocks = text.split(/(?<=\n\n)/)
+  const pieces = []
+  for (let index = 0; blocks.length > 0; index += 1) {
+    const size = PARAGRAPH_BLOCKS[index % PARAGRAPH_BLOCKS.length]
+    if (size >= 1) pieces.push(blocks.splice(0, size).join(""))
+    else {
+      const [first] = blocks.splice(0, 1)
+      const cut = first.indexOf(". ") + 2
+      pieces.push(...(cut > 1 ? [first.slice(0, cut), first.slice(cut)] : [first]))
+    }
+  }
+  return pieces.map((piece, index) => ({ gapMs: PARAGRAPH_GAPS_MS[index % PARAGRAPH_GAPS_MS.length], text: piece }))
+}
+
+// One in four recorded replies opened with a few characters and then most of
+// what it had to say in one piece.
+const RECORDED_OPENING = [[0, 7], [96, 2026], ...RECORDED_RHYTHM]
+
+const recordedPieces = (rhythm) => (text) => {
+  const pieces = []
+  let sent = 0
+  for (let index = 0; sent < text.length; index += 1) {
+    const [gapMs, characters] = rhythm[index % rhythm.length]
+    pieces.push({ gapMs, text: text.slice(sent, sent + characters) })
+    sent += characters
+  }
+  return pieces
+}
 
 const FIXTURE_DOCUMENT = [1, 2, 3].map(SECTION).join("")
 
@@ -308,6 +455,61 @@ const FIXTURE_SHOWCASE_DOCUMENT = [
   "",
 ].join("\n")
 
+// The tools a working agent cycles through: reads, searches, a shell command
+// that prints while it runs, and a write that changes the working tree.
+const LOAD_AGENT_READ = (step) => ({ name: "read", arguments: { path: AGENT_READ_FILES[step % AGENT_READ_FILES.length], offset: 1 + (step * 37) % 900, limit: 60 } })
+const LOAD_AGENT_GLOB = (step) => ({ name: "glob", arguments: { pattern: AGENT_GLOBS[step % AGENT_GLOBS.length] } })
+const LOAD_AGENT_TOOLS = [
+  LOAD_AGENT_READ,
+  (step) => ({ name: "shell", arguments: { command: `for i in 1 2 3 4; do echo "check ${step}.$i of the module graph"; sleep 0.4; done` } }),
+  LOAD_AGENT_GLOB,
+  LOAD_AGENT_READ,
+  (step) => ({ name: "write", arguments: { path: `perf-load/${step % 5}.ts`, content: agentReadFileContent(`load-${step}`).slice(0, 1600) } }),
+  LOAD_AGENT_READ,
+  LOAD_AGENT_GLOB,
+]
+const LOAD_AGENT_THOUGHT = (step) => `Step ${step}. The last result narrows this down: the owner of the entry is resolved twice, once for the row and once for the group above it. I will look at the caller next and compare both paths before changing anything.\n\n${"The group reads the same record through another key, so a change to one never reaches the other. ".repeat(1 + step % 4)}`
+const LOAD_AGENT_TEXT = (step) => `The caller in step ${step} passes the group key, so the cache misses on every row.\n\n${"- the row asks by id, the group asks by its own key, and neither sees the other's answer\n".repeat(2 + step % 5)}\nChecking the next file.\n\n`
+
+// How many steps a turn takes before it answers. Varied by the prompt's length
+// so that forty agents do not finish together.
+const loadTurnSteps = (prompt, children) => {
+  if (prompt.includes("<background-result")) return 12
+  return children > 0 ? 400 : 60 + (prompt.length * 17) % 60
+}
+
+/**
+ * `load-agent-*` models hold a background agent working for minutes: every
+ * step thinks, says a few lines and calls one tool. `load-lead-<n>` first
+ * starts that many subagents on `load-agent-300cps`, then works the same way.
+ */
+const planLoadAgent = (model, messages, lastPrompt, toolResults) => {
+  const match = /load-(?:agent|lead-(\d+))-(\d+)cps/.exec(String(model ?? ""))
+  if (!match) return null
+  const prompt = fixtureMessageText(messages[lastPrompt]?.content)
+  const children = prompt.includes("<background-result") ? 0 : Number(match[1] ?? 0)
+  const base = { delayMs: 400 + (toolResults * 389) % 1700, charactersPerSecond: Number(match[2]) }
+  if (children > 0 && toolResults === 0) {
+    return {
+      ...base,
+      text: `Handing ${children} parts to subagents.\n\n`,
+      toolCalls: Array.from({ length: children }, (_, index) => ({
+        id: `call_fixture_child_${index + 1}`,
+        name: "subagent",
+        arguments: { agent: "general", description: `Audit part ${index + 1} of the graph`, prompt: `Audit part ${index + 1}${" of the graph".repeat(index)}.`, model: `perf/load-agent-${match[2]}cps` },
+      })),
+    }
+  }
+  const step = toolResults + 1
+  if (step > loadTurnSteps(prompt, children)) return { ...base, text: SECTION(1), toolCalls: [] }
+  return {
+    ...base,
+    reasoning: LOAD_AGENT_THOUGHT(step),
+    text: LOAD_AGENT_TEXT(step),
+    toolCalls: [{ id: `call_fixture_${step}`, ...LOAD_AGENT_TOOLS[step % LOAD_AGENT_TOOLS.length](step) }],
+  }
+}
+
 const parseModel = (model) => {
   const think = /think-(\d+)s/.exec(String(model ?? ""))
   if (think) return { delayMs: Number(think[1]) * 1000, charactersPerSecond: 1200, document: THINK_ANSWER, toolSteps: 0 }
@@ -321,6 +523,13 @@ const parseModel = (model) => {
       reads: agent[2] === "reads",
       parallel: Math.max(1, Number(agent[3] ?? 1)),
     }
+  }
+  const motion = /motion-wait(\d+)ms-(\d+)cps/.exec(String(model ?? ""))
+  if (motion) return { delayMs: Number(motion[1]), charactersPerSecond: Math.max(1, Number(motion[2])), document: MOTION_ANSWER, toolSteps: 0, motion: true }
+  const rhythm = /rhythm-(even|recorded|opening|paragraphs)/.exec(String(model ?? ""))
+  if (rhythm) {
+    const pieces = { recorded: recordedPieces(RECORDED_RHYTHM), opening: recordedPieces(RECORDED_OPENING), paragraphs: paragraphPieces }[rhythm[1]]?.(RHYTHM_DOCUMENT)
+    return { delayMs: 600, charactersPerSecond: 300, document: RHYTHM_DOCUMENT, toolSteps: 0, pieces, kind: "answer" }
   }
   const rate = /(stream|code|unicode|showcase)-(\d+)cps/.exec(String(model ?? ""))
   const documents = { code: FIXTURE_CODE_DOCUMENT, unicode: FIXTURE_UNICODE_DOCUMENT, showcase: FIXTURE_SHOWCASE_DOCUMENT }
@@ -343,9 +552,22 @@ const planResponse = (model, body) => {
   const messages = Array.isArray(body.messages) ? body.messages : []
   const scripted = planScriptedResponse(messages)
   if (scripted) return { delayMs: 0, charactersPerSecond: FIXTURE_SEED_RATE, ...scripted }
-  const { delayMs, charactersPerSecond, document, toolSteps, reads, parallel = 1 } = parseModel(model)
+  const { delayMs, charactersPerSecond, document, toolSteps, reads, parallel = 1, motion, pieces, kind } = parseModel(model)
   const lastPrompt = messages.findLastIndex((message) => message?.role === "user")
   const toolResults = messages.slice(lastPrompt + 1).filter((message) => message?.role === "tool").length
+  if (motion) {
+    let callsBefore = 0
+    for (const [index, step] of MOTION_STEPS.entries()) {
+      if (toolResults <= callsBefore) {
+        const calls = step.calls.map((call, offset) => ({ id: `call_motion_${lastPrompt}_${index}_${offset}`, ...call }))
+        return { delayMs, charactersPerSecond, text: step.text, toolCalls: calls, kind: step.kind }
+      }
+      callsBefore += step.calls.length
+    }
+    return { delayMs, charactersPerSecond, text: document, toolCalls: [], kind: "answer" }
+  }
+  const loadAgent = planLoadAgent(model, messages, lastPrompt, toolResults)
+  if (loadAgent) return loadAgent
   if (toolSteps > 0 && toolResults < toolSteps) {
     const calls = Array.from({ length: Math.min(parallel, toolSteps - toolResults) }, (_, offset) => {
       const call = toolResults + offset
@@ -355,7 +577,7 @@ const planResponse = (model, body) => {
     })
     return { delayMs, charactersPerSecond, text: AGENT_STEP_TEXT(toolResults + 1, toolSteps), toolCalls: calls }
   }
-  return { delayMs, charactersPerSecond, text: document, toolCalls: [] }
+  return { delayMs, charactersPerSecond, text: document, toolCalls: [], pieces, kind }
 }
 
 const chunkFrame = (model, delta, finishReason = null) => ({
@@ -408,7 +630,26 @@ const streamText = (response, model, text, { delayMs, charactersPerSecond }, fie
   })
 })
 
-const streamCompletion = async (response, model, body) => {
+/** Sends each piece whole, at the time its gap asks for. */
+const streamPieces = (response, model, { pieces, delayMs }, onPiece) => new Promise((resolveStream, reject) => {
+  let due = Date.now() + delayMs
+  let timer = null
+  const next = (index) => {
+    if (index === pieces.length) { resolveStream(); return }
+    due += index === 0 ? 0 : pieces[index].gapMs
+    timer = setTimeout(() => {
+      response.write(sseFrame(chunkFrame(model, { content: pieces[index].text })))
+      onPiece(pieces[index].text.length)
+      next(index + 1)
+    }, Math.max(0, due - Date.now()))
+  }
+  response.on("close", () => { clearTimeout(timer); reject(new Error("client closed the stream")) })
+  next(0)
+})
+
+const MAX_STEP_LOG = 5000
+
+const streamCompletion = async (response, model, body, note = () => {}) => {
   const plan = planResponse(model, body)
   response.write(sseFrame(chunkFrame(model, { role: "assistant", content: "" })))
   // A Stop scenario owns completion; machine speed must not end its worker first.
@@ -416,12 +657,15 @@ const streamCompletion = async (response, model, body) => {
   try {
     // A scripted step may think first: `reasoning_content` deltas, which the
     // OpenAI-compatible provider turns into a reasoning part.
+    if (plan.kind && plan.text) note(plan.kind, "text", Date.now() + plan.delayMs)
     if (plan.reasoning) await streamText(response, model, plan.reasoning, plan, "reasoning_content")
-    await streamText(response, model, plan.text, plan)
+    if (plan.pieces) await streamPieces(response, model, plan, (size) => note("piece", "piece", Date.now(), size))
+    else await streamText(response, model, plan.text, plan)
     if (plan.reasoningAfter) await streamText(response, model, plan.reasoningAfter, plan, "reasoning_content")
   } catch {
     return
   }
+  if (plan.kind) note(plan.kind, plan.toolCalls.length > 0 ? "calls" : "end", Date.now())
   if (plan.toolCalls.length > 0) {
     // The shape the OpenAI protocol streams calls in: each call's name with
     // its first frame under its own index, the arguments as they are
@@ -439,7 +683,13 @@ const streamCompletion = async (response, model, body) => {
 
 const startFixtureProvider = (port, { verifyControl = false } = {}) => new Promise((resolveServer, reject) => {
   const activeRequests = verifyControl ? new Map() : null
+  const steps = []
   const server = createServer(async (request, response) => {
+    if (request.method === "GET" && request.url === "/__perf/steps") {
+      response.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" })
+      response.end(JSON.stringify(steps))
+      return
+    }
     if (activeRequests && request.method === "GET") {
       const url = new URL(request.url, "http://localhost")
       if (url.pathname === "/__verify/active") {
@@ -479,7 +729,11 @@ const startFixtureProvider = (port, { verifyControl = false } = {}) => new Promi
       response.once("close", () => activeRequests.delete(id))
     }
     response.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" })
-    void streamCompletion(response, body.model, body)
+    const session = String(request.headers["x-opencode-session-id"] ?? "")
+    void streamCompletion(response, body.model, body, (kind, phase, at, size) => {
+      steps.push({ session, kind, phase, at, size })
+      if (steps.length > MAX_STEP_LOG) steps.shift()
+    })
   })
   server.on("error", reject)
   server.listen(port, "127.0.0.1", () => resolveServer(server))
@@ -498,6 +752,8 @@ export const fixtureProviderConfig = (port) => ({
         ...FIXTURE_UNICODE_RATES.map((rate) => [`unicode-${rate}cps`, { name: `Fixture non-Latin prose and code, ${rate} characters/s` }]),
         ...["stream", "code", "unicode", "showcase"].map((kind) => [`${kind}-${FIXTURE_SEED_RATE}cps`, { name: `Fixture ${kind}, seeding speed` }]),
         ...FIXTURE_THINK_SECONDS.map((seconds) => [`think-${seconds}s`, { name: `Fixture silence, ${seconds}s` }]),
+        ...FIXTURE_MOTION_WAITS_MS.map((ms) => [`motion-wait${ms}ms-300cps`, { name: "Fixture chat motion, one kind of change per step", tool_call: true }]),
+        ...FIXTURE_RHYTHMS.map((rhythm) => [`rhythm-${rhythm}`, { name: `Fixture reply, ${rhythm} pieces` }]),
         ["wait-for-stop", { name: "Fixture waits until stopped" }],
         ...FIXTURE_AGENT_STEPS.flatMap((steps) => FIXTURE_AGENT_RATES.flatMap((rate) => [
           [`agent-${steps}tools-${rate}cps`, { name: `Fixture agent, ${steps} tool calls then ${rate} characters/s`, tool_call: true }],
@@ -510,6 +766,8 @@ export const fixtureProviderConfig = (port) => ({
           { name: `Fixture agent, ${calls} tool calls ${parallel} at a time, then ${rate} characters/s`, tool_call: true },
         ])),
         ["agent-20tools-wait3000ms-300cps", { name: "Fixture agent, 20 tool calls, 3 s to each step's first token, then 300 characters/s", tool_call: true }],
+        ["load-agent-300cps", { name: "Fixture agent that works until stopped, 300 characters/s", tool_call: true }],
+        ...FIXTURE_LOAD_CHILDREN.map((children) => [`load-lead-${children}-300cps`, { name: `Fixture lead with ${children} subagents, works until stopped`, tool_call: true }]),
         // OpenCode gives `patch` instead of `edit` and `write` to models named
         // `gpt-*`; this one exists so a scripted turn can call `patch`.
         ["gpt-5-scripted", { name: "Fixture GPT-style model, patch tool", tool_call: true }],

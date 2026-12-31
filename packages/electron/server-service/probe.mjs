@@ -11,7 +11,6 @@ import {
   proofMatches,
   sendMessage,
   serveRequest,
-  serviceInfoSchema,
   serviceKeyPath,
 } from './protocol.mjs';
 
@@ -22,7 +21,7 @@ const workSchema = z.object({ count: z.number().int().nonnegative().nullable(), 
 
 const unknownService = (buildId) => ({ buildId, workingSessions: null, survivesRelaunch: null });
 
-export const probeRunningService = ({ userDataDir, handshakeTimeoutMs = HANDSHAKE_TIMEOUT_MS, workTimeoutMs = WORK_READ_TIMEOUT_MS }) => new Promise((resolve) => {
+export const probeRunningService = ({ userDataDir, workTimeoutMs = WORK_READ_TIMEOUT_MS }) => new Promise((resolve) => {
   let socket = null;
   let settled = false;
   const finish = (value) => {
@@ -32,7 +31,7 @@ export const probeRunningService = ({ userDataDir, handshakeTimeoutMs = HANDSHAK
     socket?.destroy();
     resolve(value);
   };
-  const handshakeTimer = setTimeout(() => finish(unknownService(null)), handshakeTimeoutMs);
+  const handshakeTimer = setTimeout(() => finish(unknownService(null)), HANDSHAKE_TIMEOUT_MS);
   try {
     socket = net.connect(controlEndpoint(userDataDir));
   } catch {
@@ -68,12 +67,11 @@ export const probeRunningService = ({ userDataDir, handshakeTimeoutMs = HANDSHAK
       sendMessage(socket, { t: 'hello', protocol: PROTOCOL_VERSION, nonce: clientNonce, proof: proofFor(key, 'client', message.nonce), role: 'observer' });
       return;
     }
-    const info = message.t === 'welcome' && key && proofMatches(key, 'server', clientNonce, message.proof) ? serviceInfoSchema.safeParse(message.info) : null;
-    if (!info?.success) {
+    if (message.t !== 'welcome' || !key || !proofMatches(key, 'server', clientNonce, message.proof)) {
       finish(unknownService(null));
       return;
     }
-    buildId = info.data.buildId;
+    buildId = message.info.buildId;
     clearTimeout(handshakeTimer);
     void requester.request('getWorkingSessions', null, { timeoutMs: workTimeoutMs }).then(
       (value) => {

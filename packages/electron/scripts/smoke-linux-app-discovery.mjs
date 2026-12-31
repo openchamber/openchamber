@@ -6,7 +6,6 @@ import {
   buildCommandFromDesktopExec,
   buildLinuxInstalledApps,
   buildLinuxOpenSpecs,
-  fetchLinuxAppIcons,
   filterLinuxInstalledApps,
   findLinuxFileManagerEntry,
   linuxApplicationDirs,
@@ -174,15 +173,6 @@ try {
   assert(terminalInfo?.iconDataUrl === expectedTerminalIconDataUrl, `Terminal should resolve the TerminalEmulator entry icon, got ${terminalInfo?.iconDataUrl}`);
   assert(terminalInfo?.iconDataUrl !== expectedHelperIconDataUrl, 'Terminal icon must not resolve to a non-terminal entry whose Exec uses a terminal launcher (loose name/exec match regression)');
 
-  const fetchedIcons = await fetchLinuxAppIcons(['Finder', 'Visual Studio Code'], {
-    entries,
-    env,
-    homeDir: tempRoot,
-    execFileSyncImpl: () => 'thunar.desktop',
-  });
-  assert(fetchedIcons.length === 2, 'fetchLinuxAppIcons should return resolved icons');
-  assert(fetchedIcons.every((entry) => entry.data_url?.startsWith('data:image/png;base64,')), 'fetched icons should be PNG data URLs');
-
   const specs = buildLinuxOpenSpecs({ targetPath: '/tmp/My Project', appId: 'vscode', appName: 'Visual Studio Code', targetKind: 'project', entries, env });
   assert(specs.length === 1, 'desktop entry should provide an opener when CLI is absent');
   assert(specs[0].program === '/opt/Visual Studio Code/code', 'desktop entry opener should use parsed program');
@@ -257,7 +247,6 @@ try {
     installed,
     finderIcon: Boolean(finderInfo?.iconDataUrl),
     codeIcon: Boolean(codeInfo?.iconDataUrl),
-    fetchedIcons: fetchedIcons.map((entry) => entry.app),
     specs,
     terminalFileSpecs,
     fallbackTerminalSpecs,

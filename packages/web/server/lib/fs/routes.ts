@@ -23,8 +23,8 @@ import {
   createContentSearchRuntime,
 } from './content-search.js';
 import { isString } from '../shared/guards.js';
-import nodeFsPromises from 'node:fs/promises';
-import nodePath from 'node:path';
+import type nodeFsPromises from 'node:fs/promises';
+import type nodePath from 'node:path';
 import type nodeOs from 'node:os';
 import type { spawn as nodeSpawn } from 'node:child_process';
 import { spawnGit, type StartGit } from '../git-process/index.js';
@@ -61,7 +61,6 @@ const isOptionalFileMiss = (value: unknown): value is { code: string } => {
 };
 const isErrorObject = (value: unknown): value is { code?: unknown; uploadTooLarge?: unknown } =>
   Boolean(value && typeof value === 'object');
-const isCallable = (value: unknown): value is (...args: never[]) => void => typeof value === 'function';
 
 interface DirectoryNormalizer {
   (value: string): string;
@@ -108,26 +107,7 @@ interface WorkspaceContextOptions extends Omit<WorkspacePathOptions, 'baseDirect
 }
 
 interface PreviewRoot { base: string; readRoot: string }
-interface DirectoryStatResult { path: string; isDirectory: boolean; realPath?: string }
-interface OutsideFileGrant {
-  canonicalPath: string;
-  base: string;
-  scopes: Set<string>;
-  expiresAt: number;
-}
-
-const OUTSIDE_FILE_GRANT_TTL_MS = 10 * 60 * 1000;
-
-const outsideFileGrants = new Map<string, OutsideFileGrant>();
-
-const pruneOutsideFileGrants = () => {
-  const now = Date.now();
-  for (const [token, grant] of outsideFileGrants.entries()) {
-    if (!grant || grant.expiresAt <= now) {
-      outsideFileGrants.delete(token);
-    }
-  }
-};
+interface DirectoryStatResult { path: string; isDirectory: boolean; realPath?: string; fileId?: string }
 
 const PREVIEW_GRANT_IDLE_TTL_MS = 10 * 60 * 1000;
 const PREVIEW_GRANT_MAX_ENTRIES = 256;
@@ -181,51 +161,7 @@ const sendOsPermissionDenied = (res: Response, message: string) => (
   res.status(403).json({ error: message, reason: 'os-permission' })
 );
 
-export const mintOutsideFileGrant = async (targetPath: string, {
-  scopes = ['stat', 'read', 'raw'],
-  fsPromises = nodeFsPromises,
-  path = nodePath,
-  crypto = globalThis.crypto,
-}: {
-  scopes?: string[];
-  fsPromises?: Pick<typeof nodeFsPromises, 'realpath' | 'stat'>;
-  path?: typeof nodePath;
-  crypto?: Pick<Crypto, 'randomUUID'>;
-} = {}) => {
-  const raw = isStringInput(targetPath) ? targetPath.trim() : '';
-  if (!raw) {
-    throw new Error('Path is required');
-  }
-  const canonicalPath = await fsPromises.realpath(raw);
-  const stats = await fsPromises.stat(canonicalPath);
-  if (!stats.isFile()) {
-    throw new Error('Outside file grants require a file path');
-  }
-  pruneOutsideFileGrants();
-  const token = isCallable(crypto?.randomUUID)
-    ? crypto.randomUUID()
-    : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
-  const normalizedScopes = new Set(
-    (Array.isArray(scopes) ? scopes : [])
-      .filter((scope) => isStringInput(scope) && scope.trim())
-      .map((scope) => scope.trim())
-  );
-  if (normalizedScopes.size === 0) {
-    normalizedScopes.add('read');
-  }
-  const grant = {
-    canonicalPath,
-    base: path.dirname(canonicalPath),
-    scopes: normalizedScopes,
-    expiresAt: Date.now() + OUTSIDE_FILE_GRANT_TTL_MS,
-  };
-  outsideFileGrants.set(token, grant);
-  return {
-    path: canonicalPath,
-    outsideFileGrant: token,
-    expiresAt: grant.expiresAt,
-  };
-};
+const foldedPath = (value: string) => value.normalize('NFC').toLowerCase();
 
 const createCommandTimeoutMs = () => {
   const raw = Number(process.env.OPENCHAMBER_FS_EXEC_TIMEOUT_MS);
@@ -460,12 +396,14 @@ const deriveCloneDirectoryName = (remoteUrl: string) => {
   return match?.[1]?.trim() || '';
 };
 
+const keepTargetPath = (targetPath: WorkspaceContextOptions['targetPath'], path: WorkspaceContextOptions['path'], normalizeDirectoryPath: DirectoryNormalizer): DirectoryNormalizer => <Value>(value: Value) => (
+  value === targetPath && isStringInput(value) && path.isAbsolute(value)
+    ? value
+    : normalizeDirectoryPath(value)
+);
+
 const resolveReadPathFromContext = async ({ req, targetPath, resolveProjectDirectory, path, os, fsPromises, normalizeDirectoryPath, managedRoots, chatsRoots }: WorkspaceContextOptions): Promise<WorkspacePathResult> => {
-  const normalizeReadPath: DirectoryNormalizer = <Value>(value: Value) => (
-    value === targetPath && isStringInput(value) && path.isAbsolute(value)
-      ? value
-      : normalizeDirectoryPath(value)
-  );
+  const normalizeReadPath = keepTargetPath(targetPath, path, normalizeDirectoryPath);
   if (req.query?.allowOutsideWorkspace === 'true') {
     const normalized = normalizeReadPath(targetPath);
     if (!normalized || !isStringInput(normalized)) {
@@ -515,7 +453,7 @@ export const registerFsRoutes = (app: Application, dependencies: FsRouteDependen
   const chatsRoots = [...new Set([chatsRoot, path.join(openchamberUserConfigRoot, 'chats')])];
   const previewGrants = createPreviewGrants({ crypto });
   const realpathCache = createRealpathCache({ realpath: fsPromises.realpath.bind(fsPromises) });
-  const resolveWorkspaceTarget = (req: Request, targetPath: string) => resolveWorkspacePathFromContext({ fsPromises, req, targetPath, resolveProjectDirectory, path, os, normalizeDirectoryPath, managedRoots, chatsRoots });
+  const resolveWorkspaceTarget = (req: Request, targetPath: string) => resolveWorkspacePathFromContext({ fsPromises, req, targetPath, resolveProjectDirectory, path, os, normalizeDirectoryPath: keepTargetPath(targetPath, path, normalizeDirectoryPath), managedRoots, chatsRoots });
 
   const execJobs = createExecJobStore();
   const commandTimeoutMs = createCommandTimeoutMs();
@@ -948,13 +886,14 @@ export const registerFsRoutes = (app: Application, dependencies: FsRouteDependen
     const results = await Promise.all(directoryPaths.map(async (directoryPath) => {
       try {
         const resolvedPath = path.resolve(normalizeDirectoryPath(directoryPath));
-        const stats = await whileReachable(resolvedPath, () => fsPromises.stat(resolvedPath));
+        const stats = await whileReachable(resolvedPath, () => fsPromises.stat(resolvedPath, { bigint: true }));
         if (!stats.isDirectory()) {
           return { path: directoryPath, isDirectory: false, reason: 'not-directory' };
         }
         const realPath = await whileReachable(resolvedPath, () => projectRealpath(resolvedPath)).catch(() => null);
         const result: DirectoryStatResult = { path: directoryPath, isDirectory: true };
         if (realPath) result.realPath = realPath;
+        if (stats.ino) result.fileId = `${stats.dev}:${stats.ino}`;
         return result;
       } catch (error) {
         if (errorFields(error)?.code === 'ENOENT' || errorFields(error)?.code === 'ENOTDIR') {
@@ -1261,9 +1200,9 @@ export const registerFsRoutes = (app: Application, dependencies: FsRouteDependen
   registerRemovalRoutes(app, { fsPromises, path, os, chatsRoots, resolveWorkspaceTarget, resolveProjectDirectory, openCodeSharesFilesystem: dependencies.openCodeSharesFilesystem, isOsPermissionError, sendOsPermissionDenied, listUntrackedFolders: (directory) => listUntrackedFolders(startGit, resolveGitBinaryForSpawn(), directory, gitCheckIgnoreTimeoutMs) });
 
   app.post('/api/fs/upload', async (req, res) => {
-    const filePath = isStringInput(req.query?.path) ? req.query.path.trim() : '';
+    const filePath = isStringInput(req.query?.path) ? req.query.path : '';
     const overwrite = req.query?.overwrite === 'true';
-    if (!filePath) {
+    if (!filePath.trim()) {
       return res.status(400).json({ error: 'Path is required' });
     }
     if (!String(req.headers?.['content-type'] || '').toLowerCase().startsWith('application/octet-stream')) {
@@ -1418,7 +1357,9 @@ export const registerFsRoutes = (app: Application, dependencies: FsRouteDependen
           throw error;
         }),
       ]);
-      if (destinationStats && (destinationStats.dev !== sourceStats.dev || destinationStats.ino !== sourceStats.ino)) {
+      const isSameFile = destinationStats && destinationStats.dev === sourceStats.dev && destinationStats.ino === sourceStats.ino
+        && foldedPath(renamePaths.sourcePath) === foldedPath(renamePaths.destinationPath);
+      if (destinationStats && !isSameFile) {
         return res.status(409).json({ error: 'Destination path already exists', reason: 'already-exists' });
       }
 

@@ -4,17 +4,17 @@ export const meta = {
   phases: ['Review', 'Fix', 'Second look', 'Apply', 'Commit'],
 };
 
-// args: { models: { reviewer, editor, second }, groups: number[][], decisions?: { [number]: string }, ready?: verdict[], editors?: number }
-// second must differ from editor: it checks the editor's work.
+// args: { models: { reviewer, editor, second }, groups: number[][], decisions?: { [number]: string }, notes?: { [number]: string }, ready?: verdict[], editors?: number }
+// second checks the editor's work in a fresh session. Prefer a different model; the same one is for when no other agreed model is available.
+// notes are facts from the coordinator for the reviewer and editor, such as a stacked or overlapping PR. They settle no product question.
 // ready holds verdicts from an earlier run whose question is settled in decisions: they go straight to Fix.
 // One with a repair ({ commit, base, subject, problem }) starts from its unpushed landing commit in its worktree.
 // editors caps the Fix and Apply agents at once (default 3).
 const REPO = 'openchamber/openchamber';
-const SKILL = '.agents/skills/triage-prs/SKILL.md';
+const SKILL = '.agents/skills/github-triage/references/pull-requests.md';
 const { reviewer: REVIEWER, editor: EDITOR, second: SECOND } = args.models || {};
 if (!REVIEWER || !EDITOR || !SECOND) throw new Error('args.models needs reviewer, editor and second');
-if (SECOND === EDITOR) throw new Error('args.models.second must differ from editor');
-const STAGED = 'bash .agents/skills/triage-prs/scripts/staged-finish.sh';
+const STAGED = 'bash .agents/skills/github-triage/scripts/staged-finish.sh';
 const decisions = args.decisions || {};
 const link = (n) => `https://github.com/${REPO}/pull/${n}`;
 const wt = (n) => `/tmp/triage/wt-${n}`;
@@ -52,12 +52,16 @@ const editSlot = async (task) => {
   }
 };
 
-const decisionLines = (list) => list.filter((n) => decisions[n]).map((n) => `Maintainer's decision on #${n}, binding: ${decisions[n]}`).join('\n');
+const notes = args.notes || {};
+const decisionLines = (list) => [
+  ...list.filter((n) => decisions[n]).map((n) => `Maintainer's decision on #${n}, binding: ${decisions[n]}`),
+  ...list.filter((n) => notes[n]).map((n) => `Coordinator's note on #${n}, a fact to check and not a decision: ${notes[n]}`),
+].join('\n');
 
 const reviewPrompt = (list) => `Review these OpenChamber pull requests: ${list.map(link).join(', ')}.
 ${decisionLines(list)}
 
-Follow your pull request instructions and the pr-review skill. In ${SKILL} read the "Scope" list of Phase 3 and "Standing decisions", and read .agents/skills/triage-issues/references/product-stances.md. All apply here.
+Follow your pull request instructions and the pr-review skill. In ${SKILL} read the "Scope" list of Phase 3 and "Standing decisions", and read .agents/skills/github-triage/references/product-stances.md. All apply here.
 
 How the maintainer wants product matters judged: what users wish for is not law. An obvious UX improvement can be taken. Otherwise be picky: one person's wish or way of working must not become the flow for everyone. Neither reject everything nor wave everything through; weigh whether the change makes sense for most users and what it costs to keep.
 
@@ -96,7 +100,7 @@ State of the checks: ${v.checks}
 
 Weigh each item against the code: fix what is really wrong with the smallest change, decline the rest with evidence in summary. Add a regression test where the behavior can break. Keep the author's work and intent; cut only what the list says to cut, and search the whole staged diff for it. Add no visible behavior beyond the PR. A product question nobody has answered means BLOCKED with the question.
 
-1. From the coordinator checkout: \`TRIAGE_WT=${wt(n)} TRIAGE_STATE=${st(n)} .agents/skills/triage-prs/scripts/prep.sh ${n}\`. It puts the whole PR, staged, on current main and installs dependencies. Resolve any conflicts against what main does now. If the head it fetched is not ${v.head}, read the new commits first. base is the full SHA of HEAD.
+1. From the coordinator checkout: \`TRIAGE_WT=${wt(n)} TRIAGE_STATE=${st(n)} .agents/skills/github-triage/scripts/prep.sh ${n}\`. It puts the whole PR, staged, on current main and installs dependencies. Resolve any conflicts against what main does now. If the head it fetched is not ${v.head}, read the new commits first. base is the full SHA of HEAD.
 2. Make the changes and run the relevant test files.
 3. Run \`${STAGED} check ${wt(n)} ${st(n)} fresh <base> <tree>\`. If it refuses for a reason you cannot resolve, return BLOCKED.
 
@@ -127,7 +131,7 @@ First confirm there that \`git rev-parse HEAD\` is ${fixed.base} and \`git diff 
 
 Report concrete defects this change causes or fails to fix: file, scenario, cause, and what the fix has to do. Apply "Standing decisions" in ${SKILL}. Return tree ${fixed.tree} and an empty list when clean. Read only: no edits, installs or test runs.`;
 
-const applyPrompt = (n, fixed, findings) => `A reviewer on another model read your staged change for #${n}. Weigh each finding as "Answering Review Findings" in the openchamber-change-discipline skill says: you own the change. Fix confirmed ones with the smallest fix, decline the rest with evidence.
+const applyPrompt = (n, fixed, findings) => `An independent reviewer read your staged change for #${n}. Weigh each finding as "Answering Review Findings" in the openchamber-change-discipline skill says: you own the change. Fix confirmed ones with the smallest fix, decline the rest with evidence.
 
 Before editing, \`git write-tree\` in ${wt(n)} must print ${fixed.tree}; otherwise return BLOCKED. Do not run prep.sh again.
 

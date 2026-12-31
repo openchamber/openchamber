@@ -14,11 +14,4 @@ describe('tracker route errors', () => {
       Object.getOwnPropertyDescriptor(new Error(message), 'message'),
     );
   });
-
-  it('retains native failures when a message cannot be coerced', () => {
-    expect(() => routeError(502, 'REFUSED', Symbol('message'))).toThrow(TypeError);
-    const failure = new Error('coercion failed');
-    const message = { toString: () => { throw failure; } };
-    expect(() => routeError(502, 'REFUSED', message)).toThrow(failure);
-  });
 });

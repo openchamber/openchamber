@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createSessionAssistRuntime } from './runtime.js';
+import { createSessionAssistRuntime, sessionAssistPatch } from './runtime.js';
+import { mergeMetadataPatch } from '../openchamber-sessions/session-metadata-store.js';
 import { createSessionLineage } from '../session-lineage.js';
 
 /**
@@ -59,6 +60,39 @@ afterEach(() => {
 });
 
 describe('session assist runtime', () => {
+  it('does not request a turn recap for a lead even when the classifier allows one', async () => {
+    const { runtime, buildOpenCodeUrl, finished } = makeRuntime({
+      persistSessionAssist: vi.fn(), isLead: async id => id === 'ses_1',
+      evaluateTurn: async () => ({ recap: true, suggestion: false }),
+    });
+    runtime.processPayload(idle());
+    await vi.advanceTimersByTimeAsync(QUIET_MS);
+    await finished();
+    expect(buildOpenCodeUrl).not.toHaveBeenCalled();
+  });
+  it('retires replies but keeps the last recap until a new recap arrives', () => {
+    const first = { recap: 'First', generatedAt: 123 };
+    let metadata = { openchamber: { assist: { ...first, replies: ['Yes'] } } };
+    const save = (assist) => { metadata = mergeMetadataPatch(metadata, sessionAssistPatch(assist)(metadata)); };
+    save(null);
+    expect(metadata.openchamber).toEqual({ lastRecap: first });
+    save({ recap: '', replies: ['Next'] });
+    expect(metadata.openchamber.lastRecap).toEqual(first);
+    save(null);
+    expect(metadata.openchamber).toEqual({ lastRecap: first });
+    save({ recap: 'Second', replies: [] });
+    expect(metadata.openchamber).toEqual({ assist: { recap: 'Second', replies: [] } });
+    save({ recap: '', replies: ['Third'] });
+    expect(metadata.openchamber.lastRecap.recap).toBe('Second');
+    const { runtime } = makeRuntime({
+      persistSessionAssist: (_id, _dir, assist, reason) => {
+        metadata = mergeMetadataPatch(metadata, sessionAssistPatch(assist, reason)(metadata));
+      },
+    });
+    runtime.onRevertCommitted('ses_1', '/repo');
+    expect(metadata.openchamber).toEqual({});
+  });
+
   it('does no work and reaches no service while no assist store is injected', async () => {
     vi.spyOn(console, 'log').mockImplementation(() => {});
     const { runtime, buildOpenCodeUrl, getSmallModelService } = makeRuntime();
@@ -124,7 +158,7 @@ describe('session assist runtime', () => {
     vi.unstubAllGlobals();
   });
 
-  it('generates and saves an assist for a turn that v2 closed with an idle marker', async () => {
+  it.each([false, true])('saves requested replies but only asks for an ordinary session recap (lead: %s)', async lead => {
     vi.spyOn(console, 'log').mockImplementation(() => {});
     const persistSessionAssist = vi.fn(async () => undefined);
     const listLimits = [];
@@ -133,7 +167,7 @@ describe('session assist runtime', () => {
     const records = [
       { id: 'msg_switch', type: 'model-switched', model: { providerID: 'p', id: 'm' } },
       { id: 'msg_idle', type: 'idle', outcome: 'succeeded' },
-      { id: 'msg_a', type: 'assistant', content: [{ type: 'text', text: 'All done.' }], finish: 'stop', time: { completed: 2 }, model: { providerID: 'p', id: 'm' } },
+      { id: 'msg_a', type: 'assistant', content: [{ type: 'text', text: 'All done. Shall I verify it?' }], finish: 'stop', time: { completed: 2 }, model: { providerID: 'p', id: 'm' } },
       { id: 'msg_u', type: 'user', text: 'Do the thing' },
     ];
     const fetchMock = vi.fn(async (input) => {
@@ -149,13 +183,15 @@ describe('session assist runtime', () => {
       return new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } });
     });
     vi.stubGlobal('fetch', fetchMock);
+    const generateSmallModelText = vi.fn(async () => ({ text: '{"recap":"Did the thing.","quote":"Shall I verify it?","replies":["Verify it.","Leave it."]}' }));
     const { runtime, finished } = makeRuntime({
       persistSessionAssist,
+      isLead: async () => lead,
       buildOpenCodeUrl: (fetchPath) => `http://opencode.test${fetchPath}`,
       isSessionArchived: async () => false,
       getSmallModelService: async () => ({
         describeSmallModel: async () => ({ inputCharBudget: 20_000, inputTokenCap: null }),
-        generateSmallModelText: async () => ({ text: '{"recap":"Did the thing.","suggestion":"Verify it."}' }),
+        generateSmallModelText,
       }),
     });
 
@@ -164,7 +200,10 @@ describe('session assist runtime', () => {
     await finished();
 
     expect(persistSessionAssist).toHaveBeenCalledTimes(1);
-    expect(persistSessionAssist.mock.calls[0][2]).toMatchObject({ recap: 'Did the thing.', suggestion: 'Verify it.', forMessageID: 'msg_a' });
+    expect(persistSessionAssist.mock.calls[0][2]).toMatchObject({
+      recap: lead ? '' : 'Did the thing.', suggestion: 'Verify it.', replies: ['Verify it.', 'Leave it.'], quote: 'Shall I verify it?', asked: true, forMessageID: 'msg_a',
+    });
+    expect(generateSmallModelText.mock.calls[0][0].system.includes('"recap"')).toBe(!lead);
     // The pre-write re-check must see past the idle marker as well.
     expect(listLimits.at(-1)).toBeGreaterThan(2);
 
@@ -174,6 +213,39 @@ describe('session assist runtime', () => {
     runtime.processPayload(busy);
     expect(persistSessionAssist).toHaveBeenCalledTimes(2);
     expect(persistSessionAssist.mock.calls[1][2]).toBeNull();
+    vi.unstubAllGlobals();
+  });
+
+  it.each([
+    { name: 'keeps replies in the language of the answer when another agent wrote the prompt in English', text: 'Лишилось дві речі. Робити обидві?', quote: 'Робити обидві?', kept: ['Так, роби обидві.'], recap: 'Знайдено причину.' },
+    { name: 'drops replies in a script that neither the prompt nor the answer uses', text: 'Two things left. Do both?', quote: 'Do both?', kept: [], recap: '' },
+  ])('$name', async ({ text, quote, kept, recap }) => {
+    const records = [
+      { id: 'msg_idle', type: 'idle', outcome: 'succeeded' },
+      { id: 'msg_a', type: 'assistant', content: [{ type: 'text', text }], finish: 'stop', time: { completed: 2 }, model: { providerID: 'p', id: 'm' } },
+      { id: 'msg_u', type: 'user', text: 'Find the cause. Report to the user in Ukrainian.' },
+    ];
+    vi.stubGlobal('fetch', vi.fn(async (input) => {
+      const isList = new URL(String(input)).pathname.endsWith('/message');
+      const body = isList ? { data: records, cursor: {} } : { data: { id: 'ses_1', location: { directory: '/repo' } } };
+      return new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } });
+    }));
+    const persistSessionAssist = vi.fn(async () => undefined);
+    const { runtime, finished } = makeRuntime({
+      persistSessionAssist,
+      buildOpenCodeUrl: (fetchPath) => `http://opencode.test${fetchPath}`,
+      isSessionArchived: async () => false,
+      getSmallModelService: async () => ({
+        describeSmallModel: async () => ({ inputCharBudget: 20_000, inputTokenCap: null }),
+        generateSmallModelText: async () => ({ text: JSON.stringify({ recap: 'Знайдено причину.', quote, replies: ['Так, роби обидві.'] }) }),
+      }),
+    });
+
+    runtime.processPayload(idle());
+    await vi.advanceTimersByTimeAsync(QUIET_MS);
+    await finished();
+
+    expect(persistSessionAssist.mock.calls[0][2]).toMatchObject({ recap, quote, replies: kept });
     vi.unstubAllGlobals();
   });
 
@@ -449,6 +521,34 @@ describe('session assist runtime', () => {
     await vi.advanceTimersByTimeAsync(QUIET_MS);
 
     expect(buildOpenCodeUrl).not.toHaveBeenCalled();
+  });
+
+  it('starts on the replies at once and leaves a recap alone to the quiet window', async () => {
+    const starts = [];
+    const start = (targets) => {
+      const { runtime } = makeRuntime({
+        persistSessionAssist: vi.fn(async () => undefined), quietMs: 60_000, evaluateTurn: async () => targets,
+        buildOpenCodeUrl: () => { starts.push(targets); throw new Error('stop here'); },
+      });
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+      runtime.processPayload(idle());
+      return runtime;
+    };
+    const withReplies = { recap: true, suggestion: true };
+    const recapOnly = { recap: true, suggestion: false };
+    const runtime = start(withReplies);
+    start(recapOnly);
+
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(starts).toEqual([withReplies]);
+
+    // OpenCode can close one turn twice: the buttons under the pointer stay as they are.
+    runtime.processPayload(idle());
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(starts).toEqual([withReplies]);
+
+    await vi.advanceTimersByTimeAsync(56_000);
+    expect(starts).toEqual([withReplies, recapOnly]);
   });
 
   it('arms generation again as soon as a store is injected', async () => {

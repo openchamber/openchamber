@@ -54,6 +54,7 @@ let machineServer;
 let hubServer;
 let hubUrl;
 let reach = 'online';
+let live = true;
 let capabilities = ['node.hub.v1', 'node.update.v1'];
 const foundLater = new Map();
 const holders = new Map();
@@ -84,6 +85,7 @@ beforeAll(async () => {
     nodes: {
       isKnown: async (nodeId) => nodeId === NODE,
       reachOf: () => reach,
+      checkReach: async () => live,
       capabilitiesOf: async () => capabilities,
       tokenOf: async () => TOKEN,
       want: () => undefined,
@@ -140,6 +142,20 @@ describe('routing', () => {
     const answer = await send('/api/session?directory=/Users/me/project');
     expect(answer.status).toBe(299);
     expect(machine.seen).toHaveLength(0);
+  });
+
+  it('refuses a draft before creation when a cached online machine fails its live check', async () => {
+    live = false;
+    try {
+      const answer = await send(`/api/session?directory=${encodeURIComponent(key('/repo'))}`, {
+        method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}',
+      });
+      expect(answer.status).toBe(503);
+      expect(answer.json().code).toBe('node_unreachable');
+      expect(machine.seen).toHaveLength(0);
+    } finally {
+      live = true;
+    }
   });
 
   it('sends a request whose directory is a machine key to that machine, with the machine path', async () => {
@@ -511,6 +527,7 @@ describe('policy', () => {
       ['PATCH', '/api/credential/cred_123'],
       ['POST', '/api/credential/cred_123/activate'],
       ['DELETE', '/api/credential/cred_123'],
+      ['POST', '/api/provider/accounts/cred_123/renew'],
     ]) {
       const answer = await send(`${route}?${directory}`, { method });
       expect(answer.status).toBe(200);
@@ -523,6 +540,17 @@ describe('policy', () => {
     ]) {
       expect((await send(`${route}?${directory}`, { method })).status).toBe(403);
       expect(machine.seen).toHaveLength(0);
+    }
+  });
+
+  it('refuses to renew a machine\'s sign-in in enterprise mode', async () => {
+    process.env.OPENCHAMBER_ENTERPRISE_MODE = '1';
+    try {
+      const answer = await send(`/api/provider/accounts/cred_123/renew?${directory}`, { method: 'POST' });
+      expect([answer.status, answer.json().code]).toEqual([403, 'enterprise_mode']);
+      expect(machine.seen).toHaveLength(0);
+    } finally {
+      delete process.env.OPENCHAMBER_ENTERPRISE_MODE;
     }
   });
 

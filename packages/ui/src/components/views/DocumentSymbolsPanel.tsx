@@ -72,8 +72,7 @@ export function DocumentSymbolsPanel({ open, onOpenChange, viewRef }: DocumentSy
     return (
         <div
             ref={panelRef}
-            data-editor-overlay
-            className="absolute inset-s-3 top-3 z-40 w-[min(28rem,calc(100%-1.5rem))] overflow-hidden rounded-xl border border-[var(--interactive-border)] bg-[var(--surface-elevated)] shadow-lg"
+            className="absolute inset-s-3 top-3 z-40 w-[min(28rem,calc(100%-1.5rem))] overflow-hidden oc-glass-popover oc-glass-floating rounded-[var(--oc-radius-panel)]"
             onKeyDown={(event) => {
                 if (event.key !== 'Escape') return;
                 event.preventDefault();

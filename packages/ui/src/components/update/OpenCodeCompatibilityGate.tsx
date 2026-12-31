@@ -3,6 +3,8 @@ import { OpenChamberLogo } from '@/components/ui/OpenChamberLogo';
 import { Icon } from '@/components/icon/Icon';
 import { Spinner } from '@/components/ui/spinner';
 import { Button } from '@/components/ui/button';
+import { Banner } from '@/components/ui/banner';
+import { StableLabel } from '@/components/ui/StableLabel';
 import { DesktopHostSwitcherInline } from '@/components/desktop/DesktopHostSwitcherInline';
 import { ServerListButton } from '@/components/connection/ServerUnavailableScreen';
 import { useI18n } from '@/lib/i18n';
@@ -100,7 +102,7 @@ export const OpenCodeCompatibilityGate: React.FC<CompatibilityGateProps> = ({ ch
           {compatibility.canInstall && <> {t('opencodeCompatibility.installDescription')}</>}
         </p>
         {compatibility.version && (
-          <div className="mt-5 inline-flex items-center gap-2 rounded-md border border-border px-2.5 py-1 font-mono text-xs" aria-hidden>
+          <div className="mt-5 inline-flex items-center gap-2 oc-tile rounded-md px-2.5 py-1 font-mono text-xs" aria-hidden>
             <span className="text-muted-foreground">{compatibility.version}</span>
             <Icon name="arrow-right" className="size-3.5 text-muted-foreground" />
             <span className="text-foreground">{outdated ? `${minimum}+` : '2.x'}</span>
@@ -109,20 +111,30 @@ export const OpenCodeCompatibilityGate: React.FC<CompatibilityGateProps> = ({ ch
         {compatibility.binary && (
           <p className="mt-2 max-w-full break-all font-mono text-xs text-muted-foreground select-text">{compatibility.binary}</p>
         )}
-        {failed && <p role="alert" className="mt-5 rounded-md border border-[var(--status-error)]/30 bg-[var(--status-error-background)] px-3 py-2 text-sm text-[var(--status-error-text)]">{t('opencodeCompatibility.failed')}</p>}
         <div className="app-region-no-drag mt-7 flex flex-wrap items-center justify-center gap-2">
           {compatibility.canInstall && (
             <Button disabled={operation !== null} onClick={() => void recover('install-v2')}>
               {operation === 'install-v2' ? <Spinner className="size-4" /> : <Icon name="download" className="size-4" />}
-              <span role={operation === 'install-v2' ? 'status' : undefined}>{t(operation === 'install-v2' ? 'opencodeCompatibility.installing' : outdated ? 'opencodeCompatibility.update' : 'opencodeCompatibility.install')}</span>
+              <span role={operation === 'install-v2' ? 'status' : undefined}>
+                <StableLabel
+                  value={t(operation === 'install-v2' ? 'opencodeCompatibility.installing' : outdated ? 'opencodeCompatibility.update' : 'opencodeCompatibility.install')}
+                  variants={[t('opencodeCompatibility.installing'), t(outdated ? 'opencodeCompatibility.update' : 'opencodeCompatibility.install')]}
+                />
+              </span>
             </Button>
           )}
           <Button variant={compatibility.canInstall ? 'ghost' : 'default'} disabled={operation !== null} onClick={() => void recover('reconnect')}>
             {operation === 'reconnect' ? <Spinner className="size-4" /> : <Icon name="refresh" className="size-4" />}
-            <span role={operation === 'reconnect' ? 'status' : undefined}>{t(operation === 'reconnect' ? 'opencodeCompatibility.reconnecting' : 'opencodeCompatibility.reconnect')}</span>
+            <span role={operation === 'reconnect' ? 'status' : undefined}>
+              <StableLabel
+                value={t(operation === 'reconnect' ? 'opencodeCompatibility.reconnecting' : 'opencodeCompatibility.reconnect')}
+                variants={[t('opencodeCompatibility.reconnecting'), t('opencodeCompatibility.reconnect')]}
+              />
+            </span>
           </Button>
           <ServerListButton />
         </div>
+        {failed && <div role="alert" className="app-region-no-drag mt-3 w-full select-text text-start"><Banner tone="error">{t('opencodeCompatibility.failed')}</Banner></div>}
         <a
           className="app-region-no-drag mt-6 inline-flex items-center gap-1 text-xs text-muted-foreground transition-colors hover:text-foreground"
           href={bundled ? 'https://github.com/openchamber/openchamber/releases/latest' : 'https://opencode.ai/download'}

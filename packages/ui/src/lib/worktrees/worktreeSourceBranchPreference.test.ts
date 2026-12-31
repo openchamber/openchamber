@@ -23,11 +23,6 @@ describe('resolveDefaultSourceBranch', () => {
     })).toBe('main');
   });
 
-  test('keeps the root checkout when no default branch is known', () => {
-    expect(resolveDefaultSourceBranch({ branches: ['develop', 'main'], rootBranch: 'develop', defaultBranch: null })).toBe('develop');
-    expect(resolveDefaultSourceBranch({ branches: ['develop', 'main'], rootBranch: 'develop', defaultBranch: undefined })).toBe('develop');
-  });
-
   test('falls back to main, then master, then the first branch', () => {
     expect(resolveDefaultSourceBranch({ branches: ['feature/x', 'main'], rootBranch: null })).toBe('main');
     expect(resolveDefaultSourceBranch({ branches: ['feature/x', 'master'], rootBranch: 'gone' })).toBe('master');

@@ -13,11 +13,11 @@ import type { Application, Request } from '../shared/http-contracts.js';
 import { WORKFLOW_PARKED, WorkflowAgentStopped, type createWorkflowAgentSessions } from '../workflows/agent-session.js';
 import type { AnswerSlot, PromptAdmission, WorkflowSchema, WorkflowTurnOutcome } from '../workflows/contracts.js';
 import { MACHINE_AGENT_PATH, agentTurnKey, machineAgentRequestSchema } from '../workflows/machine-agents.js';
-import { NODE_SQUAD_CAPABILITY } from './status.js';
+import { NODE_SQUAD_CAPABILITY, NODE_SQUAD_COORDINATOR, NODE_SQUAD_COORDINATOR_WAIT, NODE_SQUAD_PEERS } from './status.js';
 import type { TurnFields } from '../workflows/machine-agents.js';
 import type { DispatchOutboxStore, OutboxEntry } from './outbox.js';
 import type { HubCaller, ReadAgentsOff } from './routes.js';
-import type { SlotReservation } from './slots.js';
+import type { PendingStart } from './pending-starts.js';
 import { openMachineWorkflowTurn } from './workflow-turn-store.js';
 import type { createPoolMailbox } from '../pools/mailbox.js';
 
@@ -41,6 +41,9 @@ type TurnFile = Awaited<ReturnType<typeof openMachineWorkflowTurn>>;
 type Sessions = Pick<ReturnType<typeof createWorkflowAgentSessions>, 'start' | 'followUp' | 'attach' | 'interrupt' | 'readUsage' | 'sessionGone' | 'hasPrompt'>;
 
 interface Turn {
+  peerRequests?: string[];
+  coordinator?: boolean | undefined;
+  handoff?: boolean | undefined;
   hub: string;
   runId: string;
   agentKey: string;
@@ -51,12 +54,13 @@ interface Turn {
 }
 
 export interface NodeWorkflowAgentsOptions {
+  syncTeam?: ReturnType<typeof import('../session-knowledge/runtime.js').createSessionKnowledgeRuntime>['syncTeam'];
   poolMailbox?: ReturnType<typeof createPoolMailbox>;
   dataDir: string;
   sessions: Sessions;
   holdAnswer: (sessionId: string, slot: AnswerSlot) => () => void;
   outbox: () => DispatchOutboxStore | null;
-  reserveSlot: () => Promise<SlotReservation>;
+  trackStart: () => Promise<PendingStart>;
   schemaEnabled: () => Promise<boolean>;
   now?: () => number;
   logger?: { warn?: (message: string) => void };
@@ -68,7 +72,7 @@ const failure = (error: Error): WorkflowTurnOutcome => ({ state: 'error', text: 
 const storageKey = (hub: string, requestId: string) => crypto.createHash('sha256').update(JSON.stringify([hub, requestId])).digest('hex');
 const cancelledAdmission = () => new OpenChamberControlError('The hub cancelled this workflow admission', 409, { code: 'workflow_admission_cancelled' });
 
-export function createNodeWorkflowAgents({ dataDir, sessions, holdAnswer, outbox, reserveSlot, schemaEnabled, poolMailbox, now = Date.now, logger = console }: NodeWorkflowAgentsOptions) {
+export function createNodeWorkflowAgents({ dataDir, sessions, holdAnswer, outbox, trackStart, schemaEnabled, poolMailbox, syncTeam, now = Date.now, logger = console }: NodeWorkflowAgentsOptions) {
   const armed = new Map<string, AbortController>();
   const controllers = new Set<AbortController>();
   const lifetime = new AbortController();
@@ -94,6 +98,7 @@ export function createNodeWorkflowAgents({ dataDir, sessions, holdAnswer, outbox
     if (turn.requestId) fields.requestId = turn.requestId;
     if (outcome.idleId) fields.idleId = outcome.idleId;
     if (outcome.context) fields.context = outcome.context;
+    if (outcome.leftRunning) fields.leftRunning = outcome.leftRunning;
     if (outcome.answer) fields.answer = outcome.answer;
     const metadata: OutboxEntry['metadata'] = { source: 'openchamber-session', sessionID: sessionId, state: outcome.state, outcome: fields };
     if (turn.title) metadata.title = turn.title;
@@ -167,13 +172,42 @@ export function createNodeWorkflowAgents({ dataDir, sessions, holdAnswer, outbox
     );
   });
 
+  const observations = (turn: Turn, session: () => string | undefined) => {
+    const delivery = { handoff: !!turn.handoff, peerRequests: () => turn.peerRequests ?? [] };
+    if (!turn.runId.startsWith('pool_') || !poolMailbox) return delivery;
+    let previous: string | undefined;
+    let checked: { keys: string; parked: boolean } | undefined;
+    return {
+      ...delivery,
+      observe(activity: 'active' | 'idle' | 'job') {
+        const id = session();
+        if (!id || previous === activity) return;
+        previous = activity;
+        if (activity === 'active') checked = undefined;
+        void poolMailbox.observe(id, activity)?.catch(() => { previous = undefined; });
+      },
+      async parked(ids: string[]) {
+        const id = session();
+        const keys = JSON.stringify(ids);
+        if (checked?.keys === keys) return checked.parked;
+        if (!id) return true;
+        const page = await poolMailbox.exchange(id, turn.runId, {}, 'squad.status', turn.requestId).catch(() => null);
+        const status = z.object({ tasks: z.array(z.object({ key: z.string(), sessionId: z.string().optional(), parked: z.string().optional(), waitSince: z.number().optional() })) }).safeParse(page);
+        if (!status.success) return true;
+        const own = status.data.tasks.find(t => t.sessionId === id);
+        checked = { keys, parked: ids.length ? ids.every(key => status.data.tasks.some(t => t.key === key)) : Boolean(own?.parked || own?.waitSince === undefined) };
+        return checked.parked;
+      },
+    };
+  };
+
   const watchTurn = (turn: Turn, receipt: AdmissionReceipt, file: TurnFile | null) => {
     if (lifetime.signal.aborted) throw new WorkflowAgentStopped();
     if (turn.runId.startsWith('pool_') && (file?.saved?.delivered || poolMailbox?.active(receipt.sessionId))) return;
     if (armed.has(watchKey(turn.hub, receipt.sessionId, receipt.afterIdleId))) return;
     const signal = controller();
     const release = bindTurn(receipt.sessionId, turn, file, signal.signal);
-    follow(turn, receipt, signal, sessions.attach({ ...receipt, runId: turn.runId, directory: turn.directory, signal: signal.signal }), file, release);
+    follow(turn, receipt, signal, sessions.attach({ ...receipt, ...observations(turn, () => receipt.sessionId), coordinator: !!turn.coordinator, runId: turn.runId, directory: turn.directory, signal: signal.signal }), file, release);
   };
 
   const runAdmission = async (request: AdmissionRequest, caller: HubCaller, key: string, signal: AbortController) => {
@@ -181,15 +215,15 @@ export function createNodeWorkflowAgents({ dataDir, sessions, holdAnswer, outbox
     const file = await openMachineWorkflowTurn(dataDir, key);
     const prior = file.saved;
     const turn: Turn = {
-      hub: caller.hub, runId: input.runId, agentKey: input.agentKey, directory: input.directory,
+      hub: caller.hub, runId: input.runId, agentKey: input.agentKey, directory: input.directory, coordinator: input.coordinator, handoff: input.handoff, peerRequests: input.peerRequests ?? [],
       title: request.action === 'workflow-agent.start' ? request.input.title : '', schema: input.schema, requestId: input.requestId,
     };
     const promptId = `msg_${key}`;
     if (!prior?.sessionId && input.schema && !await schemaEnabled()) {
       throw new OpenChamberControlError('This machine needs Workflows enabled to accept a workflow agent with a schema answer', 409, { code: 'workflow_schema_unavailable' });
     }
-    const needsSlot = request.action === 'workflow-agent.start' ? request.input.requireSlot : input.runId.startsWith('pool_');
-    let reservation: SlotReservation | undefined;
+    const trackPlacement = request.action === 'workflow-agent.start' ? request.input.requireSlot : input.runId.startsWith('pool_');
+    let reservation: PendingStart | undefined;
     let sessionId = request.action === 'workflow-agent.follow-up' ? request.input.sessionId : prior?.sessionId;
     let release = () => {};
     try {
@@ -201,7 +235,7 @@ export function createNodeWorkflowAgents({ dataDir, sessions, holdAnswer, outbox
         watchTurn(turn, receipt, file);
         return receipt;
       }
-      if (needsSlot) reservation = await reserveSlot();
+      if (trackPlacement) reservation = await trackStart();
       if (signal.signal.aborted) throw cancelledAdmission();
       if (sessionId) reservation?.bind(sessionId);
       const admission: PromptAdmission = {
@@ -209,12 +243,17 @@ export function createNodeWorkflowAgents({ dataDir, sessions, holdAnswer, outbox
         afterIdleId: prior?.afterIdleId,
         beforePrompt: async (afterIdleId) => {
           if (!sessionId) throw new Error('The workflow prompt has no session');
+          if (input.team && input.runId.startsWith('pool_') && syncTeam) {
+            if (!await syncTeam(sessionId, input.directory, { ...input.team, owner: input.runId, hub: caller.hub })) {
+              throw new Error('Could not update the worker’s instructions before starting the task');
+            }
+          }
           if (prior?.afterIdleId === undefined) await file.update({ sessionId, afterIdleId });
           release = bindTurn(sessionId, turn, file, signal.signal);
         },
       };
       const { afterIdleId, running } = await promptOnce(file, async (onPrompt) => {
-        const common = { directory: input.directory, runId: input.runId, requestId: input.requestId, text: input.text, signal: signal.signal, admission, onPrompt };
+        const common = { ...observations(turn, () => sessionId), directory: input.directory, runId: input.runId, coordinator: !!input.coordinator, requestId: input.requestId, text: input.text, signal: signal.signal, admission, onPrompt };
         if (request.action === 'workflow-agent.follow-up') return sessions.followUp({ ...common, sessionId: request.input.sessionId });
         const { outcome } = await sessions.start({
           ...common,
@@ -272,7 +311,8 @@ export function createNodeWorkflowAgents({ dataDir, sessions, holdAnswer, outbox
     const file = input.requestId ? await openMachineWorkflowTurn(dataDir, storageKey(caller.hub, input.requestId)) : null;
     if (input.runId.startsWith('pool_') && file?.saved && (file.saved.delivered ||
         file.saved.sessionId !== input.sessionId || file.saved.afterIdleId !== input.afterIdleId)) return { armed: false };
-    const turn: Turn = { hub: caller.hub, runId: input.runId, agentKey: input.agentKey, directory: input.directory, title: '', schema: input.schema, requestId: input.requestId };
+    const turn: Turn = { hub: caller.hub, runId: input.runId, agentKey: input.agentKey, coordinator: input.coordinator, handoff: input.handoff,
+      peerRequests: input.peerRequests ?? [], directory: input.directory, title: '', schema: input.schema, requestId: input.requestId };
     if (lifetime.signal.aborted) throw new WorkflowAgentStopped();
     if (gone || agentsOff) {
       const key = agentTurnKey(input.sessionId, input.afterIdleId);
@@ -315,6 +355,13 @@ export function createNodeWorkflowAgents({ dataDir, sessions, holdAnswer, outbox
       throw new OpenChamberControlError(NO_TRANSIT.message, NO_TRANSIT.status, { code: NO_TRANSIT.code });
     }
     switch (request.action) {
+      case 'workflow-agent.team-rules': {
+        if (!syncTeam) throw new OpenChamberControlError('Team instructions are unavailable', 503);
+        const { members, rules } = request.input;
+        const results = await Promise.allSettled(members.map(({ sessionId, owner }) =>
+          syncTeam(sessionId, '', { owner, hub: caller.hub, rules })));
+        return { updated: results.filter(result => result.status === 'fulfilled' && result.value).length };
+      }
       case 'workflow-agent.pool-notice':
         if (!poolMailbox) throw new OpenChamberControlError('Squad messaging is unavailable', 503);
         await poolMailbox.notice(caller.hub, request.input);
@@ -345,7 +392,7 @@ export function createNodeWorkflowAgents({ dataDir, sessions, holdAnswer, outbox
   return { execute, close };
 }
 
-const squadAdmission = z.object({ action: z.literal(NODE_SQUAD_CAPABILITY), input: machineAgentRequestSchema })
+const squadAdmission = z.object({ action: z.enum([NODE_SQUAD_CAPABILITY, NODE_SQUAD_COORDINATOR, NODE_SQUAD_COORDINATOR_WAIT, NODE_SQUAD_PEERS]), input: machineAgentRequestSchema })
   .refine(({ input }) => (input.action === 'workflow-agent.start' || input.action === 'workflow-agent.follow-up') && input.input.runId.startsWith('pool_'))
   .transform(({ input }) => input);
 const incomingRequest = z.union([machineAgentRequestSchema, squadAdmission]);

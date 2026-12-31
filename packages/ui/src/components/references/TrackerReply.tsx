@@ -3,8 +3,8 @@ import * as React from 'react';
 import { Icon } from '@/components/icon/Icon';
 import { toast } from '@/components/ui';
 import { ButtonTooltip, TooltipLabelWithShortcut } from '@/components/ui/action-toolbar';
-import { Button } from '@/components/ui/button';
-import { Textarea } from '@/components/ui/textarea';
+import { Button, ButtonFeedback } from '@/components/ui/button';
+import { ProseTextarea } from '@/components/ui/prose-field';
 import { useRuntimeAPIs } from '@/hooks/useRuntimeAPIs';
 import type { TrackerCommentCreateInput, TrackerItem } from '@/lib/api/types';
 import { useI18n } from '@/lib/i18n';
@@ -63,7 +63,7 @@ const TrackerReplyEditor: React.FC<{
 
     return (
         <section className="flex flex-col gap-2 border-t border-edge pt-4" aria-label={t('sourceBoard.reply.label')}>
-            <Textarea
+            <ProseTextarea
                 value={text}
                 onChange={(event) => change(event.target.value)}
                 onKeyDown={onKeyDown}
@@ -74,9 +74,11 @@ const TrackerReplyEditor: React.FC<{
             />
             <div className="flex flex-wrap items-center justify-end gap-2">
                 <ButtonTooltip label={<TooltipLabelWithShortcut label={t('sourceBoard.reply.comment')} shortcut={shortcut} />}>
-                    <Button size="sm" onClick={() => void comment()} disabled={busy || !body}>
-                        {busy ? <Icon name="loader-4" className="size-3.5 animate-spin" /> : <Icon name="chat-1" className="size-3.5" />}
-                        {t('sourceBoard.reply.comment')}
+                    <Button size="sm" onClick={() => void comment()} disabled={busy || !body} aria-busy={busy}>
+                        <ButtonFeedback state={busy ? 'pending' : null}>
+                            <Icon name="chat-1" className="size-3.5" />
+                            {t('sourceBoard.reply.comment')}
+                        </ButtonFeedback>
                     </Button>
                 </ButtonTooltip>
             </div>

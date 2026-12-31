@@ -44,7 +44,7 @@ export const parseExeDevUsage = z.unknown().transform((payload) => {
   };
 }).parse;
 
-export const fetchExeDevUsage = async (credential: ExeDevCredential, fetchImpl = fetch) => {
+export const fetchExeDevUsage = async (credential: ExeDevCredential, fetchImpl: typeof fetch = fetchWithOutboundProxy) => {
   const response = await fetchImpl(EXEC_URL, {
     method: 'POST',
     headers: {

@@ -51,6 +51,8 @@ import { blockedSharedPage } from '../../sharePages/received/takeShareLink';
 import { collectInlineSkillMentions } from './composerMentionTokens';
 import { recordLinkedReferences } from './recordLinkedReferences';
 import { saveAttachmentsHeldForSend } from './saveAttachmentsHeldForSend';
+import { isShownDraft } from './keepPresetText';
+import { saveCommentEditsForSend } from '@/components/comments/openCommentEdits';
 import { pendingVideoOffer, videoDraftKey } from './useComposerFileIntake';
 import { isAutoModel } from '@/lib/routing/autoModel';
 
@@ -112,23 +114,26 @@ export function useComposerQueueActions({
     const { isMobile } = preferences;
     const { holdSend } = mobile.mobileShell;
 
-    const queueComposerRef = React.useRef<(startedInDraft: string | null | undefined, endPreparation: () => void) => Promise<void>>(async () => {});
-    const queueComposer = React.useCallback(async (startedInDraft: string | null | undefined, endPreparation: () => void) => {
+    const queueComposerRef = React.useRef<(startedInDraft: string | null | undefined, endPreparation: () => void, panelAsked?: boolean) => Promise<void>>(async () => {});
+    const queueComposer = React.useCallback(async (startedInDraft: string | null | undefined, endPreparation: () => void, panelAsked = false) => {
         if (isChatActionUnavailable() || isMobileCommentOpen()) return;
         const draftKey = chatDraftIdentity ? getChatDraftIdentityKey(chatDraftIdentity) : null;
         if (startedInDraft !== undefined && startedInDraft !== draftKey) return;
         if (largeTextPasteOffer || pendingVideoOffer(composerRef, videoDraftKey(chatDraftIdentity, null))) return;
         const pendingPartsAtStart = useInputStore.getState().getPendingSyntheticParts(mailboxTarget) ?? [];
+        const edits = hasDrafts ? await saveCommentEditsForSend({ target: inlineDraftTarget, attachments: chatDraftIdentity, t, panelAsked }) : 'ready';
+        if (edits === 'held' || (edits === 'waited' && !isShownDraft(chatDraftIdentity, currentChatDraftIdentityRef.current))) return;
+        if (edits === 'waited') return queueComposerRef.current(draftKey, endPreparation, true);
         const editor = composerRef.current;
         if (isMobile && editor) holdSend(true);
         const input = await editor?.waitForPendingInput();
         if (isMobile && editor) holdSend(false);
         if (input === 'gone') return;
         if (input === 'read') {
-            return queueComposerRef.current(draftKey, endPreparation);
+            return queueComposerRef.current(draftKey, endPreparation, panelAsked);
         }
         if (await waitForPendingAttachments()) {
-            return queueComposerRef.current(draftKey, endPreparation);
+            return queueComposerRef.current(draftKey, endPreparation, panelAsked);
         }
         if (isChatActionUnavailable()) return;
         const inputSnapshot = getCurrentInputSnapshot();
@@ -181,7 +186,7 @@ export function useComposerQueueActions({
         const held = await saveAttachmentsHeldForSend(chatDraftIdentity, messageQueueTarget?.directory ?? undefined, sent, t, directAttachmentInputs(selection.currentModelMetadata));
         if (held === 'stopped') return;
         if (held === 'saved') {
-            return queueComposerRef.current(draftKey, endPreparation);
+            return queueComposerRef.current(draftKey, endPreparation, panelAsked);
         }
         if (localCommand || routeGuestSlashCommand(inputSnapshot.message, inputMode, guestCommands)) {
             endPreparation();
@@ -217,8 +222,8 @@ export function useComposerQueueActions({
         const linked = referencesLinkedIn(messageToQueue, connectedComposerReferences(linkedReferences));
         const linkedToQueue = markSharedPages(withReferencesFromText(linked, referenceLinksIn(messageToQueue)));
         const markedMessage = withSharedPageMarkers(messageToQueue, linkedToQueue);
-        const { sanitizedText, mention } = parseAgentMentions(markedMessage, mentionableAgents());
-        const { attachments: extractedMentionAttachments } = extractInlineFileMentions(sanitizedText, readOnSendMentions.prepared, composerAttachments);
+        const agentMention = parseAgentMentions(markedMessage, mentionableAgents());
+        const { attachments: extractedMentionAttachments } = extractInlineFileMentions(markedMessage, readOnSendMentions.prepared, composerAttachments);
         // external: #3898 OpenCode rejects the entire prompt when an inline file mention does not exist.
         const { sendable: mentionAttachments } = await filterMissingInlineAttachments(
             extractedMentionAttachments,
@@ -242,14 +247,14 @@ export function useComposerQueueActions({
         const availableSkillNames = new Set(
             availableSkills.map((skill) => skill.name),
         );
-        const skillNames = collectInlineSkillMentions(sanitizedText, availableSkillNames);
+        const skillNames = collectInlineSkillMentions(markedMessage, availableSkillNames);
         const expandSnippetText = async (text: string) => {
             if (!isQueueRuntime()) return text;
             return useSnippetsStore.getState().expandText(text, queueTarget.directory);
         };
-        const textToQueue = await expandSnippetText(sanitizedText).catch((error) => {
+        const textToQueue = await expandSnippetText(markedMessage).catch((error) => {
             console.warn('[queue] Failed to expand snippets, queueing original text:', error);
-            return sanitizedText;
+            return markedMessage;
         });
 
         const syntheticParts = takeOwnPendingParts(pendingPartsAtStart, consumePendingSyntheticParts(mailboxTarget, pendingPartsAtStart), draftKey);
@@ -292,7 +297,7 @@ export function useComposerQueueActions({
             await addToQueue(queueTarget, {
                 content: markedMessage,
                 text: textToQueue,
-                agentMention: mention?.name,
+                agentMention,
                 skills: skillNames.length > 0 ? skillNames : undefined,
                 attachments: attachmentsToQueue.length > 0 ? attachmentsToQueue : undefined,
                 context: context.length > 0 ? context : undefined,

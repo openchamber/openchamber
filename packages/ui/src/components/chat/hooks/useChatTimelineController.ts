@@ -8,6 +8,7 @@ import {
     type TurnWindowModel,
 } from '../lib/turns/windowTurns';
 import type { TurnHistorySignals } from '../lib/turns/historySignals';
+import { useRenderCommitWait } from './useRenderCommitWait';
 import { getMemoryLimits, type SessionHistoryMeta } from '@/stores/types/sessionTypes';
 import { isMobileSurfaceRuntime } from '@/lib/runtimeSurface';
 import { afterDelay } from '@/lib/timing/afterDelay';
@@ -67,7 +68,6 @@ const resolveHistoryScrollThreshold = (clientHeight: number): number => Math.max
     HISTORY_SCROLL_THRESHOLD_MIN_PX,
     clientHeight * HISTORY_SCROLL_VIEWPORT_FACTOR,
 )
-const HISTORY_RENDER_WAIT_TIMEOUT_MS = 250
 const HISTORY_LOAD_WAIT_MS = 10_000
 const HISTORY_STALL_RETRY_MS = [250, 500, 1000]
 const HISTORY_INTERACTION_GUARD_MS = 2000
@@ -196,7 +196,6 @@ export const useChatTimelineController = ({
     }
     const messagesRef = React.useRef(messages);
     const initializedSessionKeyRef = React.useRef<string | null>(null);
-    const pendingRenderResolversRef = React.useRef<Array<() => void>>([]);
     const pendingScrollRequestRef = React.useRef<PendingScrollRequest | null>(null);
     const scrollPinRef = React.useRef<{ turnId: string; expiresAt: number } | null>(null);
     const historyInteractionRef = React.useRef(false);
@@ -286,33 +285,7 @@ export const useChatTimelineController = ({
         setActiveTurnId((current) => current === latestTurnId ? current : latestTurnId);
     }, [isPinned, turnWindowModel.turnIds]);
 
-    const resolvePendingRenderWaiters = React.useCallback(() => {
-        const resolvers = pendingRenderResolversRef.current;
-        if (resolvers.length === 0) {
-            return;
-        }
-        pendingRenderResolversRef.current = [];
-        resolvers.forEach((resolve) => resolve());
-    }, []);
-
-    const waitForNextRenderCommitOrTimeout = React.useCallback((): Promise<void> => {
-        return new Promise<void>((resolve) => {
-            if (typeof window === 'undefined') {
-                resolve();
-                return;
-            }
-
-            let settled = false;
-            const finish = () => {
-                if (settled) return;
-                settled = true;
-                window.clearTimeout(timer);
-                resolve();
-            };
-            pendingRenderResolversRef.current.push(finish);
-            const timer = window.setTimeout(finish, HISTORY_RENDER_WAIT_TIMEOUT_MS);
-        });
-    }, []);
+    const { noteRenderCommit, releaseRenderWaits, waitForRenderCommit, waitUntilDrawn } = useRenderCommitWait(messages);
 
     const resolvePendingScrollRequest = React.useCallback((value: boolean) => {
         const pending = pendingScrollRequestRef.current;
@@ -378,17 +351,17 @@ export const useChatTimelineController = ({
                 window.clearTimeout(historyInteractionTimerRef.current);
                 historyInteractionTimerRef.current = null;
             }
-            resolvePendingRenderWaiters();
+            releaseRenderWaits();
             resolvePendingScrollRequest(false);
         };
-    }, [resolvePendingRenderWaiters, resolvePendingScrollRequest, sessionKey]);
+    }, [releaseRenderWaits, resolvePendingScrollRequest, sessionKey]);
 
     const renderedMessages = messages;
 
     React.useLayoutEffect(() => {
-        resolvePendingRenderWaiters();
+        noteRenderCommit(renderedMessages);
         attemptPendingScrollRequest();
-    }, [attemptPendingScrollRequest, renderedMessages, resolvePendingRenderWaiters]);
+    }, [attemptPendingScrollRequest, noteRenderCommit, renderedMessages]);
 
     const prePrependScrollRef = React.useRef<{
         identity: TimelineIdentityToken;
@@ -584,13 +557,14 @@ export const useChatTimelineController = ({
                 clearOwnedPrependSnapshot();
                 return false;
             }
-            await waitForNextRenderCommitOrTimeout();
+            const hasGrown = (current: ChatMessageEntry[]) => current.length > beforeMessages.length
+                || current[0]?.info?.id !== beforeOldestMessageId;
+            await waitUntilDrawn(hasGrown);
             if (timelineIdentityRef.current !== targetIdentity) {
                 clearOwnedPrependSnapshot();
                 return false;
             }
-            const grew = messagesRef.current.length > beforeMessages.length
-                || messagesRef.current[0]?.info?.id !== beforeOldestMessageId;
+            const grew = hasGrown(messagesRef.current);
             if (!grew) clearOwnedPrependSnapshot();
             return grew;
         } catch (error) {
@@ -603,7 +577,7 @@ export const useChatTimelineController = ({
                 settleHistoryInteraction();
             }
         }
-    }, [beginHistoryInteraction, captureViewportAnchor, loadMoreMessages, messageListRef, scrollRef, settleHistoryInteraction, waitForNextRenderCommitOrTimeout]);
+    }, [beginHistoryInteraction, captureViewportAnchor, loadMoreMessages, messageListRef, scrollRef, settleHistoryInteraction, waitUntilDrawn]);
 
     const loadEarlier = React.useCallback(async (options?: { userInitiated?: boolean }) => {
         const targetIdentity = timelineIdentityRef.current;
@@ -637,7 +611,7 @@ export const useChatTimelineController = ({
             if (batches >= maxBatches || !(historySignalsRef.current.hasMoreAboveTurns || historySignalsRef.current.historyLoading)) return false;
             if (isLoadingOlderRef.current || !historySignalsRef.current.hasMoreAboveTurns) {
                 if (Date.now() > waitUntil) return false;
-                await waitForNextRenderCommitOrTimeout();
+                await waitForRenderCommit();
                 continue;
             }
             const grew = await fetchOlderHistory({ preserveViewport: true }).catch(() => false);
@@ -652,7 +626,7 @@ export const useChatTimelineController = ({
             waitUntil = Date.now() + HISTORY_LOAD_WAIT_MS;
         }
         return false;
-    }, [fetchOlderHistory, messageListRef, waitForNextRenderCommitOrTimeout]);
+    }, [fetchOlderHistory, messageListRef, waitForRenderCommit]);
 
     const handleHistoryScroll = React.useCallback(() => {
         if (isMobileSurfaceRuntime()) return;

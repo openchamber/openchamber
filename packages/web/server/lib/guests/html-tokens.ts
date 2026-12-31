@@ -23,19 +23,7 @@ export const parseGuestUrlToken = (value: QueryValue) => {
 
 const SCRIPT_SRC = /<script\b[^>]*?\ssrc=(["'])(?!https?:|\/\/|data:|#)([^"']+)\1/gi;
 
-export const listRelativeGuestScriptHrefs = (html: string) => {
-  if (html === '') {
-    return [];
-  }
-  const hrefs = [];
-  SCRIPT_SRC.lastIndex = 0;
-  let match = SCRIPT_SRC.exec(html);
-  while (match) {
-    hrefs.push(match[2] ?? '');
-    match = SCRIPT_SRC.exec(html);
-  }
-  return hrefs;
-};
+export const listRelativeGuestScriptHrefs = (html: string) => [...html.matchAll(SCRIPT_SRC)].map((match) => match[2] ?? '');
 
 export const resolveGuestHtmlRelativePath = (entry: string, href: string) => {
   const withoutHash = href.split('#')[0] ?? '';

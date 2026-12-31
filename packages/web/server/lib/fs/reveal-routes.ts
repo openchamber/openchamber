@@ -54,7 +54,7 @@ export function registerRevealRoutes(app: Application, { fsPromises, path, platf
     if (!body.success) return res.status(400).json({ error: 'Path is required' });
 
     try {
-      const resolved = path.resolve(body.data.path.trim());
+      const resolved = path.resolve(body.data.path);
       await fsPromises.access(resolved);
       const directory = (await fsPromises.stat(resolved)).isDirectory();
 

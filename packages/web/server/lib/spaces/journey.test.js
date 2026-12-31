@@ -1800,6 +1800,23 @@ describe('the journey: idle stop', () => {
     expect(order).toEqual(['gatekeeper stopped', 'start']);
   });
 
+  it('lets a removal that saves chats wait for a gatekeeper being stopped', async () => {
+    const { journey, place, id } = await ready({ archiveChats: async () => ({ saved: 1, tooLarge: [], failed: 0, listed: true }) });
+    idleStopped(place);
+    const order = [];
+    const { stop, start } = place;
+    let letGo = () => {};
+    place.stop = (spaceId) => new Promise((resolve) => { letGo = resolve; }).then(() => stop(spaceId)).then(() => { order.push('gatekeeper stopped'); });
+    place.start = async (spaceId) => { order.push('start'); return start(spaceId); };
+    await journey.listSpaces();
+    const removed = journey.removeSpace(id);
+    await sleep(20);
+    expect(order).toEqual([]);
+    letGo();
+    await removed;
+    expect(order.slice(0, 2)).toEqual(['gatekeeper stopped', 'start']);
+  });
+
   it('gives a space made or started during a change the changed setting, never the one before it', async () => {
     const { journey, id, idle } = await ready({ holdIdleSave: true });
     await journey.stopSpace(id);

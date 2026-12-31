@@ -7,7 +7,8 @@ import { createGoalNotifier } from './goal-notice.js';
 import { createPullRequestNotifier } from './pull-request-notice.js';
 import { createWorkDoneQueue, readyNoticeDefaults } from './ready-notice.js';
 import { hasErrorMessage, isJsonObject, isString } from './inputs.js';
-import { buildQuestionDeepLinkUrl, buildSessionDeepLinkUrl, createTargetMetadataReader, createTurnReplies, resolveReplyTarget, workflowRunOfQuestion } from './session-target.js';
+import { buildQuestionDeepLinkUrl, buildSessionDeepLinkUrl, createTargetMetadataReader, resolveReplyTarget, workflowRunOfQuestion } from './session-target.js';
+import { createAssistantReplies } from './assistant-replies.js';
 import type { JsonValue, NotificationPayload, StoredSessionMetadata } from './contracts.js';
 import { createPushTags, isPluginTag, keepNewest, OPEN_PUSH_TAGS_LIMIT, type PushTagsStore } from './push-tags.js';
 import { createSessionParents } from './session-parents.js';
@@ -39,7 +40,7 @@ interface PermissionPrefixes {
   [action: string]: string | { toString(): string } | undefined;
 }
 
-interface TriggerInfo extends NotificationTemplateInfo {
+export interface TriggerInfo extends NotificationTemplateInfo {
   id?: JsonField;
   sessionID?: JsonField;
   sessionId?: JsonField;
@@ -303,32 +304,7 @@ export const createNotificationTriggerRuntime = (deps: NotificationTriggerDepend
   const lastReadyNotificationAt = new Map<string, number>();
   const lastErrorNotificationAt = new Map<string, number>();
 
-  const ASSISTANT_STEP_CACHE_LIMIT = 500;
-  const assistantStepMeta = new Map<string, { agent: string; modelID: string }>();
-  const turnReplies = createTurnReplies(ASSISTANT_STEP_CACHE_LIMIT);
-  const rememberAssistantStep = (info: TriggerInfo | undefined) => {
-    if (!info || info.role !== 'assistant') return;
-    const id = String(info.id ?? '');
-    if (!id) return;
-    turnReplies.remember(String(info.sessionID ?? ''), id);
-    const agent = String(info.agent ?? info.mode ?? '');
-    const modelID = String(info.modelID ?? '');
-    if (!agent && !modelID) return;
-    assistantStepMeta.delete(id);
-    assistantStepMeta.set(id, { agent, modelID });
-    keepNewest(assistantStepMeta, ASSISTANT_STEP_CACHE_LIMIT);
-  };
-  const withRememberedStep = (info: TriggerInfo | undefined) => {
-    const remembered = info ? assistantStepMeta.get(String(info.id ?? '')) : undefined;
-    if (!remembered || !info) return info;
-    const merged = { ...info };
-    if (!merged.agent && !merged.mode) {
-      merged.agent = remembered.agent;
-      merged.mode = remembered.agent;
-    }
-    if (!merged.modelID) merged.modelID = remembered.modelID;
-    return merged;
-  };
+  const replies = createAssistantReplies((event, options) => maybeSendPushForTrigger(event, options));
 
   const fetchSessionRecord = async (sessionId: string, directory: string | undefined, spaceId: string | null, signal = AbortSignal.timeout(2000), onNotFound?: () => void) => {
     try {
@@ -428,13 +404,14 @@ export const createNotificationTriggerRuntime = (deps: NotificationTriggerDepend
     if (sessionId) observeSessionParent(payload, sessionId, notificationDirectory, spaceId);
 
     if (payload.type === 'session.deleted' && sessionId) {
+      replies.forgetPublication(sessionId);
       await clearSessionPushNotifications(sessionId);
       return;
     }
 
     if (payload.type === 'session.status' && sessionId
       && payload.properties?.status?.type === 'busy' && Number.isFinite(payload.properties?.turnStartedAt)) {
-      turnReplies.forget(sessionId);
+      replies.forget(sessionId);
       await clearSessionPushNotifications(sessionId, { turnStart: true });
       return;
     }
@@ -454,13 +431,13 @@ export const createNotificationTriggerRuntime = (deps: NotificationTriggerDepend
     }
 
     if (payload.type === 'session.idle' && payload.properties?.aborted === true) {
-      if (sessionId) turnReplies.forget(sessionId);
+      if (sessionId) replies.forget(sessionId);
       return;
     }
 
     if ((payload.type === 'session.idle' || payload.type === 'session.error') && sessionId) {
       const turnEndedAt = Date.now();
-      const replyId = turnReplies.take(sessionId);
+      const reply = replies.take(sessionId);
       if (payload.type === 'session.idle' && !isPushOnly(payload) && await isPausedForSubagents(sessionId, spaceId)) {
         return;
       }
@@ -470,12 +447,13 @@ export const createNotificationTriggerRuntime = (deps: NotificationTriggerDepend
         ? message
         : isString(error) ? error : '';
       const info: TriggerInfo = {
-        id: turnDecisions.start(payload, sessionId, spaceId, turnEndedAt, () => replyId),
+        id: turnDecisions.start(payload, sessionId, spaceId, turnEndedAt, () => reply.id),
         sessionID: sessionId,
         role: 'assistant',
         finish: payload.type === 'session.error' ? 'error' : 'stop',
       };
       if (errorText) info.parts = [{ type: 'text', text: errorText }];
+      else if (reply.text !== undefined) info.parts = [{ type: 'text', text: reply.text }];
       await maybeSendPushForTrigger({
         ...payload,
         type: 'message.updated',
@@ -490,8 +468,8 @@ export const createNotificationTriggerRuntime = (deps: NotificationTriggerDepend
     }
 
     if (payload.type === 'message.updated') {
-      if (payload.properties?.turnEnded !== true) rememberAssistantStep(payload.properties?.info);
-      const info = withRememberedStep(payload.properties?.info);
+      if (payload.properties?.turnEnded !== true) replies.rememberAssistantStep(payload.properties?.info);
+      const info = replies.withRememberedStep(payload.properties?.info);
       if (info?.role === 'assistant' && info?.finish === 'stop' && sessionId && payload.properties?.turnEnded === true) {
         payload = { ...payload, properties: { ...payload.properties, info } };
         const settings = await readSettingsFromDisk();
@@ -1096,11 +1074,13 @@ export const createNotificationTriggerRuntime = (deps: NotificationTriggerDepend
 
   return {
     notifyShareAnswer,
+    recoveredPublication: replies.recoveredPublication,
+    rememberPublication: replies.rememberPublication,
     maybeSendPushForTrigger,
-    peekTurnReply: turnReplies.peek,
+    peekTurnReply: replies.peek,
     forgetTurnReplies: () => {
       connectionGeneration += 1;
-      turnReplies.forgetAll();
+      replies.forgetAll();
       pendingWorkDone.clear();
     },
     setGetIsWindowFocused,
