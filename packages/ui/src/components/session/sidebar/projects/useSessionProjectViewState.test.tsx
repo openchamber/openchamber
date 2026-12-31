@@ -473,6 +473,10 @@ describe('useSessionProjectViewState', () => {
       expect(folded()).toEqual(['section:a1b2c3d4e5f6/chats', 'section:a1b2c3d4e5f6/pinned', 'section:a1b2c3d4e5f6/work']);
       await act(async () => capture.actions!.expandAll());
       expect(folded()).toEqual([]);
+
+      applyNodeMarks(parseNodeMarks([{ id: 'a1b2c3d4e5f6', state: 'complete', reach: 'online', showInSidebar: false, projects: [{ directory: '/nodes/a1b2c3d4e5f6/srv/app', path: '/srv/app' }] }]));
+      await act(async () => capture.actions!.collapseAll());
+      expect(folded()).toEqual([]);
     } finally {
       await act(async () => root.unmount());
       useSessionDisplayStore.setState({ splitByComputer: false });

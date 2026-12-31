@@ -2320,6 +2320,8 @@ Each machine also has its own "Show in sidebar" checkbox in its row menu under
 Settings → Machines (`showInSidebar`, on by default). Turning it off keeps that
 machine out of this window's sidebar projects, sessions, search, drafts and
 pins while the other machines stay, and the machine remains paired and usable.
+Account-synced remote sessions and pins reported by a hidden machine stay out
+too (`remoteSessionsWithoutHiddenMachines`, matched by `serverId`).
 `list/sidebarMachineVisibility.ts` applies both choices everywhere the sidebar
 filters machines.
 The saved choice paints from local storage before settings sync. Connecting to

@@ -108,6 +108,7 @@ const restoredMarks = (runtime: string): ReadonlyMap<string, NodeMark> => {
 };
 
 const notedWorktrees = { listed: new Map<string, Set<string>>(), chosen: new Map<string, Set<string>>() };
+const notedSidebarVisibility = new Map<string, boolean>();
 
 const withNoted = (known: readonly string[], noted: ReadonlySet<string> | undefined): readonly string[] => {
   const missing = noted ? [...noted].filter((worktree) => !known.includes(worktree)) : [];
@@ -150,6 +151,9 @@ const matchedAgain = (project: NodeProject, before: NodeProject, mark: NodeMark)
 
 const acceptedMark = (mark: NodeMark, previous?: NodeMark): NodeMark => {
   if (!previous) return withNotedWorktrees(mark);
+  const noted = notedSidebarVisibility.get(mark.id);
+  if (noted !== undefined && mark.showInSidebar === noted) notedSidebarVisibility.delete(mark.id);
+  const showInSidebar = noted !== undefined && mark.showInSidebar !== noted ? previous.showInSidebar : mark.showInSidebar;
   const listed = mark.projectsKnown === false ? previous.projects : mark.projects;
   const projects = listed.map((project) => {
     const before = previous.projects.find(({ directory }) => directory === project.directory);
@@ -157,6 +161,7 @@ const acceptedMark = (mark: NodeMark, previous?: NodeMark): NodeMark => {
   });
   return withNotedWorktrees({
     ...mark,
+    showInSidebar,
     icon: mark.icon ?? (mark.serverId === previous.serverId ? previous.icon : undefined),
     projects: projects.every((project, index) => project === listed[index]) ? listed : projects,
     sidebar: mark.projectsKnown === false ? previous.sidebar : mark.sidebar,
@@ -185,6 +190,7 @@ export const useNodesStore = create<NodesState>((set) => ({
   resetForRuntimeSwitch: (runtimeKey) => {
     notedWorktrees.listed.clear();
     notedWorktrees.chosen.clear();
+    notedSidebarVisibility.clear();
     set({ nodes: runtimeKey ? restoredMarks(runtimeKey) : EMPTY, reportedCheckouts: new Map(), loaded: false });
   },
 }));
@@ -239,6 +245,7 @@ export const noteMachineSidebarVisibility = (id: string, showInSidebar: boolean)
   const { nodes } = useNodesStore.getState();
   const mark = nodes.get(id);
   if (mark && mark.showInSidebar !== showInSidebar) {
+    notedSidebarVisibility.set(id, showInSidebar);
     useNodesStore.setState({ nodes: new Map(nodes).set(id, { ...mark, showInSidebar }) });
   }
 };

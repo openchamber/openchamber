@@ -3,6 +3,7 @@ import type { DesktopSettings } from '@/lib/desktop';
 import { nodeIdOfLocation } from '@/lib/locations/location';
 import { useNodesStore } from '@/lib/locations/nodes-store';
 import { updateDesktopSettings } from '@/lib/persistence';
+import { hiddenSidebarMachineIds, visibleSidebarMachineNodes } from '../list/sidebarMachineVisibility';
 import { getRuntimeKey } from '@/lib/runtime-switch';
 import { ATTENTION_FOCUS_SECTION_ID } from '@/lib/sidebarSections';
 import { useProjectsStore } from '@/stores/useProjectsStore';
@@ -211,7 +212,9 @@ export const useSessionProjectViewState = ({
     const customZoneKeys = display.sections.flatMap((entry) => (
       entry.kind === 'custom' && entry.grouping === 'time' ? [sidebarSectionActivityKey(entry.id)] : []
     ));
-    const machineZoneKeys = !isSplitByComputer(display) ? [] : machineSidebarsOf(useNodesStore.getState().nodes).flatMap(({ nodeId, sections }) => (
+    const nodes = useNodesStore.getState().nodes;
+    const hiddenMachineIds = hiddenSidebarMachineIds(nodes);
+    const machineZoneKeys = !isSplitByComputer(display) ? [] : machineSidebarsOf(visibleSidebarMachineNodes(nodes, display.showOtherMachines, hiddenMachineIds)).flatMap(({ nodeId, sections }) => (
       sections.flatMap((entry) => ((entry.kind === 'custom' ? entry.grouping === 'time' : entry.id === 'chats' || entry.id === 'pinned' || entry.id === 'work')
         ? [sidebarSectionActivityKey(`${nodeId}/${entry.id}`)] : []))
     ));

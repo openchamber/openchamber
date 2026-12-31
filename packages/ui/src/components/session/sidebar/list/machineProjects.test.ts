@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { parseNodeMarks } from '@/lib/locations/nodes-store';
 import { createProjectIdFromPath } from '@/lib/projectId';
-import { hiddenSidebarMachineIds, isSidebarMachineDirectoryShown, visibleSidebarMachineNodes } from './sidebarMachineVisibility';
+import { hiddenSidebarMachineIds, hiddenSidebarMachineServerIds, isSidebarMachineDirectoryShown, remoteSessionsWithoutHiddenMachines, visibleSidebarMachineNodes } from './sidebarMachineVisibility';
 import { machineCheckoutScopesOf, machineWorksOf, unmatchedMachineProjects } from './machineProjects';
 
 const ID = 'a1b2c3d4e5f6';
@@ -55,15 +55,27 @@ test("a machine's project that this computer does not have is listed as its own,
 
 test('machines turned off in the sidebar are hidden from projects, sessions and the machine list', () => {
   const nodes = new Map(parseNodeMarks([
-    { id: ID, name: 'island', state: 'complete', reach: 'online', showInSidebar: false, projects: [] },
-    { id: OTHER, name: 'studio', state: 'complete', reach: 'online', projects: [] },
+    { id: ID, name: 'island', serverId: 'srv-island', state: 'complete', reach: 'online', showInSidebar: false, projects: [] },
+    { id: OTHER, name: 'studio', serverId: 'srv-studio', state: 'complete', reach: 'online', projects: [] },
   ])!.map((mark) => [mark.id, mark]));
 
   expect([...hiddenSidebarMachineIds(nodes)]).toEqual([ID]);
-  expect([...visibleSidebarMachineNodes(nodes, true).keys()]).toEqual([OTHER]);
-  expect([...visibleSidebarMachineNodes(nodes, false).keys()]).toEqual([ID, OTHER]);
+  expect([...hiddenSidebarMachineServerIds(nodes, new Set([ID]))]).toEqual(['srv-island']);
+  expect([...visibleSidebarMachineNodes(nodes, true, new Set([ID])).keys()]).toEqual([OTHER]);
+  expect([...visibleSidebarMachineNodes(nodes, false, new Set([ID])).keys()]).toEqual([]);
+  expect([...visibleSidebarMachineNodes(nodes, true, new Set()).keys()]).toEqual([ID, OTHER]);
   expect(isSidebarMachineDirectoryShown(`/nodes/${ID}/srv/app`, true, new Set([ID]))).toBe(false);
   expect(isSidebarMachineDirectoryShown(`/nodes/${OTHER}/srv/app`, true, new Set([ID]))).toBe(true);
   expect(isSidebarMachineDirectoryShown(`/nodes/${ID}/srv/app`, false, new Set([ID]))).toBe(false);
   expect(isSidebarMachineDirectoryShown('/Users/me/app', true, new Set([ID]))).toBe(true);
+});
+
+test('account-synced remote sessions of a hidden machine stay out of the sidebar while the others remain', () => {
+  const remoteSessions = new Map([['/Users/me/app', new Map([
+    ['hidden-pin', { id: 'hidden-pin', title: 'Hidden pin', machineName: 'island', serverId: 'srv-island', pin: { at: 2, list: null } }],
+    ['visible-pin', { id: 'visible-pin', title: 'Visible pin', machineName: 'studio', serverId: 'srv-studio', pin: { at: 1, list: null } }],
+  ])]]);
+  expect([...remoteSessionsWithoutHiddenMachines(remoteSessions, new Set(['srv-island']))?.get('/Users/me/app')?.keys() ?? []]).toEqual(['visible-pin']);
+  expect(remoteSessionsWithoutHiddenMachines(remoteSessions, new Set())?.get('/Users/me/app')?.size).toBe(2);
+  expect(remoteSessionsWithoutHiddenMachines(undefined, new Set(['srv-island']))).toBeUndefined();
 });

@@ -183,12 +183,11 @@ const VisibleSessionProjects: React.FC<SessionProjectCollectionProps> = ({ topol
   const foldersMap = useSessionFoldersStore((state) => state.foldersMap);
   const collapsedFolderIds = useSessionFoldersStore((state) => state.collapsedFolderIds);
   const showOtherMachines = useSessionDisplayStore((state) => !topology.isVSCode && state.showOtherMachines);
-  const remoteSessions = useSessionFoldersStore((state) => showOtherMachines ? state.remoteSessions : undefined);
   const { createFolder, addSessionToFolder } = useSessionFoldersStore.getState();
   const projectView = view.projectView;
   const { toggleGroup, toggleWork, toggleProject, setCollapsedActivities } = projectViewActions;
   const { draft: sectionDraft, draftIsNew: sectionDraftIsNew, focus: focusSection, focusPending } = useSidebarSectionsView();
-  const { spaceList, spaceLabelById, liveSpaceIds, spacesByProject, machineWorks, machineNames, machineNodes, machineEvidence, machineSidebars, hiddenMachineIds } = useSidebarRemoteWorks(topology.projects, topology.isVSCode);
+  const { spaceList, spaceLabelById, liveSpaceIds, spacesByProject, machineWorks, machineNames, machineNodes, machineEvidence, machineSidebars, hiddenMachineIds, remoteSessions } = useSidebarRemoteWorks(topology.projects, topology.isVSCode);
   const machineFiltersByActivity = view.isVisible && !focusSection && machineSidebars.some((machine) => (
     machine.sections.some((section) => section.kind === 'custom' && section.grouping === 'time'
       && !machine.hiddenSections.includes(section.id) && sidebarSectionReadsActivity(section.filter))
