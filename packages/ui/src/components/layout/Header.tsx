@@ -24,7 +24,7 @@ import { useOpenProjectLabel } from '@/components/session/useOpenProjectLabel';
 import { useProjectsStore } from '@/stores/useProjectsStore';
 import { useGitBranchLabel } from '@/stores/useGitStore';
 import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
-import { archiveUndoToastOptions, collectSessionSubtreeIds, deleteSessionsAfterUndo } from '@/components/session/sidebar/sessions/sessionSubtreeActions';
+import { archiveUndoToastOptions, collectSessionSubtreeIds } from '@/components/session/sidebar/sessions/sessionSubtreeActions';
 import { streamPerfCount } from '@/stores/utils/streamDebug';
 
 import { useDesktopWindowControlsLayout } from '@/hooks/useDesktopWindowControlsLayout';
@@ -43,6 +43,7 @@ import { SessionTabsStrip, type SessionTabMenuArgs } from './SessionTabsStrip';
 import { SessionMenuItemHint } from '@/components/session/SessionMenuItemHint';
 import { MoveSessionDialog } from '@/components/session/MoveSessionDialog';
 import { HeaderSessionActionsMenuItems } from './HeaderSessionActionsMenuItems';
+import { useHeaderSessionDelete } from './useHeaderSessionDelete';
 import { dropdownSessionMenuSlots } from '@/components/session/sidebar/sessions/sessionMenuSlots';
 import { useSessionMarkdownExport } from '@/components/session/sidebar/sessions/useSessionMarkdownExport';
 import { HeaderContextUsage } from './HeaderContextUsage';
@@ -55,7 +56,6 @@ import { useShallow } from 'zustand/react/shallow';
 import { toast } from '@/components/ui';
 import { handleSessionRenameKeyDown } from '@/components/session/sessionRenameKeyboard';
 import { useIsSessionAiRenamePending } from '@/sync/use-session-ai-rename';
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { useMultiRunTitle } from '@/lib/multirun/useMultiRuns';
 import { titlebarControlsWidthReaderRef } from './titlebarControlsWidth';
@@ -332,17 +332,13 @@ export const Header: React.FC = () => {
   }, [activeProjectLabel, currentSession?.title, currentSessionId]);
   const updateSessionTitle = useSessionUIStore((state) => state.updateSessionTitle);
   const archiveSessions = useSessionUIStore((state) => state.archiveSessions);
-  const deleteSessions = useSessionUIStore((state) => state.deleteSessions);
   const [isRenamingHeaderSession, setIsRenamingHeaderSession] = React.useState(false);
   const [isHeaderSessionMenuOpen, setIsHeaderSessionMenuOpen] = React.useState(false);
   const pendingHeaderRenameRef = React.useRef<string | null>(null);
   const [headerSessionTitleDraft, setHeaderSessionTitleDraft] = React.useState('');
   const [moveSessionTarget, setMoveSessionTarget] = React.useState<{ sessionId: string; directory: string } | null>(null);
   const sessionExport = useSessionMarkdownExport();
-  const [pendingDeleteSessionId, setPendingDeleteSessionId] = React.useState<string | null>(null);
-  const pendingDeleteSessionTitle = useGlobalSessionsStore((state) => (pendingDeleteSessionId
-    ? state.entityById.get(pendingDeleteSessionId)?.title?.trim() || null
-    : null)) ?? t('sessions.sidebar.session.untitled');
+  const { requestDelete: requestHeaderSessionDelete, dialog: headerSessionDeleteDialog } = useHeaderSessionDelete(currentSessionId);
   const headerRenameFormRef = React.useRef<HTMLFormElement | null>(null);
   const headerRenameOpenRef = React.useRef(false);
   headerRenameOpenRef.current = isRenamingHeaderSession;
@@ -366,7 +362,6 @@ export const Header: React.FC = () => {
 
   React.useEffect(() => {
     setIsHeaderSessionMenuOpen(false);
-    setPendingDeleteSessionId(null);
     if (currentSessionId && pendingHeaderRenameRef.current === currentSessionId) {
       pendingHeaderRenameRef.current = null;
       beginHeaderSessionRenameRef.current();
@@ -397,27 +392,16 @@ export const Header: React.FC = () => {
     return () => document.removeEventListener('mousedown', handleDocumentMouseDown);
   }, [isRenamingHeaderSession, saveHeaderSessionRename]);
 
-  const runHeaderRetentionAction = React.useCallback(async (action: 'archive' | 'delete', sessionId: string) => {
-    const ids = [sessionId, ...collectSessionSubtreeIds(sessionId, [], action === 'delete')];
+  const archiveHeaderSession = React.useCallback(async (sessionId: string) => {
+    const ids = [sessionId, ...collectSessionSubtreeIds(sessionId, [], false)];
     const reopenId = useSessionUIStore.getState().currentSessionId === sessionId ? sessionId : null;
-    if (action === 'delete') {
-      const result = await deleteSessionsAfterUndo({ ids, message: t('sessions.sidebar.session.delete.success'), remove: deleteSessions }, t);
-      if (result && result.failedIds.length > 0) toast.error(t('sessions.sidebar.session.delete.error'));
-      return;
-    }
     const { archivedIds, failedIds } = await archiveSessions(ids);
     if (failedIds.length > 0) {
       toast.error(t('sessions.sidebar.session.archive.error'));
       return;
     }
     toast.success(t('sessions.sidebar.session.archive.success'), archiveUndoToastOptions(archivedIds, reopenId, t));
-  }, [archiveSessions, deleteSessions, t]);
-
-  const confirmHeaderDelete = React.useCallback(async () => {
-    if (!pendingDeleteSessionId) return;
-    setPendingDeleteSessionId(null);
-    await runHeaderRetentionAction('delete', pendingDeleteSessionId);
-  }, [pendingDeleteSessionId, runHeaderRetentionAction]);
+  }, [archiveSessions, t]);
 
   const openGuestPageId = useUIStore((state) => state.openGuestPageId);
   const guestPage = useGuestsStore((state) => state.guests.find((guest) => guest.id === openGuestPageId));
@@ -693,7 +677,7 @@ export const Header: React.FC = () => {
     archive_current_session: () => {
       if (!currentSessionId || isMobile) return false;
       if (useGlobalSessionsStore.getState().entityById.get(currentSessionId)?.time.archived) return false;
-      void runHeaderRetentionAction('archive', currentSessionId);
+      void archiveHeaderSession(currentSessionId);
     },
   });
 
@@ -720,12 +704,12 @@ export const Header: React.FC = () => {
           onRename={() => { if (!isActive) select(); pendingHeaderRenameRef.current = session.id; }}
           onExport={exportSession}
           onMoveSession={requestSessionMove}
-          onArchive={() => void runHeaderRetentionAction('archive', session.id)}
-          onDelete={() => setPendingDeleteSessionId(session.id)}
+          onArchive={() => void archiveHeaderSession(session.id)}
+          onDelete={() => void requestHeaderSessionDelete(session.id)}
         />
       </>
     );
-  }, [exportSession, requestSessionMove, runHeaderRetentionAction, t]);
+  }, [archiveHeaderSession, exportSession, requestHeaderSessionDelete, requestSessionMove, t]);
 
   const renderDesktop = () => (
     <div
@@ -889,8 +873,8 @@ export const Header: React.FC = () => {
                       onRename={() => { pendingHeaderRenameRef.current = currentSessionId; }}
                       onExport={exportSession}
                       onMoveSession={requestSessionMove}
-                      onArchive={() => void runHeaderRetentionAction('archive', currentSessionId)}
-                      onDelete={() => setPendingDeleteSessionId(currentSessionId)}
+                      onArchive={() => void archiveHeaderSession(currentSessionId)}
+                      onDelete={() => void requestHeaderSessionDelete(currentSessionId)}
                     />
                   </DropdownMenuContent>
                 </DropdownMenu>
@@ -1033,22 +1017,7 @@ export const Header: React.FC = () => {
         />
       ) : null}
       {sessionExport.dialog}
-      <Dialog open={pendingDeleteSessionId !== null} onOpenChange={(open) => { if (!open) setPendingDeleteSessionId(null); }}>
-        <DialogContent showCloseButton={false} className="max-w-sm gap-5">
-          <DialogHeader>
-            <DialogTitle>{t('sessions.sidebar.dialogs.deleteSession.title')}</DialogTitle>
-            <DialogDescription>{t('sessions.sidebar.dialogs.deleteSession.single', { sessionTitle: pendingDeleteSessionTitle })}</DialogDescription>
-          </DialogHeader>
-          <DialogFooter>
-            <Button variant="ghost" size="sm" onClick={() => setPendingDeleteSessionId(null)}>
-              {t('sessions.sidebar.dialogs.cancel')}
-            </Button>
-            <Button variant="destructive-confirm" size="sm" onClick={() => void confirmHeaderDelete()}>
-              {t('sessions.sidebar.bulkActions.delete')}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      {headerSessionDeleteDialog}
     </>
   );
 };

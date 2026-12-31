@@ -55,12 +55,11 @@ export type DeleteSessionConfirmState = {
 export function SessionDeleteConfirmDialog(props: {
   value: DeleteSessionConfirmState;
   setValue: (next: DeleteSessionConfirmState) => void;
-  showDeletionDialog: boolean;
-  setShowDeletionDialog: (next: boolean) => void;
   onConfirm: () => Promise<void> | void;
+  ask?: SidebarConfirmDialogProps['ask'];
 }): React.ReactNode {
   const { t } = useI18n();
-  const { value, setValue, showDeletionDialog, setShowDeletionDialog, onConfirm } = props;
+  const { value, setValue, onConfirm, ask } = props;
   const archived = value?.archivedBucket === true;
   const count = value?.descendantIds.length ?? 0;
 
@@ -89,7 +88,7 @@ export function SessionDeleteConfirmDialog(props: {
       permanent={archived}
       onClose={() => setValue(null)}
       onConfirm={onConfirm}
-      ask={{ showDeletionDialog, setShowDeletionDialog }}
+      ask={ask}
     />
   );
 }
